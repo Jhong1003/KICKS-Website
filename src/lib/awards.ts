@@ -5,25 +5,40 @@
 // rest are chosen by the board and entered by hand in src/data/awards.json,
 // which can also attach a trophy/ceremony photo to any award, computed or
 // not. League awards use a league id as `scope` ("FA26-L1"); season awards
-// (Ballon d'Or, Puskás) use the season ("FA26").
+// (Ballon d'Or, Puskás, Participation) use the season ("FA26"); Best
+// Defender, Golden Glove and the Own Goal Award can be either.
 
 import awardsData from "../data/awards.json";
 import profilesData from "../data/player_profiles.json";
 
-export type AwardKey = "champion" | "golden_boot" | "playmaker" | "best_defender" | "og_award" | "ballon_dor" | "puskas";
+export type AwardKey =
+	| "champion"
+	| "golden_boot"
+	| "playmaker"
+	| "best_defender"
+	| "golden_glove"
+	| "og_award"
+	| "ballon_dor"
+	| "puskas"
+	| "participation";
 
-export const AWARDS: Record<AwardKey, { en: string; ko: string; icon: string; level: "league" | "season"; computed: boolean }> = {
+/** "both" = can be given per league or once for the whole season (FA26 gave Best Defender for L1+L2 together). */
+type AwardLevel = "league" | "season" | "both";
+
+export const AWARDS: Record<AwardKey, { en: string; ko: string; icon: string; level: AwardLevel; computed: boolean }> = {
 	champion: { en: "Champions", ko: "우승", icon: "🏆", level: "league", computed: true },
 	golden_boot: { en: "Golden Boot", ko: "득점왕", icon: "👟", level: "league", computed: true },
 	playmaker: { en: "Playmaker Award", ko: "도움왕", icon: "🎯", level: "league", computed: true },
-	best_defender: { en: "Best Defender", ko: "베스트 수비수", icon: "🛡️", level: "league", computed: false },
-	og_award: { en: "OG Award", ko: "자책골상", icon: "🪃", level: "league", computed: false },
+	best_defender: { en: "Best Defender", ko: "최고의 수비수", icon: "🛡️", level: "both", computed: false },
+	golden_glove: { en: "Golden Glove", ko: "최고의 골키퍼", icon: "🧤", level: "both", computed: false },
+	og_award: { en: "Own Goal Award", ko: "자책골상", icon: "🪃", level: "both", computed: false },
 	ballon_dor: { en: "Ballon d'Or", ko: "발롱도르", icon: "🌟", level: "season", computed: false },
 	puskas: { en: "Puskás Award", ko: "푸스카스상", icon: "🎇", level: "season", computed: false },
+	participation: { en: "Participation Award", ko: "참여상", icon: "🙌", level: "season", computed: false },
 };
 
 /** Order of the hand-entered awards within a block. */
-const MANUAL_ORDER: AwardKey[] = ["best_defender", "og_award", "ballon_dor", "puskas"];
+const MANUAL_ORDER: AwardKey[] = ["ballon_dor", "best_defender", "golden_glove", "puskas", "participation", "og_award"];
 
 interface AwardEntry {
 	scope: string;
@@ -58,7 +73,7 @@ export function manualAwards(scope: string): ManualAward[] {
 		// A league id has a "-" (FA26-L1); a season doesn't (FA26). Each award
 		// only shows at its own level, so a typo'd scope doesn't misplace it.
 		.filter((entry) => entry.scope === scope && !AWARDS[entry.award].computed)
-		.filter((entry) => AWARDS[entry.award].level === (scope.includes("-") ? "league" : "season"))
+		.filter((entry) => [scope.includes("-") ? "league" : "season", "both"].includes(AWARDS[entry.award].level))
 		.sort((a, b) => MANUAL_ORDER.indexOf(a.award) - MANUAL_ORDER.indexOf(b.award))
 		.map((entry) => ({
 			key: entry.award,
@@ -76,6 +91,6 @@ export function awardPhoto(scope: string, key: AwardKey): string | undefined {
 
 /** Seasons that have at least one season-level award entered, newest first by first appearance in leagues. */
 export function seasonsWithAwards(seasonOrder: string[]): string[] {
-	const withAwards = new Set(entries.filter((entry) => AWARDS[entry.award].level === "season").map((entry) => entry.scope));
+	const withAwards = new Set(entries.filter((entry) => !entry.scope.includes("-")).map((entry) => entry.scope));
 	return [...seasonOrder].reverse().filter((season) => withAwards.has(season));
 }
