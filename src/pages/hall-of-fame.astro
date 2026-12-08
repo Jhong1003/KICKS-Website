@@ -339,10 +339,12 @@ const shade = (color: string) => `color-mix(in srgb, ${color} 78%, #000)`;
 		padding: 26px 26px 22px;
 		color: #fff;
 	}
+	/* Vertically centered in the colored header, champions and MVP alike. */
 	.hof-trophy {
 		position: absolute;
-		top: 22px;
+		top: 50%;
 		right: 22px;
+		transform: translateY(-50%);
 		width: 52px;
 		height: 52px;
 	}
