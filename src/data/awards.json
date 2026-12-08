@@ -1,4 +1,52 @@
 {
-	"_readme": "Hand-edited. One entry per award given. scope = a league id (\"FA26-L1\") for league awards, or a season (\"FA26\") for season awards. award = one of the keys in src/lib/awards.ts (best_defender, og_award, ballon_dor, puskas; champion / golden_boot / playmaker are computed from the data, so for those only add a photo). winners = exact player names as on the players tab. photo (optional) = a trophy/ceremony photo under public/trophies/, resized to about 1200px. Example: {\"scope\": \"FA26-L1\", \"award\": \"best_defender\", \"winners\": [\"홍길동\"], \"photo\": \"/trophies/fa26-l1-best-defender.jpg\"}",
-	"awards": []
+	"_readme": "Hand-edited. One entry per award given. scope = a league id (\"FA26-L1\") for league awards, or a season (\"FA26\") for season awards. award = one of the keys in src/lib/awards.ts (best_defender, golden_glove, og_award, ballon_dor, puskas, participation; best_defender / golden_glove / og_award can be a league or a season award; champion / golden_boot / playmaker are computed from the data, so for those only add a photo). winners = exact player names as on the players tab. photo (optional) = a trophy/ceremony photo under public/trophies/, resized to about 1200px. Example: {\"scope\": \"FA26-L1\", \"award\": \"best_defender\", \"winners\": [\"홍길동\"], \"photo\": \"/trophies/fa26-l1-best-defender.jpg\"}",
+	"awards": [
+		{
+			"scope": "FA26",
+			"award": "ballon_dor",
+			"winners": [
+				"이종호"
+			]
+		},
+		{
+			"scope": "FA26",
+			"award": "best_defender",
+			"winners": [
+				"김하주"
+			]
+		},
+		{
+			"scope": "FA26",
+			"award": "golden_glove",
+			"winners": [
+				"노윤오"
+			]
+		},
+		{
+			"scope": "FA26",
+			"award": "puskas",
+			"winners": [
+				"이시온"
+			]
+		},
+		{
+			"scope": "FA26",
+			"award": "participation",
+			"winners": [
+				"김동하",
+				"문재홍",
+				"박경태",
+				"배성민",
+				"서지현",
+				"이희준"
+			]
+		},
+		{
+			"scope": "FA26",
+			"award": "og_award",
+			"winners": [
+				"최민석"
+			]
+		}
+	]
 }

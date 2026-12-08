@@ -24,7 +24,23 @@ const currentLeagues = finishedLeagues.filter((league) => seasonOf(league.id) ==
 const pastLeagues = finishedLeagues.filter((league) => seasonOf(league.id) !== latestSeason);
 
 const champions = championCards(currentLeagues);
-const awards = [...(latestSeason ? seasonAwardCards(latestSeason) : []), ...currentLeagues.flatMap(leagueAwardCards)];
+// Awards: the Ballon d'Or leads as a big MVP banner, then the other season
+// awards, then each league's computed awards side by side, then the
+// Participation Award as a strip of names.
+const seasonAwards = latestSeason ? seasonAwardCards(latestSeason) : [];
+const mvp = seasonAwards.find((award) => award.key === "ballon_dor");
+const participation = seasonAwards.find((award) => award.key === "participation");
+const seasonCards = seasonAwards.filter((award) => award !== mvp && award !== participation);
+const leagueGroups = [...currentLeagues]
+	.reverse()
+	.map((league) => ({ id: league.id, name: leagueParts(league.id).name, cards: leagueAwardCards(league) }))
+	.filter((group) => group.cards.length > 0);
+// Golden Boot / Playmaker of each league get the big cards (League 1 first);
+// the other season awards sit together in one list card underneath.
+const leagueCards = leagueGroups.flatMap((group) => group.cards.map((award) => ({ ...award, leagueName: group.name })));
+const hasAwards = Boolean(mvp || participation || seasonCards.length || leagueGroups.length);
+const playerHref = (id: string | undefined, leagueId?: string) =>
+	id ? `/players/${id}/${leagueId ? `?league=${leagueId}` : ""}` : undefined;
 const allTime = allTimeRecords();
 const records = detailedRecords();
 
@@ -103,38 +119,112 @@ const shade = (color: string) => `color-mix(in srgb, ${color} 78%, #000)`;
 		}
 
 		{
-			awards.length > 0 && (
+			hasAwards && (
 				<section class="k-section" aria-labelledby="hof-awards">
 					<div class="k-section-head">
 						<h2 class="k-h2" id="hof-awards"><T en="Awards" ko="수상" /></h2>
 					</div>
-					<div class="hof-awards">
-						{awards.map((award) => (
-							<article class="hof-award k-card">
-								<p class="hof-award-title">
-									<T en={award.en} ko={award.ko} />
-									<span class="hof-award-scope">{award.scopeLabel}</span>
-								</p>
-								<div class="hof-award-winners">
-									{award.winners.map((winner) => (
-										<a class="hof-award-winner" href={winner.id ? `/players/${winner.id}/${award.leagueId ? `?league=${award.leagueId}` : ""}` : undefined}>
-											<span class="hof-medal" style={`background: ${winner.color}`} aria-hidden="true">
-												{winner.initials}
-											</span>
-											<span class="hof-award-name">{winner.name}</span>
-											{winner.teamName && <span class="hof-award-team">{winner.teamName}</span>}
-										</a>
-									))}
-								</div>
-								{award.value !== undefined && (
-									<p class="hof-award-value">
-										{award.value}
-										<T class="hof-award-unit" en={award.unit!.en} ko={award.unit!.ko} />
+					<div class="hof-aw">
+						{mvp && (
+							<article class="hof-champ hof-aw-mvp k-card">
+								<div class="hof-champ-top" style={`background: ${shade("#3f5128")}`}>
+									<svg class="hof-trophy" viewBox="0 0 48 48" aria-hidden="true">
+										<path
+											d="M24 4l5.6 12.4L43 18l-10 9.3L35.7 41 24 34.3 12.3 41 15 27.3 5 18l13.4-1.6Z"
+											fill="#d9b04a"
+										/>
+									</svg>
+									<p class="hof-champ-label">
+										<T en={`${latestSeason} · ${mvp.en} · Season MVP`} ko={`${latestSeason} · ${mvp.ko} · 시즌 MVP`} />
 									</p>
-								)}
-								{award.note && <p class="hof-award-note">{award.note}</p>}
+									<p class="hof-champ-name">
+										{mvp.winners.map((winner, i) => (
+											<>
+												{i > 0 && " · "}
+												<a class="hof-aw-mvp-link" href={playerHref(winner.id)}>{winner.name}</a>
+											</>
+										))}
+									</p>
+								</div>
 							</article>
-						))}
+						)}
+						{leagueCards.length > 0 && (
+							<div class="hof-aw-grid">
+								{leagueCards.map((award) => (
+									<article class="hof-aw-card k-card">
+										<p class="hof-aw-title">
+											<T en={award.en} ko={award.ko} />
+											<span class="hof-aw-scope">{award.leagueName}</span>
+										</p>
+										<p class="hof-aw-name">
+											{award.winners.map((winner, i) => (
+												<>
+													{i > 0 && " · "}
+													<a href={playerHref(winner.id, award.leagueId)}>{winner.name}</a>
+												</>
+											))}
+										</p>
+										<p class="hof-aw-meta">
+											{award.winners[0]?.teamName && (
+												<span class="hof-aw-team">
+													<span class="k-team-dot" style={`--team-color: ${award.winners[0].color}`} aria-hidden="true" />
+													{award.winners[0].teamName}
+												</span>
+											)}
+											{award.value !== undefined && (
+												<span class="hof-aw-value">
+													{award.value}
+													<T class="hof-aw-unit" en={award.unit!.en} ko={award.unit!.ko} />
+												</span>
+											)}
+										</p>
+									</article>
+								))}
+							</div>
+						)}
+						{seasonCards.length > 0 && (
+							<article class="hof-aw-season k-card">
+								<p class="hof-aw-title">
+									<T en="Season awards" ko="시즌 상" />
+									<span class="hof-aw-scope">{latestSeason}</span>
+								</p>
+								<ul class="hof-aw-rows">
+									{seasonCards.map((award) => (
+										<li class="hof-aw-row">
+											<T class="hof-aw-row-award" en={award.en} ko={award.ko} />
+											<span class="hof-aw-row-who">
+												{award.winners.map((winner, i) => (
+													<>
+														{i > 0 && " · "}
+														<a href={playerHref(winner.id)}>{winner.name}</a>
+													</>
+												))}
+											</span>
+										</li>
+									))}
+								</ul>
+							</article>
+						)}
+						{participation && (
+							<article class="hof-aw-part k-card">
+								<p class="hof-aw-title">
+									<T en={participation.en} ko={participation.ko} />
+									<span class="hof-aw-scope">{participation.scopeLabel}</span>
+								</p>
+								<ul class="hof-roster">
+									{participation.winners.map((winner) => (
+										<li>
+											<a href={playerHref(winner.id)}>
+												<span class="hof-avatar" style="background: var(--k-olive)" aria-hidden="true">
+													{winner.initials}
+												</span>
+												<span class="hof-roster-name">{winner.name}</span>
+											</a>
+										</li>
+									))}
+								</ul>
+							</article>
+						)}
 					</div>
 				</section>
 			)
@@ -327,81 +417,127 @@ const shade = (color: string) => `color-mix(in srgb, ${color} 78%, #000)`;
 		vertical-align: 1px;
 	}
 
-	/* Awards */
-	.hof-awards {
+	/* Awards: same building blocks as the champion cards above — an olive
+	   header card for the MVP, white k-cards with a gold top line for the
+	   rest, team color squares, and the roster avatars for the Participation
+	   Award. */
+	.hof-aw {
+		display: grid;
+		gap: 20px;
+	}
+	.hof-aw-mvp .hof-champ-name a {
+		color: inherit;
+	}
+	.hof-aw-grid {
 		display: grid;
 		grid-template-columns: repeat(4, minmax(0, 1fr));
 		gap: 20px;
 	}
-	.hof-award {
+	.hof-aw-card {
 		display: grid;
 		align-content: start;
-		justify-items: center;
-		gap: 12px;
-		padding: 20px 16px 22px;
+		gap: 14px;
+		padding: 20px 22px 22px;
 		border-top: 3px solid var(--gold);
-		text-align: center;
 	}
-	.hof-award-title {
+	.hof-aw-title {
 		display: grid;
 		gap: 2px;
 		margin: 0;
 		font-family: var(--k-font-display);
 		font-weight: 700;
 	}
-	.hof-award-scope {
+	.hof-aw-scope {
 		color: var(--k-muted);
 		font-size: 0.8rem;
 		font-weight: 500;
 	}
-	.hof-award-winners {
-		display: flex;
-		flex-wrap: wrap;
-		justify-content: center;
-		gap: 14px;
-	}
-	.hof-award-winner {
-		display: grid;
-		justify-items: center;
-		gap: 4px;
-	}
-	.hof-medal {
-		display: grid;
-		place-items: center;
-		width: 72px;
-		height: 72px;
-		border: 3px solid var(--gold);
-		border-radius: 50%;
-		box-shadow: 0 0 0 3px #fff inset;
-		color: #fff;
-		font-size: 1rem;
-		font-weight: 700;
-	}
-	.hof-award-name {
-		margin-top: 4px;
-		font-weight: 700;
-	}
-	.hof-award-team {
-		color: var(--k-muted);
-		font-size: 0.8rem;
-	}
-	.hof-award-value {
+	.hof-aw-name {
 		margin: 0;
 		font-family: var(--k-font-display);
-		font-size: 2rem;
+		font-size: 1.7rem;
 		font-weight: 800;
-		line-height: 1;
+		line-height: 1.1;
 	}
-	.hof-award-value :global(.hof-award-unit) {
-		margin-left: 4px;
+	.hof-aw-name a,
+	.hof-aw-row-who a {
+		color: inherit;
+	}
+	.hof-aw-name a:hover,
+	.hof-aw-row-who a:hover {
+		text-decoration: underline;
+	}
+	.hof-aw-note {
+		margin: 0;
 		color: var(--k-muted);
 		font-size: 0.85rem;
+	}
+	.hof-aw-meta {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 10px;
+		margin: 0;
+	}
+	.hof-aw-team {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		color: var(--k-muted);
+		font-size: 0.85rem;
+		white-space: nowrap;
+	}
+	.hof-aw-value {
+		font-family: var(--k-font-display);
+		font-size: 1.6rem;
+		font-weight: 800;
+		white-space: nowrap;
+	}
+	.hof-aw :global(.hof-aw-unit) {
+		margin-left: 4px;
+		color: var(--k-muted);
+		font-size: 0.8rem;
 		font-weight: 600;
 	}
-	.hof-award-note {
-		margin: 0;
-		color: #444;
-		font-size: 0.88rem;
+	.hof-aw-season {
+		padding: 20px 22px 8px;
+		border-top: 3px solid var(--gold);
+	}
+	.hof-aw-rows {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		column-gap: 40px;
+		margin: 6px 0 0;
+		padding: 0;
+		list-style: none;
+	}
+	.hof-aw-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 16px;
+		padding: 14px 0;
+		border-top: 1px solid var(--k-line);
+	}
+	.hof-aw :global(.hof-aw-row-award) {
+		color: var(--k-muted);
+		font-size: 0.92rem;
+		font-weight: 600;
+	}
+	.hof-aw-row-who {
+		font-size: 1.1rem;
+		font-weight: 700;
+		white-space: nowrap;
+	}
+	.hof-aw-part {
+		display: grid;
+		gap: 4px;
+		padding: 20px 22px 4px;
+		border-top: 3px solid var(--gold);
+	}
+	.hof-aw-part .hof-roster {
+		padding-left: 0;
+		padding-right: 0;
 	}
 
 	/* Records */
@@ -495,8 +631,7 @@ const shade = (color: string) => `color-mix(in srgb, ${color} 78%, #000)`;
 	}
 	.hof-line-holder a:hover,
 	.hof-alltime-holders a:hover,
-	.hof-roster a:hover .hof-roster-name,
-	a.hof-award-winner:hover .hof-award-name {
+	.hof-roster a:hover .hof-roster-name {
 		text-decoration: underline;
 	}
 	.hof-line-context {
@@ -504,8 +639,39 @@ const shade = (color: string) => `color-mix(in srgb, ${color} 78%, #000)`;
 	}
 
 	@media (max-width: 980px) {
-		.hof-awards {
+		.hof-aw-grid {
 			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+	}
+	@media (max-width: 600px) {
+		.hof-aw-card {
+			padding: 16px 16px 18px;
+		}
+		.hof-aw-name {
+			font-size: 1.35rem;
+		}
+		.hof-aw-season {
+			padding: 16px 16px 6px;
+		}
+		.hof-aw-rows {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		/* Narrow cards: number under the team instead of beside it. */
+		.hof-aw-meta {
+			flex-direction: column;
+			align-items: flex-start;
+			gap: 4px;
+		}
+		.hof-aw-value {
+			font-size: 1.35rem;
+		}
+		.hof-aw-part {
+			padding: 16px 16px 4px;
+		}
+		/* Unlike the champion rosters, six names fit: wrap instead of scrolling. */
+		.hof-aw-part .hof-roster {
+			flex-wrap: wrap;
+			overflow-x: visible;
 		}
 	}
 	@media (max-width: 860px) {
