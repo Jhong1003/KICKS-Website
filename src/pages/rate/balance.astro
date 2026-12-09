@@ -1,0 +1,492 @@
+---
+// Staff-only team balancing (see AGENTS.md, "Team balance"). Reads one rating
+// session's scores from /api/ratings with the staff key, takes the rest
+// (GK-capable, locks, weekly availability) from staff on this page, and builds
+// plans with src/lib/team-balance.ts. Scores are fetched each time and never
+// written into the page or the repo; staff inputs stay in this browser.
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import T from "../../components/T.astro";
+import profiles from "../../data/player_profiles.json";
+import { latestLeague } from "../../lib/leagues";
+
+// Last league's attendance and team, by name — already public on /players.
+type Profile = { name: string; leagues: { league: string; current_team_id: string | null; season_totals: { weeks_attended: number; weeks_played: number } }[] };
+const history: Record<string, { rate: number; team: string | null }> = {};
+for (const p of profiles as Profile[]) {
+	const section = p.leagues.find((l) => l.league === latestLeague.id);
+	if (!section) continue;
+	const { weeks_attended, weeks_played } = section.season_totals;
+	history[p.name] = { rate: weeks_played ? weeks_attended / weeks_played : 0, team: section.current_team_id ? `${latestLeague.id}:${section.current_team_id}` : null };
+}
+---
+
+<BaseLayout title="Team Balance | KICKS" description="KICKS staff: team balancing." noindex>
+	<main class="k-page tb" data-history={JSON.stringify(history)} data-last-league={latestLeague.id}>
+		<div class="k-page-head">
+			<h1 class="k-h1"><T en="Team Balance" ko="팀 편성" /></h1>
+		</div>
+		<T as="p" class="tb-note" en="Staff only. Scores come from a rating link and are shown only here, after the staff key." ko="운영진 전용이에요. 점수는 평가 링크에서 가져오고, 운영진 키를 넣은 이 화면에서만 보여요." />
+
+		<form id="tb-unlock" class="tb-row">
+			<input type="password" id="tb-key" class="tb-input" autocomplete="off" placeholder="Staff key" data-i18n-attrs={JSON.stringify({ placeholder: { en: "Staff key", ko: "운영진 키" } })} required />
+			<button class="k-btn" type="submit"><T en="Open" ko="열기" /></button>
+		</form>
+		<p id="tb-error" class="tb-error" hidden></p>
+
+		<div id="tb-view" hidden>
+			<section class="tb-block">
+				<h2 class="k-h3"><T en="1. Rating session and settings" ko="1. 평가 링크와 설정" /></h2>
+				<div class="tb-row">
+					<label class="tb-field"><T en="Rating link" ko="평가 링크" /><select id="tb-session"></select></label>
+					<label class="tb-field"><T en="Teams" ko="팀 수" /><select id="tb-teams"><option value="3">3</option><option value="4">4</option></select></label>
+					<label class="tb-field"><T en="Weeks" ko="주차 수" /><select id="tb-weeks">{[3, 4, 5, 6, 7, 8].map((n) => <option value={n} selected={n === 5}>{n}</option>)}</select></label>
+					<label class="tb-field"><T en="Newcomer range" ko="신입 기본 범위" />
+						<span class="tb-pair"><select id="tb-nlo"></select>~<select id="tb-nhi"></select></span>
+					</label>
+				</div>
+				<p id="tb-session-note" class="tb-note"></p>
+			</section>
+
+			<section class="tb-block">
+				<div class="tb-head">
+					<h2 class="k-h3"><T en="2. Players" ko="2. 선수 명단" /></h2>
+					<div class="tb-row tb-row--tight">
+						<button type="button" class="k-btn k-btn--line tb-small" id="tb-all-yes"><T en="Everyone available" ko="전원 출석 가능으로" /></button>
+						<button type="button" class="k-btn k-btn--line tb-small" id="tb-all-unknown"><T en="Reset to unknown" ko="전원 미확인으로" /></button>
+					</div>
+				</div>
+				<T as="p" class="tb-note" en="Tap a week to cycle: ? unknown → ✓ coming → ✕ away. GK = said they can play in goal this league. Group: leave on Auto unless two players tie at a boundary." ko="주차 칸을 누르면 ? 미확인 → ✓ 출석 → ✕ 결석 순서로 바뀌어요. GK = 이번 리그 신청 때 골키퍼 가능에 체크한 선수. 그룹은 경계에서 동점일 때만 직접 정하세요." />
+				<div class="k-table-wrap">
+					<table class="k-table tb-roster">
+						<thead id="tb-roster-head"></thead>
+						<tbody id="tb-roster"></tbody>
+					</table>
+				</div>
+				<div id="tb-checks" class="tb-checks"></div>
+				<p class="tb-row"><button type="button" class="k-btn" id="tb-make"><T en="Make plans" ko="편성안 만들기" /></button><span id="tb-status" class="tb-note" role="status"></span></p>
+			</section>
+
+			<section class="tb-block" id="tb-result-block" hidden>
+				<h2 class="k-h3"><T en="3. Plans" ko="3. 편성안" /></h2>
+				<div id="tb-plans" class="tb-row tb-row--tight"></div>
+				<div id="tb-summary"></div>
+				<div id="tb-teams-grid" class="tb-teams"></div>
+				<div class="tb-card">
+					<h3 class="tb-card-title"><T en="Swap two players" ko="두 선수 맞교환" /></h3>
+					<T as="p" class="tb-note" en="Players of the same kind (group, newcomer, GK) are listed first — swapping those keeps every count." ko="같은 종류(그룹·신입·GK) 선수가 위에 먼저 나와요. 같은 종류끼리 바꾸면 인원 조건이 안 깨져요." />
+					<div class="tb-row">
+						<select id="tb-swap-a"></select>
+						<select id="tb-swap-b"></select>
+						<button type="button" class="k-btn k-btn--line tb-small" id="tb-swap"><T en="Swap" ko="맞교환" /></button>
+						<button type="button" class="k-btn k-btn--line tb-small" id="tb-undo" hidden><T en="Undo" ko="교체 취소" /></button>
+					</div>
+					<p id="tb-swap-note" class="tb-note"></p>
+				</div>
+				<div class="tb-card">
+					<h3 class="tb-card-title"><T en="Confirm" ko="확정" /></h3>
+					<p id="tb-confirm-note" class="tb-note"></p>
+					<label class="tb-field tb-field--wide" id="tb-reason-wrap" hidden><T en="Why confirm anyway (attendance checked how?)" ko="확인 필요인데 확정하는 이유 (출석을 어떻게 확인했나요?)" /><input id="tb-reason" class="tb-input" type="text" maxlength="200" /></label>
+					<div class="tb-row">
+						<button type="button" class="k-btn" id="tb-confirm"><T en="Confirm · save record" ko="확정 · 기록 저장" /></button>
+						<button type="button" class="k-btn k-btn--line tb-small" id="tb-csv"><T en="Download CSV (team, name)" ko="CSV 저장 (팀·이름만)" /></button>
+						<button type="button" class="k-btn k-btn--line tb-small" id="tb-copy-record" hidden><T en="Copy record" ko="기록 복사" /></button>
+					</div>
+				</div>
+			</section>
+		</div>
+	</main>
+</BaseLayout>
+
+<script>
+	import { bilingualHtml as L } from "../../lib/i18n";
+	import {
+		aggregateRatings, tiers, boundaryTies, preCheck, solve, evaluate, teamsCsv, STAGES, GAP_TARGET, GAP_LIMIT,
+		type Avail, type BalancePlayer, type PlanEval, type RaterResult, type Stage,
+	} from "../../lib/team-balance";
+
+	type Session = { id: string; title: string; players: number; raters: number; created_at: number };
+	type Saved = { gk: Record<string, boolean>; lock: Record<string, number | null>; tier: Record<string, 0 | 1 | 2 | null>; avail: Record<string, Avail[]>; teams: number; weeks: number; nlo: number; nhi: number };
+
+	const KEY = "kicks-perks-staff-key";
+	const $ = <E extends HTMLElement>(id: string) => document.getElementById(id) as E;
+	const root = document.querySelector<HTMLElement>(".tb")!;
+	const history = JSON.parse(root.dataset.history ?? "{}") as Record<string, { rate: number; team: string | null }>;
+	const lastLeague = root.dataset.lastLeague ?? "";
+	const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+	const getKey = () => { try { return sessionStorage.getItem(KEY) || ""; } catch { return ""; } };
+	const setKey = (v: string) => { try { v ? sessionStorage.setItem(KEY, v) : sessionStorage.removeItem(KEY); } catch {} };
+	const auth = () => ({ Authorization: `Bearer ${getKey()}` });
+	const fmt = (n: number) => (Math.round(n * 100) / 100).toFixed(2);
+	const half = [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5];
+	// <option> text can't hold both languages (CSS can't hide part of it), so it's written in the current one.
+	const tx = (en: string, ko: string) => (document.documentElement.lang === "ko" ? ko : en);
+
+	let sessionId = "";
+	let raw: { players: [string, number][]; results: RaterResult[] } | null = null;
+	let saved: Saved = blankSaved();
+	let players: BalancePlayer[] = [];
+	let plans: PlanEval[] = [];
+	let stage: Stage = STAGES[0];
+	let shown = 0;
+	let undo: number[][] | null = null;
+	let lastRecord = "";
+
+	function blankSaved(): Saved {
+		return { gk: {}, lock: {}, tier: {}, avail: {}, teams: 3, weeks: 5, nlo: 2, nhi: 3.5 };
+	}
+	function store() { try { localStorage.setItem(`kicks-balance-${sessionId}`, JSON.stringify(saved)); } catch {} }
+	function load(id: string): Saved {
+		try { return { ...blankSaved(), ...JSON.parse(localStorage.getItem(`kicks-balance-${id}`) || "{}") }; } catch { return blankSaved(); }
+	}
+
+	function error(en: string, ko: string) { $("tb-error").innerHTML = L(en, ko); $("tb-error").hidden = false; }
+	function locked() { setKey(""); $("tb-view").hidden = true; $("tb-unlock").hidden = false; error("Wrong staff key.", "운영진 키가 맞지 않아요."); }
+
+	async function api(url: string) {
+		const response = await fetch(url, { headers: auth() });
+		if (response.status === 401) { locked(); return null; }
+		if (!response.ok) throw new Error(String(response.status));
+		return response.json();
+	}
+
+	async function open() {
+		if (!getKey()) return;
+		$("tb-error").hidden = true;
+		try {
+			const data = await api("/api/ratings?list=1");
+			if (!data) return;
+			const sessions = data.sessions as Session[];
+			$("tb-unlock").hidden = true;
+			$("tb-view").hidden = false;
+			const day = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+			$<HTMLSelectElement>("tb-session").innerHTML = sessions.length
+				? sessions.map((s) => `<option value="${s.id}">${esc(s.title)} · ${day.format(new Date(s.created_at))} · ${tx(`${s.players} players · ${s.raters} rated`, `${s.players}명 · 평가 ${s.raters}명`)}</option>`).join("")
+				: `<option value="">—</option>`;
+			if (sessions.length) await pickSession(sessions[0].id);
+			else $("tb-session-note").innerHTML = L("No rating links yet. Make one at /rate/admin first.", "아직 평가 링크가 없어요. 먼저 /rate/admin에서 만드세요.");
+		} catch { error("Couldn't load. Try again.", "불러오지 못했어요. 다시 시도해주세요."); }
+	}
+
+	async function pickSession(id: string) {
+		sessionId = id;
+		saved = load(id);
+		const data = await api(`/api/ratings?s=${id}&results=1`);
+		if (!data) return;
+		raw = { players: data.players, results: data.results };
+		const raters = (data.results as { who: string }[]).map((r) => r.who);
+		$("tb-session-note").innerHTML = raters.length
+			? L(`Raters: ${raters.join(", ")}. Pairwise picks aren't used yet — only 1–5 scores.`, `평가한 사람: ${raters.join(", ")}. "둘 중 누가 더 잘해?" 비교는 아직 안 쓰고, 1~5점 점수만 써요.`)
+			: L("No one has rated yet.", "아직 아무도 평가하지 않았어요.");
+		$<HTMLSelectElement>("tb-teams").value = String(saved.teams);
+		$<HTMLSelectElement>("tb-weeks").value = String(saved.weeks);
+		fillRange();
+		build();
+	}
+
+	function fillRange() {
+		const opts = (v: number) => half.map((h) => `<option value="${h}" ${h === v ? "selected" : ""}>${h}</option>`).join("");
+		$<HTMLSelectElement>("tb-nlo").innerHTML = opts(saved.nlo);
+		$<HTMLSelectElement>("tb-nhi").innerHTML = opts(saved.nhi);
+	}
+
+	function build() {
+		if (!raw) return;
+		const rated = aggregateRatings(raw.players, raw.results, [saved.nlo, saved.nhi]);
+		players = rated.map((r) => {
+			const h = history[r.name];
+			const avail = (saved.avail[r.name] ?? []).slice(0, saved.weeks);
+			while (avail.length < saved.weeks) avail.push("?");
+			return {
+				...r,
+				gk: !!saved.gk[r.name],
+				lock: saved.lock[r.name] ?? null,
+				tierOverride: saved.tier[r.name] ?? null,
+				avail,
+				pastRate: r.newbie ? null : h ? h.rate : null,
+				pastTeam: h?.team ?? null,
+			};
+		});
+		drawRoster();
+		clearPlans();
+	}
+
+	function drawRoster() {
+		const T = saved.teams;
+		const tier = tiers(players, T);
+		$("tb-roster-head").innerHTML = `<tr><th class="k-left">${L("Player", "선수")}</th><th>${L("Score", "점수")}</th><th>GK</th><th>${L("Group", "그룹")}</th><th>${L("Lock", "고정")}</th>${Array.from({ length: saved.weeks }, (_, w) => `<th>${w + 1}${L("w", "주")}</th>`).join("")}<th>${L("Last league", "지난 리그 출석")}</th></tr>`;
+		const sorted = players.map((p, i) => i).sort((a, b) => players[b].center - players[a].center || players[a].name.localeCompare(players[b].name, "ko"));
+		$("tb-roster").innerHTML = sorted.map((i) => {
+			const p = players[i];
+			const score = p.lo !== p.hi ? `${fmt(p.center)} <span class="tb-dim">(${p.lo}~${p.hi})</span>` : fmt(p.center);
+			const flags = [
+				p.newbie ? `<span class="tb-tag">${L("new", "신입")}</span>` : "",
+				p.disagree ? `<span class="tb-tag tb-tag--warn">${L("split", "이견")}</span>` : "",
+				p.needsRating ? `<span class="tb-tag tb-tag--warn">${L("re-rate", "재평가")}</span>` : "",
+			].join("");
+			const tierName = (t: number) => (t === 1 ? tx("1st", "1그룹") : t === 2 ? tx("2nd", "2그룹") : tx("none", "없음"));
+			const tierSel = `<select data-tier="${i}" aria-label="${tx("Group", "그룹")}"><option value="">${tx("Auto", "자동")}: ${tier[i] ? tierName(tier[i]) : "—"}</option>${[1, 2, 0].map((t) => `<option value="${t}" ${p.tierOverride === t ? "selected" : ""}>${tierName(t)}</option>`).join("")}</select>`;
+			const lockSel = `<select data-lock="${i}" aria-label="${tx("Lock", "고정")}"><option value="">—</option>${Array.from({ length: T }, (_, t) => `<option value="${t}" ${p.lock === t ? "selected" : ""}>${tx(`Team ${t + 1}`, `${t + 1}팀`)}</option>`).join("")}</select>`;
+			const weeks = p.avail.map((a, w) => `<td><button type="button" class="tb-wk tb-wk--${a === "?" ? "u" : a}" data-wk="${i}:${w}" aria-label="${w + 1}">${a === "y" ? "✓" : a === "n" ? "✕" : "?"}</button></td>`).join("");
+			const past = p.newbie ? `<span class="tb-dim">—</span>` : p.pastRate == null ? `<span class="tb-dim">${L("not in", "안 뜀")}</span>` : `${Math.round(p.pastRate * 100)}%`;
+			return `<tr><td class="k-left"><b>${esc(p.name)}</b> ${flags} <span class="tb-dim">${p.raters}${L(" ratings", "명 평가")}</span></td><td>${score}</td><td><input type="checkbox" data-gk="${i}" ${p.gk ? "checked" : ""} aria-label="GK" /></td><td>${tierSel}</td><td>${lockSel}</td>${weeks}<td>${past}</td></tr>`;
+		}).join("");
+		drawChecks();
+	}
+
+	function drawChecks() {
+		const T = saved.teams;
+		const items = preCheck(players, { teams: T }).map((c) => `<li class="${c.fatal ? "tb-bad" : "tb-warn"}">${L(c.en, c.ko)}</li>`);
+		const ties = boundaryTies(players, T);
+		if (ties.length) items.push(`<li class="tb-warn">${L(`Tied at a group boundary: ${ties.join(", ")} — set their group by hand.`, `그룹 경계 동점: ${ties.join(", ")} — 그룹을 직접 정해주세요.`)}</li>`);
+		const re = players.filter((p) => p.needsRating).map((p) => p.name);
+		if (re.length) items.push(`<li class="tb-warn">${L(`Fewer than two ratings: ${re.join(", ")}`, `평가가 2개 미만인 기존 선수: ${re.join(", ")}`)}</li>`);
+		const split = players.filter((p) => p.disagree).map((p) => p.name);
+		if (split.length) items.push(`<li>${L(`Raters disagree by 1.5+: ${split.join(", ")}`, `평가가 1.5점 이상 갈림: ${split.join(", ")}`)}</li>`);
+		const newbies = players.filter((p) => p.newbie).length;
+		const gk = players.filter((p) => p.gk).length;
+		items.unshift(`<li>${L(`${players.length} players · ${newbies} newcomers · ${gk} GK-capable · ${T} teams`, `선수 ${players.length}명 · 신입 ${newbies}명 · 골키퍼 가능 ${gk}명 · ${T}팀`)}</li>`);
+		$("tb-checks").innerHTML = `<ul>${items.join("")}</ul>`;
+	}
+
+	function clearPlans() {
+		plans = []; undo = null; lastRecord = "";
+		$("tb-result-block").hidden = true;
+		$("tb-status").innerHTML = "";
+	}
+
+	function makePlans() {
+		if (players.length < saved.teams * 2) { $("tb-status").innerHTML = L("Too few players.", "선수가 너무 적어요."); return; }
+		$("tb-status").innerHTML = L("Working…", "편성 중…");
+		setTimeout(() => {
+			const result = solve(players, { teams: saved.teams });
+			plans = result.plans.length ? result.plans : result.closest ? [result.closest] : [];
+			stage = result.stage ?? STAGES[STAGES.length - 1];
+			shown = 0; undo = null;
+			if (!result.plans.length) {
+				const why = result.conflicts.filter((c) => c.fatal).map((c) => L(c.en, c.ko)).join(" ");
+				$("tb-status").innerHTML = why
+					? L("Rules conflict — fix the locks above first.", "조건 충돌 — 위의 고정 설정부터 고쳐주세요.") + " " + why
+					: L(`No plan within ${GAP_LIMIT} found in ${result.tries} tries. Showing the closest — not to be confirmed as is.`, `${result.tries}번 탐색에서 0.25점 이내 안을 찾지 못했어요. 가장 가까운 안을 보여주지만 이대로 확정하지 마세요.`);
+			} else {
+				$("tb-status").innerHTML = L(
+					`${result.plans.length} plan(s) · ${result.stage!.label.en} · gap within ${result.threshold}`,
+					`편성안 ${result.plans.length}개 · ${result.stage!.label.ko} · 평균 격차 ${result.threshold}점 이내`,
+				);
+			}
+			if (plans.length) drawPlan();
+		}, 20);
+	}
+
+
+	function drawPlan() {
+		const plan = evaluate(players, plans[shown].teams, { teams: saved.teams }, stage);
+		plans[shown] = plan;
+		const T = saved.teams;
+		const tier = tiers(players, T);
+		$("tb-result-block").hidden = false;
+		$("tb-plans").innerHTML = plans.map((_, i) => `<button type="button" class="k-btn ${i === shown ? "" : "k-btn--line"} tb-small" data-plan="${i}" aria-pressed="${i === shown}">${L(`Plan ${i + 1}`, `편성안 ${i + 1}`)}</button>`).join("");
+		const broken = plan.broken.map((b) => `<li class="tb-bad">${L(b.en, b.ko)}</li>`).join("");
+		$("tb-summary").innerHTML = `<ul class="tb-facts">
+			<li><b>${L("Average gap", "팀 평균 격차")}</b> ${fmt(plan.gap)} ${plan.gap <= GAP_TARGET + 1e-9 ? "" : plan.gap <= GAP_LIMIT + 1e-9 ? `<span class="tb-tag tb-tag--warn">${L("over 0.15", "0.15 초과")}</span>` : `<span class="tb-tag tb-tag--bad">${L("over 0.25", "0.25 초과")}</span>`}</li>
+			<li><b>${L("Top-group sum gap", "상위권 점수 합 격차")}</b> ${fmt(plan.topSumGap)}</li>
+			<li><b>${L("Newcomer range gap", "신입 범위 폭 격차")}</b> ${fmt(plan.widthGap)}</li>
+			<li><b>${L("Weeks to check", "출석 확인 필요")}</b> ${plan.attendIssues}</li>
+			<li><b>${L("Last-league teammates again", "지난 리그 팀원 반복")}</b> ${plan.repeats}${L(" pairs", "쌍")}</li>
+			<li><b>${L("Rules", "적용 단계")}</b> ${L(stage.label.en, stage.label.ko)}</li>
+		</ul>${broken ? `<ul>${broken}</ul>` : ""}`;
+		$("tb-teams-grid").innerHTML = plan.teams.map((team, t) => {
+			const s = plan.summaries[t];
+			const rows = [...team].sort((a, b) => players[b].center - players[a].center || players[a].name.localeCompare(players[b].name, "ko")).map((i) => {
+				const p = players[i];
+				const tags = [tier[i] === 1 ? L("1st", "1그룹") : "", tier[i] === 2 ? L("2nd", "2그룹") : "", p.newbie ? L("new", "신입") : "", p.gk ? "GK" : "", p.lock != null ? L("locked", "고정") : ""].filter(Boolean).map((x) => `<span class="tb-tag">${x}</span>`).join("");
+				return `<li><span class="tb-li-name">${esc(p.name)} ${tags}</span><span class="tb-li-score">${p.lo !== p.hi ? `${p.lo}~${p.hi}` : fmt(p.center)}</span></li>`;
+			}).join("");
+			const weeks = s.weeks.map((w, i) => {
+				const n = Math.round(w.expected * 10) / 10;
+				const text = w.status === "ok" ? L(`W${i + 1} ${w.confirmed}`, `${i + 1}주 ${w.confirmed}명`)
+					: w.status === "expected" ? L(`W${i + 1} ${w.confirmed}→${n}`, `${i + 1}주 ${w.confirmed}→${n}명`)
+					: w.status === "check" ? L(`W${i + 1} ${w.confirmed}→${n} check`, `${i + 1}주 ${w.confirmed}→${n}명 확인`)
+					: L(`W${i + 1} max ${w.possible}`, `${i + 1}주 최대 ${w.possible}명`);
+				return `<span class="tb-week tb-week--${w.status}">${text}</span>`;
+			}).join("");
+			return `<article class="tb-team">
+				<h3 class="tb-card-title">${t + 1}${L(" · team", "팀")} · ${s.size}${L("", "명")} · ${L("avg", "평균")} ${fmt(s.mean)}</h3>
+				<p class="tb-dim">${L("Groups", "그룹")} 1·2: ${s.top1}·${s.top2} (${L("sum", "합")} ${fmt(s.topSum)}) · ${L("new", "신입")} ${s.newbies} (${L("range", "폭")} ${fmt(s.width)}) · GK ${s.gk} · ${L("split", "이견")} ${s.disagree} · ${L("repeats", "반복")} ${s.repeats}</p>
+				<div class="tb-weeks">${weeks}</div>
+				<ol class="tb-list">${rows}</ol>
+			</article>`;
+		}).join("");
+		drawSwap();
+		drawConfirm();
+	}
+
+	function kind(i: number, tier: number[]) { const p = players[i]; return `${tier[i]}|${p.newbie ? 1 : 0}|${p.gk ? 1 : 0}`; }
+
+	function drawSwap() {
+		const plan = plans[shown];
+		const tier = tiers(players, saved.teams);
+		const teamOf = new Map<number, number>();
+		plan.teams.forEach((team, t) => team.forEach((i) => teamOf.set(i, t)));
+		const a = Number($<HTMLSelectElement>("tb-swap-a").value || -1);
+		const option = (i: number, mark = "") => `<option value="${i}" ${players[i].lock != null ? "disabled" : ""}>${mark}${esc(players[i].name)} · ${tx(`team ${(teamOf.get(i) ?? 0) + 1}`, `${(teamOf.get(i) ?? 0) + 1}팀`)}</option>`;
+		const all = [...teamOf.keys()].sort((x, y) => players[x].name.localeCompare(players[y].name, "ko"));
+		$<HTMLSelectElement>("tb-swap-a").innerHTML = `<option value="">${tx("Player 1", "선수 1")}</option>` + all.map((i) => option(i)).join("");
+		if (a >= 0) $<HTMLSelectElement>("tb-swap-a").value = String(a);
+		const others = all.filter((i) => a < 0 || teamOf.get(i) !== teamOf.get(a));
+		const same = a >= 0 ? others.filter((i) => kind(i, tier) === kind(a, tier)) : [];
+		const rest = others.filter((i) => !same.includes(i));
+		$<HTMLSelectElement>("tb-swap-b").innerHTML = `<option value="">${tx("Player 2", "선수 2")}</option>` + same.map((i) => option(i, "★ ")).join("") + rest.map((i) => option(i)).join("");
+		$("tb-undo").hidden = !undo;
+	}
+
+	function drawConfirm() {
+		const plan = plans[shown];
+		const short = plan.shortWeeks > 0;
+		const check = plan.attendIssues - plan.shortWeeks;
+		const over = plan.gap > GAP_LIMIT + 1e-9 || plan.broken.some((b) => /고정|인원/.test(b.ko));
+		$("tb-reason-wrap").hidden = !(check > 0 && !short && !over);
+		const button = $<HTMLButtonElement>("tb-confirm");
+		button.disabled = short || over;
+		$("tb-confirm-note").innerHTML = short
+			? L("A team can't reach 7 in some week even if everyone unconfirmed comes — can't confirm.", "미확인 인원이 다 와도 7명이 안 되는 주가 있어서 확정할 수 없어요.")
+			: over
+				? L("This plan breaks a hard rule or the 0.25 limit — can't confirm.", "필수 조건이나 0.25점 상한을 넘어서 확정할 수 없어요.")
+				: check > 0
+					? L(`${check} team-week(s) need an attendance check. Check with those players, or write how you checked.`, `출석 확인이 필요한 팀-주가 ${check}개 있어요. 해당 선수에게 확인하거나, 어떻게 확인했는지 적어주세요.`)
+					: L("Ready. The record stays in this browser; the CSV has only team and name.", "확정할 수 있어요. 기록은 이 브라우저에만 저장되고, CSV에는 팀과 이름만 들어가요.");
+		$("tb-copy-record").hidden = !lastRecord;
+	}
+
+	function download(name: string, text: string, type: string) {
+		const url = URL.createObjectURL(new Blob([text], { type }));
+		const a = document.createElement("a"); a.href = url; a.download = name; a.click();
+		setTimeout(() => URL.revokeObjectURL(url), 1000);
+	}
+
+	// Inputs
+	$("tb-unlock").addEventListener("submit", (e) => { e.preventDefault(); setKey($<HTMLInputElement>("tb-key").value.trim()); $<HTMLInputElement>("tb-key").value = ""; open(); });
+	$("tb-session").addEventListener("change", (e) => pickSession((e.target as HTMLSelectElement).value).catch(() => error("Couldn't load. Try again.", "불러오지 못했어요. 다시 시도해주세요.")));
+	$("tb-teams").addEventListener("change", (e) => { saved.teams = Number((e.target as HTMLSelectElement).value); for (const k of Object.keys(saved.lock)) if ((saved.lock[k] ?? -1) >= saved.teams) saved.lock[k] = null; store(); build(); });
+	$("tb-weeks").addEventListener("change", (e) => { saved.weeks = Number((e.target as HTMLSelectElement).value); store(); build(); });
+	for (const id of ["tb-nlo", "tb-nhi"]) $(id).addEventListener("change", () => {
+		const lo = Number($<HTMLSelectElement>("tb-nlo").value), hi = Number($<HTMLSelectElement>("tb-nhi").value);
+		saved.nlo = Math.min(lo, hi); saved.nhi = Math.max(lo, hi); store(); fillRange(); build();
+	});
+	$("tb-roster").addEventListener("change", (e) => {
+		const el = e.target as HTMLInputElement | HTMLSelectElement;
+		const i = Number(el.dataset.gk ?? el.dataset.lock ?? el.dataset.tier);
+		const name = players[i]?.name; if (!name) return;
+		if (el.dataset.gk != null) saved.gk[name] = (el as HTMLInputElement).checked;
+		if (el.dataset.lock != null) saved.lock[name] = el.value === "" ? null : Number(el.value);
+		if (el.dataset.tier != null) saved.tier[name] = el.value === "" ? null : (Number(el.value) as 0 | 1 | 2);
+		store(); build();
+	});
+	$("tb-roster").addEventListener("click", (e) => {
+		const b = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-wk]"); if (!b) return;
+		const [i, w] = b.dataset.wk!.split(":").map(Number);
+		const p = players[i];
+		const next: Record<Avail, Avail> = { "?": "y", y: "n", n: "?" };
+		p.avail[w] = next[p.avail[w]];
+		saved.avail[p.name] = [...p.avail];
+		store();
+		b.className = `tb-wk tb-wk--${p.avail[w] === "?" ? "u" : p.avail[w]}`; b.textContent = p.avail[w] === "y" ? "✓" : p.avail[w] === "n" ? "✕" : "?";
+		drawChecks(); clearPlans();
+	});
+	const setAll = (a: Avail) => { for (const p of players) saved.avail[p.name] = Array(saved.weeks).fill(a); store(); build(); };
+	$("tb-all-yes").addEventListener("click", () => setAll("y"));
+	$("tb-all-unknown").addEventListener("click", () => setAll("?"));
+	$("tb-make").addEventListener("click", makePlans);
+	$("tb-plans").addEventListener("click", (e) => {
+		const b = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-plan]"); if (!b) return;
+		shown = Number(b.dataset.plan); undo = null; drawPlan();
+	});
+	$("tb-swap-a").addEventListener("change", drawSwap);
+	$("tb-swap").addEventListener("click", () => {
+		const a = Number($<HTMLSelectElement>("tb-swap-a").value), b = Number($<HTMLSelectElement>("tb-swap-b").value);
+		if (!(a >= 0 && b >= 0) || Number.isNaN(a) || Number.isNaN(b)) { $("tb-swap-note").innerHTML = L("Pick two players.", "선수 두 명을 고르세요."); return; }
+		const teams = plans[shown].teams.map((t) => [...t]);
+		const ta = teams.findIndex((t) => t.includes(a)), tb = teams.findIndex((t) => t.includes(b));
+		if (ta === tb) { $("tb-swap-note").innerHTML = L("Pick players from different teams.", "서로 다른 팀의 선수를 고르세요."); return; }
+		undo = plans[shown].teams.map((t) => [...t]);
+		teams[ta][teams[ta].indexOf(a)] = b; teams[tb][teams[tb].indexOf(b)] = a;
+		plans[shown] = { ...plans[shown], teams };
+		drawPlan();
+		const broken = plans[shown].broken;
+		$("tb-swap-note").innerHTML = broken.length ? `<span class="tb-bad">${L("Swapped, but now: ", "교체했지만 이제: ")}${broken.map((x) => L(x.en, x.ko)).join(" · ")}</span>` : L("Swapped. All rules still hold.", "교체했어요. 조건은 그대로 지켜져요.");
+		$("tb-undo").hidden = false;
+	});
+	$("tb-undo").addEventListener("click", () => { if (!undo) return; plans[shown] = { ...plans[shown], teams: undo }; undo = null; drawPlan(); $("tb-swap-note").innerHTML = L("Undone.", "교체를 취소했어요."); });
+	$("tb-csv").addEventListener("click", () => download("KICKS-teams.csv", teamsCsv(players, plans[shown].teams), "text/csv;charset=utf-8"));
+	$("tb-confirm").addEventListener("click", () => {
+		const plan = plans[shown];
+		const reason = $<HTMLInputElement>("tb-reason").value.trim();
+		if (!$("tb-reason-wrap").hidden && !reason) { $("tb-confirm-note").innerHTML = L("Write how attendance was checked first.", "출석을 어떻게 확인했는지 먼저 적어주세요."); return; }
+		const record = {
+			v: 1, at: new Date().toISOString(), session: sessionId, lastLeague, stage: stage.id, reason,
+			gap: plan.gap, topSumGap: plan.topSumGap, repeats: plan.repeats,
+			teams: plan.teams.map((team, t) => ({
+				team: t + 1, mean: plan.summaries[t].mean, top: [plan.summaries[t].top1, plan.summaries[t].top2], newbies: plan.summaries[t].newbies, gk: plan.summaries[t].gk,
+				weeks: plan.summaries[t].weeks.map((w) => [w.confirmed, Math.round(w.expected * 10) / 10, w.status]),
+				players: team.map((i) => ({ name: players[i].name, score: players[i].center, lo: players[i].lo, hi: players[i].hi, newbie: players[i].newbie, gk: players[i].gk })),
+			})),
+		};
+		lastRecord = JSON.stringify(record);
+		try {
+			const list = JSON.parse(localStorage.getItem("kicks-balance-records") || "[]");
+			list.push(record);
+			localStorage.setItem("kicks-balance-records", JSON.stringify(list.slice(-20)));
+		} catch {}
+		$("tb-confirm-note").innerHTML = L("Saved in this browser (staff only). Copy the record to keep it somewhere private, e.g. the staff chat with yourself.", "이 브라우저에 저장했어요 (운영진만). 기록 복사로 비공개 장소에 따로 보관해두세요.");
+		$("tb-copy-record").hidden = false;
+	});
+	$("tb-copy-record").addEventListener("click", async () => { try { await navigator.clipboard.writeText(lastRecord); $("tb-confirm-note").innerHTML = L("Record copied.", "기록을 복사했어요."); } catch {} });
+
+	// Redraw option text when the EN | 한 switch changes the page language.
+	new MutationObserver(() => { if (players.length) { drawRoster(); if (plans.length) drawPlan(); } }).observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
+
+	open();
+</script>
+
+<style is:global>
+	.tb { max-width: 1240px; }
+	.tb-note { margin: 6px 0 0; color: var(--k-muted); font-size: 0.88rem; }
+	.tb-error { color: #a33; }
+	.tb-block { margin-top: 32px; padding-top: 20px; border-top: 1px solid var(--k-line); }
+	.tb-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+	.tb-row { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin-top: 12px; }
+	.tb-row--tight { margin-top: 0; }
+	.tb-field { display: grid; gap: 4px; font-size: 0.85rem; font-weight: 600; }
+	.tb-field--wide { margin-top: 10px; }
+	.tb-pair { display: inline-flex; align-items: center; gap: 4px; }
+	.tb select, .tb-input { min-height: 36px; padding: 0 8px; border: 1px solid var(--k-line); background: #fff; font: inherit; }
+	.tb-input { min-width: 240px; }
+	.tb-small { min-height: 34px; padding: 0 12px; font-size: 0.85rem; }
+	.tb-roster td, .tb-roster th { white-space: nowrap; }
+	.tb-roster td:first-child, .tb-roster th:first-child { position: sticky; left: 0; z-index: 1; background: var(--k-paper); }
+	.tb-roster select { min-height: 30px; font-size: 0.85rem; }
+	.tb-wk { width: 30px; height: 30px; border: 1px solid var(--k-line); background: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+	.tb-wk--y { border-color: #2e8b57; background: #e8f4ec; color: #2e8b57; }
+	.tb-wk--n { border-color: #c8423b; background: #fbeceb; color: #c8423b; }
+	.tb-wk--u { color: var(--k-muted); }
+	.tb-dim { color: var(--k-muted); font-size: 0.82rem; }
+	.tb-tag { display: inline-block; margin-left: 4px; padding: 1px 6px; border: 1px solid var(--k-line); font-size: 0.72rem; font-weight: 600; }
+	.tb-tag--warn { border-color: #c98a1b; color: #8a5a00; }
+	.tb-tag--bad { border-color: #c8423b; color: #c8423b; }
+	.tb-checks ul, .tb-summary ul { margin: 12px 0 0; padding-left: 1.1em; line-height: 1.7; font-size: 0.9rem; }
+	.tb-warn { color: #8a5a00; }
+	.tb-bad { color: #c8423b; }
+	.tb-facts { display: flex; flex-wrap: wrap; gap: 6px 20px; padding: 0; list-style: none; }
+	.tb-teams { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 14px; margin-top: 16px; }
+	.tb-team, .tb-card { padding: 16px; border: 1px solid var(--k-line); background: #fff; }
+	.tb-card { margin-top: 16px; }
+	.tb-card-title { margin: 0 0 4px; font-family: var(--k-font-display); font-size: 1.05rem; }
+	.tb-weeks { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; }
+	.tb-week { padding: 2px 6px; border: 1px solid var(--k-line); font-size: 0.74rem; }
+	.tb-week--expected { border-color: #9a9a9a; }
+	.tb-week--check { border-color: #c98a1b; background: #fdf4e3; color: #8a5a00; }
+	.tb-week--short { border-color: #c8423b; background: #fbeceb; color: #c8423b; }
+	.tb-list { margin: 0; padding-left: 1.3em; font-size: 0.9rem; line-height: 1.75; }
+	.tb-list li { display: list-item; }
+	.tb-list li > span { display: inline; }
+	.tb-li-score { float: right; color: var(--k-muted); font-size: 0.82rem; }
+</style>
