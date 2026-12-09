@@ -172,7 +172,7 @@ import RatingGuide from "../../components/RatingGuide.astro";
 		const n = draft.c.length;
 		$("pk-bar").style.width = `${Math.min(100, (n / QUESTIONS) * 100)}%`;
 		$("pk-count").innerHTML = n >= QUESTIONS
-			? `<b>${L("Done — thank you! Press Send below.", "다 했음, 고마워요! 아래 보내기 눌러주세요.")}</b> ${L(`Feel free to keep going (${n} so far).`, `더 해도 좋음 (지금 ${n}개).`)}`
+			? `<b>${L(`${QUESTIONS} done! Be sure to press “Send” below.`, `${QUESTIONS}문항 완료! 아래 ‘보내기’ 꼭 눌러주세요.`)}</b> ${L(`More picks make the teams fairer (${n} so far).`, `더 해주면 팀 밸런스가 더 정확해져요 (지금 ${n}개).`)}`
 			: `${n} / ${QUESTIONS}`;
 	}
 
