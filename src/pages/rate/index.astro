@@ -16,7 +16,7 @@ import RatingGuide from "../../components/RatingGuide.astro";
 			<p class="rate-error" id="rate-error" hidden></p>
 
 			<div id="rate-body" hidden>
-				<T as="p" class="rate-lead" en="Only the president sees your answers. They're never shown to anyone else or on the site." ko="응답은 회장만 볼 수 있어요. 다른 사람이나 사이트에는 절대 공개되지 않아요." />
+				<T as="p" class="rate-lead" en="Only the president sees your answers. They're never shown to anyone else or on the site." ko="응답은 회장만 볼 수 있음. 다른 사람이나 사이트에는 절대 공개 안 됨." />
 				<label class="rate-name">
 					<T en="Your name" ko="내 이름" />
 					<input id="rate-who" type="text" maxlength="20" autocomplete="name" placeholder="예: 김운영" />
@@ -30,7 +30,7 @@ import RatingGuide from "../../components/RatingGuide.astro";
 				</div>
 
 				<div id="pane-pair">
-					<T as="p" class="rate-hint" en="40 quick picks. Tap whoever you think is better — no football expertise needed. Don't know one of them? Tap “Don't know”." ko="40문항이에요. 더 잘한다고 느끼는 쪽을 누르면 돼요. 축구를 잘 몰라도 괜찮아요. 모르는 사람이 나오면 “모름”을 누르세요." />
+					<T as="p" class="rate-hint" en="40 quick picks. Tap whoever you think is better — no football expertise needed. Don't know one of them? Tap “Don't know”." ko="40문항. 더 잘한다고 느끼는 쪽 누르면 됨. 축구 잘 몰라도 괜찮음. 모르는 사람 나오면 “모름” 누르기." />
 					<div class="rate-pair">
 						<button type="button" class="rate-pick" id="pk-a"></button>
 						<span class="rate-vs">vs</span>
@@ -172,7 +172,7 @@ import RatingGuide from "../../components/RatingGuide.astro";
 		const n = draft.c.length;
 		$("pk-bar").style.width = `${Math.min(100, (n / QUESTIONS) * 100)}%`;
 		$("pk-count").innerHTML = n >= QUESTIONS
-			? `<b>${L("Done — thank you! Press Send below.", "다 했어요, 고마워요! 아래 보내기를 눌러주세요.")}</b> ${L(`Feel free to keep going (${n} so far).`, `더 해줘도 좋아요 (지금 ${n}개).`)}`
+			? `<b>${L("Done — thank you! Press Send below.", "다 했음, 고마워요! 아래 보내기 눌러주세요.")}</b> ${L(`Feel free to keep going (${n} so far).`, `더 해도 좋음 (지금 ${n}개).`)}`
 			: `${n} / ${QUESTIONS}`;
 	}
 

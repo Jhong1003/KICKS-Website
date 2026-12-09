@@ -4,34 +4,47 @@
 import T from "./T.astro";
 
 const rows = [
-	{ pt: 5, ko: "팀을 짤 때 <b>가장 먼저 나눠야 하는 선수</b>예요. 이런 선수 둘이 한 팀이면 바로 “그 팀 너무 세다”는 말이 나와요.", en: "The first players you <b>split up</b> when making teams. Two of them on one team and everyone says it's too strong.", share: "10~15%" },
-	{ pt: 4, ko: "어느 팀에서든 <b>제 역할을 확실히</b> 해요. 빠지면 티가 나는 선수예요.", en: "Pulls their weight on any team. <b>Clearly missed</b> when absent.", share: "20~25%" },
-	{ pt: 3, ko: "KICKS <b>평균 정도</b>예요. 경기에서 자기 몫은 무난하게 해요.", en: "KICKS average. <b>Does their job</b> in a match.", share: "30%" },
-	{ pt: 2, ko: "평균보다 조금 아래예요. 같이 뛰지만 <b>경기 흐름을 바꾸는 장면은 많지 않아요.</b>", en: "A little below average. Plays along but <b>rarely changes a game</b>.", share: "20~25%" },
-	{ pt: 1, ko: "KICKS 안에서는 <b>아직 아쉬운 편</b>이에요. 속도, 몸싸움, 자리 잡기 등 여러 면에서 밀려요.", en: "Lower end within KICKS. <b>Behind in several ways</b> — pace, strength, positioning.", share: "10~15%" },
+	{ pt: 5, ko: "혼자서도 경기 흐름을 바꿀 수 있음. 압박이 와도 공을 안 뺏기고, 골이나 결정적인 패스를 자주 만들어냄. 이런 사람 둘이 같은 팀이면 “거기 너무 센데?” 소리가 바로 나옴.", en: "Can change a game alone. Keeps the ball under pressure and often makes goals or the key pass. Two of them on one team and everyone says it's too strong.", share: "10~15%" },
+	{ pt: 4, ko: "어느 팀에 가도 든든함. 공 잡으면 안정적이고, 공격이든 수비든 자기 자리에서 확실히 해줌. 안 오면 바로 티 남.", en: "Solid on any team. Steady on the ball and reliable in their spot, attack or defense. Missed right away when absent.", share: "20~25%" },
+	{ pt: 3, ko: "KICKS 평균 정도. 쉬운 패스와 트래핑은 무난하고, 경기 흐름을 따라가면서 자기 몫은 충분히 해줌.", en: "KICKS average. Simple passes and touches are fine; keeps up with the game and does their part.", share: "30%" },
+	{ pt: 2, ko: "평균보다 살짝 아래. 열심히 같이 뛰지만, 압박이 오면 공을 놓치거나 경기를 직접 풀어가는 장면은 아직 많지 않음.", en: "A little below average. Works hard, but loses the ball under pressure and doesn't often drive the game yet.", share: "20~25%" },
+	{ pt: 1, ko: "아직 KICKS에 적응하는 중. 볼 다루기, 속도, 몸싸움, 자리 잡기 중 여러 부분에서 조금 더 시간이 필요함.", en: "Still settling in at KICKS. Needs a bit more time in several areas — ball control, pace, strength, positioning.", share: "10~15%" },
+];
+
+const looks = [
+	{ en: "<b>Ball control</b>: keeps the ball under pressure, steady passes and touches", ko: "<b>공 다루기</b>: 압박이 와도 공을 지키는지, 패스와 트래핑이 안정적인지" },
+	{ en: "<b>Attack</b>: shooting, finishing, passes that make chances", ko: "<b>공격</b>: 슈팅, 마무리, 찬스를 만드는 패스" },
+	{ en: "<b>Defense</b>: chases the ball to the end, good positioning", ko: "<b>수비</b>: 공을 뺏을 때 끝까지 따라가는지, 수비할 때 자리를 잘 잡는지" },
+	{ en: "<b>Work rate</b>: keeps running all game", ko: "<b>활동량</b>: 경기 내내 꾸준히 뛰는지" },
+	{ en: "<b>Position doesn't matter</b>: compare only how much they add to the team", ko: "<b>포지션은 상관없음</b>: 공격수든 수비수든 팀에 보태는 정도로만 비교하기" },
 ];
 ---
 
 <details class="rate-guide">
-	<summary><T en="Score guide (compared within KICKS)" ko="점수 기준 (KICKS 멤버끼리 비교해서)" /></summary>
+	<summary><T en="Score guide (compared within KICKS)" ko="점수 기준 (KICKS 안에서 비교해서)" /></summary>
 	<table class="rate-scale">
 		<tbody>
 			{rows.map((r) => (
 				<tr>
 					<td class="rate-pt">{r.pt}</td>
 					<td><span data-lang="en" set:html={r.en} /><span data-lang="ko" lang="ko" set:html={r.ko} /></td>
-					<td class="rate-share"><T en={`~${r.share}`} ko={`약 ${r.share}`} /></td>
+					<td class="rate-share"><T en={`~${r.share}`} ko={`${r.share} 정도`} /></td>
 				</tr>
 			))}
 		</tbody>
 	</table>
+	<p class="rate-sub-title"><T en="What to look at" ko="이런 걸 같이 보면 됨" /></p>
 	<ul class="rate-tips">
-		<T as="li" en="4 vs 5: unfair if on a team with another 4–5? → 5" ko="4점이냐 5점이냐: 다른 잘하는 선수와 같은 팀이면 불공평할 정도라면 5점" />
-		<T as="li" en="3 vs 4: is the team clearly worse without them? → 4" ko="3점이냐 4점이냐: 빠졌을 때 팀이 확실히 아쉬우면 4점" />
-		<T as="li" en="2 vs 3: do they do their job in a match? → 3" ko="2점이냐 3점이냐: 경기에서 자기 몫을 무난하게 하면 3점" />
-		<T as="li" en="1 vs 2: behind in many ways, or just one or two? → one or two = 2" ko="1점이냐 2점이냐: 아쉬운 점이 한두 가지뿐이면 2점" />
-		<T as="li" en="Between two? Use halves (e.g. 3.5). Don't know them? Leave it as “Don't know”." ko="애매하면 3.5처럼 0.5점 단위로 줘도 돼요. 잘 모르는 선수는 “모름”으로 두세요." />
+		{looks.map((l) => <li><span data-lang="en" set:html={l.en} /><span data-lang="ko" lang="ko" set:html={l.ko} /></li>)}
 	</ul>
+	<p class="rate-sub-title"><T en="Torn between two?" ko="헷갈릴 때" /></p>
+	<ul class="rate-tips">
+		<T as="li" en="4 vs 5: often changes a game alone → 5" ko="4점 vs 5점: 혼자 경기를 바꾸는 장면이 자주 나오면 5점" />
+		<T as="li" en="3 vs 4: team clearly worse without them → 4" ko="3점 vs 4점: 안 오면 팀이 확실히 아쉬우면 4점" />
+		<T as="li" en="2 vs 3: does their part when not pressed → 3" ko="2점 vs 3점: 압박 없을 때 자기 몫을 무난하게 해주면 3점" />
+		<T as="li" en="1 vs 2: only one or two things missing → 2" ko="1점 vs 2점: 부족한 게 한두 가지 정도면 2점" />
+	</ul>
+	<T as="p" class="rate-foot" en="Halves like 3.5 are fine. Don't know someone? Leave “Don't know”." ko="애매하면 3.5처럼 0.5점 단위도 가능. 잘 모르는 사람은 “모름”으로 남겨두기." />
 </details>
 
 <style>
@@ -69,8 +82,17 @@ const rows = [
 		font-size: 0.8rem;
 		opacity: 0.7;
 	}
+	.rate-sub-title {
+		margin: 14px 0 0;
+		font-size: 0.85rem;
+		font-weight: 700;
+	}
+	.rate-foot {
+		margin: 10px 0 0;
+		font-size: 0.85rem;
+	}
 	.rate-tips {
-		margin: 12px 0 0;
+		margin: 6px 0 0;
 		padding-left: 1.1em;
 		font-size: 0.85rem;
 		line-height: 1.6;
