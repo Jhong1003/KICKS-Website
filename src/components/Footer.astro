@@ -1,10 +1,8 @@
 ---
 import T from "./T.astro";
 
-// The managers' match log (/match-log) is linked only from the league pages'
-// footer: small, out of the members' way, and still one tap from the site.
-// (It moves into the admin page later.)
-const onLeaguePage = /^\/league(\/|$)/.test(Astro.url.pathname);
+// Staff tools (/staff: match log, benefit usage) are one small, quiet link in
+// the footer — out of the members' way, one tap for staff.
 ---
 
 <footer class="k-footer">
@@ -24,12 +22,8 @@ const onLeaguePage = /^\/league(\/|$)/.test(Astro.url.pathname);
 				© {new Date().getFullYear()} KICKS
 				<span class="k-footer-sep" aria-hidden="true">·</span>
 				<a class="k-footer-link k-footer-link--quiet" href="/app/"><T en="Get the app" ko="앱 설치" /></a>
-				{onLeaguePage && (
-					<>
-						<span class="k-footer-sep" aria-hidden="true">·</span>
-						<a class="k-footer-link k-footer-link--quiet" href="/match-log/" rel="nofollow"><T en="Manager" ko="매니저" /></a>
-					</>
-				)}
+				<span class="k-footer-sep" aria-hidden="true">·</span>
+				<a class="k-footer-link k-footer-link--quiet" href="/staff/" rel="nofollow"><T en="Staff" ko="운영진" /></a>
 			</span>
 			<span id="daily-visits" hidden>
 				<T>

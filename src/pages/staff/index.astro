@@ -1,0 +1,40 @@
+---
+// Staff tools in one place, linked from the footer ("운영진"). Each tool keeps
+// its own unlock (match-log code, staff key). The team-balance pages (/rate)
+// are owner-only and deliberately not listed here.
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import T from "../../components/T.astro";
+
+const tools = [
+	{ href: "/match-log/", en: "Match log", ko: "경기 기록", den: "At the field: kick-off, 12-minute clock, goals and assists. Send the day's log on KakaoTalk when done.", dko: "경기장에서 폰으로 기록해요. 킥오프, 12분 타이머, 골·도움 입력, 끝나면 카톡으로 보내기." },
+	{ href: "/match-log/import/", en: "Import a match log", ko: "경기 기록 정리", den: "Paste the code a manager sent to see the day's summary and copy it into the Sheet.", dko: "매니저가 보낸 기록 코드를 붙여넣으면 경기 요약이 나오고, 구글 시트에 바로 붙일 수 있어요." },
+	{ href: "/benefits/admin/", en: "Benefit usage", ko: "혜택 사용 기록", den: "Who opened which partner coupon, and when.", dko: "누가 언제 어떤 파트너 쿠폰을 열었는지 볼 수 있어요." },
+];
+---
+
+<BaseLayout title="Staff | KICKS" description="KICKS staff tools." noindex defaultLang="ko">
+	<main>
+		<section class="content-section staff" aria-labelledby="staff-title">
+			<p class="section-label"><T en="STAFF" ko="운영진" /></p>
+			<h1 id="staff-title"><T en="Staff tools" ko="운영진 페이지" /></h1>
+			<ul class="staff-list">
+				{tools.map((t) => (
+					<li>
+						<a class="staff-card" href={t.href}>
+							<span class="staff-name"><T en={t.en} ko={t.ko} /> →</span>
+							<span class="staff-desc"><T en={t.den} ko={t.dko} /></span>
+						</a>
+					</li>
+				))}
+			</ul>
+		</section>
+	</main>
+</BaseLayout>
+
+<style>
+	.staff-list { display: grid; gap: 12px; margin: 24px 0 0; padding: 0; list-style: none; }
+	.staff-card { display: grid; gap: 6px; padding: 18px 20px; border: 1px solid var(--color-sage, #d9dfd0); border-radius: 16px; background: #fff; color: inherit; text-decoration: none; }
+	.staff-card:hover { border-color: var(--color-forest, #3f5128); }
+	.staff-name { font-weight: 800; font-size: 1.1rem; }
+	.staff-desc { color: var(--color-muted, #5c6355); font-size: 0.92rem; }
+</style>
