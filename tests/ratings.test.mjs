@@ -24,10 +24,10 @@ const KEY = 'staff-secret';
 const OWNER = 'owner-secret';
 const env = () => ({ VISITS_DB: sqliteD1(), PERKS_ADMIN_KEY: KEY, RATINGS_OWNER_KEY: OWNER, ASSETS });
 
-async function call(e, { query = '', body, staff = false, owner = false, rater = false, headers = {} } = {}) {
+async function call(e, { query = '', body, staff = false, owner = false, board = false, rater = false, headers = {} } = {}) {
   const h = { ...headers };
-  if (staff) h.Authorization = `Bearer ${KEY}`;
-  if (owner) h.Authorization = `Bearer ${OWNER}`;
+  if (staff || owner) h.Authorization = `Bearer ${OWNER}`;
+  if (board) h.Authorization = `Bearer ${KEY}`;
   if (rater) Object.assign(h, { Origin: ORIGIN, 'X-Kicks-Rate': '1' });
   if (body) h['Content-Type'] = 'application/json';
   const response = await worker.fetch(new Request(`${ORIGIN}/api/ratings${query}`, body ? { method: 'POST', body: JSON.stringify(body), headers: h } : { headers: h }), e);
@@ -73,7 +73,8 @@ test('staff create → raters submit → staff read results', async () => {
   assert.equal((await call(e, { body: { action: 'submit', s: 'zzzzzzzzzzzzzzzz', token: 'tok-aaaaaaaaaaaaaaaa', who: 'A', scores: { 0: 3 } }, rater: true })).status, 404);
 
   assert.equal((await call(e, { query: `?s=${id}&results=1` })).status, 401, 'results need a key');
-  assert.equal((await call(e, { query: `?s=${id}&results=1`, staff: true })).status, 401, 'the shared staff key can\'t see scores');
+  assert.equal((await call(e, { query: `?s=${id}&results=1`, board: true })).status, 401, 'the shared board key can\'t see scores');
+  assert.equal((await call(e, { query: '?list=1', board: true })).status, 401, 'the shared board key opens nothing');
   const who = await call(e, { query: `?s=${id}&raters=1`, staff: true });
   assert.equal(who.status, 200);
   assert.deepEqual(who.data.raters.map((r) => [r.who, r.scored, r.picks]), [['A', 1, 2], ['B', 0, 1]]);

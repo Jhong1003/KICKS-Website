@@ -161,7 +161,7 @@ for (const p of profiles as Profile[]) {
 	}
 
 	function error(en: string, ko: string) { $("tb-error").innerHTML = L(en, ko); $("tb-error").hidden = false; }
-	function locked() { setKey(""); $("tb-view").hidden = true; $("tb-unlock").hidden = false; error("Wrong key. This page needs the owner key (RATINGS_OWNER_KEY), not the staff key.", "키가 맞지 않아요. 이 화면은 운영진 키가 아니라 점수 열람 키(RATINGS_OWNER_KEY)로만 열려요."); }
+	function locked() { setKey(""); $("tb-view").hidden = true; $("tb-unlock").hidden = false; error("Wrong key.", "키가 맞지 않아요."); }
 
 	async function api(url: string) {
 		const response = await fetch(url, { headers: auth() });

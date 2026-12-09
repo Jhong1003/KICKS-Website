@@ -905,14 +905,13 @@ Restaurants and offers live in `src/data/perks.json` (`active: false` =
 
 Staff rate players for team balancing on their own phones, with no account.
 **Ratings are private**: never in this repo or in public HTML. The scores need
-the owner key `RATINGS_OWNER_KEY` (one person — not shared with the board); the
-staff key `PERKS_ADMIN_KEY` can make/delete links and see who rated, never the
-scores. `/rate/balance` opens only with the owner key. The older private tool
+the owner key `RATINGS_OWNER_KEY` (one person — not shared with the board).
+Every staff call (`/rate/admin`, `/rate/balance`) needs it; the shared board key
+`PERKS_ADMIN_KEY` opens nothing here. The older private tool
 outside this repo can still hand its roster here and take results back as text
 codes.
 
-- `/rate/admin/` (staff key = `PERKS_ADMIN_KEY`, kept for the tab like
-  `/benefits/admin`): paste the tool's `KICKS-RATE1:` code or one name per line
+- `/rate/admin/` (owner key, kept for the tab as `kicks-ratings-owner-key`): paste the tool's `KICKS-RATE1:` code or one name per line
   (", 신입" marks a newcomer) → "링크 만들기" makes a session and copies its rater
   link `/rate/?s=<16-char random id>`. The tool can open the page pre-filled as
   `/rate/admin/#new=<code>`. Per session: raters so far, who rated, "결과 복사"

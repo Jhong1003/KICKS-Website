@@ -19,8 +19,8 @@ import T from "../../components/T.astro";
 					id="ra-key"
 					class="unlock-input"
 					autocomplete="off"
-					placeholder="Staff key"
-					data-i18n-attrs={JSON.stringify({ placeholder: { en: "Staff key", ko: "운영진 키" } })}
+					placeholder="Owner key"
+					data-i18n-attrs={JSON.stringify({ placeholder: { en: "Owner key", ko: "점수 열람 키" } })}
 					required
 				/>
 				<button class="button-primary unlock-button" type="submit"><T en="Open" ko="열기" /></button>
@@ -62,7 +62,8 @@ import T from "../../components/T.astro";
 	type Session = { id: string; title: string; players: number; raters: number; created_at: number };
 	type Result = { who: string; scored: number; picks: number; updated_at: number };
 
-	const KEY = "kicks-perks-staff-key";
+	// The owner key, not the shared board key (same one as /rate/balance).
+	const KEY = "kicks-ratings-owner-key";
 	const $ = <E extends HTMLElement>(id: string) => document.getElementById(id) as E;
 	const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 	const getKey = () => { try { return sessionStorage.getItem(KEY) || ""; } catch { return ""; } };
@@ -93,7 +94,7 @@ import T from "../../components/T.astro";
 		setKey("");
 		$("ra-view").hidden = true;
 		$("ra-unlock").hidden = false;
-		error("Wrong staff key.", "운영진 키가 맞지 않아요.");
+		error("Wrong key.", "키가 맞지 않아요.");
 	}
 
 	// Who rated and how much — the API leaves the scores out for the staff key.

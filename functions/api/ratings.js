@@ -1,9 +1,8 @@
 // Staff player ratings for team balancing: /api/ratings (see AGENTS.md, "Player ratings").
 //
-// Staff (Authorization: Bearer <PERKS_ADMIN_KEY>, or the owner key below):
+// Owner (Authorization: Bearer <RATINGS_OWNER_KEY>) — one person; the shared board key opens nothing here:
 //   GET  ?list=1                       -> { sessions: [{ id, title, players, raters, created_at }] }
 //   GET  ?s=<id>&raters=1              -> { id, title, players, raters: [{ who, scored, picks, updated_at }] } (no scores)
-// Owner only (Authorization: Bearer <RATINGS_OWNER_KEY>) — the scores themselves:
 //   GET  ?s=<id>&results=1             -> { id, title, players, results: [{ who, s, c, updated_at }] }
 //   POST { action: 'create', title, players: [[name, newbie 0|1], ...] } -> { id }
 //   POST { action: 'delete', s }        -> { ok }
@@ -101,10 +100,8 @@ async function isOwner(request, env) {
   return key != null && secretMatches(key, env.RATINGS_OWNER_KEY);
 }
 
-async function isStaff(request, env) {
-  const key = bearer(request);
-  return key != null && ((await secretMatches(key, env.PERKS_ADMIN_KEY)) || (await secretMatches(key, env.RATINGS_OWNER_KEY)));
-}
+// Every staff call needs the owner key too: the shared board key opens nothing here.
+const isStaff = isOwner;
 
 function sameOrigin(request) {
   const site = request.headers.get('Sec-Fetch-Site');
