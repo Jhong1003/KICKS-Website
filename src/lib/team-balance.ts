@@ -79,7 +79,11 @@ export interface BalancePlayer extends RatedPlayer {
 	pastTeam: string | null;
 	/** Staff override of the top groups: 1, 2, 0 = neither, null = by score. */
 	tierOverride?: 0 | 1 | 2 | null;
+	/** Main outfield position, null when unknown. Kept even across teams when possible. */
+	pos?: Position | null;
 }
+
+export type Position = "DF" | "MF" | "FW";
 
 export interface Settings {
 	teams: number;
@@ -155,6 +159,9 @@ export interface TeamSummary {
 	width: number;
 	disagree: number;
 	gk: number;
+	/** Defenders and forwards (by main position). */
+	df: number;
+	fw: number;
 	repeats: number;
 	weeks: { confirmed: number; expected: number; possible: number; status: WeekStatus }[];
 }
@@ -166,6 +173,8 @@ export interface PlanEval {
 	topSumGap: number;
 	widthGap: number;
 	attendIssues: number;
+	/** How far defender and forward counts go past a one-player spread. */
+	posIssues: number;
 	shortWeeks: number;
 	repeats: number;
 	/** Rule problems, empty when the plan follows the given stage. */
@@ -201,6 +210,8 @@ export function summarize(players: BalancePlayer[], team: number[], tier: number
 		width: sum(ps.map((p) => p.hi - p.lo)),
 		disagree: ps.filter((p) => p.disagree).length,
 		gk: ps.filter((p) => p.gk).length,
+		df: ps.filter((p) => p.pos === "DF").length,
+		fw: ps.filter((p) => p.pos === "FW").length,
 		repeats,
 		weeks: Array.from({ length: weeks }, (_, w) => {
 			const confirmed = ps.filter((p) => p.avail[w] === "y").length;
@@ -246,6 +257,7 @@ export function evaluate(players: BalancePlayer[], teams: number[][], settings: 
 		gap: spread(means),
 		topSumGap: spread(summaries.map((s) => s.topSum)),
 		widthGap: spread(summaries.map((s) => s.width)),
+		posIssues: Math.max(0, spread(summaries.map((s) => s.df)) - 1) + Math.max(0, spread(summaries.map((s) => s.fw)) - 1),
 		attendIssues: sum(summaries.map((s) => s.weeks.filter((w) => w.status === "check" || w.status === "short").length)),
 		shortWeeks: sum(summaries.map((s) => s.weeks.filter((w) => w.status === "short").length)),
 		repeats: sum(summaries.map((s) => s.repeats)),
@@ -255,7 +267,7 @@ export function evaluate(players: BalancePlayer[], teams: number[][], settings: 
 
 /** Smaller is better: the order used to pick between plans that pass. */
 export function rankKey(e: PlanEval): number[] {
-	return [e.broken.length, Math.ceil(e.gap / 0.05 - 1e-9), e.topSumGap, e.attendIssues, e.widthGap, e.repeats, e.gap];
+	return [e.broken.length, Math.ceil(e.gap / 0.05 - 1e-9), e.posIssues, e.topSumGap, e.attendIssues, e.widthGap, e.repeats, e.gap];
 }
 
 export function compareKeys(a: number[], b: number[]): number {

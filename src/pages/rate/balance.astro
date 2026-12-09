@@ -10,13 +10,18 @@ import profiles from "../../data/player_profiles.json";
 import { latestLeague } from "../../lib/leagues";
 
 // Last league's attendance and team, by name — already public on /players.
-type Profile = { name: string; leagues: { league: string; current_team_id: string | null; season_totals: { weeks_attended: number; weeks_played: number } }[] };
-const history: Record<string, { rate: number; team: string | null }> = {};
+type Profile = { name: string; positions?: string[]; leagues: { league: string; current_team_id: string | null; season_totals: { weeks_attended: number; weeks_played: number } }[] };
+const history: Record<string, { rate: number | null; team: string | null; pos: string | null }> = {};
 for (const p of profiles as Profile[]) {
+	// Main outfield position as listed on /players (first one that isn't GK).
+	const pos = (p.positions ?? []).find((x) => x === "DF" || x === "MF" || x === "FW") ?? null;
 	const section = p.leagues.find((l) => l.league === latestLeague.id);
-	if (!section) continue;
+	if (!section) {
+		if (pos) history[p.name] = { rate: null, team: null, pos };
+		continue;
+	}
 	const { weeks_attended, weeks_played } = section.season_totals;
-	history[p.name] = { rate: weeks_played ? weeks_attended / weeks_played : 0, team: section.current_team_id ? `${latestLeague.id}:${section.current_team_id}` : null };
+	history[p.name] = { rate: weeks_played ? weeks_attended / weeks_played : 0, team: section.current_team_id ? `${latestLeague.id}:${section.current_team_id}` : null, pos };
 }
 ---
 
@@ -55,7 +60,7 @@ for (const p of profiles as Profile[]) {
 						<button type="button" class="k-btn k-btn--line tb-small" id="tb-all-unknown"><T en="Reset to unknown" ko="전원 미확인으로" /></button>
 					</div>
 				</div>
-				<T as="p" class="tb-note" en="Tap a week to cycle: ? unknown → ✓ coming → ✕ away. GK = said they can play in goal this league. Group: leave on Auto unless two players tie at a boundary." ko="주차 칸을 누르면 ? 미확인 → ✓ 출석 → ✕ 결석 순서로 바뀌어요. GK = 이번 리그 신청 때 골키퍼 가능에 체크한 선수. 그룹은 경계에서 동점일 때만 직접 정하세요." />
+				<T as="p" class="tb-note" en="Tap a week to cycle: ? unknown → ✓ coming → ✕ away. Position: main position from /players (pick one for newcomers); teams get similar numbers of defenders and attackers. GK = said they can play in goal this league. Group: leave on Auto unless two players tie at a boundary." ko="주차 칸을 누르면 ? 미확인 → ✓ 출석 → ✕ 결석 순서로 바뀌어요. 포지션은 선수 페이지의 주 포지션이에요(신입은 직접 골라요). 팀마다 수비·공격 인원이 비슷하게 나뉘어요. GK = 이번 리그 신청 때 골키퍼 가능에 체크한 선수. 그룹은 경계에서 동점일 때만 직접 정하세요." />
 				<div class="k-table-wrap">
 					<table class="k-table tb-roster">
 						<thead id="tb-roster-head"></thead>
@@ -101,16 +106,16 @@ for (const p of profiles as Profile[]) {
 	import { bilingualHtml as L } from "../../lib/i18n";
 	import {
 		aggregateRatings, tiers, boundaryTies, preCheck, solve, evaluate, teamsCsv, STAGES, GAP_TARGET, GAP_LIMIT,
-		type Avail, type BalancePlayer, type PlanEval, type RaterResult, type Stage,
+		type Avail, type BalancePlayer, type PlanEval, type Position, type RaterResult, type Stage,
 	} from "../../lib/team-balance";
 
 	type Session = { id: string; title: string; players: number; raters: number; created_at: number };
-	type Saved = { gk: Record<string, boolean>; lock: Record<string, number | null>; tier: Record<string, 0 | 1 | 2 | null>; avail: Record<string, Avail[]>; teams: number; weeks: number; nlo: number; nhi: number };
+	type Saved = { pos?: Record<string, Position | "">; gk: Record<string, boolean>; lock: Record<string, number | null>; tier: Record<string, 0 | 1 | 2 | null>; avail: Record<string, Avail[]>; teams: number; weeks: number; nlo: number; nhi: number };
 
 	const KEY = "kicks-perks-staff-key";
 	const $ = <E extends HTMLElement>(id: string) => document.getElementById(id) as E;
 	const root = document.querySelector<HTMLElement>(".tb")!;
-	const history = JSON.parse(root.dataset.history ?? "{}") as Record<string, { rate: number; team: string | null }>;
+	const history = JSON.parse(root.dataset.history ?? "{}") as Record<string, { rate: number | null; team: string | null; pos: Position | null }>;
 	const lastLeague = root.dataset.lastLeague ?? "";
 	const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 	const getKey = () => { try { return sessionStorage.getItem(KEY) || ""; } catch { return ""; } };
@@ -202,6 +207,7 @@ for (const p of profiles as Profile[]) {
 				lock: saved.lock[r.name] ?? null,
 				tierOverride: saved.tier[r.name] ?? null,
 				avail,
+				pos: (saved.pos?.[r.name] ?? h?.pos ?? null) || null,
 				pastRate: r.newbie ? null : h ? h.rate : null,
 				pastTeam: h?.team ?? null,
 			};
@@ -213,7 +219,7 @@ for (const p of profiles as Profile[]) {
 	function drawRoster() {
 		const T = saved.teams;
 		const tier = tiers(players, T);
-		$("tb-roster-head").innerHTML = `<tr><th class="k-left">${L("Player", "선수")}</th><th>${L("Score", "점수")}</th><th>GK</th><th>${L("Group", "그룹")}</th><th>${L("Lock", "고정")}</th>${Array.from({ length: saved.weeks }, (_, w) => `<th>${w + 1}${L("w", "주")}</th>`).join("")}<th>${L("Last league", "지난 리그 출석")}</th></tr>`;
+		$("tb-roster-head").innerHTML = `<tr><th class="k-left">${L("Player", "선수")}</th><th>${L("Score", "점수")}</th><th>${L("Position", "포지션")}</th><th>GK</th><th>${L("Group", "그룹")}</th><th>${L("Lock", "고정")}</th>${Array.from({ length: saved.weeks }, (_, w) => `<th>${w + 1}${L("w", "주")}</th>`).join("")}<th>${L("Last league", "지난 리그 출석")}</th></tr>`;
 		const sorted = players.map((p, i) => i).sort((a, b) => players[b].center - players[a].center || players[a].name.localeCompare(players[b].name, "ko"));
 		$("tb-roster").innerHTML = sorted.map((i) => {
 			const p = players[i];
@@ -226,9 +232,11 @@ for (const p of profiles as Profile[]) {
 			const tierName = (t: number) => (t === 1 ? tx("1st", "1그룹") : t === 2 ? tx("2nd", "2그룹") : tx("none", "없음"));
 			const tierSel = `<select data-tier="${i}" aria-label="${tx("Group", "그룹")}"><option value="">${tx("Auto", "자동")}: ${tier[i] ? tierName(tier[i]) : "—"}</option>${[1, 2, 0].map((t) => `<option value="${t}" ${p.tierOverride === t ? "selected" : ""}>${tierName(t)}</option>`).join("")}</select>`;
 			const lockSel = `<select data-lock="${i}" aria-label="${tx("Lock", "고정")}"><option value="">—</option>${Array.from({ length: T }, (_, t) => `<option value="${t}" ${p.lock === t ? "selected" : ""}>${tx(`Team ${t + 1}`, `${t + 1}팀`)}</option>`).join("")}</select>`;
+			const posName: Record<string, [string, string]> = { DF: ["Defense", "수비"], MF: ["Middle", "미드"], FW: ["Attack", "공격"] };
+			const posSel = `<select data-pos="${i}" aria-label="${tx("Position", "포지션")}"><option value="">—</option>${(["DF", "MF", "FW"] as const).map((x) => `<option value="${x}" ${p.pos === x ? "selected" : ""}>${tx(...posName[x])}</option>`).join("")}</select>`;
 			const weeks = p.avail.map((a, w) => `<td><button type="button" class="tb-wk tb-wk--${a === "?" ? "u" : a}" data-wk="${i}:${w}" aria-label="${w + 1}">${a === "y" ? "✓" : a === "n" ? "✕" : "?"}</button></td>`).join("");
 			const past = p.newbie ? `<span class="tb-dim">—</span>` : p.pastRate == null ? `<span class="tb-dim">${L("not in", "안 뜀")}</span>` : `${Math.round(p.pastRate * 100)}%`;
-			return `<tr><td class="k-left"><b>${esc(p.name)}</b> ${flags} <span class="tb-dim">${p.raters}${L(" ratings", "명 평가")}</span></td><td>${score}</td><td><input type="checkbox" data-gk="${i}" ${p.gk ? "checked" : ""} aria-label="GK" /></td><td>${tierSel}</td><td>${lockSel}</td>${weeks}<td>${past}</td></tr>`;
+			return `<tr><td class="k-left"><b>${esc(p.name)}</b> ${flags} <span class="tb-dim">${p.raters}${L(" ratings", "명 평가")}</span></td><td>${score}</td><td>${posSel}</td><td><input type="checkbox" data-gk="${i}" ${p.gk ? "checked" : ""} aria-label="GK" /></td><td>${tierSel}</td><td>${lockSel}</td>${weeks}<td>${past}</td></tr>`;
 		}).join("");
 		drawChecks();
 	}
@@ -311,7 +319,7 @@ for (const p of profiles as Profile[]) {
 			}).join("");
 			return `<article class="tb-team">
 				<h3 class="tb-card-title">${t + 1}${L(" · team", "팀")} · ${s.size}${L("", "명")} · ${L("avg", "평균")} ${fmt(s.mean)}</h3>
-				<p class="tb-dim">${L("Groups", "그룹")} 1·2: ${s.top1}·${s.top2} (${L("sum", "합")} ${fmt(s.topSum)}) · ${L("new", "신입")} ${s.newbies} (${L("range", "폭")} ${fmt(s.width)}) · GK ${s.gk} · ${L("split", "이견")} ${s.disagree} · ${L("repeats", "반복")} ${s.repeats}</p>
+				<p class="tb-dim">${L("Groups", "그룹")} 1·2: ${s.top1}·${s.top2} (${L("sum", "합")} ${fmt(s.topSum)}) · ${L("new", "신입")} ${s.newbies} (${L("range", "폭")} ${fmt(s.width)}) · GK ${s.gk} · ${L("DF", "수비")} ${s.df} · ${L("FW", "공격")} ${s.fw} · ${L("split", "이견")} ${s.disagree} · ${L("repeats", "반복")} ${s.repeats}</p>
 				<div class="tb-weeks">${weeks}</div>
 				<ol class="tb-list">${rows}</ol>
 			</article>`;
@@ -320,7 +328,7 @@ for (const p of profiles as Profile[]) {
 		drawConfirm();
 	}
 
-	function kind(i: number, tier: number[]) { const p = players[i]; return `${tier[i]}|${p.newbie ? 1 : 0}|${p.gk ? 1 : 0}`; }
+	function kind(i: number, tier: number[]) { const p = players[i]; return `${tier[i]}|${p.newbie ? 1 : 0}|${p.gk ? 1 : 0}|${p.pos ?? ""}`; }
 
 	function drawSwap() {
 		const plan = plans[shown];
@@ -374,8 +382,9 @@ for (const p of profiles as Profile[]) {
 	});
 	$("tb-roster").addEventListener("change", (e) => {
 		const el = e.target as HTMLInputElement | HTMLSelectElement;
-		const i = Number(el.dataset.gk ?? el.dataset.lock ?? el.dataset.tier);
+		const i = Number(el.dataset.gk ?? el.dataset.lock ?? el.dataset.tier ?? el.dataset.pos);
 		const name = players[i]?.name; if (!name) return;
+		if (el.dataset.pos != null) (saved.pos ??= {})[name] = el.value as Position | "";
 		if (el.dataset.gk != null) saved.gk[name] = (el as HTMLInputElement).checked;
 		if (el.dataset.lock != null) saved.lock[name] = el.value === "" ? null : Number(el.value);
 		if (el.dataset.tier != null) saved.tier[name] = el.value === "" ? null : (Number(el.value) as 0 | 1 | 2);

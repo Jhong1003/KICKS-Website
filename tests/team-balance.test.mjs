@@ -107,3 +107,16 @@ test("CSV: team and name only", () => {
 	assert.equal(csv, '﻿"팀","선수"\r\n"1팀","P01"\r\n"1팀","P02"\r\n"2팀","P03"\r\n"2팀","P04"');
 	assert.ok(!/[0-9]\.[0-9]/.test(csv));
 });
+
+test("positions: defenders and attackers spread within one per team", () => {
+	const scores = Array.from({ length: 27 }, (_, i) => [5, 4.5, 4.5, 4, 4, 3.5, 3.5, 3.5, 3, 3, 3, 2.5, 2.5, 2, 2, 1.5][i % 16]);
+	const p = roster(27, { scores, gk: [4, 10, 20] });
+	// Defenders bunched at the low end and attackers at the top, so a score-only split would cluster them.
+	p.forEach((x, i) => { x.pos = i % 3 === 0 ? "FW" : i % 3 === 1 ? "DF" : "MF"; });
+	const best = solve(p, { teams: 3, restarts: 120 }).plans[0];
+	assert.equal(best.posIssues, 0);
+	const df = best.summaries.map((s) => s.df), fw = best.summaries.map((s) => s.fw);
+	assert.ok(Math.max(...df) - Math.min(...df) <= 1);
+	assert.ok(Math.max(...fw) - Math.min(...fw) <= 1);
+	assert.ok(best.gap <= 0.15 + 1e-9);
+});

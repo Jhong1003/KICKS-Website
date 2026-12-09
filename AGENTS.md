@@ -950,7 +950,9 @@ tests `node --test tests/team-balance.test.mjs`.
   counts differ by ≤1, one of each group per team, ≥1 GK per team. Relaxed in
   stages, each tried at a 0.15 then 0.25 average gap: base → newcomer spread 2 →
   group compensation → GK.
-- Plans are ranked by broken rules, gap (0.05 steps), top-group gap, attendance,
+- Position (DF/MF/FW): main position from `player_profiles.json`, staff pick it
+  for newcomers. Soft rule: defender and forward counts differ by ≤1 per team.
+- Plans are ranked by broken rules, gap (0.05 steps), position spread, top-group gap, attendance,
   newcomer gap, repeated teammates from last league, exact gap. Seeded search,
   up to 3 plans.
 - Week check per team: confirmed ≥7 ok; confirmed + expected ≥7.5 expected;
