@@ -30,10 +30,9 @@ for (const p of profiles as Profile[]) {
 		<div class="k-page-head">
 			<h1 class="k-h1"><T en="Team Balance" ko="팀 편성" /></h1>
 		</div>
-		<T as="p" class="tb-note" en="Owner only. Scores are shown only here, with the owner key — other staff can't see them." ko="점수 열람 키가 있는 사람만 볼 수 있어요. 다른 운영진도 점수는 못 봐요." />
 
 		<form id="tb-unlock" class="tb-row">
-			<input type="password" id="tb-key" class="tb-input" autocomplete="off" placeholder="Owner key" data-i18n-attrs={JSON.stringify({ placeholder: { en: "Owner key", ko: "점수 열람 키" } })} required />
+			<input type="password" id="tb-key" class="tb-input" autocomplete="off" placeholder="Key" data-i18n-attrs={JSON.stringify({ placeholder: { en: "Key", ko: "키" } })} required />
 			<button class="k-btn" type="submit"><T en="Open" ko="열기" /></button>
 		</form>
 		<p id="tb-error" class="tb-error" hidden></p>
