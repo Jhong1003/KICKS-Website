@@ -970,6 +970,8 @@ tests `node --test tests/team-balance.test.mjs`.
   up to 3 plans.
 - Week check per team: confirmed ≥7 ok; confirmed + expected ≥7.5 expected;
   possible <7 short (confirm blocked). "확인" plans need a written reason.
+- "사람별 응답 보기" (step 1) lists each person's scores and picks; "계산에서 빼기"
+  leaves that person out of every score (kept per session in localStorage).
 - Staff inputs (GK, locks, weeks) are kept in localStorage
   `kicks-balance-<session>`; confirmed records in `kicks-balance-records`
   (last 20). CSV export has team and name only.
