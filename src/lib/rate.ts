@@ -44,7 +44,7 @@ export function parseRoster(text: string): RatePlayer[] {
 		let line = raw.trim();
 		if (!line) continue;
 		let newbie = 0;
-		const mark = /(\s*[,\t]\s*(신입|new|newbie|1)|\s*\*)\s*$/i;
+		const mark = /(\s*[,\t]\s*(신입|new|newbie|1)|\s*[(（]\s*(신입|new|newbie)\s*[)）]|\s+신입|\s*\*)\s*$/i;
 		if (mark.test(line)) { newbie = 1; line = line.replace(mark, "").trim(); }
 		line = line.split("\t")[0].trim();
 		if (line && !seen.has(line)) { seen.add(line); out.push([line, newbie]); }

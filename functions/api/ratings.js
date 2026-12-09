@@ -1,7 +1,8 @@
 // Staff player ratings for team balancing: /api/ratings (see AGENTS.md, "Player ratings").
 //
-// Staff (Authorization: Bearer <PERKS_ADMIN_KEY>):
+// Owner (Authorization: Bearer <RATINGS_OWNER_KEY>) — one person; the shared board key opens nothing here:
 //   GET  ?list=1                       -> { sessions: [{ id, title, players, raters, created_at }] }
+//   GET  ?s=<id>&raters=1              -> { id, title, players, raters: [{ who, scored, picks, updated_at }] } (no scores)
 //   GET  ?s=<id>&results=1             -> { id, title, players, results: [{ who, s, c, updated_at }] }
 //   POST { action: 'create', title, players: [[name, newbie 0|1], ...] } -> { id }
 //   POST { action: 'delete', s }        -> { ok }
@@ -10,7 +11,8 @@
 //   POST { action: 'submit', s, token, who, scores: { "<index>": 1..5 }, comps: [[a, b, 0|1|2], ...] }
 //        one row per (session, browser token); sending again replaces it.
 //
-// Ratings are private: nothing here is public and results need the staff key.
+// Ratings are private: nothing here is public, and the scores need the owner key
+// (one person), not the shared staff key.
 // The session id is the only thing a rater gets, so it is long and random.
 import { secretMatches } from './perks.js';
 
@@ -88,10 +90,18 @@ export function newSessionId() {
 
 const parse = (text, fallback) => { try { return JSON.parse(text); } catch { return fallback; } };
 
-async function isStaff(request, env) {
+const bearer = (request) => {
   const auth = request.headers.get('Authorization') ?? '';
-  return auth.startsWith('Bearer ') && secretMatches(auth.slice(7), env.PERKS_ADMIN_KEY);
+  return auth.startsWith('Bearer ') ? auth.slice(7) : null;
+};
+
+async function isOwner(request, env) {
+  const key = bearer(request);
+  return key != null && secretMatches(key, env.RATINGS_OWNER_KEY);
 }
+
+// Every staff call needs the owner key too: the shared board key opens nothing here.
+const isStaff = isOwner;
 
 function sameOrigin(request) {
   const site = request.headers.get('Sec-Fetch-Site');
@@ -120,8 +130,16 @@ export async function onRequest({ request, env }) {
       const row = await db.prepare(sessionSQL).bind(id, oldest).first();
       if (!row) return respond({ error: 'session' }, 404);
       const base = { id: row.id, title: row.title, players: parse(row.players, []) };
+      if (params.has('raters')) {
+        if (!(await isStaff(request, env))) return respond({ error: 'key' }, 401);
+        const { results = [] } = await db.prepare(resultsSQL).bind(id).all();
+        return respond({
+          ...base,
+          raters: results.map((r) => ({ who: r.rater, scored: Object.keys(parse(r.scores, {})).length, picks: parse(r.comparisons, []).length, updated_at: r.updated_at })),
+        });
+      }
       if (!params.has('results')) return respond(base);
-      if (!(await isStaff(request, env))) return respond({ error: 'key' }, 401);
+      if (!(await isOwner(request, env))) return respond({ error: 'key' }, 401);
       const { results = [] } = await db.prepare(resultsSQL).bind(id).all();
       return respond({
         ...base,
@@ -144,7 +162,7 @@ export async function onRequest({ request, env }) {
         const players = validPlayers(body.players);
         if (!players) return respond({ error: 'players' }, 400);
         const id = newSessionId();
-        const title = cleanText(body.title, 40) || '선수 평가';
+        const title = cleanText(body.title, 40) || '팀 밸런스';
         await db.prepare(insertSessionSQL).bind(id, title, JSON.stringify(players), now).run();
         return respond({ id });
       }

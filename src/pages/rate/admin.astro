@@ -1,16 +1,23 @@
 ---
-// Staff side of player rating (see AGENTS.md "Player ratings"): make a rating
-// link from the team-balance tool's roster, watch raters come in, copy every
-// rater's result into the tool in one paste. Needs the staff key (PERKS_ADMIN_KEY).
+// Owner side of player rating (see AGENTS.md "Player ratings"): make a rating
+// link from a name list, watch who has rated. Needs the owner key (RATINGS_OWNER_KEY).
 import BaseLayout from "../../layouts/BaseLayout.astro";
 import T from "../../components/T.astro";
+import profiles from "../../data/player_profiles.json";
+import { latestLeague } from "../../lib/leagues";
+
+// Name lists for one-tap fill (names are already public on /players).
+type Profile = { name: string; status?: string; leagues: { league: string }[] };
+const all = profiles as Profile[];
+const lastLeague = all.filter((p) => p.leagues.some((l) => l.league === latestLeague.id)).map((p) => p.name).sort((a, b) => a.localeCompare(b, "ko"));
 ---
 
-<BaseLayout title="Player Rating Admin | KICKS" description="KICKS staff: player rating links." noindex>
+<BaseLayout title="Team Balance Surveys | KICKS" description="KICKS staff: player rating links." noindex defaultLang="ko">
 	<main>
-		<section class="content-section ra" aria-labelledby="ra-title">
+		<section class="content-section ra" aria-labelledby="ra-title" data-last={JSON.stringify(lastLeague)}>
 			<p class="section-label"><T en="STAFF ONLY" ko="운영진 전용" /></p>
-			<h1 id="ra-title"><T en="Player Rating Links" ko="선수 평가 링크" /></h1>
+			<h1 id="ra-title"><T en="Team Balance Surveys" ko="팀 밸런스 설문" /></h1>
+			<p><a href="/rate/balance/"><T en="Make teams from results →" ko="설문 결과로 팀 짜기 →" /></a></p>
 
 			<form id="ra-unlock" class="unlock-form">
 				<input
@@ -18,8 +25,8 @@ import T from "../../components/T.astro";
 					id="ra-key"
 					class="unlock-input"
 					autocomplete="off"
-					placeholder="Staff key"
-					data-i18n-attrs={JSON.stringify({ placeholder: { en: "Staff key", ko: "운영진 키" } })}
+					placeholder="Key"
+					data-i18n-attrs={JSON.stringify({ placeholder: { en: "Key", ko: "키" } })}
 					required
 				/>
 				<button class="button-primary unlock-button" type="submit"><T en="Open" ko="열기" /></button>
@@ -28,27 +35,36 @@ import T from "../../components/T.astro";
 
 			<div id="ra-view" hidden>
 				<div class="ra-card">
-					<h2><T en="New rating link" ko="새 평가 링크 만들기" /></h2>
+					<h2><T en="New survey" ko="새 설문 만들기" /></h2>
+					<div class="ra-row">
+						<button type="button" class="ra-small" data-fill="last"><T en={`Last league's players (${lastLeague.length})`} ko={`지난 리그 선수 불러오기 (${lastLeague.length}명)`} /></button>
+					</div>
 					<label class="ra-label">
-						<T en="Title" ko="제목" />
-						<input id="ra-title-in" type="text" maxlength="40" placeholder="예: SP27 L1 팀 짜기" />
+						<T en="Players — one per line. Add new people as “Name (신입)”; delete anyone not playing." ko="선수 명단 — 한 줄에 한 명. 신입은 “이름 (신입)”으로 추가하고, 이번에 안 뛰는 사람은 지우세요." />
+						<textarea id="ra-roster" rows="8" placeholder={"홍길동\n김철수 (신입)"}></textarea>
 					</label>
 					<label class="ra-label">
-						<T en="Players — paste the team-balance tool's code, or one name per line (add “, 신입” for a newcomer)" ko="선수 명단 — 팀 밸런스 도구의 평가 코드를 붙여넣거나, 한 줄에 한 명씩 (신입은 “, 신입”)" />
-						<textarea id="ra-roster" rows="6" placeholder={"KICKS-RATE1:...\n\n또는\n홍길동\n김철수, 신입"}></textarea>
+						<T en="Title (optional)" ko="제목 (안 써도 돼요)" />
+						<input id="ra-title-in" type="text" maxlength="40" placeholder="예: SP27 L1" />
 					</label>
 					<div class="ra-row">
-						<button type="button" class="button-primary" id="ra-create"><T en="Make link" ko="링크 만들기" /></button>
+						<button type="button" class="button-primary" id="ra-create"><T en="Make survey link" ko="설문 링크 만들기" /></button>
 						<span id="ra-count" class="ra-note"></span>
 					</div>
 				</div>
 
+				<div id="ra-made" class="ra-card ra-made" hidden>
+					<h2><T en="Link ready" ko="링크가 만들어졌어요" /></h2>
+					<p class="ra-note"><T en="Copied. Send it on KakaoTalk." ko="복사됐어요. 카톡으로 보내면 돼요." /></p>
+					<div class="ra-row"><input id="ra-made-link" type="text" readonly /><button type="button" class="ra-small" id="ra-made-copy"><T en="Copy again" ko="다시 복사" /></button></div>
+				</div>
+
 				<div class="ra-toolbar">
-					<h2><T en="Links" ko="만든 링크" /></h2>
+					<h2><T en="Surveys" ko="만든 설문" /></h2>
 					<button type="button" class="ra-small" id="ra-refresh"><T en="Refresh" ko="새로고침" /></button>
 				</div>
 				<ul id="ra-list" class="ra-list"></ul>
-				<T as="p" class="ra-note" en="“Copy results” copies one line per rater; paste them all into the team-balance tool's results box, then press 결과 추가 → 명단에 반영. Links stop working after 180 days." ko="“결과 복사”는 평가자마다 한 줄씩 복사해요. 팀 밸런스 도구의 결과 칸에 통째로 붙여넣고 “결과 추가 → 명단에 반영”을 누르면 돼요. 링크는 180일 뒤에 닫혀요." />
+				<T as="p" class="ra-note" en="Links close after 180 days." ko="링크는 180일 뒤에 닫혀요." />
 			</div>
 		</section>
 	</main>
@@ -56,12 +72,13 @@ import T from "../../components/T.astro";
 
 <script>
 	import { bilingualHtml as L } from "../../lib/i18n";
-	import { parseRoster, resultCode, type RatePlayer } from "../../lib/rate";
+	import { parseRoster } from "../../lib/rate";
 
 	type Session = { id: string; title: string; players: number; raters: number; created_at: number };
-	type Result = { who: string; s: Record<string, number>; c: [number, number, number][]; updated_at: number };
+	type Result = { who: string; scored: number; picks: number; updated_at: number };
 
-	const KEY = "kicks-perks-staff-key";
+	// The owner key, not the shared board key (same one as /rate/balance).
+	const KEY = "kicks-ratings-owner-key";
 	const $ = <E extends HTMLElement>(id: string) => document.getElementById(id) as E;
 	const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 	const getKey = () => { try { return sessionStorage.getItem(KEY) || ""; } catch { return ""; } };
@@ -92,11 +109,12 @@ import T from "../../components/T.astro";
 		setKey("");
 		$("ra-view").hidden = true;
 		$("ra-unlock").hidden = false;
-		error("Wrong staff key.", "운영진 키가 맞지 않아요.");
+		error("Wrong key.", "키가 맞지 않아요.");
 	}
 
-	async function results(id: string): Promise<{ players: RatePlayer[]; results: Result[] } | null> {
-		const response = await fetch(`/api/ratings?s=${id}&results=1`, { headers: auth() });
+	// Who rated and how much — the API leaves the scores out for the staff key.
+	async function results(id: string): Promise<{ raters: Result[] } | null> {
+		const response = await fetch(`/api/ratings?s=${id}&raters=1`, { headers: auth() });
 		if (response.status === 401) { locked(); return null; }
 		if (!response.ok) throw new Error(String(response.status));
 		return response.json();
@@ -108,17 +126,16 @@ import T from "../../components/T.astro";
 			return `<li class="ra-item" data-id="${s.id}">
 				<div class="ra-item-head">
 					<div><p class="ra-item-title">${esc(s.title)}</p>
-					<p class="ra-note">${day.format(new Date(s.created_at))} · ${L(`${s.players} players`, `선수 ${s.players}명`)} · <b>${L(`${s.raters} rater(s)`, `평가 ${s.raters}명 받음`)}</b></p></div>
+					<p class="ra-note">${day.format(new Date(s.created_at))} · ${L(`${s.players} players`, `선수 ${s.players}명`)} · <b>${L(`${s.raters} rater(s)`, `응답 ${s.raters}명`)}</b></p></div>
 				</div>
 				<div class="ra-row">
-					<button type="button" class="ra-small" data-act="link">${L("Copy rater link", "평가 링크 복사")}</button>
-					<button type="button" class="ra-small" data-act="show">${rows ? L("Hide", "접기") : L("Who rated", "누가 했나 보기")}</button>
-					<button type="button" class="ra-small ra-main" data-act="copy" ${s.raters ? "" : "disabled"}>${L("Copy results", "결과 복사")}</button>
+					<button type="button" class="ra-small" data-act="link">${L("Copy link", "링크 복사")}</button>
+					<button type="button" class="ra-small" data-act="show">${rows ? L("Hide", "접기") : L("Who answered", "응답한 사람")}</button>
 					<button type="button" class="ra-small ra-danger" data-act="delete">${armed === s.id ? L("Tap again to delete", "한 번 더 누르면 삭제") : L("Delete", "삭제")}</button>
 				</div>
-				${rows ? `<ul class="ra-raters">${rows.length ? rows.map((r) => `<li><b>${esc(r.who)}</b> · ${L(`${Object.keys(r.s).length} scored, ${r.c.length} picks`, `점수 ${Object.keys(r.s).length}명, 비교 ${r.c.length}번`)} · ${when.format(new Date(r.updated_at))}</li>`).join("") : `<li>${L("No one yet.", "아직 아무도 안 했어요.")}</li>`}</ul>` : ""}
+				${rows ? `<ul class="ra-raters">${rows.length ? rows.map((r) => `<li><b>${esc(r.who)}</b> · ${L(`${r.scored} scored, ${r.picks} picks`, `점수 ${r.scored}명, 비교 ${r.picks}번`)} · ${when.format(new Date(r.updated_at))}</li>`).join("") : `<li>${L("No one yet.", "아직 아무도 안 했어요.")}</li>`}</ul>` : ""}
 			</li>`;
-		}).join("") : `<li class="ra-note">${L("No links yet.", "아직 만든 링크가 없어요.")}</li>`;
+		}).join("") : `<li class="ra-note">${L("No surveys yet.", "아직 만든 설문이 없어요.")}</li>`;
 	}
 
 	async function refresh() {
@@ -133,7 +150,7 @@ import T from "../../components/T.astro";
 			$("ra-view").hidden = false;
 			for (const id of open.keys()) {
 				const data = await results(id);
-				if (data) open.set(id, data.results);
+				if (data) open.set(id, data.raters);
 			}
 			renderList(sessions);
 		} catch {
@@ -149,6 +166,14 @@ import T from "../../components/T.astro";
 	}
 
 	$("ra-roster").addEventListener("input", rosterPreview);
+	const section = document.querySelector<HTMLElement>(".ra")!;
+	document.querySelectorAll<HTMLButtonElement>("[data-fill]").forEach((b) => b.addEventListener("click", () => {
+		const list = JSON.parse(section.dataset.last ?? "[]") as string[];
+		($("ra-roster") as HTMLTextAreaElement).value = list.join("\n") + "\n";
+		rosterPreview();
+		($("ra-roster") as HTMLTextAreaElement).focus();
+	}));
+	$("ra-made-copy").addEventListener("click", (e) => copy(($("ra-made-link") as HTMLInputElement).value, "Copied ✓", "복사됨 ✓", e.currentTarget as HTMLElement));
 	$("ra-create").addEventListener("click", async (event) => {
 		const players = rosterPreview();
 		if (players.length < 2) { $("ra-count").innerHTML = L("Add at least two players.", "선수를 두 명 이상 넣어주세요."); return; }
@@ -169,8 +194,10 @@ import T from "../../components/T.astro";
 			$("ra-count").innerHTML = "";
 			history.replaceState(null, "", location.pathname);
 			await refresh();
-			const copyButton = document.querySelector<HTMLElement>(`.ra-item[data-id="${id}"] [data-act="link"]`);
-			if (copyButton) copy(linkFor(id), "Link copied — send it on KakaoTalk ✓", "링크 복사됨 — 카톡으로 보내세요 ✓", copyButton);
+			($("ra-made-link") as HTMLInputElement).value = linkFor(id);
+			$("ra-made").hidden = false;
+			try { await navigator.clipboard.writeText(linkFor(id)); } catch {}
+			$("ra-made").scrollIntoView({ behavior: "smooth", block: "center" });
 		} catch {
 			error("Couldn't make the link. Try again.", "링크를 만들지 못했어요. 다시 시도해주세요.");
 		} finally {
@@ -188,14 +215,8 @@ import T from "../../components/T.astro";
 			if (act === "link") return copy(linkFor(id), "Copied ✓", "복사됨 ✓", button);
 			if (act === "show") {
 				if (open.has(id)) open.delete(id);
-				else { const data = await results(id); if (!data) return; open.set(id, data.results); }
+				else { const data = await results(id); if (!data) return; open.set(id, data.raters); }
 				return refresh();
-			}
-			if (act === "copy") {
-				const data = await results(id);
-				if (!data) return;
-				const text = data.results.map((r) => resultCode(r.who, data.players, r.s, r.c)).join("\n");
-				return copy(text, `Copied ${data.results.length} ✓`, `${data.results.length}명 복사됨 ✓`, button);
 			}
 			if (act === "delete") {
 				if (armed !== id) { armed = id; return refresh(); }
@@ -237,6 +258,8 @@ import T from "../../components/T.astro";
 		margin: 0;
 		font-size: 1.1rem;
 	}
+	.ra-made input { flex: 1; min-width: 0; min-height: 40px; padding: 0 10px; border: 1px solid var(--color-sage, #ddd); font: inherit; }
+	.ra-made { border-color: #2e8b57; }
 	.ra-card,
 	.ra-item {
 		margin-top: 20px;

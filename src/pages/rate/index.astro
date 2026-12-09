@@ -7,19 +7,19 @@ import T from "../../components/T.astro";
 import RatingGuide from "../../components/RatingGuide.astro";
 ---
 
-<BaseLayout title="Player Rating | KICKS" description="KICKS staff: rate players for team balancing." noindex>
+<BaseLayout title="팀 밸런스 설문 | KICKS" description="다음 리그 팀을 고르게 나누기 위한 짧은 설문이에요." noindex defaultLang="ko">
 	<main>
 		<section class="content-section rate" aria-labelledby="rate-title">
 			<p class="section-label"><T en="STAFF ONLY" ko="운영진 전용" /></p>
-			<h1 id="rate-title"><T en="Player Rating" ko="선수 평가" /></h1>
+			<h1 id="rate-title"><T en="Team Balance Survey" ko="팀 밸런스 설문" /></h1>
 			<p class="rate-sub" id="rate-session"></p>
 			<p class="rate-error" id="rate-error" hidden></p>
 
 			<div id="rate-body" hidden>
-				<T as="p" class="rate-lead" en="Your ratings are seen only by the club's staff page — never by other raters or on the site. They save by themselves as you go." ko="평가는 운영진 관리 화면에서만 보여요. 다른 평가자나 사이트에는 안 보여요. 하는 동안 자동으로 저장돼요." />
+				<T as="p" class="rate-lead" en="Answers are combined with everyone else's and used only as averages to make teams. Only the president can see them, and who answered what is never made public." ko="응답은 다른 사람들 응답과 합쳐서 평균으로만 팀 짜는 데 써요. 회장 말고는 아무도 볼 수 없고, 누가 어떻게 답했는지는 절대 공개되지 않아요." />
 				<label class="rate-name">
 					<T en="Your name" ko="내 이름" />
-					<input id="rate-who" type="text" maxlength="20" autocomplete="name" placeholder="예: 김운영" />
+					<input id="rate-who" type="text" maxlength="20" autocomplete="name" placeholder="예: 홍길동" />
 				</label>
 
 				<RatingGuide />
@@ -30,7 +30,7 @@ import RatingGuide from "../../components/RatingGuide.astro";
 				</div>
 
 				<div id="pane-pair">
-					<T as="p" class="rate-hint" en="No football expertise needed. Tap whoever you think is better; tap “Don't know” if you don't know one of them. More picks = more accurate." ko="축구를 잘 몰라도 괜찮아요. 더 잘한다고 느끼는 쪽을 누르고, 모르는 사람이 있으면 “모름”을 눌러요. 많이 할수록 정확해져요." />
+					<T as="p" class="rate-hint" en="40 picks. Tap whoever you think is better. Don't know one of them? Tap “Don't know”." ko="40문항. 본인이 더 잘한다고 느끼는 사람 눌러주세요. 모르는 사람 나오면 “모름” 누르기." />
 					<div class="rate-pair">
 						<button type="button" class="rate-pick" id="pk-a"></button>
 						<span class="rate-vs">vs</span>
@@ -41,6 +41,7 @@ import RatingGuide from "../../components/RatingGuide.astro";
 						<button type="button" class="rate-small" id="pk-skip"><T en="Don't know / skip" ko="모름 / 건너뛰기" /></button>
 						<button type="button" class="rate-small" id="pk-undo"><T en="Undo" ko="되돌리기" /></button>
 					</div>
+					<div class="rate-progress" aria-hidden="true"><span id="pk-bar"></span></div>
 					<p class="rate-hint" id="pk-count"></p>
 				</div>
 
@@ -73,6 +74,8 @@ import RatingGuide from "../../components/RatingGuide.astro";
 	let cur: [number, number] | null = null;
 	const skipped = new Set<string>();
 	let timer = 0;
+	// A set number of picks per person; they can keep going after it.
+	const QUESTIONS = 40;
 	let sending = false;
 
 	const token = (() => {
@@ -166,10 +169,11 @@ import RatingGuide from "../../components/RatingGuide.astro";
 			$("pk-a").innerHTML = label(cur[0]);
 			$("pk-b").innerHTML = label(cur[1]);
 		}
-		const target = players.length * 3;
-		$("pk-count").innerHTML = draft.c.length >= target
-			? L(`${draft.c.length} picks · enough! More makes it more accurate.`, `${draft.c.length}번 비교했어요 · 충분해요! 더 하면 더 정확해져요.`)
-			: L(`${draft.c.length} picks · about ${target} is ideal`, `${draft.c.length}번 비교했어요 · ${target}번쯤 하면 좋아요`);
+		const n = draft.c.length;
+		$("pk-bar").style.width = `${Math.min(100, (n / QUESTIONS) * 100)}%`;
+		$("pk-count").innerHTML = n >= QUESTIONS
+			? `<b>${L(`${QUESTIONS} done! Be sure to press “Send” below.`, `${QUESTIONS}문항 완료! 아래 ‘보내기’ 꼭 눌러주세요.`)}</b> ${L(`More picks make the teams fairer (${n} so far).`, `더 해주면 팀 밸런스가 더 정확해져요 (지금 ${n}개).`)}`
+			: `${n} / ${QUESTIONS}`;
 	}
 
 	function pick(result: number) {
@@ -208,7 +212,7 @@ import RatingGuide from "../../components/RatingGuide.astro";
 			if (!response.ok) throw new Error(String(response.status));
 			const data = await response.json();
 			players = data.players;
-			$("rate-session").innerHTML = esc(data.title) + " · " + L(`${players.length} players`, `선수 ${players.length}명`);
+			$("rate-session").innerHTML = (["선수 평가", "팀 밸런스"].includes(data.title) ? "" : esc(data.title) + " · ") + L(`${players.length} players`, `선수 ${players.length}명`);
 		} catch {
 			fail("Couldn't load the rating. Try again in a moment.", "평가를 불러오지 못했어요. 잠시 후 다시 열어주세요.");
 			return;
@@ -262,6 +266,8 @@ import RatingGuide from "../../components/RatingGuide.astro";
 		color: #8a1f1f;
 	}
 	.rate-lead,
+	.rate-progress { height: 6px; margin-top: 14px; background: #ecefe6; }
+	.rate-progress span { display: block; height: 100%; width: 0; background: var(--color-forest, #3f5128); transition: width 0.2s; }
 	.rate-hint {
 		font-size: 0.9rem;
 		line-height: 1.6;

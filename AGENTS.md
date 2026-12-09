@@ -904,13 +904,15 @@ Restaurants and offers live in `src/data/perks.json` (`active: false` =
 ### Player ratings (/rate)
 
 Staff rate players for team balancing on their own phones, with no account.
-**Ratings are private**: never shown on the site, never in this repo. Staff
-make teams in a separate private team-balance tool (outside this repo), which
-hands its roster here and takes the results back as text codes.
+**Ratings are private**: never in this repo or in public HTML. The scores need
+the owner key `RATINGS_OWNER_KEY` (one person — not shared with the board).
+Every staff call (`/rate/admin`, `/rate/balance`) needs it; the shared board key
+`PERKS_ADMIN_KEY` opens nothing here. The older private tool
+outside this repo can still hand its roster here and take results back as text
+codes.
 
-- `/rate/admin/` (staff key = `PERKS_ADMIN_KEY`, kept for the tab like
-  `/benefits/admin`): paste the tool's `KICKS-RATE1:` code or one name per line
-  (", 신입" marks a newcomer) → "링크 만들기" makes a session and copies its rater
+- `/rate/admin/` (owner key, kept for the tab as `kicks-ratings-owner-key`): paste the tool's `KICKS-RATE1:` code or one name per line
+  ("이름 (신입)" or ", 신입" marks a newcomer) → "링크 만들기" makes a session and copies its rater
   link `/rate/?s=<16-char random id>`. The tool can open the page pre-filled as
   `/rate/admin/#new=<code>`. Per session: raters so far, who rated, "결과 복사"
   (one `KICKS-RES1:` line per rater — base64url JSON `{v, who, p, s, c}`, the
@@ -933,6 +935,38 @@ hands its roster here and takes the results back as text codes.
 
 One-time setup before deploying: `npx wrangler d1 migrations apply kicks-visits --remote`.
 Tests: `node --test tests/ratings.test.mjs`.
+
+### Team balance (/rate/balance)
+
+Owner-only page (owner key, kept as `kicks-ratings-owner-key` in sessionStorage)
+that splits a rating session's players into 3–4 teams; the ratings come from `/api/ratings?s=<id>&results=1` in the browser
+and never leave it. Logic in [src/lib/team-balance.ts](src/lib/team-balance.ts),
+tests `node --test tests/team-balance.test.mjs`.
+
+- "Who's better?" picks from all raters are pooled (Bradley–Terry, one
+  same-as-average pick per player as a prior) and put on the 1–5 scale using the
+  1–5 scores (same mean/spread; mean 3, spread 1 if there are none). A player
+  with 3+ picks gets that as one extra rating. Off switch under
+  "설정 더 보기" (`pickScores` in team-balance.ts).
+- Score = mean of the staff ratings (not rounded); ratings ≥1.5 apart are flagged
+  "이견". Newcomers with fewer than 2 ratings use the chosen default range
+  (2~3.5); existing players with fewer than 2 are flagged "재평가".
+- Groups: the top T players are group 1, the next T group 2 (staff can override).
+- Must hold: team sizes differ by at most 1; locks stay. Base rules: newcomer
+  counts differ by ≤1, one of each group per team, ≥1 GK per team. Relaxed in
+  stages, each tried at a 0.15 then 0.25 average gap: base → newcomer spread 2 →
+  group compensation → GK.
+- Position (DF/MF/FW): main position from `player_profiles.json`, staff pick it
+  for newcomers. Soft rule: defender and forward counts differ by ≤1 per team.
+- Plans are ranked by broken rules, gap (0.05 steps), position spread, top-group gap, attendance,
+  newcomer gap, repeated teammates from last league, exact gap. Seeded search,
+  up to 3 plans.
+- Week check per team: confirmed ≥7 ok; confirmed + expected ≥7.5 expected;
+  possible <7 short (confirm blocked). "확인" plans need a written reason.
+- Staff inputs (GK, locks, weeks) are kept in localStorage
+  `kicks-balance-<session>`; confirmed records in `kicks-balance-records`
+  (last 20). CSV export has team and name only.
+- Last-league attendance and teams come from public player data at build time.
 
 ### Languages (EN / 한)
 
