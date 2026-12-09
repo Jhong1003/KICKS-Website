@@ -5,6 +5,8 @@ import T from "./T.astro";
 // footer: small, out of the members' way, and still one tap from the site.
 // (It moves into the admin page later.)
 const onLeaguePage = /^\/league(\/|$)/.test(Astro.url.pathname);
+// Staff tools (/staff) get one quiet link, only in the About page's footer.
+const onAboutPage = /^\/about(\/|$)/.test(Astro.url.pathname);
 ---
 
 <footer class="k-footer">
@@ -28,6 +30,12 @@ const onLeaguePage = /^\/league(\/|$)/.test(Astro.url.pathname);
 					<>
 						<span class="k-footer-sep" aria-hidden="true">·</span>
 						<a class="k-footer-link k-footer-link--quiet" href="/match-log/" rel="nofollow"><T en="Manager" ko="매니저" /></a>
+					</>
+				)}
+				{onAboutPage && (
+					<>
+						<span class="k-footer-sep" aria-hidden="true">·</span>
+						<a class="k-footer-link k-footer-link--quiet" href="/staff/" rel="nofollow"><T en="Staff" ko="운영진" /></a>
 					</>
 				)}
 			</span>
