@@ -890,7 +890,7 @@ cards whose HTML changed. Locally: `NODE_PATH=<dir with playwright> CHROME_PATH=
 
 ### Staff tools (/staff)
 
-`/staff/` (footer link "운영진", noindex, robots-disallowed) lists the staff
+`/staff/` (a small grey "운영진" link at the very bottom of /about; noindex, robots-disallowed) lists the staff
 tools: match log (`/match-log/`), match-log import (`/match-log/import/`) and
 benefit usage (`/benefits/admin/`). Each keeps its own unlock. The team-balance
 pages (`/rate/admin`, `/rate/balance`) are owner-only and deliberately not listed.

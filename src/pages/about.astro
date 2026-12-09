@@ -75,6 +75,8 @@ const features = [
 		</section>
 
 		<BoardSection />
+
+		<p class="about-staff"><a href="/staff/" rel="nofollow"><T en="Staff" ko="운영진" /></a></p>
 	</main>
 </BaseLayout>
 
@@ -130,6 +132,20 @@ const features = [
 		color: #444;
 		font-size: 0.92rem;
 		line-height: 1.6;
+	}
+
+	/* Quiet way in for staff tools; members won't miss it. */
+	.about-staff {
+		margin: 40px 0 0;
+		text-align: center;
+		font-size: 0.78rem;
+	}
+	.about-staff a {
+		color: #9aa094;
+		text-decoration: none;
+	}
+	.about-staff a:hover {
+		text-decoration: underline;
 	}
 
 	@media (max-width: 980px) {
