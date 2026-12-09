@@ -51,6 +51,7 @@ for (const p of profiles as Profile[]) {
 				<p id="tb-session-note" class="tb-note"></p>
 				<details class="tb-more">
 					<summary><T en="More settings" ko="설정 더 보기" /></summary>
+					<label class="tb-switch tb-row"><input type="checkbox" id="tb-use-picks" checked /> <T en="Use “who's better?” picks (pooled into one rating per player)" ko="“둘 중 누가 더 잘해?” 비교 결과도 반영 (선수마다 점수 1개로)" /></label>
 					<div class="tb-row">
 						<label class="tb-field"><T en="League weeks" ko="리그 주차 수" /><select id="tb-weeks">{[3, 4, 5, 6, 7, 8].map((n) => <option value={n} selected={n === 5}>{n}</option>)}</select></label>
 						<label class="tb-field"><T en="Newcomer score if unrated" ko="평가 없는 신입 점수" />
@@ -119,12 +120,12 @@ for (const p of profiles as Profile[]) {
 <script>
 	import { bilingualHtml as L } from "../../lib/i18n";
 	import {
-		aggregateRatings, tiers, boundaryTies, preCheck, solve, evaluate, teamsCsv, STAGES, GAP_TARGET, GAP_LIMIT,
+		aggregateRatings, MIN_PICKS, tiers, boundaryTies, preCheck, solve, evaluate, teamsCsv, STAGES, GAP_TARGET, GAP_LIMIT,
 		type Avail, type BalancePlayer, type PlanEval, type Position, type RaterResult, type Stage,
 	} from "../../lib/team-balance";
 
 	type Session = { id: string; title: string; players: number; raters: number; created_at: number };
-	type Saved = { pos?: Record<string, Position | "">; gk: Record<string, boolean>; lock: Record<string, number | null>; tier: Record<string, 0 | 1 | 2 | null>; avail: Record<string, Avail[]>; teams: number; weeks: number; nlo: number; nhi: number };
+	type Saved = { usePicks?: boolean; pos?: Record<string, Position | "">; gk: Record<string, boolean>; lock: Record<string, number | null>; tier: Record<string, 0 | 1 | 2 | null>; avail: Record<string, Avail[]>; teams: number; weeks: number; nlo: number; nhi: number };
 
 	// Its own key, not the shared staff key: only the owner sees the scores.
 	const KEY = "kicks-ratings-owner-key";
@@ -195,11 +196,12 @@ for (const p of profiles as Profile[]) {
 		raw = { players: data.players, results: data.results };
 		const raters = (data.results as { who: string }[]).map((r) => r.who);
 		$("tb-session-note").innerHTML = raters.length
-			? L(`Raters: ${raters.join(", ")}. Pairwise picks aren't used yet — only 1–5 scores.`, `평가한 사람: ${raters.join(", ")}. "둘 중 누가 더 잘해?" 비교는 아직 안 쓰고, 1~5점 점수만 써요.`)
+			? L(`Raters: ${raters.join(", ")}. "Who's better?" picks from everyone are pooled into one extra rating per player (${MIN_PICKS}+ picks needed).`, `평가한 사람: ${raters.join(", ")}. "둘 중 누가 더 잘해?" 비교는 모두의 결과를 합쳐 선수마다 점수 1개로 바꿔서 같이 평균 내요 (선수당 비교 ${MIN_PICKS}번 이상일 때).`)
 			: L("No one has rated yet.", "아직 아무도 평가하지 않았어요.");
 		drawTeamsSeg();
 		$<HTMLSelectElement>("tb-weeks").value = String(saved.weeks);
 		fillRange();
+		$<HTMLInputElement>("tb-use-picks").checked = saved.usePicks !== false;
 		build();
 	}
 
@@ -211,7 +213,7 @@ for (const p of profiles as Profile[]) {
 
 	function build() {
 		if (!raw) return;
-		const rated = aggregateRatings(raw.players, raw.results, [saved.nlo, saved.nhi]);
+		const rated = aggregateRatings(raw.players, raw.results, [saved.nlo, saved.nhi], saved.usePicks !== false);
 		players = rated.map((r) => {
 			const h = history[r.name];
 			const avail = (saved.avail[r.name] ?? []).slice(0, saved.weeks);
@@ -247,7 +249,7 @@ for (const p of profiles as Profile[]) {
 		const sorted = players.map((p, i) => i).sort((a, b) => players[b].center - players[a].center || players[a].name.localeCompare(players[b].name, "ko"));
 		$("tb-roster").innerHTML = sorted.map((i) => {
 			const p = players[i];
-			const score = p.lo !== p.hi ? `${p.lo}~${p.hi}` : fmt(p.center);
+			const score = (p.lo !== p.hi ? `${p.lo}~${p.hi}` : fmt(p.center)) + (p.pickScore != null ? `<span class="tb-sub">${L(`picks ${fmt(p.pickScore)}`, `비교 ${fmt(p.pickScore)}`)}</span>` : "");
 			const flags = [
 				p.newbie ? `<span class="tb-tag">${L("new", "신입")}</span>` : "",
 				p.disagree ? `<span class="tb-tag tb-tag--warn">${L("split", "이견")}</span>` : "",
@@ -428,6 +430,7 @@ for (const p of profiles as Profile[]) {
 		saved.teams = Number(b.dataset.teams); drawTeamsSeg(); for (const k of Object.keys(saved.lock)) if ((saved.lock[k] ?? -1) >= saved.teams) saved.lock[k] = null; store(); build();
 	});
 	$<HTMLInputElement>("tb-adv").addEventListener("change", (e) => root.classList.toggle("is-adv", (e.target as HTMLInputElement).checked));
+	$("tb-use-picks").addEventListener("change", (e) => { saved.usePicks = (e.target as HTMLInputElement).checked; store(); build(); });
 	$("tb-weeks").addEventListener("change", (e) => { saved.weeks = Number((e.target as HTMLSelectElement).value); store(); build(); });
 	for (const id of ["tb-nlo", "tb-nhi"]) $(id).addEventListener("change", () => {
 		const lo = Number($<HTMLSelectElement>("tb-nlo").value), hi = Number($<HTMLSelectElement>("tb-nhi").value);
@@ -575,6 +578,7 @@ for (const p of profiles as Profile[]) {
 	.tb:not(.is-adv) .tb-adv, .tb:not(.is-adv) .tb-adv-only { display: none; }
 	.tb-roster td { vertical-align: middle; }
 	.tb-score { font-variant-numeric: tabular-nums; font-weight: 600; }
+	.tb-sub { display: block; color: var(--k-muted); font-size: 0.75rem; font-weight: 500; }
 	.tb-pos-group { display: inline-flex; border: 1px solid var(--k-line); }
 	.tb-pos, .tb-gk { min-height: 30px; padding: 0 10px; border: 0; background: #fff; color: var(--k-muted); font: inherit; font-size: 0.82rem; font-weight: 600; cursor: pointer; }
 	.tb-pos + .tb-pos { border-left: 1px solid var(--k-line); }

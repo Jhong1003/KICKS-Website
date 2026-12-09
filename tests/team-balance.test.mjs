@@ -120,3 +120,26 @@ test("positions: defenders and attackers spread within one per team", () => {
 	assert.ok(Math.max(...fw) - Math.min(...fw) <= 1);
 	assert.ok(best.gap <= 0.15 + 1e-9);
 });
+
+test("picks: who's-better picks become a 1–5 score in the right order and count as one rating", async () => {
+	const { pickScores } = await import("../src/lib/team-balance.ts");
+	// True order 0 > 1 > ... > 7; every pair picked once by two raters.
+	const c = [];
+	for (let a = 0; a < 8; a++) for (let b = a + 1; b < 8; b++) c.push([a, b, b - a === 1 && a % 3 === 0 ? 2 : 0]);
+	const res = [{ who: "A", s: {}, c }, { who: "B", s: {}, c }];
+	const { score, picks } = pickScores(8, res);
+	assert.ok(picks.every((x) => x === 14));
+	for (let i = 0; i < 7; i++) assert.ok(score[i] >= score[i + 1], `order ${i}`);
+	assert.ok(score[0] > 4 && score[7] < 2);
+	// Anchored to someone's 1–5 scores: same mean as the scores.
+	const anchor = [5, 4.5, 4, 3.5, 3, 2.5, 2, 1.5];
+	const anchored = pickScores(8, res, anchor).score;
+	const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
+	assert.ok(Math.abs(mean(anchored) - 3.25) < 0.05);
+	// Combined with one rater's scores: two "ratings" per player, no re-rate flag.
+	const players = Array.from({ length: 8 }, (_, i) => [`P${i}`, 0]);
+	const rated = aggregateRatings(players, [{ who: "J", s: Object.fromEntries(anchor.map((v, i) => [i, v])) }, ...res], [2, 3.5]);
+	assert.ok(rated.every((p) => p.raters === 2 && !p.needsRating && p.picks === 14));
+	// Too few picks: no score from picks.
+	assert.equal(pickScores(8, [{ who: "A", s: {}, c: [[0, 1, 0]] }]).score[0], null);
+});

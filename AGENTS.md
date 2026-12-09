@@ -944,6 +944,11 @@ that splits a rating session's players into 3–4 teams; the ratings come from `
 and never leave it. Logic in [src/lib/team-balance.ts](src/lib/team-balance.ts),
 tests `node --test tests/team-balance.test.mjs`.
 
+- "Who's better?" picks from all raters are pooled (Bradley–Terry, one
+  same-as-average pick per player as a prior) and put on the 1–5 scale using the
+  1–5 scores (same mean/spread; mean 3, spread 1 if there are none). A player
+  with 3+ picks gets that as one extra rating. Off switch under
+  "설정 더 보기" (`pickScores` in team-balance.ts).
 - Score = mean of the staff ratings (not rounded); ratings ≥1.5 apart are flagged
   "이견". Newcomers with fewer than 2 ratings use the chosen default range
   (2~3.5); existing players with fewer than 2 are flagged "재평가".
