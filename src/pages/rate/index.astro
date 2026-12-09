@@ -30,7 +30,7 @@ import RatingGuide from "../../components/RatingGuide.astro";
 				</div>
 
 				<div id="pane-pair">
-					<T as="p" class="rate-hint" en="30 quick picks. Tap whoever you think is better — no football expertise needed. Don't know one of them? Tap “Don't know”." ko="30문항이에요. 더 잘한다고 느끼는 쪽을 누르면 돼요. 축구를 잘 몰라도 괜찮아요. 모르는 사람이 나오면 “모름”을 누르세요." />
+					<T as="p" class="rate-hint" en="40 quick picks. Tap whoever you think is better — no football expertise needed. Don't know one of them? Tap “Don't know”." ko="40문항이에요. 더 잘한다고 느끼는 쪽을 누르면 돼요. 축구를 잘 몰라도 괜찮아요. 모르는 사람이 나오면 “모름”을 누르세요." />
 					<div class="rate-pair">
 						<button type="button" class="rate-pick" id="pk-a"></button>
 						<span class="rate-vs">vs</span>
@@ -75,7 +75,7 @@ import RatingGuide from "../../components/RatingGuide.astro";
 	const skipped = new Set<string>();
 	let timer = 0;
 	// A set number of picks per person; they can keep going after it.
-	const QUESTIONS = 30;
+	const QUESTIONS = 40;
 	let sending = false;
 
 	const token = (() => {
