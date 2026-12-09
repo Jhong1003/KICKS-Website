@@ -17,6 +17,8 @@ interface Props {
 	noindex?: boolean;
 	/** Link-preview image for this page (a path under public/, e.g. from src/lib/og.ts); the site-wide /og-image.png otherwise. */
 	ogImage?: string;
+	/** Language when the visitor hasn't picked one (staff pages open in Korean). */
+	defaultLang?: "en" | "ko";
 }
 
 const {
@@ -25,6 +27,7 @@ const {
 	header = "default",
 	noindex = false,
 	ogImage: ogImagePath = homeOgImage(),
+	defaultLang,
 } = Astro.props;
 
 // Astro.site (set in astro.config.mjs) makes these absolute regardless of
@@ -36,7 +39,7 @@ const canonicalPath = /\/$|\.[a-z0-9]+$/i.test(Astro.url.pathname) ? Astro.url.p
 const canonicalUrl = new URL(canonicalPath, Astro.site).toString();
 ---
 
-<html lang="en">
+<html lang="en" data-default-lang={defaultLang}>
 	<head>
 		<!--
 			Language (see src/lib/i18n.ts). Runs before anything renders, so the
@@ -53,6 +56,8 @@ const canonicalUrl = new URL(canonicalPath, Astro.site).toString();
 						saved = localStorage.getItem(KEY);
 					} catch (e) {}
 					if (saved === "en" || saved === "ko") return saved;
+					var fixed = document.documentElement.getAttribute("data-default-lang");
+					if (fixed === "en" || fixed === "ko") return fixed;
 					var preferred = (navigator.languages && navigator.languages[0]) || navigator.language || "";
 					return preferred.toLowerCase().indexOf("ko") === 0 ? "ko" : "en";
 				}
