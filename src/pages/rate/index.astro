@@ -7,16 +7,16 @@ import T from "../../components/T.astro";
 import RatingGuide from "../../components/RatingGuide.astro";
 ---
 
-<BaseLayout title="Player Rating | KICKS" description="KICKS staff: rate players for team balancing." noindex defaultLang="ko">
+<BaseLayout title="팀 밸런스 설문 | KICKS" description="다음 리그 팀을 고르게 나누기 위한 짧은 설문이에요." noindex defaultLang="ko">
 	<main>
 		<section class="content-section rate" aria-labelledby="rate-title">
 			<p class="section-label"><T en="STAFF ONLY" ko="운영진 전용" /></p>
-			<h1 id="rate-title"><T en="Player Rating" ko="선수 평가" /></h1>
+			<h1 id="rate-title"><T en="Team Balance Survey" ko="팀 밸런스 설문" /></h1>
 			<p class="rate-sub" id="rate-session"></p>
 			<p class="rate-error" id="rate-error" hidden></p>
 
 			<div id="rate-body" hidden>
-				<T as="p" class="rate-lead" en="Your ratings are seen only by the club's staff page — never by other raters or on the site. They save by themselves as you go." ko="평가는 운영진 관리 화면에서만 보여요. 다른 평가자나 사이트에는 안 보여요. 하는 동안 자동으로 저장돼요." />
+				<T as="p" class="rate-lead" en="Only the president sees your answers. They're never shown to anyone else or on the site." ko="응답은 회장만 볼 수 있어요. 다른 사람이나 사이트에는 절대 공개되지 않아요." />
 				<label class="rate-name">
 					<T en="Your name" ko="내 이름" />
 					<input id="rate-who" type="text" maxlength="20" autocomplete="name" placeholder="예: 김운영" />
@@ -208,7 +208,7 @@ import RatingGuide from "../../components/RatingGuide.astro";
 			if (!response.ok) throw new Error(String(response.status));
 			const data = await response.json();
 			players = data.players;
-			$("rate-session").innerHTML = esc(data.title) + " · " + L(`${players.length} players`, `선수 ${players.length}명`);
+			$("rate-session").innerHTML = (["선수 평가", "팀 밸런스"].includes(data.title) ? "" : esc(data.title) + " · ") + L(`${players.length} players`, `선수 ${players.length}명`);
 		} catch {
 			fail("Couldn't load the rating. Try again in a moment.", "평가를 불러오지 못했어요. 잠시 후 다시 열어주세요.");
 			return;

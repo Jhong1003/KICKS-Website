@@ -162,7 +162,7 @@ export async function onRequest({ request, env }) {
         const players = validPlayers(body.players);
         if (!players) return respond({ error: 'players' }, 400);
         const id = newSessionId();
-        const title = cleanText(body.title, 40) || '선수 평가';
+        const title = cleanText(body.title, 40) || '팀 밸런스';
         await db.prepare(insertSessionSQL).bind(id, title, JSON.stringify(players), now).run();
         return respond({ id });
       }
