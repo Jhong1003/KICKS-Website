@@ -279,7 +279,7 @@ for (const p of profiles as Profile[]) {
 			L(`${T} teams of ${Math.floor(players.length / T)}–${Math.ceil(players.length / T)}`, `${T}팀 · 팀당 ${Math.floor(players.length / T)}~${Math.ceil(players.length / T)}명`),
 		].map((c) => `<span class="tb-chip">${c}</span>`).join("");
 		const warns: string[] = preCheck(players, { teams: T }).map((c) => `<li class="${c.fatal ? "tb-bad" : "tb-warn"}">${L(c.en, c.ko)}</li>`);
-		if (noPos.length) warns.push(`<li class="tb-warn">${L(`No position: ${names(noPos)}`, `포지션 없음: ${names(noPos)}`)}</li>`);
+		if (noPos.length) warns.push(`<li class="tb-dim">${L(`No position set: ${names(noPos)} — fine for anyone who plays anywhere; they count as neither defense nor attack.`, `포지션 안 정함: ${names(noPos)} — 정해진 포지션 없이 뛰는 선수면 그대로 두세요. 수비·공격 어느 쪽에도 안 세요.`)}</li>`);
 		const ties = boundaryTies(players, T);
 		if (ties.length) warns.push(`<li class="tb-warn">${L(`Same score at a group boundary: ${ties.join(", ")} — fine to leave; set by hand under Attendance & locks if needed.`, `그룹 경계에 같은 점수: ${ties.join(", ")} — 그대로 둬도 돼요.`)}</li>`);
 		const split = players.filter((p) => p.disagree).map((p) => p.name);
