@@ -4,6 +4,11 @@
 // Labels come in both languages (see src/lib/i18n.ts).
 
 import { weekLabel, type Lang } from "./i18n";
+import leaguesData from "../data/leagues.json";
+
+// Leagues that have a page. A league week planned ahead (e.g. next season's,
+// before its teams exist) gets no link until its league is added.
+const LEAGUE_IDS = new Set((leaguesData as { id: string }[]).map((league) => league.id));
 
 export type ScheduleEventType = "league" | "event" | "friendly" | "ceremony";
 
@@ -134,7 +139,7 @@ export function eventHref(event: ScheduleEvent): string | null {
 	// The #results hash scrolls straight to the Match Results section on
 	// load; ?week picks the tab (see WeeklyResults.astro's deep-link script).
 	// Weeks restart at 1 in every league, so the link names the league too.
-	if (event.type === "league" && event.league && event.week) {
+	if (event.type === "league" && event.league && event.week && LEAGUE_IDS.has(event.league)) {
 		return `/league/${event.league}/?week=${event.week}#results`;
 	}
 	return null;

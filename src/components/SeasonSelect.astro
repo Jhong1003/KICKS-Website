@@ -4,6 +4,7 @@
 // it just names the current one. Once SQL (D1) holds the season list, this
 // reads from there instead.
 import { leagues, currentSeason } from "../lib/leagues";
+import T from "./T.astro";
 
 interface Props {
 	/** Season shown now (default: the current one). */
@@ -18,7 +19,7 @@ if (!seasons.includes(current)) seasons.unshift(current);
 ---
 
 <label class="k-season">
-	<span class="visually-hidden">Season</span>
+	<span class="visually-hidden"><T en="Season" ko="시즌" /></span>
 	<select data-season-select>
 		{
 			seasons.map((season) => (

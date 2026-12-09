@@ -173,5 +173,20 @@ const isTied = (row: StandingsRow) => rows.filter((other) => other.rank === row.
 			padding-right: 7px;
 			padding-left: 7px;
 		}
+		/* Only the last three results, a bit smaller, so Form fits on screen. */
+		.k-form {
+			gap: 2px;
+		}
+		.k-form > span {
+			width: 16px;
+			height: 16px;
+			font-size: 0.6rem;
+		}
+		.k-form > span:nth-last-child(n + 4) {
+			display: none;
+		}
+		.k-standings-rank {
+			width: 28px;
+		}
 	}
 </style>

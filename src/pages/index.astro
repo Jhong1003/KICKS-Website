@@ -91,9 +91,10 @@ if (bannerMode(currentLeague.id, matchesData as BannerMatch[]) === "kickoff") {
 	seasonChips.push({ href: `/players/?league=${currentLeague.id}`, en: `${name} teams are out`, ko: `${name} 팀 발표` });
 }
 
-// Applications open.
+// Applications open: first in the row while recruiting, so it's never the
+// chip cut off at the right edge of a phone screen.
 if (recruitment.player_status === "open") {
-	seasonChips.push({ href: "/join/", en: `${recruitment.season} applications open`, ko: `${recruitment.season} 지원 시작` });
+	seasonChips.unshift({ href: "/join/", en: `${recruitment.season} applications open`, ko: `${recruitment.season} 지원 시작` });
 }
 
 // A new album in the last two weeks.
@@ -152,7 +153,7 @@ const chips = [...seasonChips.slice(0, 3), ...alwaysChips];
 			)
 		}
 
-		<h1 class="visually-hidden">KICKS · UIUC Korean futsal club</h1>
+		<h1 class="visually-hidden"><T en="KICKS · UIUC Korean futsal club" ko="KICKS · UIUC 한인 풋살 동아리" /></h1>
 
 		{
 			latestAlbums.length > 0 && (
