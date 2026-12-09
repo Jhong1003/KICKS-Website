@@ -30,7 +30,7 @@ import RatingGuide from "../../components/RatingGuide.astro";
 				</div>
 
 				<div id="pane-pair">
-					<T as="p" class="rate-hint" en="No football expertise needed. Tap whoever you think is better; tap “Don't know” if you don't know one of them. More picks = more accurate." ko="축구를 잘 몰라도 괜찮아요. 더 잘한다고 느끼는 쪽을 누르고, 모르는 사람이 있으면 “모름”을 눌러요. 많이 할수록 정확해져요." />
+					<T as="p" class="rate-hint" en="30 quick picks. Tap whoever you think is better — no football expertise needed. Don't know one of them? Tap “Don't know”." ko="30문항이에요. 더 잘한다고 느끼는 쪽을 누르면 돼요. 축구를 잘 몰라도 괜찮아요. 모르는 사람이 나오면 “모름”을 누르세요." />
 					<div class="rate-pair">
 						<button type="button" class="rate-pick" id="pk-a"></button>
 						<span class="rate-vs">vs</span>
@@ -41,6 +41,7 @@ import RatingGuide from "../../components/RatingGuide.astro";
 						<button type="button" class="rate-small" id="pk-skip"><T en="Don't know / skip" ko="모름 / 건너뛰기" /></button>
 						<button type="button" class="rate-small" id="pk-undo"><T en="Undo" ko="되돌리기" /></button>
 					</div>
+					<div class="rate-progress" aria-hidden="true"><span id="pk-bar"></span></div>
 					<p class="rate-hint" id="pk-count"></p>
 				</div>
 
@@ -73,6 +74,8 @@ import RatingGuide from "../../components/RatingGuide.astro";
 	let cur: [number, number] | null = null;
 	const skipped = new Set<string>();
 	let timer = 0;
+	// A set number of picks per person; they can keep going after it.
+	const QUESTIONS = 30;
 	let sending = false;
 
 	const token = (() => {
@@ -166,10 +169,11 @@ import RatingGuide from "../../components/RatingGuide.astro";
 			$("pk-a").innerHTML = label(cur[0]);
 			$("pk-b").innerHTML = label(cur[1]);
 		}
-		const target = players.length * 3;
-		$("pk-count").innerHTML = draft.c.length >= target
-			? L(`${draft.c.length} picks · enough! More makes it more accurate.`, `${draft.c.length}번 비교했어요 · 충분해요! 더 하면 더 정확해져요.`)
-			: L(`${draft.c.length} picks · about ${target} is ideal`, `${draft.c.length}번 비교했어요 · ${target}번쯤 하면 좋아요`);
+		const n = draft.c.length;
+		$("pk-bar").style.width = `${Math.min(100, (n / QUESTIONS) * 100)}%`;
+		$("pk-count").innerHTML = n >= QUESTIONS
+			? `<b>${L("Done — thank you! Press Send below.", "다 했어요, 고마워요! 아래 보내기를 눌러주세요.")}</b> ${L(`Feel free to keep going (${n} so far).`, `더 해줘도 좋아요 (지금 ${n}개).`)}`
+			: `${n} / ${QUESTIONS}`;
 	}
 
 	function pick(result: number) {
@@ -262,6 +266,8 @@ import RatingGuide from "../../components/RatingGuide.astro";
 		color: #8a1f1f;
 	}
 	.rate-lead,
+	.rate-progress { height: 6px; margin-top: 14px; background: #ecefe6; }
+	.rate-progress span { display: block; height: 100%; width: 0; background: var(--color-forest, #3f5128); transition: width 0.2s; }
 	.rate-hint {
 		font-size: 0.9rem;
 		line-height: 1.6;
