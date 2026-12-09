@@ -912,7 +912,7 @@ outside this repo can still hand its roster here and take results back as text
 codes.
 
 - `/rate/admin/` (owner key, kept for the tab as `kicks-ratings-owner-key`): paste the tool's `KICKS-RATE1:` code or one name per line
-  (", 신입" marks a newcomer) → "링크 만들기" makes a session and copies its rater
+  ("이름 (신입)" or ", 신입" marks a newcomer) → "링크 만들기" makes a session and copies its rater
   link `/rate/?s=<16-char random id>`. The tool can open the page pre-filled as
   `/rate/admin/#new=<code>`. Per session: raters so far, who rated, "결과 복사"
   (one `KICKS-RES1:` line per rater — base64url JSON `{v, who, p, s, c}`, the

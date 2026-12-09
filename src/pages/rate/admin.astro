@@ -40,8 +40,8 @@ const lastLeague = all.filter((p) => p.leagues.some((l) => l.league === latestLe
 						<button type="button" class="ra-small" data-fill="last"><T en={`Last league's players (${lastLeague.length})`} ko={`지난 리그 선수 불러오기 (${lastLeague.length}명)`} /></button>
 					</div>
 					<label class="ra-label">
-						<T en="Players — one per line. Add new people at the bottom with “, 신입”; delete anyone not playing." ko="선수 명단 — 한 줄에 한 명. 신입은 맨 아래에 “이름, 신입”으로 추가하고, 이번에 안 뛰는 사람은 지우세요." />
-						<textarea id="ra-roster" rows="8" placeholder={"홍길동\n김철수, 신입"}></textarea>
+						<T en="Players — one per line. Add new people as “Name (신입)”; delete anyone not playing." ko="선수 명단 — 한 줄에 한 명. 신입은 “이름 (신입)”으로 추가하고, 이번에 안 뛰는 사람은 지우세요." />
+						<textarea id="ra-roster" rows="8" placeholder={"홍길동\n김철수 (신입)"}></textarea>
 					</label>
 					<label class="ra-label">
 						<T en="Title (optional)" ko="제목 (안 써도 돼요)" />
