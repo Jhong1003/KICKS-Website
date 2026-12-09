@@ -12,12 +12,12 @@ const all = profiles as Profile[];
 const lastLeague = all.filter((p) => p.leagues.some((l) => l.league === latestLeague.id)).map((p) => p.name).sort((a, b) => a.localeCompare(b, "ko"));
 ---
 
-<BaseLayout title="Player Rating Admin | KICKS" description="KICKS staff: player rating links." noindex defaultLang="ko">
+<BaseLayout title="Team Balance Surveys | KICKS" description="KICKS staff: player rating links." noindex defaultLang="ko">
 	<main>
 		<section class="content-section ra" aria-labelledby="ra-title" data-last={JSON.stringify(lastLeague)}>
 			<p class="section-label"><T en="STAFF ONLY" ko="운영진 전용" /></p>
-			<h1 id="ra-title"><T en="Player Rating Links" ko="선수 평가 링크" /></h1>
-			<p><a href="/rate/balance/"><T en="Make teams from ratings →" ko="평가로 팀 짜기 →" /></a></p>
+			<h1 id="ra-title"><T en="Team Balance Surveys" ko="팀 밸런스 설문" /></h1>
+			<p><a href="/rate/balance/"><T en="Make teams from results →" ko="설문 결과로 팀 짜기 →" /></a></p>
 
 			<form id="ra-unlock" class="unlock-form">
 				<input
@@ -35,7 +35,7 @@ const lastLeague = all.filter((p) => p.leagues.some((l) => l.league === latestLe
 
 			<div id="ra-view" hidden>
 				<div class="ra-card">
-					<h2><T en="New rating link" ko="새 평가 링크 만들기" /></h2>
+					<h2><T en="New survey" ko="새 설문 만들기" /></h2>
 					<div class="ra-row">
 						<button type="button" class="ra-small" data-fill="last"><T en={`Last league's players (${lastLeague.length})`} ko={`지난 리그 선수 불러오기 (${lastLeague.length}명)`} /></button>
 					</div>
@@ -48,7 +48,7 @@ const lastLeague = all.filter((p) => p.leagues.some((l) => l.league === latestLe
 						<input id="ra-title-in" type="text" maxlength="40" placeholder="예: SP27 L1" />
 					</label>
 					<div class="ra-row">
-						<button type="button" class="button-primary" id="ra-create"><T en="Make link" ko="링크 만들기" /></button>
+						<button type="button" class="button-primary" id="ra-create"><T en="Make survey link" ko="설문 링크 만들기" /></button>
 						<span id="ra-count" class="ra-note"></span>
 					</div>
 				</div>
@@ -60,7 +60,7 @@ const lastLeague = all.filter((p) => p.leagues.some((l) => l.league === latestLe
 				</div>
 
 				<div class="ra-toolbar">
-					<h2><T en="Links" ko="만든 링크" /></h2>
+					<h2><T en="Surveys" ko="만든 설문" /></h2>
 					<button type="button" class="ra-small" id="ra-refresh"><T en="Refresh" ko="새로고침" /></button>
 				</div>
 				<ul id="ra-list" class="ra-list"></ul>
@@ -126,16 +126,16 @@ const lastLeague = all.filter((p) => p.leagues.some((l) => l.league === latestLe
 			return `<li class="ra-item" data-id="${s.id}">
 				<div class="ra-item-head">
 					<div><p class="ra-item-title">${esc(s.title)}</p>
-					<p class="ra-note">${day.format(new Date(s.created_at))} · ${L(`${s.players} players`, `선수 ${s.players}명`)} · <b>${L(`${s.raters} rater(s)`, `평가 ${s.raters}명 받음`)}</b></p></div>
+					<p class="ra-note">${day.format(new Date(s.created_at))} · ${L(`${s.players} players`, `선수 ${s.players}명`)} · <b>${L(`${s.raters} rater(s)`, `응답 ${s.raters}명`)}</b></p></div>
 				</div>
 				<div class="ra-row">
-					<button type="button" class="ra-small" data-act="link">${L("Copy rater link", "평가 링크 복사")}</button>
-					<button type="button" class="ra-small" data-act="show">${rows ? L("Hide", "접기") : L("Who rated", "누가 했나 보기")}</button>
+					<button type="button" class="ra-small" data-act="link">${L("Copy link", "링크 복사")}</button>
+					<button type="button" class="ra-small" data-act="show">${rows ? L("Hide", "접기") : L("Who answered", "응답한 사람")}</button>
 					<button type="button" class="ra-small ra-danger" data-act="delete">${armed === s.id ? L("Tap again to delete", "한 번 더 누르면 삭제") : L("Delete", "삭제")}</button>
 				</div>
 				${rows ? `<ul class="ra-raters">${rows.length ? rows.map((r) => `<li><b>${esc(r.who)}</b> · ${L(`${r.scored} scored, ${r.picks} picks`, `점수 ${r.scored}명, 비교 ${r.picks}번`)} · ${when.format(new Date(r.updated_at))}</li>`).join("") : `<li>${L("No one yet.", "아직 아무도 안 했어요.")}</li>`}</ul>` : ""}
 			</li>`;
-		}).join("") : `<li class="ra-note">${L("No links yet.", "아직 만든 링크가 없어요.")}</li>`;
+		}).join("") : `<li class="ra-note">${L("No surveys yet.", "아직 만든 설문이 없어요.")}</li>`;
 	}
 
 	async function refresh() {

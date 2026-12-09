@@ -29,7 +29,7 @@ for (const p of profiles as Profile[]) {
 	<main class="k-page tb" data-history={JSON.stringify(history)} data-last-league={latestLeague.id}>
 		<div class="k-page-head">
 			<h1 class="k-h1"><T en="Team Balance" ko="팀 편성" /></h1>
-			<a class="k-btn k-btn--line tb-small" href="/rate/admin/"><T en="Rating links" ko="평가 링크 만들기 · 관리" /></a>
+			<a class="k-btn k-btn--line tb-small" href="/rate/admin/"><T en="Surveys" ko="설문 만들기 · 관리" /></a>
 		</div>
 
 		<form id="tb-unlock" class="tb-row">
@@ -40,7 +40,7 @@ for (const p of profiles as Profile[]) {
 
 		<div id="tb-view" hidden>
 			<section class="tb-step">
-				<h2 class="tb-step-title"><span class="tb-num">1</span><T en="Pick a rating link" ko="평가 링크 고르기" /></h2>
+				<h2 class="tb-step-title"><span class="tb-num">1</span><T en="Pick a survey" ko="설문 고르기" /></h2>
 				<div class="tb-row">
 					<select id="tb-session" class="tb-session" aria-label="Rating link"></select>
 					<div class="tb-seg" id="tb-teams-seg" role="group" aria-label="Teams">
@@ -54,7 +54,7 @@ for (const p of profiles as Profile[]) {
 					<label class="tb-switch tb-row"><input type="checkbox" id="tb-use-picks" checked /> <T en="Use “who's better?” picks (pooled into one rating per player)" ko="“둘 중 누가 더 잘해?” 비교 결과도 반영 (선수마다 점수 1개로)" /></label>
 					<div class="tb-row">
 						<label class="tb-field"><T en="League weeks" ko="리그 주차 수" /><select id="tb-weeks">{[3, 4, 5, 6, 7, 8].map((n) => <option value={n} selected={n === 5}>{n}</option>)}</select></label>
-						<label class="tb-field"><T en="Newcomer score if unrated" ko="평가 없는 신입 점수" />
+						<label class="tb-field"><T en="Newcomer score if unrated" ko="응답 없는 신입 점수" />
 							<span class="tb-pair"><select id="tb-nlo"></select>~<select id="tb-nhi"></select></span>
 						</label>
 					</div>
@@ -181,10 +181,10 @@ for (const p of profiles as Profile[]) {
 			$("tb-view").hidden = false;
 			const day = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 			$<HTMLSelectElement>("tb-session").innerHTML = sessions.length
-				? sessions.map((s) => `<option value="${s.id}">${esc(s.title)} · ${day.format(new Date(s.created_at))} · ${tx(`${s.players} players · ${s.raters} rated`, `${s.players}명 · 평가 ${s.raters}명`)}</option>`).join("")
+				? sessions.map((s) => `<option value="${s.id}">${esc(s.title)} · ${day.format(new Date(s.created_at))} · ${tx(`${s.players} players · ${s.raters} rated`, `${s.players}명 · 응답 ${s.raters}명`)}</option>`).join("")
 				: `<option value="">—</option>`;
 			if (sessions.length) await pickSession(sessions[0].id);
-			else $("tb-session-note").innerHTML = L("No rating links yet. Make one at /rate/admin first.", "아직 평가 링크가 없어요. 먼저 /rate/admin에서 만드세요.");
+			else $("tb-session-note").innerHTML = L("No rating links yet. Make one at /rate/admin first.", "아직 설문이 없어요. 먼저 /rate/admin에서 만드세요.");
 		} catch { error("Couldn't load. Try again.", "불러오지 못했어요. 다시 시도해주세요."); }
 	}
 
@@ -196,8 +196,8 @@ for (const p of profiles as Profile[]) {
 		raw = { players: data.players, results: data.results };
 		const raters = (data.results as { who: string }[]).map((r) => r.who);
 		$("tb-session-note").innerHTML = raters.length
-			? L(`Raters: ${raters.join(", ")}. "Who's better?" picks from everyone are pooled into one extra rating per player (${MIN_PICKS}+ picks needed).`, `평가한 사람: ${raters.join(", ")}. "둘 중 누가 더 잘해?" 비교는 모두의 결과를 합쳐 선수마다 점수 1개로 바꿔서 같이 평균 내요 (선수당 비교 ${MIN_PICKS}번 이상일 때).`)
-			: L("No one has rated yet.", "아직 아무도 평가하지 않았어요.");
+			? L(`Raters: ${raters.join(", ")}. "Who's better?" picks from everyone are pooled into one extra rating per player (${MIN_PICKS}+ picks needed).`, `응답한 사람: ${raters.join(", ")}. "둘 중 누가 더 잘해?" 비교는 모두의 결과를 합쳐 선수마다 점수 1개로 바꿔서 같이 평균 내요 (선수당 비교 ${MIN_PICKS}번 이상일 때).`)
+			: L("No one has rated yet.", "아직 아무도 응답하지 않았어요.");
 		drawTeamsSeg();
 		$<HTMLSelectElement>("tb-weeks").value = String(saved.weeks);
 		fillRange();
@@ -286,9 +286,9 @@ for (const p of profiles as Profile[]) {
 		const ties = boundaryTies(players, T);
 		if (ties.length) warns.push(`<li class="tb-warn">${L(`Same score at a group boundary: ${ties.join(", ")} — fine to leave; set by hand under Attendance & locks if needed.`, `그룹 경계에 같은 점수: ${ties.join(", ")} — 그대로 둬도 돼요.`)}</li>`);
 		const split = players.filter((p) => p.disagree).map((p) => p.name);
-		if (split.length) warns.push(`<li>${L(`Raters disagree a lot: ${names(split)}`, `평가가 많이 갈린 선수: ${names(split)}`)}</li>`);
+		if (split.length) warns.push(`<li>${L(`Raters disagree a lot: ${names(split)}`, `응답이 많이 갈린 선수: ${names(split)}`)}</li>`);
 		const re = players.filter((p) => p.needsRating).length;
-		if (re) warns.push(`<li class="tb-dim">${L(`${re} player(s) have only one rating — more raters make it fairer.`, `평가가 1개뿐인 선수 ${re}명 — 평가자가 많을수록 정확해요.`)}</li>`);
+		if (re) warns.push(`<li class="tb-dim">${L(`${re} player(s) have only one rating — more raters make it fairer.`, `응답이 1개뿐인 선수 ${re}명 — 응답자가 많을수록 정확해요.`)}</li>`);
 		$("tb-checks").innerHTML = `<div class="tb-chips">${chips}</div>${warns.length ? `<ul>${warns.join("")}</ul>` : ""}`;
 	}
 
