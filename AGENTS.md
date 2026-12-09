@@ -888,6 +888,13 @@ cards whose HTML changed. Locally: `NODE_PATH=<dir with playwright> CHROME_PATH=
 - KakaoTalk caches previews per URL: an old share can keep its old picture; the
   Kakao developers "공유 디버거" clears it.
 
+### Staff tools (/staff)
+
+`/staff/` (reached by tapping the word "운영진" in the About page's "운영진 소개" heading — styled as plain text; noindex, robots-disallowed) lists the staff
+tools: match log (`/match-log/`), match-log import (`/match-log/import/`) and
+benefit usage (`/benefits/admin/`). Each keeps its own unlock. The team-balance
+pages (`/rate/admin`, `/rate/balance`) are owner-only and deliberately not listed.
+
 ### Member perks
 
 `/benefits` is the members-only coupon screen ("Member Benefits", linked from

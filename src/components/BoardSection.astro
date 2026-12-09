@@ -46,7 +46,12 @@ const members = (board as BoardMember[]).map((member) => ({
 
 <section class="k-section" aria-labelledby="board-title">
 	<div class="k-section-head">
-		<h2 class="k-h2" id="board-title"><T en="Meet the Board" ko="운영진 소개" /></h2>
+		<h2 class="k-h2" id="board-title">
+			<T>
+				<Fragment slot="en">Meet the <a class="board-staff-link" href="/staff/" rel="nofollow">Board</a></Fragment>
+				<Fragment slot="ko"><a class="board-staff-link" href="/staff/" rel="nofollow">운영진</a> 소개</Fragment>
+			</T>
+		</h2>
 	</div>
 	<div class="board-grid">
 		{
@@ -271,5 +276,11 @@ const members = (board as BoardMember[]).map((member) => ({
 			padding: 0 12px 14px;
 			font-size: 0.8rem;
 		}
+	}
+	/* The word "운영진" quietly opens the staff tools (/staff); it looks like plain heading text. */
+	.board-staff-link {
+		color: inherit;
+		text-decoration: none;
+		cursor: text;
 	}
 </style>
