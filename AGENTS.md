@@ -904,8 +904,10 @@ Restaurants and offers live in `src/data/perks.json` (`active: false` =
 ### Player ratings (/rate)
 
 Staff rate players for team balancing on their own phones, with no account.
-**Ratings are private**: never in this repo or in public HTML; only staff with
-the key see them (`/rate/admin`, `/rate/balance`). The older private tool
+**Ratings are private**: never in this repo or in public HTML. The scores need
+the owner key `RATINGS_OWNER_KEY` (one person — not shared with the board); the
+staff key `PERKS_ADMIN_KEY` can make/delete links and see who rated, never the
+scores. `/rate/balance` opens only with the owner key. The older private tool
 outside this repo can still hand its roster here and take results back as text
 codes.
 
@@ -937,8 +939,8 @@ Tests: `node --test tests/ratings.test.mjs`.
 
 ### Team balance (/rate/balance)
 
-Staff-only page that splits a rating session's players into 3–4 teams. Same
-staff key; the ratings come from `/api/ratings?s=<id>&results=1` in the browser
+Owner-only page (owner key, kept as `kicks-ratings-owner-key` in sessionStorage)
+that splits a rating session's players into 3–4 teams; the ratings come from `/api/ratings?s=<id>&results=1` in the browser
 and never leave it. Logic in [src/lib/team-balance.ts](src/lib/team-balance.ts),
 tests `node --test tests/team-balance.test.mjs`.
 

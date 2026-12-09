@@ -21,11 +21,13 @@ function sqliteD1() {
 const ORIGIN = 'https://kicksuiuc.com';
 const ASSETS = { fetch() { throw Error('API must not fall through to assets'); } };
 const KEY = 'staff-secret';
-const env = () => ({ VISITS_DB: sqliteD1(), PERKS_ADMIN_KEY: KEY, ASSETS });
+const OWNER = 'owner-secret';
+const env = () => ({ VISITS_DB: sqliteD1(), PERKS_ADMIN_KEY: KEY, RATINGS_OWNER_KEY: OWNER, ASSETS });
 
-async function call(e, { query = '', body, staff = false, rater = false, headers = {} } = {}) {
+async function call(e, { query = '', body, staff = false, owner = false, rater = false, headers = {} } = {}) {
   const h = { ...headers };
   if (staff) h.Authorization = `Bearer ${KEY}`;
+  if (owner) h.Authorization = `Bearer ${OWNER}`;
   if (rater) Object.assign(h, { Origin: ORIGIN, 'X-Kicks-Rate': '1' });
   if (body) h['Content-Type'] = 'application/json';
   const response = await worker.fetch(new Request(`${ORIGIN}/api/ratings${query}`, body ? { method: 'POST', body: JSON.stringify(body), headers: h } : { headers: h }), e);
@@ -70,8 +72,14 @@ test('staff create → raters submit → staff read results', async () => {
   assert.equal((await submit('tok-bbbbbbbbbbbbbbbb', 'B', {}, [[2, 0, 1]])).status, 200);
   assert.equal((await call(e, { body: { action: 'submit', s: 'zzzzzzzzzzzzzzzz', token: 'tok-aaaaaaaaaaaaaaaa', who: 'A', scores: { 0: 3 } }, rater: true })).status, 404);
 
-  assert.equal((await call(e, { query: `?s=${id}&results=1` })).status, 401, 'results need the staff key');
-  const res = await call(e, { query: `?s=${id}&results=1`, staff: true });
+  assert.equal((await call(e, { query: `?s=${id}&results=1` })).status, 401, 'results need a key');
+  assert.equal((await call(e, { query: `?s=${id}&results=1`, staff: true })).status, 401, 'the shared staff key can\'t see scores');
+  const who = await call(e, { query: `?s=${id}&raters=1`, staff: true });
+  assert.equal(who.status, 200);
+  assert.deepEqual(who.data.raters.map((r) => [r.who, r.scored, r.picks]), [['A', 1, 2], ['B', 0, 1]]);
+  assert.equal(JSON.stringify(who.data).includes('4.5'), false, 'no scores in the rater list');
+  assert.equal((await call(e, { query: '?list=1', owner: true })).status, 200, 'owner key works for staff calls too');
+  const res = await call(e, { query: `?s=${id}&results=1`, owner: true });
   assert.equal(res.data.results.length, 2);
   const a = res.data.results.find((r) => r.who === 'A');
   assert.deepEqual(a.s, { 0: 4.5 });

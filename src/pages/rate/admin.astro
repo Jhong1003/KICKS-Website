@@ -49,7 +49,7 @@ import T from "../../components/T.astro";
 					<button type="button" class="ra-small" id="ra-refresh"><T en="Refresh" ko="새로고침" /></button>
 				</div>
 				<ul id="ra-list" class="ra-list"></ul>
-				<T as="p" class="ra-note" en="“Copy results” copies one line per rater; paste them all into the team-balance tool's results box, then press 결과 추가 → 명단에 반영. Links stop working after 180 days." ko="“결과 복사”는 평가자마다 한 줄씩 복사해요. 팀 밸런스 도구의 결과 칸에 통째로 붙여넣고 “결과 추가 → 명단에 반영”을 누르면 돼요. 링크는 180일 뒤에 닫혀요." />
+				<T as="p" class="ra-note" en="This page shows who rated, never the scores. Links stop working after 180 days." ko="이 화면에서는 누가 평가했는지만 보이고 점수는 안 보여요. 링크는 180일 뒤에 닫혀요." />
 			</div>
 		</section>
 	</main>
@@ -57,10 +57,10 @@ import T from "../../components/T.astro";
 
 <script>
 	import { bilingualHtml as L } from "../../lib/i18n";
-	import { parseRoster, resultCode, type RatePlayer } from "../../lib/rate";
+	import { parseRoster } from "../../lib/rate";
 
 	type Session = { id: string; title: string; players: number; raters: number; created_at: number };
-	type Result = { who: string; s: Record<string, number>; c: [number, number, number][]; updated_at: number };
+	type Result = { who: string; scored: number; picks: number; updated_at: number };
 
 	const KEY = "kicks-perks-staff-key";
 	const $ = <E extends HTMLElement>(id: string) => document.getElementById(id) as E;
@@ -96,8 +96,9 @@ import T from "../../components/T.astro";
 		error("Wrong staff key.", "운영진 키가 맞지 않아요.");
 	}
 
-	async function results(id: string): Promise<{ players: RatePlayer[]; results: Result[] } | null> {
-		const response = await fetch(`/api/ratings?s=${id}&results=1`, { headers: auth() });
+	// Who rated and how much — the API leaves the scores out for the staff key.
+	async function results(id: string): Promise<{ raters: Result[] } | null> {
+		const response = await fetch(`/api/ratings?s=${id}&raters=1`, { headers: auth() });
 		if (response.status === 401) { locked(); return null; }
 		if (!response.ok) throw new Error(String(response.status));
 		return response.json();
@@ -114,10 +115,9 @@ import T from "../../components/T.astro";
 				<div class="ra-row">
 					<button type="button" class="ra-small" data-act="link">${L("Copy rater link", "평가 링크 복사")}</button>
 					<button type="button" class="ra-small" data-act="show">${rows ? L("Hide", "접기") : L("Who rated", "누가 했나 보기")}</button>
-					<button type="button" class="ra-small ra-main" data-act="copy" ${s.raters ? "" : "disabled"}>${L("Copy results", "결과 복사")}</button>
 					<button type="button" class="ra-small ra-danger" data-act="delete">${armed === s.id ? L("Tap again to delete", "한 번 더 누르면 삭제") : L("Delete", "삭제")}</button>
 				</div>
-				${rows ? `<ul class="ra-raters">${rows.length ? rows.map((r) => `<li><b>${esc(r.who)}</b> · ${L(`${Object.keys(r.s).length} scored, ${r.c.length} picks`, `점수 ${Object.keys(r.s).length}명, 비교 ${r.c.length}번`)} · ${when.format(new Date(r.updated_at))}</li>`).join("") : `<li>${L("No one yet.", "아직 아무도 안 했어요.")}</li>`}</ul>` : ""}
+				${rows ? `<ul class="ra-raters">${rows.length ? rows.map((r) => `<li><b>${esc(r.who)}</b> · ${L(`${r.scored} scored, ${r.picks} picks`, `점수 ${r.scored}명, 비교 ${r.picks}번`)} · ${when.format(new Date(r.updated_at))}</li>`).join("") : `<li>${L("No one yet.", "아직 아무도 안 했어요.")}</li>`}</ul>` : ""}
 			</li>`;
 		}).join("") : `<li class="ra-note">${L("No links yet.", "아직 만든 링크가 없어요.")}</li>`;
 	}
@@ -134,7 +134,7 @@ import T from "../../components/T.astro";
 			$("ra-view").hidden = false;
 			for (const id of open.keys()) {
 				const data = await results(id);
-				if (data) open.set(id, data.results);
+				if (data) open.set(id, data.raters);
 			}
 			renderList(sessions);
 		} catch {
@@ -189,14 +189,8 @@ import T from "../../components/T.astro";
 			if (act === "link") return copy(linkFor(id), "Copied ✓", "복사됨 ✓", button);
 			if (act === "show") {
 				if (open.has(id)) open.delete(id);
-				else { const data = await results(id); if (!data) return; open.set(id, data.results); }
+				else { const data = await results(id); if (!data) return; open.set(id, data.raters); }
 				return refresh();
-			}
-			if (act === "copy") {
-				const data = await results(id);
-				if (!data) return;
-				const text = data.results.map((r) => resultCode(r.who, data.players, r.s, r.c)).join("\n");
-				return copy(text, `Copied ${data.results.length} ✓`, `${data.results.length}명 복사됨 ✓`, button);
 			}
 			if (act === "delete") {
 				if (armed !== id) { armed = id; return refresh(); }

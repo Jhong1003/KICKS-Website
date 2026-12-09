@@ -30,10 +30,10 @@ for (const p of profiles as Profile[]) {
 		<div class="k-page-head">
 			<h1 class="k-h1"><T en="Team Balance" ko="팀 편성" /></h1>
 		</div>
-		<T as="p" class="tb-note" en="Staff only. Scores come from a rating link and are shown only here, after the staff key." ko="운영진 전용이에요. 점수는 평가 링크에서 가져오고, 운영진 키를 넣은 이 화면에서만 보여요." />
+		<T as="p" class="tb-note" en="Owner only. Scores are shown only here, with the owner key — other staff can't see them." ko="점수 열람 키가 있는 사람만 볼 수 있어요. 다른 운영진도 점수는 못 봐요." />
 
 		<form id="tb-unlock" class="tb-row">
-			<input type="password" id="tb-key" class="tb-input" autocomplete="off" placeholder="Staff key" data-i18n-attrs={JSON.stringify({ placeholder: { en: "Staff key", ko: "운영진 키" } })} required />
+			<input type="password" id="tb-key" class="tb-input" autocomplete="off" placeholder="Owner key" data-i18n-attrs={JSON.stringify({ placeholder: { en: "Owner key", ko: "점수 열람 키" } })} required />
 			<button class="k-btn" type="submit"><T en="Open" ko="열기" /></button>
 		</form>
 		<p id="tb-error" class="tb-error" hidden></p>
@@ -126,7 +126,8 @@ for (const p of profiles as Profile[]) {
 	type Session = { id: string; title: string; players: number; raters: number; created_at: number };
 	type Saved = { pos?: Record<string, Position | "">; gk: Record<string, boolean>; lock: Record<string, number | null>; tier: Record<string, 0 | 1 | 2 | null>; avail: Record<string, Avail[]>; teams: number; weeks: number; nlo: number; nhi: number };
 
-	const KEY = "kicks-perks-staff-key";
+	// Its own key, not the shared staff key: only the owner sees the scores.
+	const KEY = "kicks-ratings-owner-key";
 	const $ = <E extends HTMLElement>(id: string) => document.getElementById(id) as E;
 	const root = document.querySelector<HTMLElement>(".tb")!;
 	const history = JSON.parse(root.dataset.history ?? "{}") as Record<string, { rate: number | null; team: string | null; pos: Position | null }>;
@@ -159,7 +160,7 @@ for (const p of profiles as Profile[]) {
 	}
 
 	function error(en: string, ko: string) { $("tb-error").innerHTML = L(en, ko); $("tb-error").hidden = false; }
-	function locked() { setKey(""); $("tb-view").hidden = true; $("tb-unlock").hidden = false; error("Wrong staff key.", "운영진 키가 맞지 않아요."); }
+	function locked() { setKey(""); $("tb-view").hidden = true; $("tb-unlock").hidden = false; error("Wrong key. This page needs the owner key (RATINGS_OWNER_KEY), not the staff key.", "키가 맞지 않아요. 이 화면은 운영진 키가 아니라 점수 열람 키(RATINGS_OWNER_KEY)로만 열려요."); }
 
 	async function api(url: string) {
 		const response = await fetch(url, { headers: auth() });
