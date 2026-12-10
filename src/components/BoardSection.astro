@@ -63,7 +63,14 @@ const members = (board as BoardMember[]).map((member) => ({
 						</span>
 						<span class="board-name">{member.name}</span>
 						<span class="board-name-en">{member.name_en}</span>
-						<span class="board-role"><T en={member.role} ko={ROLE_KO[member.role] ?? member.role} /></span>
+						<span class="board-role">
+							{member.role === "President" ? (
+								// The president's own way in to the team balance pages; looks like plain text.
+								<a class="board-staff-link" href="/rate/balance/" rel="nofollow"><T en={member.role} ko={ROLE_KO[member.role] ?? member.role} /></a>
+							) : (
+								<T en={member.role} ko={ROLE_KO[member.role] ?? member.role} />
+							)}
+						</span>
 						{member.fun_fact && (
 							<span class="board-fact"><T en={member.fun_fact_en ?? member.fun_fact} ko={member.fun_fact} /></span>
 						)}
