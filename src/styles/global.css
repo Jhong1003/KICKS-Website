@@ -5804,3 +5804,64 @@ html[data-season="christmas"] .sch-next-label {
 	color: #b3261e;
 
 }
+
+
+/* Santa's sleigh flies right to left across the header, once per visit, on the
+   homepage (index.astro); a small tree stands on the footer's snow. Drawings in
+   public/season/. */
+html[data-season="christmas"] .xmas-sleigh {
+
+	display: block !important;
+	position: absolute;
+	top: 6px;
+	left: 0;
+	right: 0;
+	height: 70px;
+	overflow: hidden;
+	z-index: 60;
+	pointer-events: none;
+
+}
+
+html[data-season="christmas"] .xmas-sleigh img {
+
+	display: block;
+	width: 170px;
+	height: auto;
+	transform: translate(calc(100vw + 20px), 22px);
+	animation: kicks-sleigh 7.5s ease-in-out 0.8s 1 both;
+
+}
+
+@keyframes kicks-sleigh {
+
+	0% { transform: translate(calc(100vw + 20px), 22px); }
+	25% { transform: translate(calc(75vw - 40px), 8px); }
+	50% { transform: translate(calc(50vw - 85px), 16px); }
+	75% { transform: translate(calc(25vw - 130px), 4px); }
+	100% { transform: translate(-200px, -10px); }
+
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+	html[data-season="christmas"] .xmas-sleigh {
+
+		display: none !important;
+
+	}
+
+}
+
+html[data-season="christmas"] .k-footer::after {
+
+	content: "";
+	position: absolute;
+	right: max(var(--k-gutter), calc((100% - var(--k-max)) / 2));
+	top: -52px;
+	width: 48px;
+	height: 64px;
+	background: url("/season/tree.svg") no-repeat center bottom / contain;
+	pointer-events: none;
+
+}

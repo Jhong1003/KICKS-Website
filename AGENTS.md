@@ -727,7 +727,9 @@ edge, light slow snow (pale blue-gray ❄ flakes of mixed sizes on wide tiles so
 they never line up; no motion under reduced motion), snow resting on the footer, a
 red Next up card on the schedule, Christmas text in the notice strip and the logo
 easter egg, and in the keeper and free kick games a santa hat on the keeper and a
-red-and-green ball (src/lib/christmas-canvas.ts — looks only, no rule changes). Preview any time with `?theme=halloween` or `?theme=christmas` (sticks for the
+red-and-green ball (src/lib/christmas-canvas.ts — looks only, no rule changes). The homepage also has Santa's sleigh
+crossing the header once per visit (sessionStorage `kicks-sleigh`, hidden under reduced
+motion), and a small tree stands on the footer snow; drawings in `public/season/`. Preview any time with `?theme=halloween` or `?theme=christmas` (sticks for the
 tab; `?theme=none` turns it off). Without JavaScript nothing is themed.
 
 ### Full Matches encryption
