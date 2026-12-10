@@ -5815,7 +5815,7 @@ html[data-season="christmas"] .sch-next-label {
 
 
 /* Santa's sleigh flies right to left across the header on the homepage
-   (index.astro): a 7.5 s flight, then 30 s off screen, on repeat; a small tree stands on the footer's snow. Drawings in
+   (index.astro, whose script glides it across, easing off at random spots, every 45 s); a small tree stands on the footer's snow. Drawings in
    public/season/. */
 html[data-season="christmas"] .xmas-sleigh {
 
@@ -5837,19 +5837,6 @@ html[data-season="christmas"] .xmas-sleigh img {
 	width: 170px;
 	height: auto;
 	transform: translate(calc(100vw + 20px), 22px);
-	animation: kicks-sleigh 37.5s linear 0.8s infinite both;
-
-}
-
-@keyframes kicks-sleigh {
-
-	/* the flight is the first 20% (7.5 s); the other 30 s it waits off screen */
-	0% { transform: translate(calc(100vw + 20px), 22px); animation-timing-function: ease-in-out; }
-	5% { transform: translate(calc(75vw - 40px), 8px); animation-timing-function: ease-in-out; }
-	10% { transform: translate(calc(50vw - 85px), 16px); animation-timing-function: ease-in-out; }
-	15% { transform: translate(calc(25vw - 130px), 4px); animation-timing-function: ease-in-out; }
-	20%,
-	100% { transform: translate(-200px, -10px); }
 
 }
 

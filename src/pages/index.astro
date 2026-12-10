@@ -123,10 +123,50 @@ const chips = [...seasonChips.slice(0, 3), ...alwaysChips];
 >
 	<EventPopup />
 	<TeamRevealPopup league={currentLeague} />
-	{/* Christmas only (global.css): Santa's sleigh crosses the header every 30 s */}
+	{/* Christmas only (global.css): Santa's sleigh glides across the header, easing
+	    off at a couple of random spots, once every 45 s */}
 	<div class="season-deco xmas-sleigh" aria-hidden="true">
 		<img src="/season/sleigh.svg" alt="" width="240" height="72" />
 	</div>
+	<script is:inline>
+		(function () {
+			var img = document.querySelector(".xmas-sleigh img");
+			if (!img || !img.animate || document.documentElement.dataset.season !== "christmas") return;
+			if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+			var EVERY = 45000; // a new pass starts every 45 s
+			function fly() {
+				// Glides across smoothly, bobbing up and down, and eases off for a moment
+				// at 0–2 random spots (somewhere different every pass).
+				var W = window.innerWidth, x0 = W + 20, x1 = -200;
+				var cruise = 5500 + Math.random() * 3000; // ms for the glide itself
+				var v = (x0 - x1) / cruise;
+				var slows = [];
+				for (var n = Math.floor(Math.random() * 3); n > 0; n--) {
+					slows.push({ at: x1 + (x0 - x1) * (0.2 + Math.random() * 0.6), extra: 600 + Math.random() * 1000 });
+				}
+				var phase = Math.random() * Math.PI * 2, step = 16, frames = [], t = 0;
+				for (var x = x0; ; x -= step) {
+					if (x < x1) x = x1;
+					frames.push({ x: x, t: t });
+					if (x === x1) break;
+					var dt = step / v;
+					slows.forEach(function (s) {
+						// a smooth bump: slower near the spot, normal speed again either side
+						var g = Math.exp(-Math.pow((x - s.at) / 45, 2));
+						dt += g * (s.extra / (Math.sqrt(Math.PI) * 45 / step));
+					});
+					t += dt;
+				}
+				var keyframes = frames.map(function (f) {
+					var y = 13 + 9 * Math.sin((f.x / 260) + phase);
+					return { transform: "translate(" + f.x.toFixed(1) + "px, " + y.toFixed(1) + "px)", offset: f.t / t };
+				});
+				img.animate(keyframes, { duration: t, easing: "linear", fill: "none" });
+				setTimeout(fly, EVERY);
+			}
+			setTimeout(fly, 800);
+		})();
+	</script>
 	{/* Tells search engines what KICKS is (shown in Google's results/knowledge panel). */}
 	<script
 		type="application/ld+json"
