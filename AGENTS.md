@@ -955,7 +955,8 @@ tests `node --test tests/team-balance.test.mjs`.
 - "Who's better?" picks from all raters are pooled (Bradley–Terry, one
   same-as-average pick per player as a prior) and put on the 1–5 scale using the
   1–5 scores (same mean/spread; mean 3, spread 1 if there are none). A player
-  with 3+ picks gets that as one extra rating. Off switch under
+  with 3+ picks from 2+ different people gets that as one extra rating (the
+  roster shows "비교 3.47 (4명·12번)", or "부족" when short). Off switch under
   "설정 더 보기" (`pickScores` in team-balance.ts).
 - Score = mean of the staff ratings (not rounded); ratings ≥1.5 apart are flagged
   "이견". Newcomers with fewer than 2 ratings use the chosen default range
@@ -970,6 +971,7 @@ tests `node --test tests/team-balance.test.mjs`.
 - Plans are ranked by broken rules, gap (0.05 steps), position spread, top-group gap, attendance,
   newcomer gap, repeated teammates from last league, exact gap. Seeded search,
   up to 3 plans.
+- Attendance isn't tracked for now: every week starts as "coming" (✓).
 - Week check per team: confirmed ≥7 ok; confirmed + expected ≥7.5 expected;
   possible <7 short (confirm blocked). "확인" plans need a written reason.
 - Answers from other surveys are pooled for the players they share with the

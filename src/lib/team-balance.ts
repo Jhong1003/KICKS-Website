@@ -30,6 +30,8 @@ export interface RaterResult {
 
 /** A player needs this many picks before the picks turn into a score. */
 export const MIN_PICKS = 3;
+/** ...and picks from at least this many different people. */
+export const MIN_PICKERS = 2;
 
 /**
  * Turn everyone's "who's better?" picks into a 1–5 score per player (null when
@@ -38,12 +40,19 @@ export const MIN_PICKS = 3;
  * strengths are put on the 1–5 scale using the 1–5 scores where they exist
  * (same mean and spread); with no scores, mean 3 and spread 1.
  */
-export function pickScores(n: number, results: RaterResult[], anchor: (number | null)[] = []): { score: (number | null)[]; picks: number[] } {
+export function pickScores(n: number, results: RaterResult[], anchor: (number | null)[] = []): { score: (number | null)[]; picks: number[]; pickers: number[] } {
 	const games: [number, number, number][] = [];
-	for (const r of results) for (const [a, b, w] of r.c ?? []) if (a >= 0 && b >= 0 && a < n && b < n && a !== b) games.push([a, b, w]);
+	const by: Set<number>[] = Array.from({ length: n }, () => new Set());
+	results.forEach((r, k) => {
+		for (const [a, b, w] of r.c ?? []) {
+			if (a >= 0 && b >= 0 && a < n && b < n && a !== b) { games.push([a, b, w]); by[a].add(k); by[b].add(k); }
+		}
+	});
 	const picks = Array(n).fill(0);
 	for (const [a, b] of games) { picks[a]++; picks[b]++; }
-	if (!games.length) return { score: Array(n).fill(null), picks };
+	const pickers = by.map((x) => x.size);
+	const enough = (i: number) => picks[i] >= MIN_PICKS && pickers[i] >= MIN_PICKERS;
+	if (!games.length) return { score: Array(n).fill(null), picks, pickers };
 	// MM updates on strengths p (theta = log p); index n is the "average player" prior.
 	const p = Array(n + 1).fill(1);
 	const all: [number, number, number][] = [...games, ...Array.from({ length: n }, (_, i) => [i, n, 2] as [number, number, number])];
@@ -64,16 +73,16 @@ export function pickScores(n: number, results: RaterResult[], anchor: (number | 
 		if (change < 1e-6) break;
 	}
 	const theta = p.slice(0, n).map((x) => Math.log(x / p[n]));
-	const used = theta.map((_, i) => i).filter((i) => picks[i] >= MIN_PICKS);
-	if (!used.length) return { score: Array(n).fill(null), picks };
+	const used = theta.map((_, i) => i).filter(enough);
+	if (!used.length) return { score: Array(n).fill(null), picks, pickers };
 	const meanOf = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
 	const sdOf = (xs: number[]) => { const m = meanOf(xs); return Math.sqrt(meanOf(xs.map((x) => (x - m) ** 2))); };
 	const both = used.filter((i) => typeof anchor[i] === "number");
 	const tm = meanOf(used.map((i) => theta[i])), ts = sdOf(used.map((i) => theta[i])) || 1;
 	let mean = 3, sd = 1;
 	if (both.length >= 5) { mean = meanOf(both.map((i) => anchor[i] as number)); sd = sdOf(both.map((i) => anchor[i] as number)) || 1; }
-	const score = theta.map((t, i) => (picks[i] >= MIN_PICKS ? Math.min(5, Math.max(1, mean + ((t - tm) / ts) * sd)) : null));
-	return { score, picks };
+	const score = theta.map((t, i) => (enough(i) ? Math.min(5, Math.max(1, mean + ((t - tm) / ts) * sd)) : null));
+	return { score, picks, pickers };
 }
 
 export interface RatedPlayer {
@@ -93,6 +102,8 @@ export interface RatedPlayer {
 	/** Score from the "who's better?" picks (counted as one more rating), if any. */
 	pickScore?: number | null;
 	picks?: number;
+	/** How many different people's picks include this player. */
+	pickers?: number;
 }
 
 /** Combine every rater's scores into one score per player. */
@@ -108,7 +119,7 @@ export function aggregateRatings(
 	return players.map(([name, newbie], index) => {
 		const pickScore = fromPicks.score[index];
 		const values = [...scoreOf(index), ...(pickScore != null ? [pickScore] : [])];
-		const extra = { pickScore, picks: fromPicks.picks[index] };
+		const extra = { pickScore, picks: fromPicks.picks[index], pickers: fromPicks.pickers[index] };
 		const raters = values.length;
 		const disagree = raters >= 2 && Math.max(...values) - Math.min(...values) >= 1.5;
 		if (raters >= 2) {

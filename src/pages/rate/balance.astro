@@ -322,7 +322,8 @@ for (const p of profiles as Profile[]) {
 		players = rated.map((r) => {
 			const h = history[r.name];
 			const avail = (saved.avail[r.name] ?? []).slice(0, saved.weeks);
-			while (avail.length < saved.weeks) avail.push("?");
+			// Attendance isn't tracked for now: everyone counts as coming unless set otherwise.
+			while (avail.length < saved.weeks) avail.push("y");
 			return {
 				...r,
 				gk: !!saved.gk[r.name],
@@ -354,7 +355,7 @@ for (const p of profiles as Profile[]) {
 		const sorted = players.map((p, i) => i).sort((a, b) => players[b].center - players[a].center || players[a].name.localeCompare(players[b].name, "ko"));
 		$("tb-roster").innerHTML = sorted.map((i) => {
 			const p = players[i];
-			const score = (p.lo !== p.hi ? `${p.lo}~${p.hi}` : fmt(p.center)) + (p.pickScore != null ? `<span class="tb-sub">${L(`picks ${fmt(p.pickScore)}`, `비교 ${fmt(p.pickScore)}`)}</span>` : "");
+			const score = (p.lo !== p.hi ? `${p.lo}~${p.hi}` : fmt(p.center)) + (p.pickScore != null ? `<span class="tb-sub">${L(`picks ${fmt(p.pickScore)} (${p.pickers} people · ${p.picks})`, `비교 ${fmt(p.pickScore)} (${p.pickers}명·${p.picks}번)`)}</span>` : p.picks ? `<span class="tb-sub">${L(`${p.pickers} people · ${p.picks} picks — not enough`, `비교 ${p.pickers}명·${p.picks}번 — 부족`)}</span>` : "");
 			const flags = [
 				p.newbie ? `<span class="tb-tag">${L("new", "신입")}</span>` : "",
 				p.disagree ? `<span class="tb-tag tb-tag--warn">${L("split", "이견")}</span>` : "",
