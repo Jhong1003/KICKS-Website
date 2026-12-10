@@ -49,6 +49,7 @@ for (const p of profiles as Profile[]) {
 					</div>
 				</div>
 				<p id="tb-session-note" class="tb-note"></p>
+				<div id="tb-pool" class="tb-pool"></div>
 				<details class="tb-more" id="tb-raters-box" hidden>
 					<summary><T en="Answers by person" ko="사람별 응답 보기" /></summary>
 					<T as="p" class="tb-note" en="Tap a player to leave that one answer out (tap again to bring it back)." ko="선수 이름을 누르면 이 사람이 그 선수에게 한 응답만 빠져요. 다시 누르면 돌아와요." />
@@ -130,7 +131,7 @@ for (const p of profiles as Profile[]) {
 	} from "../../lib/team-balance";
 
 	type Session = { id: string; title: string; players: number; raters: number; created_at: number };
-	type Saved = { skip?: Record<string, string[]>; excluded?: string[]; usePicks?: boolean; pos?: Record<string, Position | "">; gk: Record<string, boolean>; lock: Record<string, number | null>; tier: Record<string, 0 | 1 | 2 | null>; avail: Record<string, Avail[]>; teams: number; weeks: number; nlo: number; nhi: number };
+	type Saved = { pool?: Record<string, boolean>; skip?: Record<string, string[]>; excluded?: string[]; usePicks?: boolean; pos?: Record<string, Position | "">; gk: Record<string, boolean>; lock: Record<string, number | null>; tier: Record<string, 0 | 1 | 2 | null>; avail: Record<string, Avail[]>; teams: number; weeks: number; nlo: number; nhi: number };
 
 	// Its own key, not the shared staff key: only the owner sees the scores.
 	const KEY = "kicks-ratings-owner-key";
@@ -167,11 +168,21 @@ for (const p of profiles as Profile[]) {
 		for (const ch of [...names].sort().join("\n")) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0;
 		return `kicks-balance-r${h.toString(36)}`;
 	}
-	function store() { try { localStorage.setItem(savedKey, JSON.stringify(saved)); } catch {} }
+	// Leave-outs belong to the answers, not the league: kept once for all surveys.
+	const LEAVE_KEY = "kicks-balance-leaveouts";
+	function store() {
+		try {
+			const { skip, excluded, ...rest } = saved;
+			localStorage.setItem(savedKey, JSON.stringify(rest));
+			localStorage.setItem(LEAVE_KEY, JSON.stringify({ skip: skip ?? {}, excluded: excluded ?? [] }));
+		} catch {}
+	}
 	function load(key: string, oldKey: string): Saved {
 		try {
 			const text = localStorage.getItem(key) ?? localStorage.getItem(oldKey) ?? "{}";
-			return { ...blankSaved(), ...JSON.parse(text) };
+			const own = JSON.parse(text);
+			const leave = JSON.parse(localStorage.getItem(LEAVE_KEY) || "null") ?? { skip: own.skip ?? {}, excluded: own.excluded ?? [] };
+			return { ...blankSaved(), ...own, skip: leave.skip, excluded: leave.excluded };
 		} catch { return blankSaved(); }
 	}
 
@@ -210,28 +221,31 @@ for (const p of profiles as Profile[]) {
 		if (!data) return;
 		savedKey = rosterKey((data.players as [string, number][]).map((p) => p[0]));
 		saved = load(savedKey, `kicks-balance-${id}`);
-		// Answers from other surveys with the same names are pooled in too
-		// (people sometimes answer a different link for the same league).
+		// Answers from other surveys are pooled in for the players they share
+		// (a second link for the same league, or returning members from an
+		// earlier one). Each survey can be switched off; on by default.
 		const names = (data.players as [string, number][]).map((p) => p[0]);
-		const key = [...names].sort().join("\n");
 		const index = new Map(names.map((n, i) => [n, i]));
 		const results = [...data.results];
 		mergedFrom = [];
 		for (const other of allSessions) {
-			if (other.id === id || other.players !== names.length || !other.raters) continue;
+			if (other.id === id || !other.raters) continue;
 			const more = await api(`/api/ratings?s=${other.id}&results=1`);
 			if (!more) return;
 			const theirs = (more.players as [string, number][]).map((p) => p[0]);
-			if ([...theirs].sort().join("\n") !== key) continue;
+			const shared = theirs.filter((n) => index.has(n)).length;
+			if (shared < 2) continue;
+			const on = saved.pool?.[other.id] !== false;
+			mergedFrom.push({ id: other.id, title: other.title, created_at: other.created_at, n: more.results.length, shared, on });
+			if (!on) continue;
 			const map = (i: number) => index.get(theirs[i]) ?? -1;
 			for (const r of more.results as RaterResult[]) {
 				results.push({
 					...r,
-					s: Object.fromEntries(Object.entries(r.s ?? {}).map(([i, v]) => [String(map(Number(i))), v])),
+					s: Object.fromEntries(Object.entries(r.s ?? {}).map(([i, v]) => [String(map(Number(i))), v]).filter(([i]) => i !== "-1")),
 					c: (r.c ?? []).map(([a, b, w]) => [map(a), map(b), w] as [number, number, number]).filter(([a, b]) => a >= 0 && b >= 0),
 				});
 			}
-			mergedFrom.push({ title: other.title, created_at: other.created_at, n: more.results.length });
 		}
 		raw = { players: data.players, results };
 		drawTeamsSeg();
@@ -243,7 +257,7 @@ for (const p of profiles as Profile[]) {
 
 	// Each person's answers, with a switch to leave someone out of the scores.
 	let allSessions: Session[] = [];
-	let mergedFrom: { title: string; created_at: number; n: number }[] = [];
+	let mergedFrom: { id: string; title: string; created_at: number; n: number; shared: number; on: boolean }[] = [];
 
 	function drawRaters() {
 		if (!raw) return;
@@ -253,11 +267,10 @@ for (const p of profiles as Profile[]) {
 		$("tb-session-note").innerHTML = list.length
 			? L(`${list.length} answered${excluded.size ? ` · ${list.length - used} left out` : ""}. “Who's better?” picks are combined into one extra score per player.`, `응답 ${list.length}명${excluded.size ? ` · ${list.length - used}명 제외` : ""}. "둘 중 누가 더 잘해?" 비교는 모두 합쳐서 선수마다 점수 1개로 같이 평균 내요.`)
 			: L("No one has answered yet.", "아직 아무도 응답하지 않았어요.");
-		if (mergedFrom.length) {
-			const day = new Intl.DateTimeFormat(document.documentElement.lang === "ko" ? "ko-KR" : "en-US", { month: "numeric", day: "numeric" });
-			const from = mergedFrom.map((m) => `${esc(m.title)} (${day.format(new Date(m.created_at))}) ${m.n}${tx("", "명")}`).join(", ");
-			$("tb-session-note").innerHTML += `<br>${L(`Includes answers from other surveys with the same players: ${from}.`, `선수 명단이 같은 다른 설문 응답도 합쳤어요: ${from}.`)}`;
-		}
+		const day = new Intl.DateTimeFormat(document.documentElement.lang === "ko" ? "ko-KR" : "en-US", { month: "numeric", day: "numeric" });
+		$("tb-pool").innerHTML = mergedFrom.length
+			? `<p class="tb-dim">${L("Also using answers from other surveys (only for players in this one):", "다른 설문 응답도 합치는 중 (이 설문에 있는 선수만):")}</p>` + mergedFrom.map((m) => `<label class="tb-switch tb-pool-row"><input type="checkbox" data-pool="${m.id}" ${m.on ? "checked" : ""} /> ${esc(m.title)} · ${day.format(new Date(m.created_at))} · ${L(`${m.shared} same players · ${m.n} answered`, `겹치는 선수 ${m.shared}명 · 응답 ${m.n}명`)}</label>`).join("")
+			: "";
 		$("tb-raters-box").hidden = !list.length;
 		const when = new Intl.DateTimeFormat(document.documentElement.lang === "ko" ? "ko-KR" : "en-US", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" });
 		const name = (i: number) => esc(raw!.players[i]?.[0] ?? "?");
@@ -522,6 +535,11 @@ for (const p of profiles as Profile[]) {
 		saved.teams = Number(b.dataset.teams); drawTeamsSeg(); for (const k of Object.keys(saved.lock)) if ((saved.lock[k] ?? -1) >= saved.teams) saved.lock[k] = null; store(); build();
 	});
 	$<HTMLInputElement>("tb-adv").addEventListener("change", (e) => root.classList.toggle("is-adv", (e.target as HTMLInputElement).checked));
+	$("tb-pool").addEventListener("change", (e) => {
+		const box = (e.target as HTMLElement).closest<HTMLInputElement>("[data-pool]"); if (!box) return;
+		(saved.pool ??= {})[box.dataset.pool!] = box.checked; store();
+		pickSession(sessionId);
+	});
 	$("tb-raters").addEventListener("click", (e) => {
 		const b = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-skip]"); if (!b || !raw) return;
 		const [k, i] = b.dataset.skip!.split(":").map(Number);
@@ -685,6 +703,9 @@ for (const p of profiles as Profile[]) {
 	.tb:not(.is-adv) .tb-adv, .tb:not(.is-adv) .tb-adv-only { display: none; }
 	.tb-roster td { vertical-align: middle; }
 	.tb-score { font-variant-numeric: tabular-nums; font-weight: 600; }
+	.tb-pool { font-size: 0.86rem; }
+	.tb-pool .tb-dim { margin: 6px 0 2px; }
+	.tb-pool-row { display: flex; margin: 4px 0; font-weight: 500; }
 	.tb-rater { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--k-line); background: #fff; }
 	.tb-rater.is-off { opacity: 0.5; }
 	.tb-rater-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }

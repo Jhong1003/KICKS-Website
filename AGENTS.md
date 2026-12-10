@@ -971,15 +971,19 @@ tests `node --test tests/team-balance.test.mjs`.
   up to 3 plans.
 - Week check per team: confirmed ≥7 ok; confirmed + expected ≥7.5 expected;
   possible <7 short (confirm blocked). "확인" plans need a written reason.
-- Surveys with exactly the same names (any order) are pooled: picking one also
-  pulls in the others' answers, matched by player name, and the note says so.
+- Answers from other surveys are pooled for the players they share with the
+  picked one (matched by name; others' answers about players not in it are
+  dropped). Each such survey has an on/off box under the picker (on by default,
+  kept in the saved settings as `pool`).
 - "사람별 응답 보기" (step 1) lists each person's scores and picks; "계산에서 빼기"
   leaves that person out of every score; tapping a player in someone's card
   leaves just that person's answers about that player out (scores and picks).
   Both are kept per session in localStorage; the stored answers never change.
 - Staff inputs (GK, locks, weeks, leave-outs) are kept in localStorage per
   player list (`kicks-balance-r<hash of sorted names>`, falling back to the old
-  `kicks-balance-<session>`), so surveys with the same names share them; confirmed records in `kicks-balance-records`
+  `kicks-balance-<session>`), so surveys with the same names share them; the
+  leave-outs ("계산에서 빼기", single players) are kept once for all surveys in
+  `kicks-balance-leaveouts`; confirmed records in `kicks-balance-records`
   (last 20). CSV export has team and name only.
 - Last-league attendance and teams come from public player data at build time.
 
