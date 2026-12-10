@@ -160,9 +160,19 @@ for (const p of profiles as Profile[]) {
 	function blankSaved(): Saved {
 		return { gk: {}, lock: {}, tier: {}, avail: {}, teams: 3, weeks: 5, nlo: 2, nhi: 3.5 };
 	}
-	function store() { try { localStorage.setItem(`kicks-balance-${sessionId}`, JSON.stringify(saved)); } catch {} }
-	function load(id: string): Saved {
-		try { return { ...blankSaved(), ...JSON.parse(localStorage.getItem(`kicks-balance-${id}`) || "{}") }; } catch { return blankSaved(); }
+	// Settings are kept per player list, so surveys with the same names share them.
+	let savedKey = "";
+	function rosterKey(names: string[]) {
+		let h = 5381;
+		for (const ch of [...names].sort().join("\n")) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0;
+		return `kicks-balance-r${h.toString(36)}`;
+	}
+	function store() { try { localStorage.setItem(savedKey, JSON.stringify(saved)); } catch {} }
+	function load(key: string, oldKey: string): Saved {
+		try {
+			const text = localStorage.getItem(key) ?? localStorage.getItem(oldKey) ?? "{}";
+			return { ...blankSaved(), ...JSON.parse(text) };
+		} catch { return blankSaved(); }
 	}
 
 	function error(en: string, ko: string) { $("tb-error").innerHTML = L(en, ko); $("tb-error").hidden = false; }
@@ -196,9 +206,10 @@ for (const p of profiles as Profile[]) {
 
 	async function pickSession(id: string) {
 		sessionId = id;
-		saved = load(id);
 		const data = await api(`/api/ratings?s=${id}&results=1`);
 		if (!data) return;
+		savedKey = rosterKey((data.players as [string, number][]).map((p) => p[0]));
+		saved = load(savedKey, `kicks-balance-${id}`);
 		// Answers from other surveys with the same names are pooled in too
 		// (people sometimes answer a different link for the same league).
 		const names = (data.players as [string, number][]).map((p) => p[0]);
