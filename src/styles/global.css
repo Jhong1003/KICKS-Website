@@ -5643,12 +5643,16 @@ html[data-season="christmas"] .k-brand::before {
 
 	content: "";
 	position: absolute;
-	top: -15px;
-	left: -13px;
-	width: 34px;
-	height: 29px;
+	/* sized and placed in % of the logo, so it fits the ball at any logo size
+	   (desktop and phone): the white band sits on the top of the ball and the
+	   hat leans with it */
+	top: -30.5%;
+	left: 8.4%;
+	width: 25.2%;
+	height: 58%;
 	background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 34'%3E%3Cpath d='M5 26C8 12 18 3 30 6c4 1 6 6 5 11-4-5-10-5-13-1-2 4-1 8-1 10z' fill='%23c62828'/%3E%3Crect x='2' y='23.5' width='25' height='8' rx='4' fill='%23fff' stroke='%23d9d9d9'/%3E%3Ccircle cx='35' cy='18.5' r='4.5' fill='%23fff' stroke='%23d9d9d9'/%3E%3C/svg%3E") no-repeat center / contain;
-	transform: rotate(-18deg);
+	transform: rotate(-14deg);
+	transform-origin: 36.4% 81.9%;
 	pointer-events: none;
 
 }
