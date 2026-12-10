@@ -87,6 +87,7 @@ import T from "../components/T.astro";
 </BaseLayout>
 
 <script>
+	import { isChristmas, christmasPanel, drawSantaHat } from "../lib/christmas-canvas";
 	import { VERSION, SAVE_WINDOW, shotsFor, replay } from "../lib/keeper/rules.js";
 	import { bilingualHtml as L } from "../lib/i18n";
 
@@ -600,6 +601,7 @@ import T from "../components/T.astro";
 			ctx.shadowColor = "rgba(20,27,45,0.45)"; ctx.shadowBlur = 3;
 			ctx.drawImage(FACE, hx - w / 2, chin - h, w, h);
 			ctx.restore();
+			if (isChristmas()) drawSantaHat(ctx, hx - 1, chin - h + 6, w * 0.92, -0.2);
 		} else {
 			ctx.fillStyle = K.skin;
 			ctx.beginPath(); ctx.ellipse(hx - 11, hy + 1, 2.5, 3.5, 0, 0, Math.PI * 2); ctx.ellipse(hx + 11, hy + 1, 2.5, 3.5, 0, 0, Math.PI * 2); ctx.fill();
@@ -640,8 +642,11 @@ import T from "../components/T.astro";
 			const a = -Math.PI / 2 + i * step;
 			return PENT(Math.cos(a) * R * 0.8, Math.sin(a) * R * 0.8, R * 0.27, a + Math.PI);
 		});
-		ctx.fillStyle = K.navy;
-		for (const pent of [centre, ...outer]) { ctx.beginPath(); pent.forEach((pt, i) => ctx[i ? "lineTo" : "moveTo"](...pt)); ctx.closePath(); ctx.fill(); }
+		const xmas = isChristmas();
+		[centre, ...outer].forEach((pent, p) => {
+			ctx.fillStyle = xmas ? christmasPanel(p) : K.navy;
+			ctx.beginPath(); pent.forEach((pt, i) => ctx[i ? "lineTo" : "moveTo"](...pt)); ctx.closePath(); ctx.fill();
+		});
 		ctx.strokeStyle = "rgba(20,27,45,0.7)"; ctx.lineWidth = 1;
 		ctx.beginPath();
 		for (let i = 0; i < 5; i++) {

@@ -1,6 +1,7 @@
 // Drawing for the free kick game: pitch, goal, the KICKS keeper (the same
 // figure as /keeper), wall players, the kicker seen from behind, and the ball.
 // Everything is drawn in canvas units (640 × 560) from the shared camera.
+import { isChristmas, christmasPanel, drawSantaHat } from "../christmas-canvas";
 import { VIEW, GOAL_W, GOAL_H, BALL_R, camera, project } from "./rules.js";
 
 export type Pt = [number, number];
@@ -284,6 +285,7 @@ export function makeDraw(ctx: CanvasRenderingContext2D) {
 			ctx.save(); ctx.shadowColor = "rgba(20,27,45,0.45)"; ctx.shadowBlur = 3;
 			ctx.drawImage(FACE, b.head[0] - w / 2, chin - h, w, h);
 			ctx.restore();
+			if (isChristmas()) drawSantaHat(ctx, b.head[0] - 1, chin - h + 6, w * 0.92, -0.2);
 		} else plainHead(b, K.hair, K.skin);
 		ctx.restore();
 	}
@@ -412,8 +414,11 @@ export function makeDraw(ctx: CanvasRenderingContext2D) {
 		const stepA = Math.PI * 2 / 5;
 		const centre = PENT(0, 0, R * 0.31, -Math.PI / 2);
 		const outer = Array.from({ length: 5 }, (_, i) => { const a = -Math.PI / 2 + i * stepA; return PENT(Math.cos(a) * R * 0.8, Math.sin(a) * R * 0.8, R * 0.27, a + Math.PI); });
-		ctx.fillStyle = gold ? "#7a5600" : K.navy;
-		for (const pent of [centre, ...outer]) { ctx.beginPath(); pent.forEach((pt, i) => ctx[i ? "lineTo" : "moveTo"](...pt)); ctx.closePath(); ctx.fill(); }
+		const xmas = !gold && isChristmas();
+		[centre, ...outer].forEach((pent, p) => {
+			ctx.fillStyle = gold ? "#7a5600" : xmas ? christmasPanel(p) : K.navy;
+			ctx.beginPath(); pent.forEach((pt, i) => ctx[i ? "lineTo" : "moveTo"](...pt)); ctx.closePath(); ctx.fill();
+		});
 		ctx.strokeStyle = "rgba(20,27,45,0.7)"; ctx.lineWidth = 1;
 		ctx.beginPath();
 		for (let i = 0; i < 5; i++) {

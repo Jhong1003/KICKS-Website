@@ -723,8 +723,11 @@ usual one), and a "Halloween
 Final" line when the current league's final week falls on Oct 31
 (`halloweenFinal`), hidden once that day has passed. Christmas (Dec 10 – 26) adds a santa hat on the logo, a thin string of
 twinkling lights along the top of the header, a red notice strip with a green-and-white
-edge, and light slow snow (pale blue-gray, since white vanishes on the page; no
-motion under reduced motion). Preview any time with `?theme=halloween` or `?theme=christmas` (sticks for the
+edge, light slow snow (pale blue-gray ❄ flakes of mixed sizes on wide tiles so
+they never line up; no motion under reduced motion), snow resting on the footer, a
+red Next up card on the schedule, Christmas text in the notice strip and the logo
+easter egg, and in the keeper and free kick games a santa hat on the keeper and a
+red-and-green ball (src/lib/christmas-canvas.ts — looks only, no rule changes). Preview any time with `?theme=halloween` or `?theme=christmas` (sticks for the
 tab; `?theme=none` turns it off). Without JavaScript nothing is themed.
 
 ### Full Matches encryption
