@@ -721,7 +721,10 @@ Next-up dot and season pill, a few bats and a 👻 peeking over the hero photo,
 a Halloween line in the logo easter egg (`.season-hide-halloween` hides the
 usual one), and a "Halloween
 Final" line when the current league's final week falls on Oct 31
-(`halloweenFinal`), hidden once that day has passed. Preview any time with `?theme=halloween` (sticks for the
+(`halloweenFinal`), hidden once that day has passed. Christmas (Dec 10 – 26) adds a santa hat on the logo, a thin string of
+twinkling lights along the top of the header, a red notice strip with a green-and-white
+edge, and light slow snow (pale blue-gray, since white vanishes on the page; no
+motion under reduced motion). Preview any time with `?theme=halloween` or `?theme=christmas` (sticks for the
 tab; `?theme=none` turns it off). Without JavaScript nothing is themed.
 
 ### Full Matches encryption
