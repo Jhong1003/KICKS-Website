@@ -5,7 +5,6 @@ import StandingsTable from "../components/StandingsTable.astro";
 import T from "../components/T.astro";
 import TeamRevealPopup from "../components/TeamRevealPopup.astro";
 import TransferBanner from "../components/TransferBanner.astro";
-import ChampionPopup from "../components/ChampionPopup.astro";
 import EventPopup from "../components/EventPopup.astro";
 import leagueTable from "../data/league_table.json";
 import scheduleData from "../data/schedule.json";
@@ -124,7 +123,6 @@ const chips = [...seasonChips.slice(0, 3), ...alwaysChips];
 >
 	<EventPopup />
 	<TeamRevealPopup league={currentLeague} />
-	<ChampionPopup league={currentLeague} />
 	{/* Tells search engines what KICKS is (shown in Google's results/knowledge panel). */}
 	<script
 		type="application/ld+json"
