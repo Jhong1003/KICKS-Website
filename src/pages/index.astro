@@ -123,19 +123,10 @@ const chips = [...seasonChips.slice(0, 3), ...alwaysChips];
 >
 	<EventPopup />
 	<TeamRevealPopup league={currentLeague} />
-	{/* Christmas only (global.css): Santa's sleigh crosses the header once per visit */}
-	<div class="season-deco xmas-sleigh" id="xmas-sleigh" aria-hidden="true">
+	{/* Christmas only (global.css): Santa's sleigh crosses the header every 30 s */}
+	<div class="season-deco xmas-sleigh" aria-hidden="true">
 		<img src="/season/sleigh.svg" alt="" width="240" height="72" />
 	</div>
-	<script is:inline>
-		(function () {
-			var el = document.getElementById("xmas-sleigh");
-			try {
-				if (sessionStorage.getItem("kicks-sleigh")) el.remove();
-				else if (document.documentElement.dataset.season === "christmas") sessionStorage.setItem("kicks-sleigh", "1");
-			} catch (e) {}
-		})();
-	</script>
 	{/* Tells search engines what KICKS is (shown in Google's results/knowledge panel). */}
 	<script
 		type="application/ld+json"
