@@ -23,7 +23,10 @@ export interface SeasonTheme {
 	to: string;
 }
 
-export const SEASON_THEMES: SeasonTheme[] = [{ id: "halloween", from: "10-01", to: "11-03" }];
+export const SEASON_THEMES: SeasonTheme[] = [
+	{ id: "halloween", from: "10-01", to: "11-03" },
+	{ id: "christmas", from: "12-10", to: "12-26" },
+];
 
 /**
  * The current league's final week when it falls on Halloween (Oct 31) —
