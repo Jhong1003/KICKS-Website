@@ -971,6 +971,8 @@ tests `node --test tests/team-balance.test.mjs`.
   up to 3 plans.
 - Week check per team: confirmed ≥7 ok; confirmed + expected ≥7.5 expected;
   possible <7 short (confirm blocked). "확인" plans need a written reason.
+- Surveys with exactly the same names (any order) are pooled: picking one also
+  pulls in the others' answers, matched by player name, and the note says so.
 - "사람별 응답 보기" (step 1) lists each person's scores and picks; "계산에서 빼기"
   leaves that person out of every score; tapping a player in someone's card
   leaves just that person's answers about that player out (scores and picks).

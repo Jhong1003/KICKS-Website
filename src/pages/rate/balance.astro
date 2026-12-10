@@ -182,6 +182,7 @@ for (const p of profiles as Profile[]) {
 			const data = await api("/api/ratings?list=1");
 			if (!data) return;
 			const sessions = data.sessions as Session[];
+			allSessions = sessions;
 			$("tb-unlock").hidden = true;
 			$("tb-view").hidden = false;
 			const day = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
@@ -198,7 +199,30 @@ for (const p of profiles as Profile[]) {
 		saved = load(id);
 		const data = await api(`/api/ratings?s=${id}&results=1`);
 		if (!data) return;
-		raw = { players: data.players, results: data.results };
+		// Answers from other surveys with the same names are pooled in too
+		// (people sometimes answer a different link for the same league).
+		const names = (data.players as [string, number][]).map((p) => p[0]);
+		const key = [...names].sort().join("\n");
+		const index = new Map(names.map((n, i) => [n, i]));
+		const results = [...data.results];
+		mergedFrom = [];
+		for (const other of allSessions) {
+			if (other.id === id || other.players !== names.length || !other.raters) continue;
+			const more = await api(`/api/ratings?s=${other.id}&results=1`);
+			if (!more) return;
+			const theirs = (more.players as [string, number][]).map((p) => p[0]);
+			if ([...theirs].sort().join("\n") !== key) continue;
+			const map = (i: number) => index.get(theirs[i]) ?? -1;
+			for (const r of more.results as RaterResult[]) {
+				results.push({
+					...r,
+					s: Object.fromEntries(Object.entries(r.s ?? {}).map(([i, v]) => [String(map(Number(i))), v])),
+					c: (r.c ?? []).map(([a, b, w]) => [map(a), map(b), w] as [number, number, number]).filter(([a, b]) => a >= 0 && b >= 0),
+				});
+			}
+			mergedFrom.push({ title: other.title, created_at: other.created_at, n: more.results.length });
+		}
+		raw = { players: data.players, results };
 		drawTeamsSeg();
 		$<HTMLSelectElement>("tb-weeks").value = String(saved.weeks);
 		fillRange();
@@ -207,6 +231,9 @@ for (const p of profiles as Profile[]) {
 	}
 
 	// Each person's answers, with a switch to leave someone out of the scores.
+	let allSessions: Session[] = [];
+	let mergedFrom: { title: string; created_at: number; n: number }[] = [];
+
 	function drawRaters() {
 		if (!raw) return;
 		const excluded = new Set(saved.excluded ?? []);
@@ -215,6 +242,11 @@ for (const p of profiles as Profile[]) {
 		$("tb-session-note").innerHTML = list.length
 			? L(`${list.length} answered${excluded.size ? ` · ${list.length - used} left out` : ""}. “Who's better?” picks are combined into one extra score per player.`, `응답 ${list.length}명${excluded.size ? ` · ${list.length - used}명 제외` : ""}. "둘 중 누가 더 잘해?" 비교는 모두 합쳐서 선수마다 점수 1개로 같이 평균 내요.`)
 			: L("No one has answered yet.", "아직 아무도 응답하지 않았어요.");
+		if (mergedFrom.length) {
+			const day = new Intl.DateTimeFormat(document.documentElement.lang === "ko" ? "ko-KR" : "en-US", { month: "numeric", day: "numeric" });
+			const from = mergedFrom.map((m) => `${esc(m.title)} (${day.format(new Date(m.created_at))}) ${m.n}${tx("", "명")}`).join(", ");
+			$("tb-session-note").innerHTML += `<br>${L(`Includes answers from other surveys with the same players: ${from}.`, `선수 명단이 같은 다른 설문 응답도 합쳤어요: ${from}.`)}`;
+		}
 		$("tb-raters-box").hidden = !list.length;
 		const when = new Intl.DateTimeFormat(document.documentElement.lang === "ko" ? "ko-KR" : "en-US", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" });
 		const name = (i: number) => esc(raw!.players[i]?.[0] ?? "?");
