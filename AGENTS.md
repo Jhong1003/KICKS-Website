@@ -893,7 +893,8 @@ cards whose HTML changed. Locally: `NODE_PATH=<dir with playwright> CHROME_PATH=
 `/staff/` (reached by tapping the word "운영진" in the About page's "운영진 소개" heading — styled as plain text; noindex, robots-disallowed) lists the staff
 tools: match log (`/match-log/`), match-log import (`/match-log/import/`) and
 benefit usage (`/benefits/admin/`). Each keeps its own unlock. The team-balance
-pages (`/rate/admin`, `/rate/balance`) are owner-only and deliberately not listed.
+pages (`/rate/admin`, `/rate/balance`) are owner-only and deliberately not listed. The
+president reaches them by tapping "회장" on their own board card (also plain-looking).
 
 ### Member perks
 
@@ -971,7 +972,9 @@ tests `node --test tests/team-balance.test.mjs`.
 - Week check per team: confirmed ≥7 ok; confirmed + expected ≥7.5 expected;
   possible <7 short (confirm blocked). "확인" plans need a written reason.
 - "사람별 응답 보기" (step 1) lists each person's scores and picks; "계산에서 빼기"
-  leaves that person out of every score (kept per session in localStorage).
+  leaves that person out of every score; tapping a player in someone's card
+  leaves just that person's answers about that player out (scores and picks).
+  Both are kept per session in localStorage; the stored answers never change.
 - Staff inputs (GK, locks, weeks) are kept in localStorage
   `kicks-balance-<session>`; confirmed records in `kicks-balance-records`
   (last 20). CSV export has team and name only.

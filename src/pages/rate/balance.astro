@@ -51,6 +51,7 @@ for (const p of profiles as Profile[]) {
 				<p id="tb-session-note" class="tb-note"></p>
 				<details class="tb-more" id="tb-raters-box" hidden>
 					<summary><T en="Answers by person" ko="사람별 응답 보기" /></summary>
+					<T as="p" class="tb-note" en="Tap a player to leave that one answer out (tap again to bring it back)." ko="선수 이름을 누르면 이 사람이 그 선수에게 한 응답만 빠져요. 다시 누르면 돌아와요." />
 					<div id="tb-raters"></div>
 				</details>
 				<details class="tb-more">
@@ -129,7 +130,7 @@ for (const p of profiles as Profile[]) {
 	} from "../../lib/team-balance";
 
 	type Session = { id: string; title: string; players: number; raters: number; created_at: number };
-	type Saved = { excluded?: string[]; usePicks?: boolean; pos?: Record<string, Position | "">; gk: Record<string, boolean>; lock: Record<string, number | null>; tier: Record<string, 0 | 1 | 2 | null>; avail: Record<string, Avail[]>; teams: number; weeks: number; nlo: number; nhi: number };
+	type Saved = { skip?: Record<string, string[]>; excluded?: string[]; usePicks?: boolean; pos?: Record<string, Position | "">; gk: Record<string, boolean>; lock: Record<string, number | null>; tier: Record<string, 0 | 1 | 2 | null>; avail: Record<string, Avail[]>; teams: number; weeks: number; nlo: number; nhi: number };
 
 	// Its own key, not the shared staff key: only the owner sees the scores.
 	const KEY = "kicks-ratings-owner-key";
@@ -219,6 +220,11 @@ for (const p of profiles as Profile[]) {
 		const name = (i: number) => esc(raw!.players[i]?.[0] ?? "?");
 		$("tb-raters").innerHTML = list.map((r, k) => {
 			const scores = Object.entries(r.s ?? {}).map(([i, v]) => [Number(i), v] as [number, number]).sort((a, b) => b[1] - a[1] || name(a[0]).localeCompare(name(b[0]), "ko"));
+			const skip = new Set(saved.skip?.[r.who] ?? []);
+			// Everyone this person answered about: scored first, then picks-only.
+			const scored = new Set(scores.map(([i]) => i));
+			const pickOnly = [...new Set((r.c ?? []).flatMap(([a, b]) => [a, b]))].filter((i) => !scored.has(i)).sort((a, b) => name(a).localeCompare(name(b), "ko"));
+			const chip = (i: number, v?: number) => `<button type="button" class="tb-ans ${skip.has(raw!.players[i]?.[0]) ? "is-skip" : ""}" data-skip="${k}:${i}">${name(i)}${v != null ? ` <b>${v}</b>` : ""}</button>`;
 			const picks = (r.c ?? []).map(([a, b, w]) => w === 0 ? `${name(a)} &gt; ${name(b)}` : w === 1 ? `${name(b)} &gt; ${name(a)}` : `${name(a)} = ${name(b)}`);
 			const off = excluded.has(r.who);
 			return `<div class="tb-rater ${off ? "is-off" : ""}">
@@ -227,7 +233,9 @@ for (const p of profiles as Profile[]) {
 					<span class="tb-dim">${r.updated_at ? when.format(new Date(r.updated_at)) : ""} · ${L(`${scores.length} scored · ${picks.length} picks`, `점수 ${scores.length}명 · 비교 ${picks.length}개`)}</span>
 					<label class="tb-switch"><input type="checkbox" data-exclude="${k}" ${off ? "checked" : ""} /> ${L("Leave out", "계산에서 빼기")}</label>
 				</div>
-				${scores.length ? `<p class="tb-rater-line"><span class="tb-dim">${L("Scores", "점수")}</span> ${scores.map(([i, v]) => `${name(i)} <b>${v}</b>`).join(" · ")}</p>` : ""}
+				${scores.length ? `<p class="tb-rater-line"><span class="tb-dim">${L("Scores", "점수")}</span> ${scores.map(([i, v]) => chip(i, v)).join("")}</p>` : ""}
+				${pickOnly.length ? `<p class="tb-rater-line"><span class="tb-dim">${L("Picks only", "비교만")}</span> ${pickOnly.map((i) => chip(i)).join("")}</p>` : ""}
+				${skip.size ? `<p class="tb-rater-line tb-dim">${L(`Left out: ${[...skip].map(esc).join(", ")} — their scores and picks from this person aren't used.`, `빼둔 선수: ${[...skip].map(esc).join(", ")} — 이 사람이 이 선수들에게 준 점수와 비교는 계산에 안 들어가요.`)}</p>` : ""}
 				${picks.length ? `<details class="tb-rater-line"><summary class="tb-dim">${L(`See ${picks.length} picks`, `비교 ${picks.length}개 보기`)}</summary>${picks.join(" · ")}</details>` : ""}
 			</div>`;
 		}).join("");
@@ -243,7 +251,17 @@ for (const p of profiles as Profile[]) {
 		if (!raw) return;
 		drawRaters();
 		const excluded = new Set(saved.excluded ?? []);
-		const results = raw.results.filter((r) => !excluded.has(r.who));
+		// Leave out whole people, and single players from one person's answers.
+		const nameOf = (i: number) => raw!.players[i]?.[0];
+		const results = raw.results.filter((r) => !excluded.has(r.who)).map((r) => {
+			const skip = new Set(saved.skip?.[r.who] ?? []);
+			if (!skip.size) return r;
+			return {
+				...r,
+				s: Object.fromEntries(Object.entries(r.s ?? {}).filter(([i]) => !skip.has(nameOf(Number(i))))),
+				c: (r.c ?? []).filter(([a, b]) => !skip.has(nameOf(a)) && !skip.has(nameOf(b))),
+			};
+		});
 		const rated = aggregateRatings(raw.players, results, [saved.nlo, saved.nhi], saved.usePicks !== false);
 		players = rated.map((r) => {
 			const h = history[r.name];
@@ -461,6 +479,14 @@ for (const p of profiles as Profile[]) {
 		saved.teams = Number(b.dataset.teams); drawTeamsSeg(); for (const k of Object.keys(saved.lock)) if ((saved.lock[k] ?? -1) >= saved.teams) saved.lock[k] = null; store(); build();
 	});
 	$<HTMLInputElement>("tb-adv").addEventListener("change", (e) => root.classList.toggle("is-adv", (e.target as HTMLInputElement).checked));
+	$("tb-raters").addEventListener("click", (e) => {
+		const b = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-skip]"); if (!b || !raw) return;
+		const [k, i] = b.dataset.skip!.split(":").map(Number);
+		const who = raw.results[k].who, player = raw.players[i]?.[0]; if (!player) return;
+		const set = new Set(saved.skip?.[who] ?? []);
+		if (set.has(player)) set.delete(player); else set.add(player);
+		(saved.skip ??= {})[who] = [...set]; store(); build();
+	});
 	$("tb-raters").addEventListener("change", (e) => {
 		const box = (e.target as HTMLElement).closest<HTMLInputElement>("[data-exclude]"); if (!box || !raw) return;
 		const who = raw.results[Number(box.dataset.exclude)].who;
@@ -622,6 +648,9 @@ for (const p of profiles as Profile[]) {
 	.tb-rater-head .tb-switch { margin-left: auto; }
 	.tb-rater-line { margin: 8px 0 0; font-size: 0.86rem; line-height: 1.7; }
 	.tb-rater-line .tb-dim { margin-right: 6px; font-weight: 700; }
+	.tb-ans { margin: 2px 4px 2px 0; padding: 2px 8px; border: 1px solid var(--k-line); background: #fff; font: inherit; font-size: 0.84rem; cursor: pointer; }
+	.tb-ans:hover { border-color: var(--k-olive); }
+	.tb-ans.is-skip { color: var(--k-muted); text-decoration: line-through; background: #f3f3f0; }
 	details.tb-rater-line summary { cursor: pointer; }
 	.tb-sub { display: block; color: var(--k-muted); font-size: 0.75rem; font-weight: 500; }
 	.tb-pos-group { display: inline-flex; border: 1px solid var(--k-line); }
