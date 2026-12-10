@@ -141,6 +141,30 @@ the visitor's actual date, then patch classes/text/visibility to match.
 The server-rendered version (as of build time) is still there as the
 no-JS fallback and first paint.
 
+### Moving league data to SQL (D1)
+
+The Sheet is still the source of truth; nothing on the site reads D1 league
+data yet. Plan: 1) schema → 2) copy the Sheet in and prove nothing changes →
+3) manager match entry → 4) players / teams / schedule admin → 5) photo
+upload → the Sheet becomes a backup.
+
+- Schema: [migrations/0007_league_core.sql](migrations/0007_league_core.sql) —
+  seasons, leagues, teams, players, matches, goal_events, attendance
+  (games + team per week), weekly_totals (FA26-L1's typed weekly totals),
+  squad_moves (transfers.json), schedule_events, awards + award_winners,
+  issues, accounts, change_log. Corrections never overwrite: a goal is voided
+  (`voided_at`, `void_reason`, `replaced_by`) and re-added, and every admin
+  change goes to `change_log`. `sort_order` keeps the Sheet's row order.
+- [d1/sheet_to_d1.py](d1/sheet_to_d1.py) copies the Sheet tabs plus
+  schedule.json, team-info.json, transfers.json and awards.json into those
+  tables (`python d1/sheet_to_d1.py` writes `d1/out/seed.sql`, not committed),
+  and reads them back into the same tabs and JSON.
+- [d1/roundtrip_check.py](d1/roundtrip_check.py) loads everything into a
+  throwaway SQLite with all constraints on, checks the read-back tabs and JSON
+  are identical to the originals, then runs the whole pipeline on the Sheet and
+  on the D1 copy and checks every generated file is byte-for-byte the same.
+  Run it after any change to the schema or the copy code.
+
 ### Google Sheets → Python → JSON pipeline
 
 The League pages (standings, match results/fixtures, player leaderboard)
