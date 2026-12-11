@@ -229,6 +229,11 @@ and write rules → remote D1 + public read → one match end to end on a phone
   `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`) into a temp folder and
   compares with the committed src/data; writes nothing unless `--write` (the
   switch, not used yet).
+- **Backup and restore** (Korean runbook): [docs/league-d1-backup.md](docs/league-d1-backup.md) —
+  weekly `wrangler d1 export` to the owner's computer (never the repo: it holds
+  the accounts' emails), Time Travel restore by timestamp with the previous
+  bookmark noted, and a restore drill into a throwaway database checked with
+  `build_from_d1.py --snapshot`.
 - [d1/public_snapshot.sql](d1/public_snapshot.sql): everything the site is
   built from in **one SELECT** (one consistent point in time), approved weeks
   only — drafts never reach the site until approval.
