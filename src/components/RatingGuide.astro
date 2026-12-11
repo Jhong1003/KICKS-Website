@@ -33,6 +33,7 @@ const looks = [
 			))}
 		</tbody>
 	</table>
+	<T as="p" class="rate-foot" en="The shares are a rough feel — no need to match them." ko="비율은 대략적인 감. 억지로 맞출 필요 없음." />
 	<p class="rate-sub-title"><T en="What to look at" ko="이런 걸 같이 보면 됨" /></p>
 	<ul class="rate-tips">
 		{looks.map((l) => <li><span data-lang="en" set:html={l.en} /><span data-lang="ko" lang="ko" set:html={l.ko} /></li>)}
