@@ -118,9 +118,10 @@ export async function readWeek(db, league, week) {
 				WHERE a.league_id = ?1 AND a.week = ?2 AND p.status <> 'inactive' ORDER BY a.sort_order`, league, prev.w));
 		}
 	}
+	const players = await all("SELECT player_id, name FROM players WHERE status <> 'inactive' ORDER BY name");
 	return {
 		league, week, draftVersion: state.draft_version, approved: state.approved_at != null,
-		approvedVersion: state.approved_version, teams, matches, goals, attendance, squad, squadFromWeek,
+		approvedVersion: state.approved_version, teams, matches, goals, attendance, squad, squadFromWeek, players,
 		problems: weekProblems(matches, goals, attendance),
 	};
 }
@@ -169,6 +170,15 @@ export async function onRequest({ request, env }) {
 
 	if (request.method === "GET") {
 		if (route === "me") return respond(me);
+		if (route === "weeks") {
+			// Every league week the admin page can open, newest league first.
+			const rows = (await env.LEAGUE_DB.prepare(
+				`SELECT w.league_id, w.week, w.approved_at IS NOT NULL AS approved
+				FROM league_weeks w JOIN leagues l ON l.league_id = w.league_id
+				ORDER BY l.sort_order DESC, w.week`,
+			).all()).results;
+			return respond({ weeks: rows.map((r) => ({ league: r.league_id, week: r.week, approved: r.approved === 1 })) });
+		}
 		if (route === "week") {
 			const league = url.searchParams.get("league"), week = Number(url.searchParams.get("week"));
 			if (!LEAGUE_ID.test(league ?? "") || !Number.isInteger(week) || week < 1 || week > 20) return respond({ error: "bad_week" }, 400);
