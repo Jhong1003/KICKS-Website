@@ -28,7 +28,24 @@ import T from "../../components/T.astro";
 				</div>
 
 				<div id="pane-pair">
-					<T as="p" class="rate-hint" en="40 picks. Tap whoever would make their team more likely to win — skill only, not how close you are; position doesn't matter. Don't know one of them? Tap “Don't know”. Please do at least 40! More picks make the teams fairer." ko="40문항. 둘 중 팀에 있으면 더 이길 것 같은 사람을 눌러주세요. 친한 정도 말고 실력만, 포지션은 상관없음. 모르는 사람 나오면 “모름” 누르기. 최소 40문항 해주세요! 그리고 더 해주시면 팀 밸런스가 더 정확해져요." />
+					<T as="div" class="rate-hint rate-guide-text">
+						<Fragment slot="en">
+							<p>Tap whoever would make their team <b>more likely to win</b>.</p>
+							<ul>
+								<li>Skill only, not how close you are. Position doesn't matter.</li>
+								<li>Don't know one of them? Tap “Don't know”.</li>
+							</ul>
+							<p><b>Please do at least 40!</b> More picks make the teams fairer.</p>
+						</Fragment>
+						<Fragment slot="ko">
+							<p>둘 중 팀에 있으면 <b>더 이길 것 같은 사람</b>을 눌러주세요.</p>
+							<ul>
+								<li>친한 정도 말고 실력만, 포지션은 상관없음</li>
+								<li>모르는 사람 나오면 “모름” 누르기</li>
+							</ul>
+							<p><b>최소 40문항 해주세요!</b> 그리고 더 해주시면 팀 밸런스가 더 정확해져요.</p>
+						</Fragment>
+					</T>
 					<div class="rate-pair">
 						<button type="button" class="rate-pick" id="pk-a"></button>
 						<span class="rate-vs">vs</span>
@@ -277,6 +294,10 @@ import T from "../../components/T.astro";
 		color: #8a1f1f;
 	}
 	.rate-lead,
+	.rate-guide-text p { margin: 0; }
+	.rate-guide-text p + ul, .rate-guide-text ul + p { margin-top: 8px; }
+	.rate-guide-text ul { margin: 8px 0 0; padding-left: 1.2em; }
+	.rate-guide-text li { margin: 2px 0; }
 	#rate-send:disabled { opacity: 0.4; cursor: not-allowed; }
 	.rate-progress { height: 6px; margin-top: 14px; background: #ecefe6; }
 	.rate-progress span { display: block; height: 100%; width: 0; background: var(--color-forest, #3f5128); transition: width 0.2s; }
