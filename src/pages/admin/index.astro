@@ -361,10 +361,33 @@ const matchMinutes = {
 			c.state === "live" ? btn("일시정지", () => go({ ...c, state: "paused", pausedAt: Date.now() })) : null,
 			c.state === "paused" ? btn("재개", () => go({ ...c, state: "live", pausedMs: c.pausedMs + (Date.now() - c.pausedAt), pausedAt: null }), "is-primary") : null,
 			c.state === "live" || c.state === "paused" ? btn("경기 종료", end) : null,
-			// Ended by mistake (or too early): back to paused at the same time, then 재개.
-			c.state === "done" ? btn("다시 열기", () => go({ ...c, state: "paused" })) : null,
 		);
-		return { time, controls };
+		// Started by mistake: the match starts over (two taps). The clock goes back to
+		// 00:00, the match back to 경기 전, and its goals are voided ("다시 시작") -
+		// still in the record, like any voided goal; goals not sent yet are just dropped.
+		const live = goalsFor(m.match_id).filter((g) => !g.voiding);
+		const reset = c.state === "idle" ? null : el("button", {
+			type: "button", class: "adm-clock-reset",
+			onclick: (e) => {
+				const b = e.currentTarget;
+				if (b.dataset.armed !== "1") {
+					b.dataset.armed = "1";
+					b.textContent = "한 번 더 누르면 리셋";
+					setTimeout(() => { if (b.isConnected) { b.dataset.armed = ""; b.textContent = "리셋"; } }, 3000);
+					return;
+				}
+				writeQueue(readQueue().filter((x) => !(x.kind === "goal" && x.body.matchId === m.match_id)));
+				setClock(m.match_id, { state: "idle", startedAt: null, pausedAt: null, pausedMs: 0 });
+				for (const g of live.filter((x) => !x.pending)) {
+					enqueue({ id: newId(), kind: "void", path: "goal/void", label: "골 지우기 (다시 시작)", body: { clientId: g.client_id, reason: "경기 다시 시작" } });
+				}
+				if (st !== "scheduled") {
+					enqueue({ id: newId(), kind: "status", key: m.match_id, path: "match-status", label: `${matchLabel(m)} 상태`, body: { matchId: m.match_id, status: "scheduled" } });
+				}
+				render();
+			},
+		}, "리셋");
+		return { time, controls: el("div", {}, controls, reset) };
 	}
 
 	/** Black or white text, whichever reads better on a team colour. */
@@ -779,6 +802,8 @@ const matchMinutes = {
 	.adm-status-row > span { margin-right: auto; }
 	.adm-status-link { padding: 6px 10px; border: 1px solid var(--k-line); background: #fff; color: var(--k-muted); font: inherit; font-size: 0.8rem; cursor: pointer; }
 	.adm-status-link.is-on { border-color: var(--k-olive); background: var(--k-olive); color: #fff; opacity: 1; }
+	.adm-clock-reset { display: block; margin: 8px auto 0; padding: 6px; border: 0; background: none; color: var(--k-muted); font: inherit; font-size: 0.8rem; text-decoration: underline; cursor: pointer; }
+	.adm-clock-reset[data-armed="1"] { color: #b42318; font-weight: 600; }
 	.adm-clock-btn.is-armed { border-color: #b42318; background: #b42318; color: #fff; }
 	.adm-match.is-live { border-color: var(--k-olive); box-shadow: inset 3px 0 0 var(--k-olive); }
 	.adm-clock { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
