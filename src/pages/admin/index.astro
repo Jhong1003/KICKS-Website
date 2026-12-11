@@ -374,8 +374,8 @@ const matchMinutes = {
 				const b = e.currentTarget;
 				if (b.dataset.armed !== "1") {
 					b.dataset.armed = "1";
-					b.textContent = live.length ? `한 번 더 누르면 처음부터 (이 경기 골 ${live.length}개도 지워져요)` : "한 번 더 누르면 00:00으로";
-					setTimeout(() => { if (b.isConnected) { b.dataset.armed = ""; b.textContent = "경기 처음부터 다시 (00:00)"; } }, 3000);
+					b.textContent = "한 번 더 누르면 리셋";
+					setTimeout(() => { if (b.isConnected) { b.dataset.armed = ""; b.textContent = "리셋"; } }, 3000);
 					return;
 				}
 				writeQueue(readQueue().filter((x) => !(x.kind === "goal" && x.body.matchId === m.match_id)));
@@ -388,7 +388,7 @@ const matchMinutes = {
 				}
 				render();
 			},
-		}, "경기 처음부터 다시 (00:00)");
+		}, "리셋");
 		return { time, controls: el("div", {}, controls, reset) };
 	}
 
