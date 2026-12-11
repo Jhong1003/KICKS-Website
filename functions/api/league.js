@@ -83,9 +83,9 @@ export async function signedIn(request, env) {
 	}
 	if (!email) return null;
 	const row = await env.LEAGUE_DB.prepare(
-		"SELECT role FROM accounts WHERE lower(account_id) = ?1 AND disabled_at IS NULL",
+		"SELECT role, name FROM accounts WHERE lower(account_id) = ?1 AND disabled_at IS NULL",
 	).bind(email).first();
-	return row ? { email, role: row.role } : null;
+	return row ? { email, role: row.role, name: row.name } : null;
 }
 
 // ---------------------------------------------------------------------------
