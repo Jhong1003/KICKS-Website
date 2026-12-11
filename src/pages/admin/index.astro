@@ -417,7 +417,7 @@ const matchMinutes = {
 			: el("span", { class: `adm-row-state${st === "played" ? " is-done" : ""}` }, st === "played" ? "끝남" : st === "cancelled" ? "취소됨" : "경기 전");
 		return el("button", {
 			type: "button", class: `adm-row${running ? " is-live" : ""}`, "data-match": m.match_id,
-			onclick: () => { openMatch = m.match_id; render(); $("adm-matches").scrollIntoView({ block: "start" }); },
+			onclick: () => { openMatch = m.match_id; render(); },
 		}, el("span", { class: "adm-row-sides" }, side(m.home_team_id, hs), side(m.away_team_id, as)), state, el("span", { class: "adm-row-go", "aria-hidden": "true" }, "›"));
 	}
 
