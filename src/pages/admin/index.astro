@@ -364,20 +364,31 @@ const matchMinutes = {
 			// Ended by mistake (or too early): back to paused at the same time, then 재개.
 			c.state === "done" ? btn("다시 열기", () => go({ ...c, state: "paused" })) : null,
 		);
-		// Started by mistake: the clock back to 00:00 (two taps). Goals already saved stay.
+		// Started by mistake: the match starts over (two taps). The clock goes back to
+		// 00:00, the match back to 경기 전, and its goals are voided ("다시 시작") -
+		// still in the record, like any voided goal; goals not sent yet are just dropped.
+		const live = goalsFor(m.match_id).filter((g) => !g.voiding);
 		const reset = c.state === "idle" ? null : el("button", {
 			type: "button", class: "adm-clock-reset",
 			onclick: (e) => {
 				const b = e.currentTarget;
 				if (b.dataset.armed !== "1") {
 					b.dataset.armed = "1";
-					b.textContent = "한 번 더 누르면 00:00으로 (골 기록은 그대로)";
-					setTimeout(() => { if (b.isConnected) { b.dataset.armed = ""; b.textContent = "시계 00:00으로 되돌리기"; } }, 3000);
+					b.textContent = live.length ? `한 번 더 누르면 처음부터 (이 경기 골 ${live.length}개도 지워져요)` : "한 번 더 누르면 00:00으로";
+					setTimeout(() => { if (b.isConnected) { b.dataset.armed = ""; b.textContent = "경기 처음부터 다시 (00:00)"; } }, 3000);
 					return;
 				}
-				go({ state: "idle", startedAt: null, pausedAt: null, pausedMs: 0 });
+				writeQueue(readQueue().filter((x) => !(x.kind === "goal" && x.body.matchId === m.match_id)));
+				setClock(m.match_id, { state: "idle", startedAt: null, pausedAt: null, pausedMs: 0 });
+				for (const g of live.filter((x) => !x.pending)) {
+					enqueue({ id: newId(), kind: "void", path: "goal/void", label: "골 지우기 (다시 시작)", body: { clientId: g.client_id, reason: "경기 다시 시작" } });
+				}
+				if (st !== "scheduled") {
+					enqueue({ id: newId(), kind: "status", key: m.match_id, path: "match-status", label: `${matchLabel(m)} 상태`, body: { matchId: m.match_id, status: "scheduled" } });
+				}
+				render();
 			},
-		}, "시계 00:00으로 되돌리기");
+		}, "경기 처음부터 다시 (00:00)");
 		return { time, controls: el("div", {}, controls, reset) };
 	}
 
