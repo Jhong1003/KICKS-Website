@@ -172,6 +172,26 @@ and write rules → remote D1 + public read → one match end to end on a phone
   bumps `published_version`. Goals are voided, never deleted. A goal stores
   the team whose score went up (`for_team_id`); the scorer's team that week
   comes from attendance.
+- **API** [functions/api/league.js](functions/api/league.js) (`/api/league/*`,
+  Worker-first, binding `LEAGUE_DB`): `GET me`, `GET week?league=&week=` (the
+  week for the entry / approval screens, with last week's squad offered before
+  anyone is marked, and `problems`: `block` ones also stop the approval,
+  `check` ones are worth a look), `POST goal`, `goal/void`, `attendance`,
+  `match-status`, and `approve` (owner only). POSTs need same-origin +
+  `X-Kicks-League: 1`. Sign-in is **Cloudflare Access**; the Worker also
+  verifies the Access JWT itself (`ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` vars),
+  since `workers_dev` is on and that address skips Access, and the email must
+  be an enabled row in `accounts` (owner / manager). `LEAGUE_DEV_EMAIL`
+  stands in for it only on localhost (`wrangler dev`). Tests:
+  `node --test tests/league-api.test.mjs`.
+- **Real-D1 check** [d1/remote_write_test.mjs](d1/remote_write_test.mjs):
+  `node d1/remote_write_test.mjs` runs the Worker on your computer
+  ([wrangler.league-test.jsonc](wrangler.league-test.jsonc), never deployed)
+  against the real kicks-league D1 and sends it the write cases, two copies of
+  one goal at once included, in a throwaway league `ZZ99-L1`; it puts back
+  its rows, change_log lines and `published_version` (saved first in
+  `d1/out/`, so an interrupted run is undone by the next). `--local` runs the
+  same on wrangler's local D1.
 - [d1/public_snapshot.sql](d1/public_snapshot.sql): everything the site is
   built from in **one SELECT** (one consistent point in time), approved weeks
   only — drafts never reach the site until approval.

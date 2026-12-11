@@ -1,0 +1,266 @@
+// League records API: /api/league/* on the kicks-league D1 (env.LEAGUE_DB).
+// Managers record a week's matches on their phones; the owner approves a week
+// to publish it. Write rules live in src/lib/league-writes.js (one D1 batch per
+// operation, a fresh write_id per batch); see AGENTS.md "Moving league data to
+// SQL (D1)".
+//
+// Sign-in is Cloudflare Access (email one-time PIN) in front of /admin and
+// /api/league. Every request is checked here too, because a Worker can also
+// be reached without Access (e.g. its workers.dev address): the Access JWT is
+// verified against the team's public keys (env.ACCESS_TEAM_DOMAIN,
+// env.ACCESS_AUD), and its email must be an enabled row in `accounts`
+// (role owner | manager). For local `wrangler dev` only, env.LEAGUE_DEV_EMAIL
+// stands in for the signed-in email when the request comes from localhost.
+//
+//   GET  /api/league/me                          -> { email, role }
+//   GET  /api/league/week?league=&week=          -> the week for the entry / approval screens
+//   POST /api/league/goal         { clientId, matchId, forTeamId, minute, scorerId, assistId, ownGoal }
+//   POST /api/league/goal/void    { clientId, reason }
+//   POST /api/league/attendance   { league, week, playerId, teamId, games }
+//   POST /api/league/match-status { matchId, status }
+//   POST /api/league/approve      { league, week, seenVersion }            (owner only)
+// POSTs also need same-origin + X-Kicks-League: 1.
+import {
+	addGoal, classifyGoal, voidGoal, classifyVoid, setAttendance, setMatchStatus,
+	approveWeek, classifyApproval, newWriteId, runBatch,
+} from "../../src/lib/league-writes.js";
+
+const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
+const respond = (body, status = 200) => Response.json(body, { status, headers });
+
+export const LEAGUE_ID = /^[A-Z]{2}\d{2}-L\d{1,2}$/;
+export const MATCH_ID = /^[A-Z]{2}\d{2}-L\d{1,2}-W\d{2}-M\d{2}$/;
+export const CLIENT_ID = /^[A-Za-z0-9_-]{8,64}$/;
+const ID = /^[A-Za-z0-9]{1,16}$/; // P001, T1
+const MAX_BODY = 10_000;
+
+// ---------------------------------------------------------------------------
+// Sign-in
+// ---------------------------------------------------------------------------
+
+const b64url = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(s.length / 4) * 4, "=")), (c) => c.charCodeAt(0));
+const decodePart = (s) => JSON.parse(new TextDecoder().decode(b64url(s)));
+
+let certCache = { at: 0, keys: [] };
+async function accessKeys(teamDomain) {
+	if (Date.now() - certCache.at < 3600_000 && certCache.keys.length) return certCache.keys;
+	const res = await fetch(`${teamDomain}/cdn-cgi/access/certs`);
+	if (!res.ok) throw new Error("certs");
+	certCache = { at: Date.now(), keys: (await res.json()).keys ?? [] };
+	return certCache.keys;
+}
+
+/** The email in a valid Access JWT for this app, or null. */
+export async function verifyAccessJwt(token, env, keys) {
+	const parts = token?.split(".");
+	if (!parts || parts.length !== 3) return null;
+	let head, payload;
+	try { head = decodePart(parts[0]); payload = decodePart(parts[1]); } catch { return null; }
+	const jwk = (keys ?? await accessKeys(env.ACCESS_TEAM_DOMAIN)).find((k) => k.kid === head.kid);
+	if (!jwk || head.alg !== "RS256") return null;
+	const key = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+	const ok = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, b64url(parts[2]), new TextEncoder().encode(`${parts[0]}.${parts[1]}`));
+	const aud = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
+	if (!ok || !aud.includes(env.ACCESS_AUD) || payload.iss !== env.ACCESS_TEAM_DOMAIN) return null;
+	if (typeof payload.exp !== "number" || payload.exp * 1000 < Date.now()) return null;
+	return typeof payload.email === "string" ? payload.email.toLowerCase() : null;
+}
+
+function cookie(request, name) {
+	const match = (request.headers.get("Cookie") ?? "").match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
+	return match ? match[1] : null;
+}
+
+/** { email, role } of the signed-in staff member, or null. */
+export async function signedIn(request, env) {
+	const { hostname } = new URL(request.url);
+	let email = null;
+	if (env.LEAGUE_DEV_EMAIL && (hostname === "localhost" || hostname === "127.0.0.1")) {
+		email = env.LEAGUE_DEV_EMAIL.toLowerCase();
+	} else if (env.ACCESS_AUD && env.ACCESS_TEAM_DOMAIN) {
+		const token = request.headers.get("Cf-Access-Jwt-Assertion") ?? cookie(request, "CF_Authorization");
+		try { email = await verifyAccessJwt(token, env); } catch { email = null; }
+	}
+	if (!email) return null;
+	const row = await env.LEAGUE_DB.prepare(
+		"SELECT role FROM accounts WHERE lower(account_id) = ?1 AND disabled_at IS NULL",
+	).bind(email).first();
+	return row ? { email, role: row.role } : null;
+}
+
+// ---------------------------------------------------------------------------
+// Reading a week
+// ---------------------------------------------------------------------------
+
+/** Everything the entry and approval screens need for one league week. */
+export async function readWeek(db, league, week) {
+	const all = async (sql, ...args) => (await db.prepare(sql).bind(...args).all()).results;
+	const state = await db.prepare("SELECT * FROM league_weeks WHERE league_id = ?1 AND week = ?2").bind(league, week).first();
+	if (!state) return null;
+	const [teams, matches, goals, attendance] = await Promise.all([
+		all("SELECT team_id, name, color FROM teams WHERE league_id = ?1 ORDER BY sort_order", league),
+		all(`SELECT match_id, round, home_team_id, away_team_id, home_score, away_score, status
+			FROM matches WHERE league_id = ?1 AND week = ?2 ORDER BY sort_order`, league, week),
+		all(`SELECT g.client_id, g.match_id, g.for_team_id, g.minute, g.scorer_player_id, g.assist_player_id,
+				g.own_goal, g.created_by, g.voided_at, g.void_reason
+			FROM goal_events g JOIN matches m ON m.match_id = g.match_id
+			WHERE m.league_id = ?1 AND m.week = ?2 ORDER BY g.sort_order`, league, week),
+		all(`SELECT a.player_id, p.name, a.team_id, a.games FROM attendance a JOIN players p ON p.player_id = a.player_id
+			WHERE a.league_id = ?1 AND a.week = ?2 ORDER BY a.sort_order`, league, week),
+	]);
+	// Before anyone is marked for this week, offer the latest earlier week's squads.
+	let squad = attendance, squadFromWeek = week;
+	if (!attendance.length) {
+		const prev = await db.prepare("SELECT MAX(week) AS w FROM attendance WHERE league_id = ?1 AND week < ?2").bind(league, week).first();
+		if (prev?.w != null) {
+			squadFromWeek = prev.w;
+			squad = (await all(`SELECT a.player_id, p.name, a.team_id, 0 AS games FROM attendance a JOIN players p ON p.player_id = a.player_id
+				WHERE a.league_id = ?1 AND a.week = ?2 AND p.status <> 'inactive' ORDER BY a.sort_order`, league, prev.w));
+		}
+	}
+	return {
+		league, week, draftVersion: state.draft_version, approved: state.approved_at != null,
+		approvedVersion: state.approved_version, teams, matches, goals, attendance, squad, squadFromWeek,
+		problems: weekProblems(matches, goals, attendance),
+	};
+}
+
+/**
+ * What the owner sees before approving. `block` ones also stop the approval
+ * on the server (approveWeek); `check` ones are worth a look but allowed.
+ */
+export function weekProblems(matches, goals, attendance) {
+	const out = [];
+	const live = goals.filter((g) => !g.voided_at);
+	const team = new Map(attendance.map((a) => [a.player_id, a]));
+	for (const m of matches) {
+		if (m.status === "scheduled") out.push({ level: "block", code: "match_not_finished", matchId: m.match_id });
+	}
+	for (const g of live) {
+		if (!g.scorer_player_id) { out.push({ level: "block", code: "unknown_scorer", clientId: g.client_id, matchId: g.match_id }); continue; }
+		const m = matches.find((x) => x.match_id === g.match_id);
+		if (m?.status === "cancelled") out.push({ level: "check", code: "goal_in_cancelled_match", clientId: g.client_id, matchId: g.match_id });
+		const a = team.get(g.scorer_player_id);
+		if (!a) { out.push({ level: "check", code: "scorer_not_marked_present", clientId: g.client_id, playerId: g.scorer_player_id }); continue; }
+		if (a.games === 0) out.push({ level: "check", code: "scorer_marked_absent", clientId: g.client_id, playerId: g.scorer_player_id });
+		const expected = g.own_goal ? (a.team_id === m?.home_team_id ? m?.away_team_id : m?.home_team_id) : a.team_id;
+		if (m && g.for_team_id !== expected) out.push({ level: "check", code: "goal_team_mismatch", clientId: g.client_id, playerId: g.scorer_player_id });
+		if (g.assist_player_id) {
+			const b = team.get(g.assist_player_id);
+			if (!b || b.team_id !== a.team_id || g.own_goal) out.push({ level: "check", code: "assist_team_mismatch", clientId: g.client_id, playerId: g.assist_player_id });
+		}
+	}
+	return out;
+}
+
+// ---------------------------------------------------------------------------
+// Handler
+// ---------------------------------------------------------------------------
+
+const intOrNull = (v, lo, hi) => (v === null || v === undefined ? null : Number.isInteger(v) && v >= lo && v <= hi ? v : undefined);
+const idOrNull = (v) => (v === null || v === undefined || v === "" ? null : typeof v === "string" && ID.test(v) ? v : undefined);
+
+export async function onRequest({ request, env }) {
+	if (!env.LEAGUE_DB) return respond({ unavailable: true }, 503);
+	const url = new URL(request.url);
+	const route = url.pathname.replace(/^\/api\/league\/?/, "");
+	const me = await signedIn(request, env);
+	if (!me) return respond({ error: "sign_in" }, 401);
+
+	if (request.method === "GET") {
+		if (route === "me") return respond(me);
+		if (route === "week") {
+			const league = url.searchParams.get("league"), week = Number(url.searchParams.get("week"));
+			if (!LEAGUE_ID.test(league ?? "") || !Number.isInteger(week) || week < 1 || week > 20) return respond({ error: "bad_week" }, 400);
+			const data = await readWeek(env.LEAGUE_DB, league, week);
+			return data ? respond(data) : respond({ error: "no_week" }, 404);
+		}
+		return respond({ error: "not_found" }, 404);
+	}
+	if (request.method !== "POST") return respond({ error: "method" }, 405);
+
+	// Blocks cross-site forms/fetches, not a determined caller forging HTTP headers.
+	const site = request.headers.get("Sec-Fetch-Site");
+	if (request.headers.get("Origin") !== url.origin || request.headers.get("X-Kicks-League") !== "1" || (site && site !== "same-origin")) {
+		return respond({ error: "origin" }, 403);
+	}
+	const text = await request.text();
+	if (text.length > MAX_BODY) return respond({ error: "body" }, 413);
+	let body;
+	try { body = JSON.parse(text); } catch { return respond({ error: "body" }, 400); }
+	const db = env.LEAGUE_DB;
+	const base = { writeId: newWriteId(), by: me.email, at: new Date().toISOString() };
+	const one = (sql, ...args) => db.prepare(sql).bind(...args).first();
+
+	if (route === "goal") {
+		const g = {
+			...base, clientId: body.clientId, matchId: body.matchId, forTeamId: body.forTeamId,
+			minute: intOrNull(body.minute, 1, 60), scorerId: idOrNull(body.scorerId), assistId: idOrNull(body.assistId),
+			ownGoal: body.ownGoal === true,
+		};
+		if (!CLIENT_ID.test(g.clientId ?? "") || !MATCH_ID.test(g.matchId ?? "") || [g.minute, g.scorerId, g.assistId].includes(undefined)) {
+			return respond({ error: "bad_goal" }, 400);
+		}
+		const match = await one("SELECT home_team_id, away_team_id FROM matches WHERE match_id = ?1", g.matchId);
+		if (!match || ![match.home_team_id, match.away_team_id].includes(g.forTeamId)) return respond({ error: "bad_goal" }, 400);
+		if (g.scorerId && g.scorerId === g.assistId) return respond({ error: "bad_goal" }, 400);
+		const known = await db.prepare("SELECT player_id FROM players WHERE player_id IN (?1, ?2)").bind(g.scorerId, g.assistId).all();
+		if ((g.scorerId && !known.results.some((r) => r.player_id === g.scorerId)) || (g.assistId && !known.results.some((r) => r.player_id === g.assistId))) {
+			return respond({ error: "bad_goal" }, 400);
+		}
+		await runBatch(db, addGoal(g));
+		const result = classifyGoal(await one("SELECT * FROM goal_events WHERE client_id = ?1", g.clientId), g);
+		return respond(result, ["saved", "already_saved"].includes(result.status) ? 200 : 409);
+	}
+
+	if (route === "goal/void") {
+		const v = { ...base, clientId: body.clientId, reason: typeof body.reason === "string" ? body.reason.slice(0, 200) : null };
+		if (!CLIENT_ID.test(v.clientId ?? "")) return respond({ error: "bad_void" }, 400);
+		await runBatch(db, voidGoal(v));
+		const result = classifyVoid(await one("SELECT * FROM goal_events WHERE client_id = ?1", v.clientId), v);
+		return respond(result, ["voided", "already_voided"].includes(result.status) ? 200 : 409);
+	}
+
+	if (route === "attendance") {
+		const a = { ...base, league: body.league, week: body.week, playerId: body.playerId, teamId: body.teamId, games: intOrNull(body.games, 0, 12) };
+		if (!LEAGUE_ID.test(a.league ?? "") || !Number.isInteger(a.week) || !ID.test(a.playerId ?? "") || !ID.test(a.teamId ?? "") || a.games == null) {
+			return respond({ error: "bad_attendance" }, 400);
+		}
+		const ok = await one(`SELECT (SELECT 1 FROM players WHERE player_id = ?1) AS p, (SELECT 1 FROM teams WHERE league_id = ?2 AND team_id = ?3) AS t`,
+			a.playerId, a.league, a.teamId);
+		if (!ok?.p || !ok?.t) return respond({ error: "bad_attendance" }, 400);
+		const before = await one("SELECT approved_at FROM league_weeks WHERE league_id = ?1 AND week = ?2", a.league, a.week);
+		if (!before) return respond({ error: "no_week" }, 404);
+		await runBatch(db, setAttendance(a));
+		const row = await one("SELECT team_id, games, write_id FROM attendance WHERE league_id = ?1 AND week = ?2 AND player_id = ?3", a.league, a.week, a.playerId);
+		if (row?.write_id === a.writeId) return respond({ status: "saved" });
+		if (row && row.games === a.games && row.team_id === a.teamId) return respond({ status: "unchanged" });
+		return respond({ status: "week_closed" }, 409);
+	}
+
+	if (route === "match-status") {
+		const s = { ...base, matchId: body.matchId, status: body.status };
+		if (!MATCH_ID.test(s.matchId ?? "") || !["scheduled", "played", "cancelled"].includes(s.status)) return respond({ error: "bad_status" }, 400);
+		await runBatch(db, setMatchStatus(s));
+		const row = await one("SELECT status, write_id FROM matches WHERE match_id = ?1", s.matchId);
+		if (!row) return respond({ error: "no_match" }, 404);
+		if (row.write_id === s.writeId) return respond({ status: "saved" });
+		if (row.status === s.status) return respond({ status: "unchanged" });
+		return respond({ status: "week_closed" }, 409);
+	}
+
+	if (route === "approve") {
+		if (me.role !== "owner") return respond({ error: "owner_only" }, 403);
+		const p = { ...base, league: body.league, week: body.week, seenVersion: body.seenVersion };
+		if (!LEAGUE_ID.test(p.league ?? "") || !Number.isInteger(p.week) || !Number.isInteger(p.seenVersion)) return respond({ error: "bad_approve" }, 400);
+		await runBatch(db, approveWeek(p));
+		const result = classifyApproval(await one("SELECT * FROM league_weeks WHERE league_id = ?1 AND week = ?2", p.league, p.week), p);
+		if (result.status === "approved") {
+			result.publishedVersion = (await one("SELECT published_version FROM publish_state WHERE id = 1")).published_version;
+		}
+		if (result.status === "blocked") result.problems = (await readWeek(db, p.league, p.week)).problems.filter((x) => x.level === "block");
+		return respond(result, result.status === "approved" ? 200 : 409);
+	}
+
+	return respond({ error: "not_found" }, 404);
+}

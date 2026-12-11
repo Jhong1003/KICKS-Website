@@ -1,0 +1,190 @@
+// /api/league through the real Worker entry, against SQLite with
+// migrations-league applied (a D1 stand-in whose batch() is one transaction,
+// as D1's is). The write rules themselves are in league-writes.test.mjs.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import worker from "../worker/index.js";
+import { verifyAccessJwt, weekProblems } from "../functions/api/league.js";
+
+const SCHEMA = readFileSync(new URL("../migrations-league/0001_league_core.sql", import.meta.url), "utf8");
+const L = "SP27-L1", M1 = "SP27-L1-W01-M01", M2 = "SP27-L1-W01-M02";
+
+function leagueDb() {
+	const db = new DatabaseSync(":memory:");
+	db.exec("PRAGMA foreign_keys = ON");
+	db.exec(SCHEMA);
+	db.exec(`
+		INSERT INTO seasons VALUES ('SP27', 'Spring 2027', 0);
+		INSERT INTO leagues VALUES ('${L}', 'SP27', 1, 0);
+		INSERT INTO players (player_id, name, status, sort_order) VALUES
+			('P001', 'A', 'active', 0), ('P002', 'B', 'active', 1), ('P003', 'C', 'active', 2), ('P004', 'D', 'inactive', 3);
+		INSERT INTO teams (league_id, team_id, name, sort_order) VALUES ('${L}', 'T1', 'Red', 0), ('${L}', 'T2', 'Blue', 1);
+		INSERT INTO matches (match_id, league_id, week, home_team_id, away_team_id, sort_order) VALUES
+			('${M1}', '${L}', 1, 'T1', 'T2', 0), ('${M2}', '${L}', 1, 'T2', 'T1', 1);
+		INSERT INTO league_weeks (league_id, week) VALUES ('${L}', 1);
+		INSERT INTO accounts VALUES ('manager@x.com', 'Manager', 'manager', 'x', NULL),
+			('owner@x.com', 'Owner', 'owner', 'x', NULL), ('gone@x.com', 'Gone', 'manager', 'x', '2027-01-01');
+	`);
+	const statement = (sql, args = []) => ({
+		bind: (...next) => statement(sql, next),
+		async first() { return db.prepare(sql).get(...args) ?? null; },
+		async all() { return { results: db.prepare(sql).all(...args) }; },
+		async run() { const { changes } = db.prepare(sql).run(...args); return { meta: { changes: Number(changes) } }; },
+		runSync() { return db.prepare(sql).run(...args); },
+	});
+	return {
+		raw: db,
+		prepare: (sql) => statement(sql),
+		async batch(list) {
+			db.exec("BEGIN");
+			try { const out = list.map((s) => s.runSync()); db.exec("COMMIT"); return out; }
+			catch (e) { db.exec("ROLLBACK"); throw e; }
+		},
+	};
+}
+
+const LOCAL = "http://localhost:8787";
+function client(env, email, origin = LOCAL) {
+	const e = { ...env, LEAGUE_DEV_EMAIL: email };
+	return async (path, body, extra = {}) => {
+		const init = body
+			? { method: "POST", body: JSON.stringify(body), headers: { Origin: origin, "X-Kicks-League": "1", "Content-Type": "application/json", ...extra } }
+			: { headers: extra };
+		const res = await worker.fetch(new Request(`${origin}/api/league/${path}`, init), e);
+		return { status: res.status, data: await res.json() };
+	};
+}
+
+const setup = () => {
+	const env = { LEAGUE_DB: leagueDb(), ASSETS: { fetch() { throw Error("no assets"); } } };
+	return { env, mgr: client(env, "manager@x.com"), owner: client(env, "Owner@X.com") };
+};
+const goal = (over = {}) => ({ clientId: "phone-goal-0001", matchId: M1, forTeamId: "T1", minute: 3, scorerId: "P001", assistId: "P002", ownGoal: false, ...over });
+
+test("only signed-in, enabled accounts get in", async () => {
+	const { env } = setup();
+	assert.equal((await client(env, undefined)("me")).status, 401);
+	assert.equal((await client(env, "stranger@x.com")("me")).status, 401);
+	assert.equal((await client(env, "gone@x.com")("me")).status, 401, "disabled account");
+	assert.deepEqual((await client(env, "manager@x.com")("me")).data, { email: "manager@x.com", role: "manager" });
+});
+
+test("the dev stand-in email only works from localhost", async () => {
+	const { env } = setup();
+	const remote = client(env, "owner@x.com", "https://kicksuiuc.com");
+	assert.equal((await remote("me")).status, 401);
+});
+
+test("writes need same-origin and the X-Kicks-League header", async () => {
+	const { env, mgr } = setup();
+	assert.equal((await mgr("goal", goal(), { Origin: "https://evil.example" })).status, 403);
+	assert.equal((await mgr("goal", goal(), { "X-Kicks-League": "0" })).status, 403);
+	assert.equal((await mgr("goal", goal())).status, 200);
+	assert.equal(env.LEAGUE_DB.raw.prepare("SELECT COUNT(*) AS n FROM goal_events").get().n, 1);
+});
+
+test("a goal: saved, then a resend reports the earlier save", async () => {
+	const { mgr } = setup();
+	assert.equal((await mgr("goal", goal())).data.status, "saved");
+	const again = await mgr("goal", goal());
+	assert.equal(again.status, 200);
+	assert.equal(again.data.status, "already_saved");
+	const clash = await mgr("goal", goal({ scorerId: "P003" }));
+	assert.equal(clash.status, 409);
+	assert.equal(clash.data.status, "conflict");
+});
+
+test("bad goals are refused before touching the database", async () => {
+	const { mgr } = setup();
+	for (const bad of [
+		goal({ clientId: "short" }), goal({ matchId: "nope" }), goal({ forTeamId: "T9" }),
+		goal({ scorerId: "P999" }), goal({ assistId: "P001" }), goal({ minute: 0 }), goal({ minute: 2.5 }),
+	]) {
+		assert.equal((await mgr("goal", bad)).status, 400, JSON.stringify(bad));
+	}
+	assert.equal((await mgr("goal", goal({ scorerId: null, assistId: null }))).data.status, "saved", "scorer unknown is allowed in a draft");
+});
+
+test("only the owner approves, at the version they saw", async () => {
+	const { mgr, owner } = setup();
+	await mgr("goal", goal());
+	for (const m of [M1, M2]) await mgr("match-status", { matchId: m, status: "played" });
+	const week = (await mgr(`week?league=${L}&week=1`)).data;
+	assert.equal((await mgr("approve", { league: L, week: 1, seenVersion: week.draftVersion })).status, 403);
+	await mgr("goal", goal({ clientId: "phone-goal-0002", minute: 9 }));
+	const stale = await owner("approve", { league: L, week: 1, seenVersion: week.draftVersion });
+	assert.equal(stale.status, 409);
+	assert.equal(stale.data.status, "stale");
+	const ok = await owner("approve", { league: L, week: 1, seenVersion: stale.data.draftVersion });
+	assert.equal(ok.status, 200);
+	assert.equal(ok.data.publishedVersion, 1);
+	const late = await mgr("goal", goal({ clientId: "phone-goal-0003", minute: 11 }));
+	assert.equal(late.status, 409);
+	assert.equal(late.data.status, "week_closed");
+});
+
+test("a blocked approval says why", async () => {
+	const { mgr, owner } = setup();
+	await mgr("goal", goal({ scorerId: null, assistId: null }));
+	const week = (await owner(`week?league=${L}&week=1`)).data;
+	const res = await owner("approve", { league: L, week: 1, seenVersion: week.draftVersion });
+	assert.equal(res.data.status, "blocked");
+	assert.deepEqual(res.data.problems.map((p) => p.code).sort(), ["match_not_finished", "match_not_finished", "unknown_scorer"]);
+});
+
+test("attendance: saved, unchanged on resend, and the week offers last week's squad before anyone is marked", async () => {
+	const { env, mgr } = setup();
+	const a = { league: L, week: 1, playerId: "P001", teamId: "T1", games: 6 };
+	assert.equal((await mgr("attendance", a)).data.status, "saved");
+	assert.equal((await mgr("attendance", a)).data.status, "unchanged");
+	env.LEAGUE_DB.raw.exec(`INSERT INTO league_weeks (league_id, week) VALUES ('${L}', 2);
+		INSERT INTO attendance (league_id, week, player_id, team_id, games, sort_order) VALUES ('${L}', 1, 'P004', 'T2', 6, 9);`);
+	const w2 = (await mgr(`week?league=${L}&week=2`)).data;
+	assert.equal(w2.squadFromWeek, 1);
+	assert.deepEqual(w2.squad.map((s) => [s.player_id, s.team_id, s.games]), [["P001", "T1", 0]], "inactive players are left out");
+});
+
+test("weekProblems flags goals that don't fit the week's attendance", () => {
+	const matches = [{ match_id: M1, home_team_id: "T1", away_team_id: "T2", status: "played" }];
+	const attendance = [{ player_id: "P001", team_id: "T1", games: 6 }, { player_id: "P002", team_id: "T2", games: 0 }];
+	const g = (o) => ({ client_id: "c", match_id: M1, for_team_id: "T1", scorer_player_id: "P001", own_goal: 0, voided_at: null, ...o });
+	const codes = (goals) => weekProblems(matches, goals, attendance).map((p) => p.code);
+	assert.deepEqual(codes([g()]), []);
+	assert.deepEqual(codes([g({ for_team_id: "T2" })]), ["goal_team_mismatch"]);
+	assert.deepEqual(codes([g({ own_goal: 1, for_team_id: "T2" })]), [], "an own goal counts for the other side");
+	assert.deepEqual(codes([g({ scorer_player_id: "P002", for_team_id: "T2" })]), ["scorer_marked_absent"]);
+	assert.deepEqual(codes([g({ scorer_player_id: "P003" })]), ["scorer_not_marked_present"]);
+	assert.deepEqual(codes([g({ assist_player_id: "P002" })]), ["assist_team_mismatch"]);
+	assert.deepEqual(codes([g({ voided_at: "x", scorer_player_id: null })]), [], "voided goals are ignored");
+});
+
+// --- Access JWT -------------------------------------------------------------
+
+async function signer() {
+	const { privateKey, publicKey } = await crypto.subtle.generateKey(
+		{ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"]);
+	const jwk = { ...(await crypto.subtle.exportKey("jwk", publicKey)), kid: "k1", alg: "RS256" };
+	const b64 = (x) => Buffer.from(typeof x === "string" ? x : new Uint8Array(x)).toString("base64url");
+	const sign = async (payload, kid = "k1") => {
+		const head = b64(JSON.stringify({ alg: "RS256", kid })), body = b64(JSON.stringify(payload));
+		const sig = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", privateKey, new TextEncoder().encode(`${head}.${body}`));
+		return `${head}.${body}.${b64(sig)}`;
+	};
+	return { keys: [jwk], sign };
+}
+
+test("Access JWTs: right team, audience and time only", async () => {
+	const { keys, sign } = await signer();
+	const env = { ACCESS_TEAM_DOMAIN: "https://kicks.cloudflareaccess.com", ACCESS_AUD: "aud123" };
+	const good = { iss: env.ACCESS_TEAM_DOMAIN, aud: ["aud123"], email: "Owner@X.com", exp: Math.floor(Date.now() / 1000) + 600 };
+	assert.equal(await verifyAccessJwt(await sign(good), env, keys), "owner@x.com");
+	assert.equal(await verifyAccessJwt(await sign({ ...good, aud: ["other"] }), env, keys), null);
+	assert.equal(await verifyAccessJwt(await sign({ ...good, iss: "https://evil.cloudflareaccess.com" }), env, keys), null);
+	assert.equal(await verifyAccessJwt(await sign({ ...good, exp: 1 }), env, keys), null);
+	assert.equal(await verifyAccessJwt(await sign(good, "unknown-kid"), env, keys), null);
+	const t = await sign(good);
+	assert.equal(await verifyAccessJwt(t.slice(0, -4) + "AAAA", env, keys), null, "tampered signature");
+	assert.equal(await verifyAccessJwt("not.a.jwt", env, keys), null);
+});
