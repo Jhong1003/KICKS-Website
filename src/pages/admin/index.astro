@@ -61,6 +61,9 @@ const matchMinutes = {
 <script>
 	const API = "/api/league";
 	const QKEY = "kicks-admin-queue";
+	// A write still unsent after this long is worth telling the user about; a normal
+	// save takes well under a second and shouldn't flash a notice (it moved the page).
+	const STALE_MS = 4000;
 	const CKEY = "kicks-admin-clock";
 	const $ = (id) => document.getElementById(id);
 	const el = (tag, attrs = {}, ...kids) => {
@@ -116,9 +119,11 @@ const matchMinutes = {
 		const q = readQueue();
 		// Attendance and match status: only the latest value for the same row matters.
 		const same = (x) => x.kind === item.kind && x.key && x.key === item.key;
-		writeQueue([...q.filter((x) => !same(x)), item]);
+		writeQueue([...q.filter((x) => !same(x)), { at: Date.now(), ...item }]);
 		render();
 		flush();
+		// If it's still waiting a few seconds from now, the notice below shows up.
+		setTimeout(render, STALE_MS + 100);
 	}
 
 	async function flush() {
@@ -264,9 +269,10 @@ const matchMinutes = {
 			closed ? el("p", { class: "adm-note" }, "확정된 주차는 고칠 수 없어요. 틀린 게 있으면 회장에게 말해 주세요.") : null,
 		);
 		const box = $("adm-queue");
-		box.hidden = !q.length && !notes.length;
-		fill(box, 
-			q.length ? el("p", {}, `이 폰에 보내지 못한 기록 ${q.length}개 · 연결되면 자동으로 보내요`) : null,
+		const stale = q.filter((x) => Date.now() - (x.at ?? 0) > STALE_MS);
+		box.hidden = !stale.length && !notes.length;
+		fill(box,
+			stale.length ? el("p", {}, `이 폰에 보내지 못한 기록 ${q.length}개 · 연결되면 자동으로 보내요`) : null,
 			...notes.map((n) => el("p", { class: "is-warn" }, n)),
 			notes.length ? el("button", { type: "button", class: "adm-link", onclick: () => { notes.length = 0; render(); } }, "알림 지우기") : null,
 		);
@@ -755,7 +761,8 @@ const matchMinutes = {
 	.adm-pill.is-done { background: var(--k-olive); color: #fff; }
 	.adm-note { margin: 6px 0; color: var(--k-muted); font-size: 0.85rem; }
 	.adm-note.is-info { padding: 10px 12px; background: #f6f7f3; color: var(--k-ink); }
-	.adm-queue { margin: 8px 0; padding: 10px 12px; border-left: 3px solid #c08a00; background: #fffaf0; font-size: 0.88rem; }
+	/* Floats over the bottom of the screen so it never pushes the page around. */
+	.adm-queue { position: fixed; left: 12px; right: 12px; bottom: 16px; z-index: 50; max-width: 560px; margin: 0 auto; padding: 10px 12px; border-left: 3px solid #c08a00; background: #fffaf0; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15); font-size: 0.88rem; }
 	.adm-queue p { margin: 2px 0; }
 	.adm-queue .is-warn { color: #8a1f1f; }
 	.adm-tabs { position: sticky; top: 0; z-index: 5; display: flex; margin: 6px 0 6px; border-bottom: 1px solid var(--k-line); background: #fff; }
