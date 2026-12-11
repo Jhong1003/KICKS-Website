@@ -81,6 +81,7 @@ const matchMinutes = {
 	let me = null;
 	let W = null; // the open week, as GET /week returns it
 	let tab = "matches";
+	let openMatch = null; // match_id shown on its own screen, or null for the list
 
 	// ---------- talking to the server ----------
 
@@ -277,6 +278,9 @@ const matchMinutes = {
 	}
 
 	function renderMatches(closed) {
+		const m = openMatch && W.matches.find((x) => x.match_id === openMatch);
+		if (m) return fill($("adm-matches"), matchDetail(m, closed));
+		openMatch = null;
 		const rounds = new Map();
 		for (const m of W.matches) {
 			if (!rounds.has(m.round)) rounds.set(m.round, []);
@@ -285,7 +289,7 @@ const matchMinutes = {
 		const out = [];
 		for (const [round, ms] of rounds) {
 			out.push(el("h2", { class: "adm-round" }, `${round ?? "?"}라운드`));
-			for (const m of ms) out.push(matchCard(m, closed));
+			for (const m of ms) out.push(matchRow(m));
 		}
 		fill($("adm-matches"), ...out);
 	}
@@ -346,6 +350,36 @@ const matchMinutes = {
 			c.state === "live" || c.state === "paused" ? btn("경기 종료", end) : null,
 			// Ended by mistake (or too early): back to paused at the same time, then 재개.
 			c.state === "done" ? btn("다시 열기", () => go({ ...c, state: "paused" })) : null,
+		);
+	}
+
+	/** One line per match in the list; tapping it opens the match on its own screen. */
+	function matchRow(m) {
+		const [hs, as] = score(m);
+		const st = statusOf(m);
+		const c = clockOf(m.match_id);
+		const running = c.state === "live" || c.state === "paused";
+		const side = (id, n) => el("span", { class: "adm-row-side" },
+			el("span", { class: "adm-dot", style: `background:${teamOf(id)?.color ?? "#999"}` }),
+			el("span", { class: "adm-row-team" }, teamName(id)),
+			el("strong", { class: "adm-row-num" }, st === "cancelled" ? "–" : String(n)),
+		);
+		const state = running
+			? el("span", { class: `adm-row-state is-live` }, c.state === "live" ? "진행 중 " : "멈춤 ", el("span", { "data-clock": m.match_id }, mmss(elapsedMs(c))))
+			: el("span", { class: `adm-row-state${st === "played" ? " is-done" : ""}` }, st === "played" ? "끝남" : st === "cancelled" ? "취소됨" : "경기 전");
+		return el("button", {
+			type: "button", class: `adm-row${running ? " is-live" : ""}`, "data-match": m.match_id,
+			onclick: () => { openMatch = m.match_id; render(); $("adm-matches").scrollIntoView({ block: "start" }); },
+		}, el("span", { class: "adm-row-sides" }, side(m.home_team_id, hs), side(m.away_team_id, as)), state, el("span", { class: "adm-row-go", "aria-hidden": "true" }, "›"));
+	}
+
+	/** One match on its own screen: big clock, goals, then back to the list. */
+	function matchDetail(m, closed) {
+		const back = el("button", { type: "button", class: "adm-back", onclick: () => { openMatch = null; render(); } }, "‹ 경기 목록");
+		const n = W.matches.filter((x) => x.round === m.round).indexOf(m) + 1;
+		return el("div", { class: "adm-detail" },
+			el("div", { class: "adm-detail-top" }, back, el("span", { class: "adm-muted" }, `${m.round ?? "?"}라운드 · ${n}경기`)),
+			matchCard(m, closed),
 		);
 	}
 
@@ -674,6 +708,25 @@ const matchMinutes = {
 	.adm-team { flex: 1; font-weight: 600; }
 	.adm-num { font-family: var(--k-font-display); font-size: 1.35rem; font-variant-numeric: tabular-nums; }
 	.adm-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+	.adm-row { display: flex; align-items: center; gap: 10px; width: 100%; margin: 0 0 8px; padding: 10px 12px; border: 1px solid var(--k-line); background: #fff; font: inherit; color: var(--k-ink); text-align: left; cursor: pointer; }
+	.adm-row.is-live { border-color: var(--k-olive); box-shadow: inset 3px 0 0 var(--k-olive); }
+	.adm-row-sides { flex: 1; display: grid; gap: 4px; }
+	.adm-row-side { display: flex; align-items: center; gap: 8px; }
+	.adm-row-team { flex: 1; font-weight: 600; }
+	.adm-row-num { font-family: var(--k-font-display); font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+	.adm-row-state { min-width: 4.6em; padding-left: 10px; border-left: 1px solid var(--k-line); color: var(--k-muted); font-size: 0.82rem; text-align: center; font-variant-numeric: tabular-nums; }
+	.adm-row-state.is-live { color: var(--k-olive); font-weight: 700; }
+	.adm-row-state.is-done { color: var(--k-ink); }
+	.adm-row-go { color: var(--k-muted); font-size: 1.4rem; }
+	.adm-detail-top { display: flex; align-items: center; justify-content: space-between; margin: 12px 0 8px; }
+	.adm-back { padding: 6px 0; border: 0; background: none; color: var(--k-olive); font: inherit; font-weight: 700; cursor: pointer; }
+	.adm-detail .adm-match { padding: 16px 14px; }
+	.adm-detail .adm-num { font-size: 2rem; }
+	.adm-detail .adm-team { font-size: 1.15rem; }
+	.adm-detail .adm-clock { flex-wrap: wrap; justify-content: center; margin-top: 14px; }
+	.adm-detail .adm-clock-time { flex-basis: 100%; text-align: center; font-size: 4.2rem; line-height: 1.1; }
+	.adm-detail .adm-clock-btn { flex: 1; min-height: 52px; font-size: 1.05rem; }
+	.adm-detail .adm-add button { min-height: 64px; font-size: 1.05rem; }
 	.adm-match.is-live { border-color: var(--k-olive); box-shadow: inset 3px 0 0 var(--k-olive); }
 	.adm-clock { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
 	.adm-clock-time { flex: 1; font-family: var(--k-font-display); font-size: 1.6rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--k-muted); }
