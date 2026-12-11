@@ -188,7 +188,7 @@ const REACTIONS = [
 														class="match-timeline-bar"
 														role="img"
 														aria-label={goalsOf(match)
-															.map((goal) => `${goal.minute}min ${goal.scorer}`)
+															.map((goal) => `${goal.label} ${goal.scorer}`)
 															.join(", ")}
 													>
 														{goalsOf(match).map((goal) => (
@@ -201,7 +201,7 @@ const REACTIONS = [
 													<ul class="match-timeline-goals">
 														{goalsOf(match).map((goal) => (
 															<li>
-																<span class="match-timeline-minute">{goal.minute}'</span>
+																<span class={goal.elapsedS === null ? "match-timeline-minute" : "match-timeline-minute is-seconds"}>{goal.label}</span>
 																<span
 																	class="match-timeline-swatch"
 																	style={`background-color: ${teamColor?.(goal.teamId) ?? "var(--color-green)"}`}

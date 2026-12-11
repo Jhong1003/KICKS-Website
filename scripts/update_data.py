@@ -541,22 +541,28 @@ def build_goal_events(
             credited = away if scorer_team_id == home else home if scorer_team_id == away else None
         assist = event.get("assist")
         minute = event.get("minute")
-        rows.append(
-            {
-                "league": league,
-                "week": week,
-                "match_id": event["match_id"],
-                "minute": None if pd.isna(minute) else int(minute),
-                "scorer_id": scorer_id,
-                "assist_id": None if pd.isna(assist) else player_ids.get(assist),
-                "own_goal": own_goal,
-                "team_id": credited,
-                "scorer_team_id": scorer_team_id,
-            }
-        )
+        row = {
+            "league": league,
+            "week": week,
+            "match_id": event["match_id"],
+            "minute": None if pd.isna(minute) else int(minute),
+            "scorer_id": scorer_id,
+            "assist_id": None if pd.isna(assist) else player_ids.get(assist),
+            "own_goal": own_goal,
+            "team_id": credited,
+            "scorer_team_id": scorer_team_id,
+        }
+        # Seconds since kick-off, only for goals timed by the admin page's
+        # match clock (D1; the Sheet has no such column). Left out otherwise,
+        # so the Sheet era's file is unchanged; readers treat it as optional.
+        elapsed = event.get("elapsed_s")
+        if elapsed is not None and not pd.isna(elapsed):
+            row["elapsed_s"] = int(elapsed)
+        rows.append(row)
     # Match order, then minute - an unrecorded minute sorts to the end of its
     # match rather than to the front, so a half-filled match still reads right.
-    rows.sort(key=lambda row: (row["league"], row["week"], row["match_id"], row["minute"] is None, row["minute"] or 0))
+    rows.sort(key=lambda row: (row["league"], row["week"], row["match_id"], row["minute"] is None, row["minute"] or 0,
+                               row.get("elapsed_s", 0)))
     _tag_goal_roles(rows, matches)
     return rows
 

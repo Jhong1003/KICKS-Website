@@ -29,6 +29,13 @@ test("timeline: one entry per goal, minute order, position across the match", ()
 	assert.equal(entries[0].scorer, "name:P1");
 });
 
+test("timeline: a goal timed to the second reads 5'20\" and sits at that second", () => {
+	const entries = matchTimelines([goal({ minute: 6, elapsed_s: 350 }), goal({ minute: 6, elapsed_s: 320 }), goal({ minute: 2 })], "L", 12, name).get("M1");
+	assert.deepEqual(entries.map((entry) => entry.label), ["2'", "5'20\"", "5'50\""], "seconds order goals inside one minute");
+	assert.equal(entries[1].at, 320 / 720);
+	assert.equal(entries[0].elapsedS, null);
+});
+
 test("timeline: other leagues and untimed goals are left out entirely", () => {
 	const timelines = matchTimelines(
 		[goal({ league: "OTHER" }), goal({ minute: null, match_id: "M2" })],
