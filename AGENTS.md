@@ -194,8 +194,9 @@ and write rules → remote D1 + public read → one match end to end on a phone
   list) under them, 리셋 (two
   taps: clock to 00:00, the match's goals voided as "경기 다시 시작", back to
   경기 전), goals with 고치기 (saves the corrected goal, voids the old one) and
-  ✕, and a small 경기 상태 line (경기 전 / 끝남; no cancel button — the server
-  still accepts `cancelled`); 출석 (tap a name: present = the team's games that week, absent =
+  ✕. No status buttons: every match is timed with 킥오프 → 경기 종료, and
+  경기 종료 marks it played (the server still accepts `cancelled`, shown as
+  취소됨 if ever set); 출석 (tap a name: present = the team's games that week, absent =
   0; last week's squad is offered unmarked; 확정 waits until everyone is
   marked), and 확인·확정 for the owner (the
   weekly sign-off is called **확정** on screen). Every write is queued in the
