@@ -5,8 +5,10 @@
    with every constraint and foreign key on.
 2. Reads the tables back into Sheet tabs and JSON, and checks they're
    identical to what went in (cell for cell, same types).
-3. Runs the site's whole pipeline (update_data.py) twice, once on the Sheet
-   and once on the read-back copy, and checks every generated file is
+   Does the same through d1/public_snapshot.sql, the single statement the
+   data workflow will read the site's data with.
+3. Runs the site's whole pipeline (update_data.py) on the Sheet, on the
+   read-back tables and on the public snapshot, and checks every generated file is
    byte-for-byte the same: standings, results, player stats, profiles,
    badges, goal events.
 4. Says whether the committed src/data matches the Sheet right now (if not,
@@ -75,13 +77,15 @@ def main() -> int:
         problems.append(f"foreign key problems: {fk[:5]}")
 
     back = s2d.read_back(conn)
-    for tab in s2d.TAB_COLUMNS:
-        want = raw[tab].dropna(how="all").reset_index(drop=True)
-        try:
-            pd.testing.assert_frame_equal(back[tab], want, check_dtype=True)
-            print(f"  tab {tab:13} same ({len(want)} rows)")
-        except AssertionError as e:
-            problems.append(f"tab {tab} differs after the round trip:\n{e}")
+    snap = s2d.sheets_from_snapshot(s2d.read_snapshot(conn))
+    for label, frames in (("tables", back), ("public snapshot", snap)):
+        for tab in s2d.TAB_COLUMNS:
+            want = raw[tab].dropna(how="all").reset_index(drop=True)
+            try:
+                pd.testing.assert_frame_equal(frames[tab], want, check_dtype=True)
+                print(f"  {label:15} tab {tab:13} same ({len(want)} rows)")
+            except AssertionError as e:
+                problems.append(f"{label}: tab {tab} differs after the round trip:\n{e}")
 
     json_back = s2d.read_back_json(conn)
     originals = {
@@ -98,13 +102,16 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory() as tmp:
         from_sheet, from_d1 = Path(tmp) / "sheet", Path(tmp) / "d1"
+        from_snap = Path(tmp) / "snapshot"
         run_pipeline(raw, from_sheet)
         run_pipeline(back, from_d1)
+        run_pipeline(snap, from_snap)
         for name in OUTPUTS:
-            if filecmp.cmp(from_sheet / name, from_d1 / name, shallow=False):
-                print(f"  site file {name:24} same")
+            same = [filecmp.cmp(from_sheet / name, d / name, shallow=False) for d in (from_d1, from_snap)]
+            if all(same):
+                print(f"  site file {name:24} same (tables and public snapshot)")
             else:
-                problems.append(f"site file {name} differs between the Sheet and D1")
+                problems.append(f"site file {name} differs between the Sheet and D1 (tables, snapshot: {same})")
         stale = [n for n in OUTPUTS[:-1] if not filecmp.cmp(from_sheet / n, s2d.DATA / n, shallow=False)]
         print("Committed src/data vs the Sheet now:",
               "up to date" if not stale else f"Sheet has changes not on the site yet ({', '.join(stale)})")
