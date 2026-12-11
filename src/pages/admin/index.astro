@@ -364,7 +364,21 @@ const matchMinutes = {
 			// Ended by mistake (or too early): back to paused at the same time, then 재개.
 			c.state === "done" ? btn("다시 열기", () => go({ ...c, state: "paused" })) : null,
 		);
-		return { time, controls };
+		// Started by mistake: the clock back to 00:00 (two taps). Goals already saved stay.
+		const reset = c.state === "idle" ? null : el("button", {
+			type: "button", class: "adm-clock-reset",
+			onclick: (e) => {
+				const b = e.currentTarget;
+				if (b.dataset.armed !== "1") {
+					b.dataset.armed = "1";
+					b.textContent = "한 번 더 누르면 00:00으로 (골 기록은 그대로)";
+					setTimeout(() => { if (b.isConnected) { b.dataset.armed = ""; b.textContent = "시계 00:00으로 되돌리기"; } }, 3000);
+					return;
+				}
+				go({ state: "idle", startedAt: null, pausedAt: null, pausedMs: 0 });
+			},
+		}, "시계 00:00으로 되돌리기");
+		return { time, controls: el("div", {}, controls, reset) };
 	}
 
 	/** Black or white text, whichever reads better on a team colour. */
@@ -779,6 +793,8 @@ const matchMinutes = {
 	.adm-status-row > span { margin-right: auto; }
 	.adm-status-link { padding: 6px 10px; border: 1px solid var(--k-line); background: #fff; color: var(--k-muted); font: inherit; font-size: 0.8rem; cursor: pointer; }
 	.adm-status-link.is-on { border-color: var(--k-olive); background: var(--k-olive); color: #fff; opacity: 1; }
+	.adm-clock-reset { display: block; margin: 8px auto 0; padding: 6px; border: 0; background: none; color: var(--k-muted); font: inherit; font-size: 0.8rem; text-decoration: underline; cursor: pointer; }
+	.adm-clock-reset[data-armed="1"] { color: #b42318; font-weight: 600; }
 	.adm-clock-btn.is-armed { border-color: #b42318; background: #b42318; color: #fff; }
 	.adm-match.is-live { border-color: var(--k-olive); box-shadow: inset 3px 0 0 var(--k-olive); }
 	.adm-clock { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
