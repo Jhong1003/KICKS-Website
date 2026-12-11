@@ -954,7 +954,11 @@ tests `node --test tests/team-balance.test.mjs`.
 
 - "Who's better?" picks from all raters are pooled (Bradley–Terry, one
   same-as-average pick per player as a prior) and put on the 1–5 scale using the
-  1–5 scores (same mean/spread; mean 3, spread 1 if there are none). A player
+  1–5 scores when 5+ players have them (same mean/spread); with picks only,
+  by rank onto the score guide's rough shares (1 ≈ bottom 12.5% … 5 ≈ top 12.5%).
+  The survey page asks only "who's better?" (the score tab is hidden), so a
+  picks score from 2+ people counts as enough on its own (no 재평가 / newcomer
+  default range). A player
   with 3+ picks from 2+ different people gets that as one extra rating (the
   roster shows "비교 3.47 (4명·12번)", or "부족" when short). Off switch under
   "설정 더 보기" (`pickScores` in team-balance.ts).

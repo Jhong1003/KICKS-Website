@@ -78,10 +78,32 @@ export function pickScores(n: number, results: RaterResult[], anchor: (number | 
 	const meanOf = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
 	const sdOf = (xs: number[]) => { const m = meanOf(xs); return Math.sqrt(meanOf(xs.map((x) => (x - m) ** 2))); };
 	const both = used.filter((i) => typeof anchor[i] === "number");
-	const tm = meanOf(used.map((i) => theta[i])), ts = sdOf(used.map((i) => theta[i])) || 1;
-	let mean = 3, sd = 1;
-	if (both.length >= 5) { mean = meanOf(both.map((i) => anchor[i] as number)); sd = sdOf(both.map((i) => anchor[i] as number)) || 1; }
-	const score = theta.map((t, i) => (enough(i) ? Math.min(5, Math.max(1, mean + ((t - tm) / ts) * sd)) : null));
+	let toScale: (t: number) => number;
+	if (both.length >= 5) {
+		// Same mean and spread as the 1–5 scores given for the same players.
+		const tm = meanOf(used.map((i) => theta[i])), ts = sdOf(used.map((i) => theta[i])) || 1;
+		const mean = meanOf(both.map((i) => anchor[i] as number)), sd = sdOf(both.map((i) => anchor[i] as number)) || 1;
+		toScale = (t) => mean + ((t - tm) / ts) * sd;
+	} else {
+		// Picks only: place each player by rank on the score guide's rough shares
+		// (1: bottom ~12.5%, 2: next ~22.5%, 3: middle ~30%, 4: ~22.5%, 5: top ~12.5%).
+		const sorted = used.map((i) => theta[i]).sort((a, b) => a - b);
+		const rankOf = (t: number) => {
+			const below = sorted.filter((x) => x < t - 1e-9).length, same = sorted.filter((x) => Math.abs(x - t) <= 1e-9).length;
+			return (below + (same - 1) / 2 + 0.5) / sorted.length;
+		};
+		const knots: [number, number][] = [[0.0625, 1], [0.2375, 2], [0.5, 3], [0.7625, 4], [0.9375, 5]];
+		toScale = (t) => {
+			const q = rankOf(t);
+			if (q <= knots[0][0]) return 1;
+			for (let k = 1; k < knots.length; k++) {
+				const [q0, v0] = knots[k - 1], [q1, v1] = knots[k];
+				if (q <= q1) return v0 + ((q - q0) / (q1 - q0)) * (v1 - v0);
+			}
+			return 5;
+		};
+	}
+	const score = theta.map((t, i) => (enough(i) ? Math.min(5, Math.max(1, toScale(t))) : null));
 	return { score, picks, pickers };
 }
 
@@ -122,7 +144,8 @@ export function aggregateRatings(
 		const extra = { pickScore, picks: fromPicks.picks[index], pickers: fromPicks.pickers[index] };
 		const raters = values.length;
 		const disagree = raters >= 2 && Math.max(...values) - Math.min(...values) >= 1.5;
-		if (raters >= 2) {
+		// A picks score already pools 2+ people, so it is enough on its own.
+		if (raters >= 2 || pickScore != null) {
 			const mean = values.reduce((a, b) => a + b, 0) / raters;
 			return { index, name, newbie: !!newbie, center: mean, lo: mean, hi: mean, raters, disagree, needsRating: false, ...extra };
 		}

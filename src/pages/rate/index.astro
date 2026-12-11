@@ -4,7 +4,6 @@
 // staff page (/rate/admin/) can read them.
 import BaseLayout from "../../layouts/BaseLayout.astro";
 import T from "../../components/T.astro";
-import RatingGuide from "../../components/RatingGuide.astro";
 ---
 
 <BaseLayout title="팀 밸런스 설문 | KICKS" description="다음 리그 팀을 고르게 나누기 위한 짧은 설문이에요." noindex defaultLang="ko">
@@ -16,15 +15,14 @@ import RatingGuide from "../../components/RatingGuide.astro";
 			<p class="rate-error" id="rate-error" hidden></p>
 
 			<div id="rate-body" hidden>
-				<T as="p" class="rate-lead" en="Answers are combined with everyone else's and used only as averages to make teams. Only the president can see them, and who answered what is never made public." ko="응답은 다른 사람들 응답과 합쳐서 평균으로만 팀 짜는 데 써요. 회장 말고는 아무도 볼 수 없고, 누가 어떻게 답했는지는 절대 공개되지 않아요." />
+				<T as="p" class="rate-lead" en="Answers are combined with everyone else's and used only to make teams. Only the president can see them, and who answered what is never made public." ko="응답은 다른 사람들 응답과 합쳐서 팀 짜는 데만 써요. 회장 말고는 아무도 볼 수 없고, 누가 어떻게 답했는지는 절대 공개되지 않아요." />
 				<label class="rate-name">
 					<T en="Your name" ko="내 이름" />
 					<input id="rate-who" type="text" maxlength="20" autocomplete="name" placeholder="예: 홍길동" />
 				</label>
 
-				<RatingGuide />
-
-				<div class="rate-tabs" role="tablist">
+				<!-- Survey is "who's better?" only; the score tab stays in the code, hidden. -->
+				<div class="rate-tabs" role="tablist" hidden>
 					<button type="button" role="tab" id="tab-pair" aria-selected="true"><T en="Who's better?" ko="둘 중 누가 더 잘해?" /></button>
 					<button type="button" role="tab" id="tab-score" aria-selected="false"><T en="Give scores" ko="점수로 매기기" /></button>
 				</div>
@@ -107,7 +105,7 @@ import RatingGuide from "../../components/RatingGuide.astro";
 	function status() {
 		const el = $("rate-status");
 		const n = `${Object.keys(draft.s).length}`;
-		const counts = L(`${n} scored · ${draft.c.length} picks`, `점수 ${n}명 · 비교 ${draft.c.length}번`);
+		const counts = n !== "0" ? L(`${n} scored · ${draft.c.length} picks`, `점수 ${n}명 · 비교 ${draft.c.length}번`) : L(`${draft.c.length} picks`, `${draft.c.length}문항`);
 		if (sending) el.innerHTML = L("Saving…", "저장 중…");
 		else if (!draft.who.trim() && (draft.c.length || n !== "0")) el.innerHTML = L("Write your name to save.", "이름을 적어야 저장돼요.");
 		else if (draft.dirty) el.innerHTML = counts + " · " + L("not saved yet", "아직 저장 안 됨");
