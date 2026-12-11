@@ -14,6 +14,12 @@
     "not_found_handling": "404-page",
     "run_worker_first": ["/api/visits", "/api/perks/*", "/api/reactions", "/api/keeper", "/api/freekick", "/api/ratings", "/api/league", "/api/league/*"]
   },
+  // Cloudflare Access app "KICKS league records" (protects /admin and
+  // /api/league). Not secrets: the Worker checks sign-in tokens against them.
+  "vars": {
+    "ACCESS_TEAM_DOMAIN": "https://rapid-thunder-4c50.cloudflareaccess.com",
+    "ACCESS_AUD": "acd89115966116af2b6ef7b899cb941ae0f164dd7c1f751fdad7cd299d0e0e00"
+  },
   "d1_databases": [
     {
       "binding": "VISITS_DB",
