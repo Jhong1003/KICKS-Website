@@ -336,9 +336,7 @@ const matchMinutes = {
 			if (st !== "played") {
 				enqueue({ id: newId(), kind: "status", key: m.match_id, path: "match-status", label: `${matchLabel(m)} 상태`, body: { matchId: m.match_id, status: "played" } });
 			} else render();
-			// On to the next match, ready for its kick-off.
-			const next = W.matches[W.matches.findIndex((x) => x.match_id === m.match_id) + 1];
-			if (next) requestAnimationFrame(() => document.querySelector(`[data-match="${next.match_id}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" }));
+			// The screen stays where it is (the club found the jump to the next match confusing).
 		};
 		return el("div", { class: `adm-clock${c.state === "live" ? " is-live" : ""}` },
 			el("span", { class: "adm-clock-time", "data-clock": m.match_id }, mmss(elapsedMs(c))),
