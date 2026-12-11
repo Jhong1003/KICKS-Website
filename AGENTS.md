@@ -288,7 +288,13 @@ one live entry per dues payment and per reimbursement payout (partial unique
 indexes); SORF applied/approved never touch the balance; money held in more
 than one account (`money_accounts`), moves between them are `transfer` pairs
 outside income/spending; balance checks store the book `revision`, so any later
-change shows. Same write_id pattern as the league writes. Receipts: JPEG/PNG/
+change shows. Same write_id pattern as the league writes. Also: events (a tag on
+entries and requests, per-event in/out/net), budgets per category (plan vs
+actual, never in a balance), full-field entry fixes (`entry/edit` with `seen`
+and `next`, refused if the row moved on), the people list managed on the page
+by the president (`people/*`, never without one active president), a
+printable semester report, and a short how-to on every tab plus the bank
+statement rule (statements kept outside the site). Receipts: JPEG/PNG/
 WebP sniffed on the server, up to 2 MB (the page shrinks photos first), served
 `private, no-store` only to president/treasurer, the uploader or the requester.
 Tests: `node --test tests/finance-api.test.mjs`.

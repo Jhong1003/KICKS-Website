@@ -21,6 +21,7 @@
 //   GET  mine?book=SP27           -> this person's own requests (anyone listed)
 //   GET  receipt?key=             -> the receipt image, if this person may see it
 //   GET  export?book=&type=ledger|summary -> CSV (president / treasurer)
+//   GET  people                   -> who is on the finance list (president / treasurer; changes: president only)
 //   POST receipt                  (raw image body, JPEG/PNG/WebP, up to 2 MB) -> { key }
 //   POST <action>                 JSON body; actions are listed in ACTIONS below
 import { accessEmail } from "./league.js";
@@ -77,12 +78,12 @@ function logged(w, did, didParams, { table, key, action, before = null, after = 
 }
 
 const ENTRY_COLS = ["book_id", "client_id", "account_id", "source", "occurred_on", "category", "merchant", "purpose", "cents",
-	"receipt_key", "linked_grant_id", "dues_member_id", "reimbursement_id", "grant_id", "transfer_id", "recorded_at", "recorded_by", "write_id"];
+	"receipt_key", "linked_grant_id", "dues_member_id", "reimbursement_id", "grant_id", "transfer_id", "event_id", "recorded_at", "recorded_by", "write_id"];
 
 /** Adds an entry if `cond` holds (and the clientId is new); logs it and bumps the revision. */
 function addEntry(w, e, cond = "1", condParams = []) {
 	const row = { book_id: w.book, recorded_at: w.at, recorded_by: w.by, write_id: w.id, merchant: null, purpose: null, receipt_key: null,
-		linked_grant_id: null, dues_member_id: null, reimbursement_id: null, grant_id: null, transfer_id: null, ...e };
+		linked_grant_id: null, dues_member_id: null, reimbursement_id: null, grant_id: null, transfer_id: null, event_id: null, ...e };
 	const did = "EXISTS (SELECT 1 FROM entries WHERE client_id = ? AND write_id = ?)";
 	return [
 		S(`INSERT INTO entries (${ENTRY_COLS.join(", ")}) SELECT ${ENTRY_COLS.map(() => "?").join(", ")}
@@ -122,23 +123,25 @@ async function one(db, sql, ...args) {
 export async function readBook(db, book) {
 	const b = await one(db, "SELECT * FROM books WHERE book_id = ?", book);
 	if (!b) return null;
-	const [accounts, entries, members, grants, requests, checks, changes] = await Promise.all([
+	const [accounts, entries, members, grants, requests, checks, changes, events, budgets] = await Promise.all([
 		all(db, "SELECT account_id, name, opening_cents FROM money_accounts WHERE book_id = ? ORDER BY sort_order, account_id", book),
 		all(db, `SELECT entry_id, client_id, account_id, source, occurred_on, category, merchant, purpose, cents, receipt_key,
-			linked_grant_id, dues_member_id, reimbursement_id, grant_id, transfer_id, recorded_at, recorded_by, voided_at, voided_by, void_reason
+			linked_grant_id, dues_member_id, reimbursement_id, grant_id, transfer_id, event_id, recorded_at, recorded_by, voided_at, voided_by, void_reason
 			FROM entries WHERE book_id = ? ORDER BY occurred_on, entry_id`, book),
 		all(db, "SELECT member_id, name, player_id, cents, waived FROM dues_members WHERE book_id = ? ORDER BY sort_order, member_id", book),
 		all(db, "SELECT grant_id, label, planned_cents, applied_cents, approved_cents, cancelled_at FROM grants WHERE book_id = ? ORDER BY grant_id", book),
-		all(db, `SELECT req_id, requester_email, requester_name, purchase_date, merchant, purpose, category, cents, receipt_key, grant_id,
+		all(db, `SELECT req_id, requester_email, requester_name, purchase_date, merchant, purpose, category, cents, receipt_key, grant_id, event_id,
 			status, decided_by, decided_at, decision_note, created_at FROM reimbursements WHERE book_id = ? ORDER BY req_id`, book),
 		all(db, "SELECT check_id, account_id, checked_on, actual_cents, ledger_cents, revision, by, at FROM checks WHERE book_id = ? ORDER BY check_id", book),
 		all(db, "SELECT at, by, table_name, row_key, action, before_json, after_json, reason FROM changes WHERE book_id = ? ORDER BY change_id DESC LIMIT 300", book),
+		all(db, "SELECT event_id, name, event_date, cancelled_at FROM events WHERE book_id = ? ORDER BY COALESCE(event_date, '9999'), event_id", book),
+		all(db, "SELECT direction, category, cents FROM budgets WHERE book_id = ?", book),
 	]);
-	return { ...summarize(b, accounts, entries, members, grants, requests, checks), changes };
+	return { ...summarize(b, accounts, entries, members, grants, requests, checks, events, budgets), changes };
 }
 
 /** Every number on the screens, from the live entries only. Exported for tests. */
-export function summarize(b, accounts, entries, members, grants, requests, checks) {
+export function summarize(b, accounts, entries, members, grants, requests, checks, events = [], budgets = []) {
 	const live = entries.filter((e) => !e.voided_at);
 	const sum = (rows) => rows.reduce((s, e) => s + e.cents, 0);
 	const notTransfer = live.filter((e) => e.source !== "transfer");
@@ -174,12 +177,30 @@ export function summarize(b, accounts, entries, members, grants, requests, check
 			over_cents: approved != null ? Math.max(0, received - approved) : 0, has_history: history, stage };
 	});
 	const toPay = reqs.filter((r) => r.stage === "to_pay");
+	const eventRows = events.map((ev) => {
+		const mine = live.filter((e) => e.event_id === ev.event_id && e.source !== "transfer");
+		const inc = sum(mine.filter((e) => e.cents > 0)), out = -sum(mine.filter((e) => e.cents < 0));
+		return { ...ev, income_cents: inc, expense_cents: out, net_cents: inc - out,
+			waiting_cents: toPay.filter((r) => r.event_id === ev.event_id).reduce((s, r) => s + r.cents, 0),
+			has_history: entries.some((e) => e.event_id === ev.event_id) || requests.some((r) => r.event_id === ev.event_id) };
+	});
+	// Plan vs what really moved, per category. A category with spending but no plan still shows.
+	const actual = (dir, cat) => Math.abs(sum(notTransfer.filter((e) => e.category === cat && (dir === "income" ? e.cents > 0 : e.cents < 0))));
+	const budgetRows = ["income", "expense"].flatMap((dir) => {
+		const cats = new Set([...budgets.filter((x) => x.direction === dir).map((x) => x.category),
+			...notTransfer.filter((e) => (dir === "income" ? e.cents > 0 : e.cents < 0)).map((e) => e.category)]);
+		return [...cats].map((cat) => {
+			const plan = budgets.find((x) => x.direction === dir && x.category === cat)?.cents ?? null;
+			const real = actual(dir, cat);
+			return { direction: dir, category: cat, budget_cents: plan, actual_cents: real, left_cents: plan == null ? null : plan - real };
+		});
+	});
 	const opening = accounts.reduce((s, a) => s + a.opening_cents, 0);
 	const income = sum(notTransfer.filter((e) => e.cents > 0));
 	const expense = -sum(notTransfer.filter((e) => e.cents < 0));
 	return {
 		book: { book_id: b.book_id, default_dues_cents: b.default_dues_cents, revision: b.revision },
-		accounts: accountRows, entries, dues, grants: grantRows, requests: reqs, checks,
+		accounts: accountRows, entries, dues, grants: grantRows, requests: reqs, checks, events: eventRows, budgets: budgetRows,
 		totals: {
 			opening_cents: opening, income_cents: income, expense_cents: expense,
 			balance_cents: opening + income - expense,
@@ -206,6 +227,14 @@ async function receiptOk(db, me, key) {
 	if (typeof key !== "string" || !/^r\/[0-9a-f-]{36}$/.test(key)) return false;
 	const r = await one(db, "SELECT uploaded_by FROM receipts WHERE receipt_key = ?", key);
 	return !!r && (FULL.has(me.role) || r.uploaded_by === me.email);
+}
+
+/** Condition that a linked SORF line and event (if any) are live ones of this book. */
+function links(w, grant, event) {
+	const parts = [], params = [];
+	if (grant != null) { parts.push("EXISTS (SELECT 1 FROM grants WHERE grant_id = ? AND book_id = ? AND cancelled_at IS NULL)"); params.push(grant, w.book); }
+	if (event != null) { parts.push("EXISTS (SELECT 1 FROM events WHERE event_id = ? AND book_id = ? AND cancelled_at IS NULL)"); params.push(event, w.book); }
+	return [parts.length ? parts.join(" AND ") : "1", params];
 }
 
 const ACTIONS = {
@@ -286,15 +315,15 @@ const ACTIONS = {
 	// --- direct entries and moves between accounts -------------------------------
 	async entry(db, me, body, w) {
 		const income = body.direction === "income";
-		const amount = cents(body.cents), account = id(body.accountId), grant = optId(body.linkedGrantId);
+		const amount = cents(body.cents), account = id(body.accountId), grant = optId(body.linkedGrantId), event = optId(body.eventId);
 		const category = (income ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).includes(body.category) ? body.category : undefined;
 		const merchant = text(body.merchant, 80), purpose = text(body.purpose, 120);
-		if (!["income", "expense"].includes(body.direction) || bad(amount, account, grant, category, merchant, purpose) || !isDate(body.occurredOn)
+		if (!["income", "expense"].includes(body.direction) || bad(amount, account, grant, event, category, merchant, purpose) || !isDate(body.occurredOn)
 			|| !CLIENT_ID.test(body.clientId ?? "") || (income && grant != null) || !(await receiptOk(db, me, body.receiptKey ?? null))) return { error: "bad_entry" };
-		const cond = grant == null ? "1" : "EXISTS (SELECT 1 FROM grants WHERE grant_id = ? AND book_id = ? AND cancelled_at IS NULL)";
+		const [cond, condParams] = links(w, grant, event);
 		return {
 			statements: addEntry(w, { client_id: body.clientId, account_id: account, source: "direct", occurred_on: body.occurredOn, category,
-				merchant, purpose, cents: income ? amount : -amount, receipt_key: body.receiptKey ?? null, linked_grant_id: grant }, cond, grant == null ? [] : [grant, w.book]),
+				merchant, purpose, cents: income ? amount : -amount, receipt_key: body.receiptKey ?? null, linked_grant_id: grant, event_id: event }, cond, condParams),
 			clientId: body.clientId,
 		};
 	},
@@ -312,16 +341,45 @@ const ACTIONS = {
 		};
 	},
 	async "entry/edit"(db, me, body, w) {
-		const entry = id(body.entryId), amount = cents(body.cents), seen = signedCents(body.seen), reason = text(body.reason, 200);
-		if (bad(entry, amount, seen, reason) || seen === 0) return { error: "bad_edit" };
-		const next = Math.sign(seen) * amount;
+		// Any field of an entry typed in here; the date, amount and account of SORF money
+		// received. Dues and payouts are fixed on their own screens. Only applies if the
+		// entry still holds exactly what the screen showed (`seen`), and logs old and new.
+		const entry = id(body.entryId), reason = text(body.reason, 200);
+		const row = entry && await one(db, "SELECT * FROM entries WHERE entry_id = ? AND book_id = ?", entry, w.book);
+		if (bad(entry, reason) || !row) return { error: "bad_edit" };
+		if (row.voided_at || !["direct", "grant"].includes(row.source)) return { status: "changed_elsewhere", code: 409 };
+		const FIELDS = ["occurred_on", "account_id", "cents", "category", "merchant", "purpose", "linked_grant_id", "event_id", "receipt_key"];
+		const seen = body.seen ?? {};
+		if (FIELDS.some((f) => (seen[f] ?? null) !== (row[f] ?? null))) return { status: "changed_elsewhere", code: 409 };
+		const n = body.next ?? {};
+		const incoming = row.cents > 0;
+		const next = { ...row };
+		if (!isDate(n.occurred_on)) return { error: "bad_edit" };
+		next.occurred_on = n.occurred_on;
+		const amount = cents(n.cents), account = id(n.account_id);
+		if (bad(amount, account)) return { error: "bad_edit" };
+		next.cents = incoming ? amount : -amount;
+		next.account_id = account;
+		if (row.source === "direct") {
+			const category = (incoming ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).includes(n.category) ? n.category : undefined;
+			const merchant = text(n.merchant, 80), purpose = text(n.purpose, 120), grant = optId(n.linked_grant_id), event = optId(n.event_id);
+			if (bad(category, merchant, purpose, grant, event) || (incoming && grant != null)) return { error: "bad_edit" };
+			const key = n.receipt_key ?? null;
+			if (key !== row.receipt_key && !(await receiptOk(db, me, key))) return { error: "bad_edit" };
+			Object.assign(next, { category, merchant, purpose, linked_grant_id: grant, event_id: event, receipt_key: key });
+		}
+		const changed = FIELDS.filter((f) => (next[f] ?? null) !== (row[f] ?? null));
+		if (!changed.length) return { status: "unchanged" };
+		const [cond, condParams] = links(w, next.linked_grant_id === row.linked_grant_id ? null : next.linked_grant_id, next.event_id === row.event_id ? null : next.event_id);
 		const did = "EXISTS (SELECT 1 FROM entries WHERE entry_id = ? AND write_id = ?)";
+		const pick = (o) => Object.fromEntries(changed.map((f) => [f, o[f] ?? null]));
 		return {
 			statements: [
-				// Only entries typed in here or SORF money received; dues and payouts are fixed on their own screens.
-				S(`UPDATE entries SET cents = ?, write_id = ? WHERE entry_id = ? AND book_id = ? AND voided_at IS NULL
-					AND source IN ('direct', 'grant') AND cents = ? AND cents <> ?`, next, w.id, entry, w.book, seen, next),
-				...logged(w, did, [entry, w.id], { table: "entries", key: entry, action: "update", before: { cents: seen }, after: { cents: next }, reason, bump: true }),
+				S(`UPDATE entries SET ${FIELDS.map((f) => `${f} = ?`).join(", ")}, write_id = ?
+					WHERE entry_id = ? AND voided_at IS NULL AND ${FIELDS.map((f) => `${f} IS ?`).join(" AND ")}
+					AND EXISTS (SELECT 1 FROM money_accounts WHERE account_id = ? AND book_id = ?) AND ${cond}`,
+				...FIELDS.map((f) => next[f] ?? null), w.id, entry, ...FIELDS.map((f) => row[f] ?? null), next.account_id, w.book, ...condParams),
+				...logged(w, did, [entry, w.id], { table: "entries", key: entry, action: "update", before: pick(row), after: pick(next), reason, bump: true }),
 			],
 			check: async () => ((await one(db, "SELECT write_id FROM entries WHERE entry_id = ?", entry))?.write_id === w.id ? "saved" : "changed_elsewhere"),
 		};
@@ -516,16 +574,15 @@ const ACTIONS = {
 		};
 	},
 	async "reimb/approve"(db, me, body, w) {
-		const req = id(body.reqId), grant = optId(body.grantId);
-		if (bad(req, grant)) return { error: "bad_request" };
+		const req = id(body.reqId), grant = optId(body.grantId), event = optId(body.eventId);
+		if (bad(req, grant, event)) return { error: "bad_request" };
 		const did = "EXISTS (SELECT 1 FROM reimbursements WHERE req_id = ? AND write_id = ?)";
 		return {
 			statements: [
-				S(`UPDATE reimbursements SET status = 'approved', grant_id = ?, decided_by = ?, decided_at = ?, write_id = ?
-					WHERE req_id = ? AND book_id = ? AND status = 'review'
-					AND (? IS NULL OR EXISTS (SELECT 1 FROM grants WHERE grant_id = ? AND book_id = ? AND cancelled_at IS NULL))`,
-					grant, w.by, w.at, w.id, req, w.book, grant, grant, w.book),
-				...logged(w, did, [req, w.id], { table: "reimbursements", key: req, action: "update", before: { status: "review" }, after: { status: "approved", grant_id: grant } }),
+				S(`UPDATE reimbursements SET status = 'approved', grant_id = ?, event_id = ?, decided_by = ?, decided_at = ?, write_id = ?
+					WHERE req_id = ? AND book_id = ? AND status = 'review' AND ${links(w, grant, event)[0]}`,
+					grant, event, w.by, w.at, w.id, req, w.book, ...links(w, grant, event)[1]),
+				...logged(w, did, [req, w.id], { table: "reimbursements", key: req, action: "update", before: { status: "review" }, after: { status: "approved", grant_id: grant, event_id: event } }),
 			],
 			check: async () => ((await one(db, "SELECT write_id FROM reimbursements WHERE req_id = ?", req))?.write_id === w.id ? "saved" : "unchanged"),
 		};
@@ -553,7 +610,7 @@ const ACTIONS = {
 			// The money leaves on the day it was actually sent; one live payout per request.
 			statements: addEntry(w, { client_id: body.clientId, account_id: account, source: "reimbursement", occurred_on: body.occurredOn,
 				category: r.category, merchant: r.merchant, purpose: `${r.purpose} (정산 · ${r.requester_name})`, cents: -r.cents,
-				receipt_key: r.receipt_key, linked_grant_id: r.grant_id, reimbursement_id: req },
+				receipt_key: r.receipt_key, linked_grant_id: r.grant_id, event_id: r.event_id, reimbursement_id: req },
 			"NOT EXISTS (SELECT 1 FROM entries WHERE reimbursement_id = ? AND voided_at IS NULL) AND EXISTS (SELECT 1 FROM reimbursements WHERE req_id = ? AND status = 'approved')",
 			[req, req]),
 			clientId: body.clientId, refused: "not_payable",
@@ -566,6 +623,109 @@ const ACTIONS = {
 		return {
 			statements: voidEntries(w, "source = 'reimbursement' AND reimbursement_id = ?", [req], reason, `reimb:${req}`),
 			check: async () => ((await one(db, "SELECT 1 AS x FROM entries WHERE void_write_id = ?", w.id)) ? "voided" : "unchanged"),
+		};
+	},
+	// --- events and budget -----------------------------------------------------------
+	async "event/create"(db, me, body, w) {
+		const name = text(body.name, 60);
+		const date = body.eventDate == null || body.eventDate === "" ? null : isDate(body.eventDate) ? body.eventDate : undefined;
+		if (bad(name, date) || !CLIENT_ID.test(body.clientId ?? "")) return { error: "bad_event" };
+		const did = "EXISTS (SELECT 1 FROM events WHERE client_id = ? AND write_id = ?)";
+		return {
+			statements: [
+				S("INSERT INTO events (book_id, client_id, name, event_date, write_id) VALUES (?, ?, ?, ?, ?) ON CONFLICT (client_id) DO NOTHING", w.book, body.clientId, name, date, w.id),
+				...logged(w, did, [body.clientId, w.id], { table: "events", key: body.clientId, action: "insert", after: { name, event_date: date } }),
+			],
+			result: { status: "saved" },
+		};
+	},
+	async "event/edit"(db, me, body, w) {
+		const event = id(body.eventId), name = text(body.name, 60);
+		const date = body.eventDate == null || body.eventDate === "" ? null : isDate(body.eventDate) ? body.eventDate : undefined;
+		if (bad(event, name, date)) return { error: "bad_event" };
+		const before = await one(db, "SELECT name, event_date FROM events WHERE event_id = ? AND book_id = ? AND cancelled_at IS NULL", event, w.book);
+		if (!before) return { error: "no_event", code: 404 };
+		const did = "EXISTS (SELECT 1 FROM events WHERE event_id = ? AND write_id = ?)";
+		return {
+			statements: [
+				S("UPDATE events SET name = ?, event_date = ?, write_id = ? WHERE event_id = ? AND cancelled_at IS NULL", name, date, w.id, event),
+				...logged(w, did, [event, w.id], { table: "events", key: event, action: "update", before, after: { name, event_date: date } }),
+			],
+			result: { status: "saved" },
+		};
+	},
+	async "event/cancel"(db, me, body, w) {
+		const event = id(body.eventId);
+		if (bad(event)) return { error: "bad_event" };
+		const did = "EXISTS (SELECT 1 FROM events WHERE event_id = ? AND write_id = ?)";
+		return {
+			statements: [
+				S(`UPDATE events SET cancelled_at = ?, write_id = ? WHERE event_id = ? AND book_id = ? AND cancelled_at IS NULL
+					AND NOT EXISTS (SELECT 1 FROM entries WHERE event_id = ?) AND NOT EXISTS (SELECT 1 FROM reimbursements WHERE event_id = ?)`,
+					w.at, w.id, event, w.book, event, event),
+				...logged(w, did, [event, w.id], { table: "events", key: event, action: "void" }),
+			],
+			check: async () => ((await one(db, "SELECT write_id FROM events WHERE event_id = ?", event))?.write_id === w.id ? "cancelled" : "has_history"),
+		};
+	},
+	async "budget/set"(db, me, body, w) {
+		const dir = ["income", "expense"].includes(body.direction) ? body.direction : undefined;
+		const list = dir === "income" ? INCOME_CATEGORIES.concat(["회비", "SORF 지원금"]) : EXPENSE_CATEGORIES;
+		const category = list.includes(body.category) ? body.category : undefined;
+		const amount = body.cents == null ? null : cents(body.cents, 0);
+		if (bad(dir, category, amount)) return { error: "bad_budget" };
+		const before = await one(db, "SELECT cents FROM budgets WHERE book_id = ? AND direction = ? AND category = ?", w.book, dir, category);
+		const log = [S(`INSERT INTO changes (book_id, at, by, table_name, row_key, action, before_json, after_json, write_id) VALUES (?, ?, ?, 'budgets', ?, 'update', ?, ?, ?)`,
+			w.book, w.at, w.by, `${dir}:${category}`, json(before ? { cents: before.cents } : null), json(amount == null ? null : { cents: amount }), w.id)];
+		if ((before?.cents ?? null) === amount) return { status: "unchanged" };
+		return {
+			statements: [
+				...log,
+				amount == null
+					? S("DELETE FROM budgets WHERE book_id = ? AND direction = ? AND category = ?", w.book, dir, category)
+					: S(`INSERT INTO budgets (book_id, direction, category, cents, write_id) VALUES (?, ?, ?, ?, ?)
+						ON CONFLICT (book_id, direction, category) DO UPDATE SET cents = excluded.cents, write_id = excluded.write_id`, w.book, dir, category, amount, w.id),
+			],
+			result: { status: "saved" },
+		};
+	},
+};
+
+// Who may use this page. Changing the list is the president's alone; it needs no book.
+const PEOPLE_ACTIONS = {
+	async "people/add"(db, me, body, w) {
+		const email = typeof body.email === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email.trim()) && body.email.trim().length <= 120 ? body.email.trim().toLowerCase() : undefined;
+		const name = text(body.name, 40), role = ["president", "treasurer", "staff"].includes(body.role) ? body.role : undefined;
+		if (bad(email, name, role)) return { error: "bad_person" };
+		const row = await one(db, "SELECT disabled_at FROM people WHERE email = ?", email);
+		if (row && !row.disabled_at) return { status: "exists", code: 409 };
+		return {
+			statements: [
+				S(`INSERT INTO people (email, name, role, added_at) VALUES (?, ?, ?, ?)
+					ON CONFLICT (email) DO UPDATE SET name = excluded.name, role = excluded.role, added_at = excluded.added_at, disabled_at = NULL`, email, name, role, w.at),
+				S(`INSERT INTO changes (book_id, at, by, table_name, row_key, action, after_json, write_id) VALUES ('-', ?, ?, 'people', ?, 'insert', ?, ?)`,
+					w.at, w.by, email, json({ name, role }), w.id),
+			],
+			result: { status: "saved" },
+		};
+	},
+	async "people/update"(db, me, body, w) {
+		const email = typeof body.email === "string" ? body.email.toLowerCase() : "";
+		const row = await one(db, "SELECT name, role, disabled_at FROM people WHERE email = ?", email);
+		if (!row) return { error: "no_person", code: 404 };
+		const role = body.role == null ? row.role : ["president", "treasurer", "staff"].includes(body.role) ? body.role : undefined;
+		const off = body.disabled === true;
+		if (bad(role)) return { error: "bad_person" };
+		// Never leaves the list without an active president (that is how it is managed).
+		const presidents = (await one(db, "SELECT COUNT(*) AS n FROM people WHERE role = 'president' AND disabled_at IS NULL AND email <> ?", email)).n;
+		if ((off || role !== "president") && row.role === "president" && !row.disabled_at && presidents === 0) return { status: "last_president", code: 409 };
+		return {
+			statements: [
+				S("UPDATE people SET role = ?, disabled_at = ? WHERE email = ?", role, off ? w.at : row.disabled_at && !body.enable ? row.disabled_at : null, email),
+				S(`INSERT INTO changes (book_id, at, by, table_name, row_key, action, before_json, after_json, write_id) VALUES ('-', ?, ?, 'people', ?, 'update', ?, ?, ?)`,
+					w.at, w.by, email, json({ role: row.role, disabled: !!row.disabled_at }), json({ role, disabled: off }), w.id),
+			],
+			result: { status: "saved" },
 		};
 	},
 };
@@ -660,6 +820,10 @@ export async function onRequest({ request, env }) {
 			if (!obj) return respond({ error: "not_found" }, 404);
 			return new Response(obj.body, { headers: { ...NO_STORE, "Content-Type": row.content_type, "Content-Disposition": "inline" } });
 		}
+		if (route === "people") {
+			if (!full) return respond({ error: "forbidden" }, 403);
+			return respond({ people: await all(db, "SELECT email, name, role, added_at, disabled_at FROM people ORDER BY disabled_at IS NOT NULL, role, name") });
+		}
 		const book = url.searchParams.get("book") ?? "";
 		if (!BOOK_ID.test(book)) return respond({ error: "bad_book" }, 400);
 		if (route === "mine") {
@@ -708,16 +872,17 @@ export async function onRequest({ request, env }) {
 		return respond({ status: "saved", key });
 	}
 
-	const action = ACTIONS[route];
+	const action = ACTIONS[route] ?? PEOPLE_ACTIONS[route];
 	if (!action) return respond({ error: "not_found" }, 404);
 	if (!full && !STAFF_ACTIONS.has(route)) return respond({ error: "forbidden" }, 403);
+	if (PEOPLE_ACTIONS[route] && me.role !== "president") return respond({ error: "president_only" }, 403);
 	const text0 = await request.text();
 	if (text0.length > 20_000) return respond({ error: "body" }, 413);
 	let body;
 	try { body = JSON.parse(text0); } catch { return respond({ error: "body" }, 400); }
 	if (!body || typeof body !== "object") return respond({ error: "body" }, 400);
 	const w = { id: crypto.randomUUID(), at, by: email, book: body.book };
-	if (route !== "book/create") {
+	if (route !== "book/create" && !PEOPLE_ACTIONS[route]) {
 		if (!BOOK_ID.test(body.book ?? "") || !(await one(db, "SELECT 1 AS x FROM books WHERE book_id = ?", body.book))) return respond({ error: "no_book" }, 404);
 	}
 	const plan = await action(db, me, body, w);

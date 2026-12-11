@@ -79,6 +79,29 @@ CREATE TABLE IF NOT EXISTS grants (
 	write_id       TEXT
 );
 
+-- Events (a dinner, the awards night, a tournament): entries and requests can
+-- point at one, so each event's money in and out can be read on its own.
+CREATE TABLE IF NOT EXISTS events (
+	event_id     INTEGER PRIMARY KEY AUTOINCREMENT,
+	book_id      TEXT NOT NULL REFERENCES books(book_id),
+	client_id    TEXT NOT NULL UNIQUE,
+	name         TEXT NOT NULL,
+	event_date   TEXT,
+	cancelled_at TEXT,
+	write_id     TEXT
+);
+
+-- The semester's plan per category (spending, or money expected in);
+-- compared with the live entries, never used in a balance.
+CREATE TABLE IF NOT EXISTS budgets (
+	book_id   TEXT NOT NULL REFERENCES books(book_id),
+	direction TEXT NOT NULL CHECK (direction IN ('income', 'expense')),
+	category  TEXT NOT NULL,
+	cents     INTEGER NOT NULL CHECK (cents >= 0),
+	write_id  TEXT,
+	PRIMARY KEY (book_id, direction, category)
+);
+
 CREATE TABLE IF NOT EXISTS reimbursements (
 	req_id          INTEGER PRIMARY KEY AUTOINCREMENT,
 	book_id         TEXT NOT NULL REFERENCES books(book_id),
@@ -92,6 +115,7 @@ CREATE TABLE IF NOT EXISTS reimbursements (
 	cents           INTEGER NOT NULL CHECK (cents > 0),
 	receipt_key     TEXT NOT NULL REFERENCES receipts(receipt_key),
 	grant_id        INTEGER REFERENCES grants(grant_id),
+	event_id        INTEGER REFERENCES events(event_id),
 	status          TEXT NOT NULL DEFAULT 'review' CHECK (status IN ('review', 'approved', 'rejected', 'withdrawn')),
 	decided_by      TEXT,
 	decided_at      TEXT,
@@ -117,6 +141,7 @@ CREATE TABLE IF NOT EXISTS entries (
 	reimbursement_id INTEGER REFERENCES reimbursements(req_id),
 	grant_id         INTEGER REFERENCES grants(grant_id),  -- SORF money received
 	transfer_id      TEXT,                      -- both halves of a move between accounts
+	event_id         INTEGER REFERENCES events(event_id),
 	recorded_at      TEXT NOT NULL,             -- server time
 	recorded_by      TEXT NOT NULL,
 	voided_at        TEXT,
