@@ -319,7 +319,9 @@ const ACTIONS = {
 		const category = (income ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).includes(body.category) ? body.category : undefined;
 		const merchant = text(body.merchant, 80), purpose = text(body.purpose, 120);
 		if (!["income", "expense"].includes(body.direction) || bad(amount, account, grant, event, category, merchant, purpose) || !isDate(body.occurredOn)
-			|| !CLIENT_ID.test(body.clientId ?? "") || (income && grant != null) || !(await receiptOk(db, me, body.receiptKey ?? null))) return { error: "bad_entry" };
+			|| !CLIENT_ID.test(body.clientId ?? "") || (income && grant != null)
+			// Every entry typed in here needs its receipt (proof) photo.
+			|| typeof body.receiptKey !== "string" || !(await receiptOk(db, me, body.receiptKey))) return { error: "bad_entry" };
 		const [cond, condParams] = links(w, grant, event);
 		return {
 			statements: addEntry(w, { client_id: body.clientId, account_id: account, source: "direct", occurred_on: body.occurredOn, category,
@@ -365,7 +367,7 @@ const ACTIONS = {
 			const merchant = text(n.merchant, 80), purpose = text(n.purpose, 120), grant = optId(n.linked_grant_id), event = optId(n.event_id);
 			if (bad(category, merchant, purpose, grant, event) || (incoming && grant != null)) return { error: "bad_edit" };
 			const key = n.receipt_key ?? null;
-			if (key !== row.receipt_key && !(await receiptOk(db, me, key))) return { error: "bad_edit" };
+			if (key == null || (key !== row.receipt_key && !(await receiptOk(db, me, key)))) return { error: "bad_edit" };
 			Object.assign(next, { category, merchant, purpose, linked_grant_id: grant, event_id: event, receipt_key: key });
 		}
 		const changed = FIELDS.filter((f) => (next[f] ?? null) !== (row[f] ?? null));

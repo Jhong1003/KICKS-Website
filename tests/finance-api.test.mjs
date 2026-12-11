@@ -69,6 +69,9 @@ function edit(e, changes, reason) {
 	return { book: "SP27", entryId: e.entry_id, seen, next: { ...seen, cents: Math.abs(e.cents), ...changes }, reason };
 }
 
+/** A direct entry, with the receipt photo it needs uploaded first by the same person. */
+const entry = async (call, body) => call("entry", { ...body, receiptKey: body.receiptKey ?? (await call("receipt", null, JPEG)).data.key });
+
 let n = 0;
 const cid = () => `client-${String(++n).padStart(6, "0")}`;
 
@@ -189,7 +192,7 @@ test("SORF: asking and approval move nothing; only money received does, split, e
 	assert.deepEqual([b.grants[0].received_cents, b.grants[0].waiting_cents], [20000, 30000]);
 	assert.equal(b.totals.balance_cents, 120000 + 20000);
 	// Spending paid from the grant shows against it.
-	await treas("entry", { book: B, direction: "expense", accountId: rso, occurredOn: "2027-02-12", category: "코트", merchant: "CRCE", purpose: "코트 예약", cents: 25000, linkedGrantId: grantId, clientId: cid() });
+	await entry(treas, { book: B, direction: "expense", accountId: rso, occurredOn: "2027-02-12", category: "코트", merchant: "CRCE", purpose: "코트 예약", cents: 25000, linkedGrantId: grantId, clientId: cid() });
 	b = await book();
 	assert.equal(b.grants[0].linked_spending_cents, 25000);
 	// A line with history - even only voided money - can't be cancelled, and stays listed.
@@ -213,8 +216,8 @@ test("a balance check is flagged as out of date after any change, even when the 
 	assert.equal((await pres("check", { book: B, accountId: personal, checkedOn: "2027-02-15", actual: 100000 })).data.status, "saved");
 	let a = (await book()).accounts.find((x) => x.account_id === personal);
 	assert.deepEqual([a.last_check.changed_since, a.last_check.difference_cents], [false, 0]);
-	await treas("entry", { book: B, direction: "income", accountId: personal, occurredOn: "2027-02-16", category: "스폰서", merchant: "Masijta", purpose: "후원", cents: 5000, clientId: cid() });
-	await treas("entry", { book: B, direction: "expense", accountId: personal, occurredOn: "2027-02-16", category: "장비", merchant: "Amazon", purpose: "공", cents: 5000, clientId: cid() });
+	await entry(treas, { book: B, direction: "income", accountId: personal, occurredOn: "2027-02-16", category: "스폰서", merchant: "Masijta", purpose: "후원", cents: 5000, clientId: cid() });
+	await entry(treas, { book: B, direction: "expense", accountId: personal, occurredOn: "2027-02-16", category: "장비", merchant: "Amazon", purpose: "공", cents: 5000, clientId: cid() });
 	a = (await book()).accounts.find((x) => x.account_id === personal);
 	assert.equal(a.balance_cents, 100000, "same balance as at the check");
 	assert.equal(a.last_check.changed_since, true);
@@ -235,12 +238,21 @@ test("a move between accounts changes both balances, not income or spending, and
 	assert.equal(b.entries.filter((e) => e.voided_at).length, 2);
 });
 
+test("a direct entry needs a receipt photo, also when fixed", async () => {
+	const { treas, book, personal } = await setup();
+	const e = { book: B, direction: "expense", accountId: personal, occurredOn: "2027-02-12", category: "코트", merchant: "CRCE", purpose: "코트", cents: 1000, clientId: cid() };
+	assert.equal((await treas("entry", e)).status, 400, "no receipt");
+	assert.equal((await entry(treas, e)).data.status, "saved");
+	const row = (await book()).entries[0];
+	assert.equal((await treas("entry/edit", edit(row, { receipt_key: null }, "x"))).status, 400, "a fix can't take the receipt away");
+});
+
 test("direct entries: categories are checked, edits keep the old amount in the log, a void needs a reason", async () => {
 	const { treas, book, personal } = await setup();
 	const e = { book: B, direction: "expense", accountId: personal, occurredOn: "2027-02-12", category: "코트", merchant: "CRCE", purpose: "코트", cents: 25000, clientId: cid() };
-	assert.equal((await treas("entry", { ...e, category: "스폰서" })).status, 400, "an income category on spending");
-	assert.equal((await treas("entry", { ...e, occurredOn: "2027-02-30" })).status, 400);
-	assert.equal((await treas("entry", e)).data.status, "saved");
+	assert.equal((await entry(treas, { ...e, category: "스폰서" })).status, 400, "an income category on spending");
+	assert.equal((await entry(treas, { ...e, occurredOn: "2027-02-30" })).status, 400);
+	assert.equal((await entry(treas, e)).data.status, "saved");
 	let b = await book();
 	const row = b.entries[0];
 	assert.equal(row.cents, -25000);
@@ -269,7 +281,7 @@ test("who can see what: signed out, league-only, a disabled treasurer, staff, pr
 	assert.equal((await as(env, "manager@league.com")(`book?book=${B}`)).status, 403, "a league manager isn't on the finance list");
 	assert.equal((await as(env, "gone@x.com")("me")).status, 403, "access ends when someone leaves");
 	assert.equal((await pres(`book?book=${B}`)).status, 200);
-	assert.equal((await pres("entry", { book: B, direction: "income", accountId: 1, occurredOn: "2027-02-01", category: "기타 수입", merchant: "x", purpose: "y", cents: 100, clientId: cid() })).data.status, "saved", "the president has the treasurer's rights");
+	assert.equal((await entry(pres, { book: B, direction: "income", accountId: 1, occurredOn: "2027-02-01", category: "기타 수입", merchant: "x", purpose: "y", cents: 100, clientId: cid() })).data.status, "saved", "the president has the treasurer's rights");
 	assert.equal((await staff1(`export?book=${B}&type=ledger`)).status, 403);
 	// Receipts: the uploader and president/treasurer; nobody else, not even other staff.
 	const up = await staff1("receipt", null, JPEG);
@@ -305,7 +317,7 @@ test("receipts: only real images up to 2 MB", async () => {
 
 test("CSV export: every entry with its status, no spreadsheet formulas, and a summary from live entries", async () => {
 	const { treas, book, personal } = await setup();
-	await treas("entry", { book: B, direction: "income", accountId: personal, occurredOn: "2027-02-01", category: "기타 수입", merchant: "=HYPERLINK(1)", purpose: "test", cents: 500, clientId: cid() });
+	await entry(treas, { book: B, direction: "income", accountId: personal, occurredOn: "2027-02-01", category: "기타 수입", merchant: "=HYPERLINK(1)", purpose: "test", cents: 500, clientId: cid() });
 	const id = (await book()).entries[0].entry_id;
 	await treas("entry/void", { book: B, entryId: id, reason: "test" });
 	const ledger = await treas(`export?book=${B}&type=ledger`);
@@ -336,8 +348,8 @@ test("events: entries and requests point at one; its money in, out and net; a us
 	let b = await book();
 	assert.equal(b.events.length, 1, "a resend makes one event");
 	const eventId = b.events[0].event_id;
-	await treas("entry", { book: B, direction: "income", accountId: personal, occurredOn: "2027-05-01", category: "행사 수입", merchant: "참가비", purpose: "시상식 참가비", cents: 30000, eventId, clientId: cid() });
-	await treas("entry", { book: B, direction: "expense", accountId: personal, occurredOn: "2027-05-01", category: "행사·모임", merchant: "Masijta", purpose: "식사", cents: 45000, eventId, clientId: cid() });
+	await entry(treas, { book: B, direction: "income", accountId: personal, occurredOn: "2027-05-01", category: "행사 수입", merchant: "참가비", purpose: "시상식 참가비", cents: 30000, eventId, clientId: cid() });
+	await entry(treas, { book: B, direction: "expense", accountId: personal, occurredOn: "2027-05-01", category: "행사·모임", merchant: "Masijta", purpose: "식사", cents: 45000, eventId, clientId: cid() });
 	const up = await staff1("receipt", null, JPEG);
 	await staff1("reimb", { book: B, clientId: cid(), purchaseDate: "2027-04-30", merchant: "Target", purpose: "트로피", category: "행사·모임", cents: 5000, receiptKey: up.data.key });
 	const reqId = (await book()).requests[0].req_id;
@@ -348,7 +360,7 @@ test("events: entries and requests point at one; its money in, out and net; a us
 	b = await book();
 	assert.deepEqual([b.events[0].expense_cents, b.events[0].waiting_cents], [50000, 0], "the payout counts for the event");
 	assert.equal((await treas("event/cancel", { book: B, eventId })).data.status, "has_history");
-	assert.equal((await treas("entry", { book: B, direction: "expense", accountId: personal, occurredOn: "2027-05-01", category: "장비", merchant: "x", purpose: "y", cents: 100, eventId: 999, clientId: cid() })).status, 409, "an unknown event adds nothing");
+	assert.equal((await entry(treas, { book: B, direction: "expense", accountId: personal, occurredOn: "2027-05-01", category: "장비", merchant: "x", purpose: "y", cents: 100, eventId: 999, clientId: cid() })).status, 409, "an unknown event adds nothing");
 });
 
 test("budget: plan per category against what really moved; never part of a balance", async () => {
@@ -356,8 +368,8 @@ test("budget: plan per category against what really moved; never part of a balan
 	assert.equal((await treas("budget/set", { book: B, direction: "expense", category: "코트", cents: 60000 })).data.status, "saved");
 	assert.equal((await treas("budget/set", { book: B, direction: "income", category: "회비", cents: 90000 })).data.status, "saved");
 	assert.equal((await treas("budget/set", { book: B, direction: "expense", category: "없는 분류", cents: 1 })).status, 400);
-	await treas("entry", { book: B, direction: "expense", accountId: personal, occurredOn: "2027-02-12", category: "코트", merchant: "CRCE", purpose: "코트", cents: 25000, clientId: cid() });
-	await treas("entry", { book: B, direction: "expense", accountId: personal, occurredOn: "2027-02-12", category: "장비", merchant: "x", purpose: "공", cents: 3000, clientId: cid() });
+	await entry(treas, { book: B, direction: "expense", accountId: personal, occurredOn: "2027-02-12", category: "코트", merchant: "CRCE", purpose: "코트", cents: 25000, clientId: cid() });
+	await entry(treas, { book: B, direction: "expense", accountId: personal, occurredOn: "2027-02-12", category: "장비", merchant: "x", purpose: "공", cents: 3000, clientId: cid() });
 	const b = await book();
 	const row = (dir, cat) => b.budgets.find((x) => x.direction === dir && x.category === cat);
 	assert.deepEqual([row("expense", "코트").budget_cents, row("expense", "코트").actual_cents, row("expense", "코트").left_cents], [60000, 25000, 35000]);

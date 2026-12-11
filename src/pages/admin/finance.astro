@@ -339,7 +339,7 @@ const players = (profiles as any[])
 			field("내용", input({ name: "purpose", value: e.purpose, maxlength: "120", required: true })),
 			incoming ? null : field("SORF 연결", select("linked_grant_id", grantOptions(), e.linked_grant_id)),
 			field("행사", select("event_id", eventOptions(), e.event_id)),
-			field(e.receipt_key ? "영수증 바꾸기 (선택)" : "영수증 붙이기 (선택)", input({ type: "file", name: "receipt", accept: "image/*" })),
+			field(e.receipt_key ? "영수증 바꾸기 (바꿀 때만)" : "영수증 사진 (필수)", input({ type: "file", name: "receipt", accept: "image/*", required: !e.receipt_key })),
 		] : el("p", { class: "fin-note is-wide" }, "SORF 입금은 날짜·계좌·금액만 고칠 수 있습니다."),
 		field("고치는 이유 (기록에 남습니다)", el("textarea", { name: "reason", rows: "2", maxlength: "200", required: true }), true),
 		el("div", { class: "fin-acts is-wide" }, el("button", { class: "fin-btn is-primary" }, "고친 내용 저장"), btn("닫기", closeDialog, "is-quiet")));
@@ -369,10 +369,11 @@ const players = (profiles as any[])
 		const add = form(async (fd, f, b) => {
 			const cents = toCents(fd.get("cents"));
 			if (!cents) return flash("금액을 확인해 주세요.", true);
-			let receiptKey = null;
 			const file = fd.get("receipt");
+			if (!file?.size) return flash("영수증 사진을 붙여 주세요.", true);
+			let receiptKey = null;
 			b.disabled = true;
-			try { if (file?.size) receiptKey = await uploadReceipt(file); }
+			try { receiptKey = await uploadReceipt(file); }
 			catch (err) { b.disabled = false; return flash(err.message, true); }
 			const r = await act("entry", { clientId: f.dataset.cid ||= newId(), direction: fd.get("direction"), accountId: Number(fd.get("accountId")),
 				occurredOn: fd.get("occurredOn"), category: fd.get("category"), merchant: fd.get("merchant"), purpose: fd.get("purpose"), cents,
@@ -383,7 +384,7 @@ const players = (profiles as any[])
 		field("거래처 (누구에게·누구에게서)", input({ name: "merchant", maxlength: "80", placeholder: "예: CRCE", required: true })),
 		field("내용", input({ name: "purpose", maxlength: "120", placeholder: "예: 2월 코트 예약", required: true })),
 		field("금액 ($)", moneyInput("cents")), grant, field("행사 (선택)", select("eventId", eventOptions())),
-		field("영수증 (선택)", input({ type: "file", name: "receipt", accept: "image/*" })),
+		field("영수증 사진 (필수)", input({ type: "file", name: "receipt", accept: "image/*", required: true })),
 		el("button", { class: "fin-btn is-primary" }, "기록"));
 		const move = B.accounts.length > 1 ? el("details", { class: "fin-more" }, el("summary", {}, "+ 계좌 사이에 돈 옮기기"),
 			el("p", { class: "fin-muted" }, "예: 개인 계좌에 있던 동아리 돈을 RSO 계좌로 보냈을 때. 수입·지출이 아니라 두 계좌 잔액만 바뀝니다."),
@@ -428,7 +429,7 @@ const players = (profiles as any[])
 		return [
 			guide("동아리 돈이 들어오거나 나갈 때마다 한 줄씩 적습니다. 회비와 정산 송금은 각 화면에서 처리하면 여기에 자동으로 들어옵니다.",
 				"실제 거래일은 적는 날이 아니라 돈이 실제로 움직인 날입니다(은행 기록의 날짜).",
-				"영수증은 사진을 붙이면 비공개로 저장되고, 회장·회계만 볼 수 있습니다. 나중에 '고치기'로 붙여도 됩니다.",
+				"영수증 사진은 꼭 붙여야 저장됩니다. 수입이라 영수증이 없으면 입금 확인 화면(은행 앱 캡처)이나 후원 확인서 사진을 붙이세요. 사진은 비공개로 저장되고 회장·회계만 볼 수 있습니다.",
 				"잘못 적었으면 '고치기'(날짜·금액·분류·내용·계좌·행사·영수증) 또는 '취소'를 누릅니다. 어느 쪽이든 원래 기록과 이유가 남습니다.",
 				"회비·정산으로 생긴 줄은 그 화면에서 고칩니다. 그래야 회비 명단과 정산 상태가 장부와 어긋나지 않습니다."),
 			el("h2", {}, "수입·지출 기록"), add, move,
