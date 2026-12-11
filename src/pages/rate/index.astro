@@ -28,7 +28,7 @@ import T from "../../components/T.astro";
 				</div>
 
 				<div id="pane-pair">
-					<T as="p" class="rate-hint" en="40 picks. Tap whoever would make their team more likely to win — skill only, not how close you are; position doesn't matter. Don't know one of them? Tap “Don't know”. Send opens after all 40; you can keep going after that." ko="40문항. 둘 중 팀에 있으면 더 이길 것 같은 사람을 눌러주세요. 친한 정도 말고 실력만, 포지션은 상관없음. 모르는 사람 나오면 “모름” 누르기. 40문항을 다 해야 보낼 수 있고, 그 뒤로 더 해도 좋아요." />
+					<T as="p" class="rate-hint" en="40 picks. Tap whoever would make their team more likely to win — skill only, not how close you are; position doesn't matter. Don't know one of them? Tap “Don't know”. Please do at least 40! More picks make the teams fairer." ko="40문항. 둘 중 팀에 있으면 더 이길 것 같은 사람을 눌러주세요. 친한 정도 말고 실력만, 포지션은 상관없음. 모르는 사람 나오면 “모름” 누르기. 최소 40문항 해주세요! 그리고 더 해주시면 팀 밸런스가 더 정확해져요." />
 					<div class="rate-pair">
 						<button type="button" class="rate-pick" id="pk-a"></button>
 						<span class="rate-vs">vs</span>
@@ -111,7 +111,7 @@ import T from "../../components/T.astro";
 		const counts = n !== "0" ? L(`${n} scored · ${draft.c.length} picks`, `점수 ${n}명 · 비교 ${draft.c.length}번`) : L(`${draft.c.length} picks`, `${draft.c.length}문항`);
 		($("rate-send") as HTMLButtonElement).disabled = !ready();
 		if (sending) el.innerHTML = L("Saving…", "저장 중…");
-		else if (!ready()) el.innerHTML = L(`Send opens after all ${QUESTIONS} (${draft.c.length} so far).`, `${QUESTIONS}문항을 다 하면 보낼 수 있어요 (지금 ${draft.c.length}개).`);
+		else if (!ready()) el.innerHTML = L(`You can send after ${QUESTIONS} picks 🙂 (${draft.c.length} so far)`, `${QUESTIONS}문항까지 하면 보낼 수 있어요 🙂 (지금 ${draft.c.length}개)`);
 		else if (!draft.who.trim() && (draft.c.length || n !== "0")) el.innerHTML = L("Write your name to save.", "이름을 적어야 저장돼요.");
 		else if (draft.dirty) el.innerHTML = counts + " · " + L("not saved yet", "아직 저장 안 됨");
 		else if (draft.sentAt) {
