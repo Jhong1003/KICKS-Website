@@ -9,6 +9,8 @@ export interface TimelineGoal {
 	league: string;
 	match_id: string;
 	minute: number | null;
+	/** Seconds since kick-off, for goals timed by the admin page's clock (D1 era). */
+	elapsed_s?: number;
 	scorer_id: string;
 	assist_id: string | null;
 	own_goal: boolean;
@@ -19,6 +21,10 @@ export interface TimelineGoal {
 /** One goal on a match's timeline, ready to render. */
 export interface TimelineEntry {
 	minute: number;
+	/** Seconds since kick-off when known, else null. */
+	elapsedS: number | null;
+	/** What to print: 5'20" when timed to the second, else 6'. */
+	label: string;
 	/** 0..1 across the match, for placing the dot. */
 	at: number;
 	scorer: string;
@@ -46,9 +52,12 @@ export function matchTimelines(goals: TimelineGoal[], leagueId: string, matchMin
 		if (goal.league !== leagueId || goal.minute === null) continue;
 		const role = (["winner", "comeback", "equalizer"] as const).find((key) => goal.roles.includes(key)) ?? null;
 		const entries = byMatch.get(goal.match_id) ?? [];
+		const elapsedS = goal.elapsed_s ?? null;
 		entries.push({
 			minute: goal.minute,
-			at: Math.min(1, Math.max(0, goal.minute / matchMinutes)),
+			elapsedS,
+			label: goalTimeLabel(goal.minute, elapsedS),
+			at: Math.min(1, Math.max(0, elapsedS !== null ? elapsedS / (matchMinutes * 60) : goal.minute / matchMinutes)),
 			scorer: playerName(goal.scorer_id),
 			assist: goal.assist_id ? playerName(goal.assist_id) : null,
 			ownGoal: goal.own_goal,
@@ -57,6 +66,12 @@ export function matchTimelines(goals: TimelineGoal[], leagueId: string, matchMin
 		});
 		byMatch.set(goal.match_id, entries);
 	}
-	for (const entries of byMatch.values()) entries.sort((a, b) => a.minute - b.minute);
+	for (const entries of byMatch.values()) entries.sort((a, b) => a.minute - b.minute || (a.elapsedS ?? 0) - (b.elapsedS ?? 0));
 	return byMatch;
+}
+
+/** 5'20" for a goal timed to the second (320 s), else the minute as 6'. */
+export function goalTimeLabel(minute: number, elapsedS: number | null): string {
+	if (elapsedS === null) return `${minute}'`;
+	return `${Math.floor(elapsedS / 60)}'${String(elapsedS % 60).padStart(2, "0")}"`;
 }

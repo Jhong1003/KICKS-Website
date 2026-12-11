@@ -229,6 +229,16 @@ test("approval waits until everyone from last week is marked present or absent t
 	assert.equal(approve2().status, "approved", "absent counts as marked");
 });
 
+test("week 1: 확정 waits for everyone on the league's drawn roster", () => {
+	const db = setup();
+	db.exec(`INSERT INTO league_rosters (league_id, player_id, team_id, sort_order) VALUES
+		('${L}', 'P002', 'T2', 0), ('${L}', 'P003', 'T1', 1);`);
+	finishWeek(db); // marks P002 present
+	assert.equal(approve(db, version(db)).status, "blocked", "P003 is on the roster and not marked");
+	markPresent(db, "P003", "T1", 1, 0);
+	assert.equal(approve(db, version(db)).status, "approved");
+});
+
 test("approving twice publishes once", () => {
 	const db = setup();
 	finishWeek(db);

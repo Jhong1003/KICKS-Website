@@ -1414,6 +1414,13 @@ button.league-switcher-link {
 
 }
 
+/* Goal times to the second (5'20", D1 era) need a wider column to stay lined up. */
+.match-timeline-minute.is-seconds {
+
+	min-width: 3.6em;
+
+}
+
 .match-timeline-swatch {
 
 	width: 8px;

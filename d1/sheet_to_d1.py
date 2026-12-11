@@ -276,8 +276,13 @@ def sheets_from_snapshot(snapshot: dict) -> dict[str, pd.DataFrame]:
                                       TAB_COLUMNS["player_stats"]),
         "goal_events": _as_csv_frame([{"match_id": g["match_id"], "scorer": name.get(g["scorer_player_id"]),
                                        "assist": name.get(g["assist_player_id"]),
-                                       "own_goal": "Y" if g["own_goal"] else None, "minute": g["minute"]}
-                                      for g in snapshot["goal_events"]], TAB_COLUMNS["goal_events"]),
+                                       "own_goal": "Y" if g["own_goal"] else None, "minute": g["minute"],
+                                       "elapsed_s": g.get("elapsed_s")}
+                                      for g in snapshot["goal_events"]],
+                                     # Seconds only once some goal has them (the admin page's clock), so a
+                                     # snapshot of the Sheet era reads back exactly like the Sheet tab.
+                                     TAB_COLUMNS["goal_events"] + (["elapsed_s"] if any(
+                                         g.get("elapsed_s") is not None for g in snapshot["goal_events"]) else [])),
     }
 
 
