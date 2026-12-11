@@ -375,7 +375,10 @@ const matchMinutes = {
 			clockRow(m, st, closed),
 			// While the clock runs, "경기 종료" ends it; the status buttons come back after.
 			["live", "paused"].includes(clockOf(m.match_id).state) ? null : el("div", { class: "adm-seg", role: "group", "aria-label": "경기 상태" },
-				statusBtn("scheduled", "경기 전"), statusBtn("played", "끝남"), statusBtn("cancelled", "취소")),
+				statusBtn("scheduled", "경기 전"), statusBtn("played", "끝남"),
+				// No cancel button: the club doesn't expect cancelled matches. The server still
+				// accepts "cancelled", so one set some other way keeps showing as 취소됨.
+				st === "cancelled" ? statusBtn("cancelled", "취소됨") : null),
 			goals.length ? el("ul", { class: "adm-goals" }, goals.map((g) => goalRow(g, m, closed))) : null,
 			closed || st === "cancelled" ? null : el("div", { class: "adm-add" },
 				el("button", { type: "button", onclick: () => openGoalSheet(m, m.home_team_id) }, `+ ${teamName(m.home_team_id)} 골`),
@@ -664,7 +667,7 @@ const matchMinutes = {
 	.adm-clock-time.is-over { color: #b42318; }
 	.adm-clock-btn { min-height: 40px; padding: 0 14px; border: 1px solid var(--k-line); background: #fff; font: inherit; font-weight: 600; cursor: pointer; }
 	.adm-clock-btn.is-primary { border-color: var(--k-olive); background: var(--k-olive); color: #fff; }
-	.adm-seg { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 10px; border: 1px solid var(--k-line); }
+	.adm-seg { display: grid; grid-auto-columns: 1fr; grid-auto-flow: column; margin-top: 10px; border: 1px solid var(--k-line); }
 	.adm-seg button { min-height: 38px; border: 0; border-right: 1px solid var(--k-line); background: #fff; font: inherit; font-size: 0.88rem; color: var(--k-muted); cursor: pointer; }
 	.adm-seg button:last-child { border-right: 0; }
 	.adm-seg button.is-on { background: var(--k-olive); color: #fff; font-weight: 600; }
