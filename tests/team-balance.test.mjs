@@ -143,3 +143,14 @@ test("picks: who's-better picks become a 1–5 score in the right order and coun
 	// Too few picks: no score from picks.
 	assert.equal(pickScores(8, [{ who: "A", s: {}, c: [[0, 1, 0]] }]).score[0], null);
 });
+
+test("picks: one person's picks alone don't make a score", async () => {
+	const { pickScores } = await import("../src/lib/team-balance.ts");
+	const c = [];
+	for (let a = 0; a < 6; a++) for (let b = a + 1; b < 6; b++) c.push([a, b, 0]);
+	const one = pickScores(6, [{ who: "A", s: {}, c }]);
+	assert.ok(one.score.every((x) => x === null));
+	assert.ok(one.pickers.every((x) => x === 1));
+	const two = pickScores(6, [{ who: "A", s: {}, c }, { who: "B", s: {}, c: c.slice(0, 8) }]);
+	assert.ok(two.score.some((x) => x !== null));
+});

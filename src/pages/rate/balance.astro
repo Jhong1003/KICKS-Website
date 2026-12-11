@@ -149,7 +149,7 @@ for (const p of profiles as Profile[]) {
 	const tx = (en: string, ko: string) => (document.documentElement.lang === "ko" ? ko : en);
 
 	let sessionId = "";
-	let raw: { players: [string, number][]; results: RaterResult[] } | null = null;
+	let raw: { players: [string, number, number?][]; results: RaterResult[] } | null = null;
 	let saved: Saved = blankSaved();
 	let players: BalancePlayer[] = [];
 	let plans: PlanEval[] = [];
@@ -219,8 +219,10 @@ for (const p of profiles as Profile[]) {
 		sessionId = id;
 		const data = await api(`/api/ratings?s=${id}&results=1`);
 		if (!data) return;
-		savedKey = rosterKey((data.players as [string, number][]).map((p) => p[0]));
-		saved = load(savedKey, `kicks-balance-${id}`);
+		// One set of settings for every survey: per-player ones are keyed by name,
+		// so they carry over when the list of names changes.
+		savedKey = "kicks-balance-settings";
+		saved = load(savedKey, localStorage.getItem(savedKey) ? "" : rosterKey((data.players as [string, number][]).map((p) => p[0])));
 		// Answers from other surveys are pooled in for the players they share
 		// (a second link for the same league, or returning members from an
 		// earlier one). Each survey can be switched off; on by default.
@@ -319,10 +321,12 @@ for (const p of profiles as Profile[]) {
 			};
 		});
 		const rated = aggregateRatings(raw.players, results, [saved.nlo, saved.nhi], saved.usePicks !== false);
-		players = rated.map((r) => {
+		// Hidden names (left the club) still count in the picks math but aren't placed on teams.
+		players = rated.filter((r) => !raw!.players[r.index]?.[2]).map((r) => {
 			const h = history[r.name];
 			const avail = (saved.avail[r.name] ?? []).slice(0, saved.weeks);
-			while (avail.length < saved.weeks) avail.push("?");
+			// Attendance isn't tracked for now: everyone counts as coming unless set otherwise.
+			while (avail.length < saved.weeks) avail.push("y");
 			return {
 				...r,
 				gk: !!saved.gk[r.name],
@@ -354,7 +358,7 @@ for (const p of profiles as Profile[]) {
 		const sorted = players.map((p, i) => i).sort((a, b) => players[b].center - players[a].center || players[a].name.localeCompare(players[b].name, "ko"));
 		$("tb-roster").innerHTML = sorted.map((i) => {
 			const p = players[i];
-			const score = (p.lo !== p.hi ? `${p.lo}~${p.hi}` : fmt(p.center)) + (p.pickScore != null ? `<span class="tb-sub">${L(`picks ${fmt(p.pickScore)}`, `비교 ${fmt(p.pickScore)}`)}</span>` : "");
+			const score = (p.lo !== p.hi ? `${p.lo}~${p.hi}` : fmt(p.center)) + (p.pickScore != null ? `<span class="tb-sub">${L(`picks ${fmt(p.pickScore)} (${p.pickers} people · ${p.picks})`, `비교 ${fmt(p.pickScore)} (${p.pickers}명·${p.picks}번)`)}</span>` : p.picks ? `<span class="tb-sub">${L(`${p.pickers} people · ${p.picks} picks — not enough`, `비교 ${p.pickers}명·${p.picks}번 — 부족`)}</span>` : "");
 			const flags = [
 				p.newbie ? `<span class="tb-tag">${L("new", "신입")}</span>` : "",
 				p.disagree ? `<span class="tb-tag tb-tag--warn">${L("split", "이견")}</span>` : "",

@@ -4,7 +4,6 @@
 // staff page (/rate/admin/) can read them.
 import BaseLayout from "../../layouts/BaseLayout.astro";
 import T from "../../components/T.astro";
-import RatingGuide from "../../components/RatingGuide.astro";
 ---
 
 <BaseLayout title="팀 밸런스 설문 | KICKS" description="다음 리그 팀을 고르게 나누기 위한 짧은 설문이에요." noindex defaultLang="ko">
@@ -16,21 +15,37 @@ import RatingGuide from "../../components/RatingGuide.astro";
 			<p class="rate-error" id="rate-error" hidden></p>
 
 			<div id="rate-body" hidden>
-				<T as="p" class="rate-lead" en="Answers are combined with everyone else's and used only as averages to make teams. Only the president can see them, and who answered what is never made public." ko="응답은 다른 사람들 응답과 합쳐서 평균으로만 팀 짜는 데 써요. 회장 말고는 아무도 볼 수 없고, 누가 어떻게 답했는지는 절대 공개되지 않아요." />
+				<T as="p" class="rate-lead" en="Everyone's answers are combined and averaged, and teams are made from the result. Only the president can see them, and who answered what is never made public." ko="모든 사람의 응답을 합쳐서 평균을 내고, 그 결과로 팀을 짜요. 회장 말고는 아무도 볼 수 없고, 누가 어떻게 답했는지는 절대 공개되지 않아요." />
 				<label class="rate-name">
 					<T en="Your name" ko="내 이름" />
 					<input id="rate-who" type="text" maxlength="20" autocomplete="name" placeholder="예: 홍길동" />
 				</label>
 
-				<RatingGuide />
-
-				<div class="rate-tabs" role="tablist">
+				<!-- Survey is "who's better?" only; the score tab stays in the code, hidden. -->
+				<div class="rate-tabs" role="tablist" hidden>
 					<button type="button" role="tab" id="tab-pair" aria-selected="true"><T en="Who's better?" ko="둘 중 누가 더 잘해?" /></button>
 					<button type="button" role="tab" id="tab-score" aria-selected="false"><T en="Give scores" ko="점수로 매기기" /></button>
 				</div>
 
 				<div id="pane-pair">
-					<T as="p" class="rate-hint" en="40 picks. Tap whoever you think is better. Don't know one of them? Tap “Don't know”." ko="40문항. 본인이 더 잘한다고 느끼는 사람 눌러주세요. 모르는 사람 나오면 “모름” 누르기." />
+					<T as="div" class="rate-hint rate-guide-text">
+						<Fragment slot="en">
+							<p>Tap whoever would make their team <b>more likely to win</b>.</p>
+							<ul>
+								<li>Skill only, not how close you are. Position doesn't matter.</li>
+								<li>Don't know one of them? Tap “Don't know”.</li>
+							</ul>
+							<p><b>Please do at least 40!</b> More picks make the teams fairer.</p>
+						</Fragment>
+						<Fragment slot="ko">
+							<p>둘 중 팀에 있으면 <b>더 이길 것 같은 사람</b>을 눌러주세요.</p>
+							<ul>
+								<li>친한 정도 말고 실력만, 포지션은 상관없음</li>
+								<li>모르는 사람 나오면 “모름” 누르기</li>
+							</ul>
+							<p><b>최소 40문항 해주세요!</b> 그리고 더 해주시면 팀 밸런스가 더 정확해져요.</p>
+						</Fragment>
+					</T>
 					<div class="rate-pair">
 						<button type="button" class="rate-pick" id="pk-a"></button>
 						<span class="rate-vs">vs</span>
@@ -70,12 +85,16 @@ import RatingGuide from "../../components/RatingGuide.astro";
 
 	type Draft = { who: string; s: Record<string, number>; c: Comparison[]; sentAt: number | null; dirty: boolean };
 	let players: RatePlayer[] = [];
+	let hiddenSet = new Set<number>();
 	let draft: Draft = { who: "", s: {}, c: [], sentAt: null, dirty: false };
 	let cur: [number, number] | null = null;
 	const skipped = new Set<string>();
 	let timer = 0;
 	// A set number of picks per person; they can keep going after it.
 	const QUESTIONS = 40;
+	let noMorePairs = false;
+	// Answers go in only once all the questions are done (or no pairs are left).
+	const ready = () => draft.c.length >= QUESTIONS || noMorePairs;
 	let sending = false;
 
 	const token = (() => {
@@ -105,10 +124,13 @@ import RatingGuide from "../../components/RatingGuide.astro";
 	}
 
 	function status() {
+		if (players.length) drawCount();
 		const el = $("rate-status");
 		const n = `${Object.keys(draft.s).length}`;
-		const counts = L(`${n} scored · ${draft.c.length} picks`, `점수 ${n}명 · 비교 ${draft.c.length}번`);
+		const counts = n !== "0" ? L(`${n} scored · ${draft.c.length} picks`, `점수 ${n}명 · 비교 ${draft.c.length}번`) : L(`${draft.c.length} picks`, `${draft.c.length}문항`);
+		($("rate-send") as HTMLButtonElement).disabled = !ready();
 		if (sending) el.innerHTML = L("Saving…", "저장 중…");
+		else if (!ready()) el.innerHTML = L(`You can send after ${QUESTIONS} picks 🙂 (${draft.c.length} so far)`, `${QUESTIONS}문항까지 하면 보낼 수 있어요 🙂 (지금 ${draft.c.length}개)`);
 		else if (!draft.who.trim() && (draft.c.length || n !== "0")) el.innerHTML = L("Write your name to save.", "이름을 적어야 저장돼요.");
 		else if (draft.dirty) el.innerHTML = counts + " · " + L("not saved yet", "아직 저장 안 됨");
 		else if (draft.sentAt) {
@@ -120,6 +142,7 @@ import RatingGuide from "../../components/RatingGuide.astro";
 	async function send(manual = false) {
 		window.clearTimeout(timer);
 		const who = draft.who.trim();
+		if (!ready()) { status(); return; }
 		if (!who) { if (manual) { status(); $("rate-who").focus(); } return; }
 		if (!Object.keys(draft.s).length && !draft.c.length) {
 			if (manual) $("rate-status").innerHTML = L("Nothing rated yet.", "아직 평가한 게 없어요.");
@@ -160,8 +183,20 @@ import RatingGuide from "../../components/RatingGuide.astro";
 		return `${esc(players[i][0])}${players[i][1] ? `<small>${L("New", "신입")}</small>` : ""}`;
 	}
 
-	function showPair() {
-		cur = nextPair(players.length, draft.c, skipped);
+	function drawCount() {
+		const n = draft.c.length;
+		$("pk-bar").style.width = `${Math.min(100, (n / QUESTIONS) * 100)}%`;
+		$("pk-count").innerHTML = n < QUESTIONS
+			? `${n} / ${QUESTIONS}`
+			: draft.sentAt && !draft.dirty
+				? `<b>${L("Sent — thank you! 🙂", "보냈어요, 고마워요! 🙂")}</b> ${L(`More picks make the teams fairer (${n} so far).`, `더 해주시면 팀 밸런스가 더 정확해져요 (지금 ${n}개).`)}`
+				: `<b>${L(`${QUESTIONS} done! Be sure to press “Send” below.`, `${QUESTIONS}문항 완료! 아래 ‘보내기’ 꼭 눌러주세요.`)}</b> ${L(`More picks make the teams fairer (${n} so far).`, `더 해주시면 팀 밸런스가 더 정확해져요 (지금 ${n}개).`)}`;
+	}
+
+	function showPair(again?: [number, number]) {
+		// Undo shows the pair that was just answered again, not a new random one.
+		cur = again ?? nextPair(players.length, draft.c, skipped, Math.random, hiddenSet);
+		if (!cur) noMorePairs = true;
 		if (!cur) {
 			$("pk-a").innerHTML = L("All pairs done", "다 비교했어요");
 			$("pk-b").textContent = "🎉";
@@ -169,11 +204,7 @@ import RatingGuide from "../../components/RatingGuide.astro";
 			$("pk-a").innerHTML = label(cur[0]);
 			$("pk-b").innerHTML = label(cur[1]);
 		}
-		const n = draft.c.length;
-		$("pk-bar").style.width = `${Math.min(100, (n / QUESTIONS) * 100)}%`;
-		$("pk-count").innerHTML = n >= QUESTIONS
-			? `<b>${L(`${QUESTIONS} done! Be sure to press “Send” below.`, `${QUESTIONS}문항 완료! 아래 ‘보내기’ 꼭 눌러주세요.`)}</b> ${L(`More picks make the teams fairer (${n} so far).`, `더 해주면 팀 밸런스가 더 정확해져요 (지금 ${n}개).`)}`
-			: `${n} / ${QUESTIONS}`;
+		drawCount();
 	}
 
 	function pick(result: number) {
@@ -212,7 +243,9 @@ import RatingGuide from "../../components/RatingGuide.astro";
 			if (!response.ok) throw new Error(String(response.status));
 			const data = await response.json();
 			players = data.players;
-			$("rate-session").innerHTML = (["선수 평가", "팀 밸런스"].includes(data.title) ? "" : esc(data.title) + " · ") + L(`${players.length} players`, `선수 ${players.length}명`);
+			hiddenSet = new Set(players.map((p, i) => (p[2] ? i : -1)).filter((i) => i >= 0));
+			const live = players.length - hiddenSet.size;
+			$("rate-session").innerHTML = (["선수 평가", "팀 밸런스"].includes(data.title) ? "" : esc(data.title) + " · ") + L(`${live} players`, `선수 ${live}명`);
 		} catch {
 			fail("Couldn't load the rating. Try again in a moment.", "평가를 불러오지 못했어요. 잠시 후 다시 열어주세요.");
 			return;
@@ -231,7 +264,12 @@ import RatingGuide from "../../components/RatingGuide.astro";
 	$("pk-b").addEventListener("click", () => pick(1));
 	$("pk-tie").addEventListener("click", () => pick(2));
 	$("pk-skip").addEventListener("click", () => { if (cur) skipped.add(pairKey(cur[0], cur[1])); showPair(); });
-	$("pk-undo").addEventListener("click", () => { if (draft.c.length) { draft.c.pop(); changed(); showPair(); } });
+	$("pk-undo").addEventListener("click", () => {
+		const last = draft.c.pop();
+		if (!last) return;
+		changed();
+		showPair([last[0], last[1]]);
+	});
 	$("tab-pair").addEventListener("click", () => setTab(true));
 	$("tab-score").addEventListener("click", () => setTab(false));
 	$("sc-list").addEventListener("click", (event) => {
@@ -266,6 +304,11 @@ import RatingGuide from "../../components/RatingGuide.astro";
 		color: #8a1f1f;
 	}
 	.rate-lead,
+	.rate-guide-text p { margin: 0; }
+	.rate-guide-text p + ul, .rate-guide-text ul + p { margin-top: 8px; }
+	.rate-guide-text ul { margin: 8px 0 0; padding-left: 1.2em; }
+	.rate-guide-text li { margin: 2px 0; }
+	#rate-send:disabled { opacity: 0.4; cursor: not-allowed; }
 	.rate-progress { height: 6px; margin-top: 14px; background: #ecefe6; }
 	.rate-progress span { display: block; height: 100%; width: 0; background: var(--color-forest, #3f5128); transition: width 0.2s; }
 	.rate-hint {

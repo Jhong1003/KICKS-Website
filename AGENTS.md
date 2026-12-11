@@ -1028,6 +1028,16 @@ codes.
 One-time setup before deploying: `npx wrangler d1 migrations apply kicks-visits --remote`.
 Tests: `node --test tests/ratings.test.mjs`.
 
+### One survey link, edited over time
+
+A survey is meant to be kept and reused: "명단 수정" on /rate/admin edits its
+names (POST `{action:'roster'}`). Answers point at name positions, so earlier
+names keep their place and are only hidden (`[name, newbie, 1]`); new names go
+at the end. Hidden names are skipped in the survey and left off teams, but their
+picks still count. Editing also restarts the 180-day clock. The survey page
+asks only "who's better?": Send (and auto-save) opens after 40 picks, then
+shows a thank-you; people can keep going.
+
 ### Team balance (/rate/balance)
 
 Owner-only page (owner key, kept as `kicks-ratings-owner-key` in sessionStorage)
@@ -1037,8 +1047,13 @@ tests `node --test tests/team-balance.test.mjs`.
 
 - "Who's better?" picks from all raters are pooled (Bradley–Terry, one
   same-as-average pick per player as a prior) and put on the 1–5 scale using the
-  1–5 scores (same mean/spread; mean 3, spread 1 if there are none). A player
-  with 3+ picks gets that as one extra rating. Off switch under
+  1–5 scores when 5+ players have them (same mean/spread); with picks only,
+  by rank onto the score guide's rough shares (1 ≈ bottom 12.5% … 5 ≈ top 12.5%).
+  The survey page asks only "who's better?" (the score tab is hidden), so a
+  picks score from 2+ people counts as enough on its own (no 재평가 / newcomer
+  default range). A player
+  with 3+ picks from 2+ different people gets that as one extra rating (the
+  roster shows "비교 3.47 (4명·12번)", or "부족" when short). Off switch under
   "설정 더 보기" (`pickScores` in team-balance.ts).
 - Score = mean of the staff ratings (not rounded); ratings ≥1.5 apart are flagged
   "이견". Newcomers with fewer than 2 ratings use the chosen default range
@@ -1053,6 +1068,7 @@ tests `node --test tests/team-balance.test.mjs`.
 - Plans are ranked by broken rules, gap (0.05 steps), position spread, top-group gap, attendance,
   newcomer gap, repeated teammates from last league, exact gap. Seeded search,
   up to 3 plans.
+- Attendance isn't tracked for now: every week starts as "coming" (✓).
 - Week check per team: confirmed ≥7 ok; confirmed + expected ≥7.5 expected;
   possible <7 short (confirm blocked). "확인" plans need a written reason.
 - Answers from other surveys are pooled for the players they share with the
@@ -1063,9 +1079,9 @@ tests `node --test tests/team-balance.test.mjs`.
   leaves that person out of every score; tapping a player in someone's card
   leaves just that person's answers about that player out (scores and picks).
   Both are kept per session in localStorage; the stored answers never change.
-- Staff inputs (GK, locks, weeks, leave-outs) are kept in localStorage per
-  player list (`kicks-balance-r<hash of sorted names>`, falling back to the old
-  `kicks-balance-<session>`), so surveys with the same names share them; the
+- Staff inputs (GK, positions, locks, weeks; per-player ones keyed by name) are
+  kept once in localStorage `kicks-balance-settings` (first load falls back to the
+  older per-roster key), so they carry over when names change; the
   leave-outs ("계산에서 빼기", single players) are kept once for all surveys in
   `kicks-balance-leaveouts`; confirmed records in `kicks-balance-records`
   (last 20). CSV export has team and name only.
