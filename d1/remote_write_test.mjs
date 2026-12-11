@@ -125,13 +125,41 @@ try {
 		assert.equal((await week()).draftVersion, 3);
 	});
 	await check("a goal arriving while the owner reviews makes the approval stale", async () => {
-		for (const m of [M1, M2]) await call("match-status", { matchId: m, status: m === M2 ? "cancelled" : "played" });
-		await call("attendance", { league: L, week: 1, playerId: P1, teamId: "T1", games: 1 });
+		for (const m of [M1, M2]) await call("match-status", { matchId: m, status: m === M2 ? "cancelled" : "played", from: "scheduled" });
+		await call("attendance", { league: L, week: 1, playerId: P1, teamId: "T1", games: 1, from: null });
+		await call("attendance", { league: L, week: 1, playerId: P2, teamId: "T1", games: 1, from: null });
 		const seen = (await week()).draftVersion;
 		await call("goal", goal({ scorerId: P2, assistId: null, minute: 8 }));
 		const r = await call("approve", { league: L, week: 1, seenVersion: seen });
 		assert.equal(r.status, 409);
 		assert.equal(r.data.status, "stale");
+	});
+	await check("an old attendance request sent late doesn't undo a newer change", async () => {
+		const first = { league: L, week: 1, playerId: P3, teamId: "T2", games: 1, from: null };
+		assert.equal((await call("attendance", first)).data.status, "saved");
+		assert.equal((await call("attendance", { ...first, games: 0, from: { games: 1, teamId: "T2" } })).data.status, "saved");
+		const late = await call("attendance", first);
+		assert.equal(late.data.status, "changed_elsewhere");
+		assert.equal((await week()).attendance.find((a) => a.player_id === P3).games, 0);
+	});
+	await check("a fix is one write: corrected goal in and old goal voided together, resend changes nothing", async () => {
+		const w = await week();
+		const old = w.goals.find((x) => !x.voided_at && x.scorer_player_id === P2);
+		const fix = { ...goal({ scorerId: P2, assistId: null, minute: 9 }), oldClientId: old.client_id, reason: "test fix" };
+		assert.equal((await call("goal/replace", fix)).data.status, "saved");
+		assert.equal((await call("goal/replace", fix)).data.status, "already_saved");
+		const after = await week();
+		assert.ok(after.goals.find((x) => x.client_id === old.client_id).voided_at);
+		assert.equal(after.goals.filter((x) => !x.voided_at && x.match_id === M1).length, 2);
+		assert.equal(after.draftVersion, w.draftVersion + 1);
+	});
+	await check("확정 is refused while a goal's scorer isn't marked present", async () => {
+		const g = goal({ scorerId: P3, assistId: null, minute: 10 });
+		await call("goal", g);
+		const r = await call("approve", { league: L, week: 1, seenVersion: (await week()).draftVersion });
+		assert.equal(r.data.status, "blocked");
+		assert.ok(r.data.problems.some((x) => x.code === "scorer_marked_absent" || x.code === "goal_team_mismatch"));
+		await call("goal/void", { clientId: g.clientId, reason: "test" });
 	});
 	await check("drafts stay out of the public data until approval", async () => {
 		const now = sql("SELECT json_group_array(client_id) AS s FROM goal_events g JOIN matches m USING (match_id) JOIN league_weeks w ON w.league_id = m.league_id AND w.week = m.week WHERE w.approved_at IS NOT NULL")[0].s;

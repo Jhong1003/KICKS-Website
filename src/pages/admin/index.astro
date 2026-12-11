@@ -64,6 +64,9 @@ const matchMinutes = {
 	// A write still unsent after this long is worth telling the user about; a normal
 	// save takes well under a second and shouldn't flash a notice (it moved the page).
 	const STALE_MS = 4000;
+	// Writes the server answered but refused (week closed, changed on another phone ...):
+	// kept on this phone with the reason until a person has looked at them.
+	const HKEY = "kicks-admin-held";
 	const CKEY = "kicks-admin-clock";
 	const $ = (id) => document.getElementById(id);
 	const el = (tag, attrs = {}, ...kids) => {
@@ -103,28 +106,52 @@ const matchMinutes = {
 			headers: { "Content-Type": "application/json", "X-Kicks-League": "1" },
 			body: JSON.stringify(body),
 		});
-		let data = {};
-		try { data = await res.json(); } catch {}
-		return { ok: res.ok, status: res.status, data };
+		// Only a JSON answer is the server's: the sign-in page (Access) comes back as HTML.
+		let data = null;
+		if ((res.headers.get("Content-Type") ?? "").includes("application/json")) {
+			try { data = await res.json(); } catch {}
+		}
+		return { ok: res.ok, status: res.status, data: data ?? {}, answered: !!data && (typeof data.status === "string" || typeof data.error === "string") };
 	}
 
 	// ---------- the send queue (kept on this phone until the server answers) ----------
 
 	const readQueue = () => { try { return JSON.parse(localStorage.getItem(QKEY) || "[]"); } catch { return []; } };
 	const writeQueue = (q) => { try { localStorage.setItem(QKEY, JSON.stringify(q)); } catch {} };
+	const readHeld = () => { try { return JSON.parse(localStorage.getItem(HKEY) || "[]"); } catch { return []; } };
+	const writeHeld = (h) => { try { localStorage.setItem(HKEY, JSON.stringify(h)); } catch {} };
 	let flushing = false;
-	const notes = [];
+	let inflight = null; // id of the write on its way to the server right now
+
+	// Attendance and match status carry `from` (what this phone saw before the change),
+	// so the server can refuse a change made on top of an older value.
+	const sameValue = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+	const toValue = (x) => (x.kind === "attendance" ? { games: x.body.games, teamId: x.body.teamId } : x.body.status);
 
 	function enqueue(item) {
-		const q = readQueue();
-		// Attendance and match status: only the latest value for the same row matters.
-		const same = (x) => x.kind === item.kind && x.key && x.key === item.key;
-		writeQueue([...q.filter((x) => !same(x)), { at: Date.now(), ...item }]);
+		let q = readQueue();
+		// Attendance and match status: two changes to the same row not sent yet become one,
+		// from the first one's starting value to the latest value (none if they cancel out).
+		const prev = item.key ? q.find((x) => x.kind === item.kind && x.key === item.key && x.id !== inflight) : null;
+		if (prev) {
+			q = q.filter((x) => x !== prev);
+			item = { ...item, body: { ...item.body, from: prev.body.from } };
+			if (sameValue(item.body.from, toValue(item))) item = null;
+		}
+		writeQueue(item ? [...q, { at: Date.now(), ...item }] : q);
 		render();
 		flush();
 		// If it's still waiting a few seconds from now, the notice below shows up.
 		setTimeout(render, STALE_MS + 100);
 	}
+
+	const REFUSED = {
+		conflict: "같은 골이 다른 내용으로 이미 저장돼 있어서, 먼저 저장된 쪽을 남겼어요.",
+		week_closed: "이미 확정된 주차라 저장하지 않았어요. 회장에게 말해 주세요.",
+		not_found: "서버에 없는 골이라 처리하지 못했어요.",
+		old_gone: "고치려던 골이 이미 지워져 있어서, 고친 골을 넣지 않았어요.",
+		changed_elsewhere: "다른 폰에서 먼저 바꿔서 넣지 않았어요. 지금 값을 확인해 주세요.",
+	};
 
 	async function flush() {
 		if (flushing) return;
@@ -135,16 +162,19 @@ const matchMinutes = {
 				const [item] = readQueue();
 				if (!item) break;
 				let r;
+				inflight = item.id;
 				try { r = await post(item.path, item.body); } catch { break; } // offline: try again later
-				if (r.status === 401) { showError("로그인이 풀렸어요. 페이지를 새로고침해 주세요."); break; }
-				if (r.status >= 500) break;
+				finally { inflight = null; }
+				// Signed out (or the sign-in page came back instead of an answer): keep it and stop.
+				if (r.status === 401 || (!r.answered && r.status < 500)) { showError("로그인이 풀렸어요. 페이지를 새로고침해 주세요. 보내지 못한 기록은 이 폰에 그대로 있어요."); break; }
+				if (!r.answered) break; // server trouble: try again later
+				// The server answered: off the queue. A refusal is kept to look at, with the reason.
 				writeQueue(readQueue().filter((x) => x.id !== item.id));
 				changed = true;
-				const s = r.data.status;
-				if (s === "conflict") notes.push(`${item.label}: 같은 골이 다른 내용으로 이미 저장돼 있어서, 먼저 저장된 쪽을 남겼어요.`);
-				else if (s === "week_closed") notes.push(`${item.label}: 이미 확정된 주차라 저장하지 않았어요. 회장에게 말해 주세요.`);
-				else if (s === "not_found") notes.push(`${item.label}: 지울 골을 찾지 못했어요.`);
-				else if (!r.ok) notes.push(`${item.label}: 저장하지 못했어요 (${r.data.error || r.status}).`);
+				if (!r.ok) {
+					const why = REFUSED[r.data.status] ?? `저장하지 못했어요 (${r.data.error || r.data.status || r.status}).`;
+					writeHeld([...readHeld(), { ...item, why, heldAt: Date.now() }]);
+				}
 			}
 		} finally {
 			flushing = false;
@@ -232,14 +262,18 @@ const matchMinutes = {
 
 	/** Live goals for a match: saved ones plus those still waiting on this phone. */
 	function goalsFor(matchId) {
-		const voidPending = new Set(readQueue().filter((x) => x.kind === "void").map((x) => x.body.clientId));
+		const q = readQueue();
+		// A fix (replace) takes its old goal off and puts the corrected one on, like a void plus a new goal.
+		const voidPending = new Set(q.filter((x) => x.kind === "void").map((x) => x.body.clientId)
+			.concat(q.filter((x) => x.kind === "replace").map((x) => x.body.oldClientId)));
 		const saved = W.goals.filter((g) => g.match_id === matchId && !g.voided_at)
 			.map((g) => ({ ...g, pending: false, voiding: voidPending.has(g.client_id) }));
 		const savedIds = new Set(W.goals.map((g) => g.client_id));
-		const waiting = readQueue().filter((x) => x.kind === "goal" && x.body.matchId === matchId && !savedIds.has(x.body.clientId))
+		const waiting = q.filter((x) => (x.kind === "goal" || x.kind === "replace") && x.body.matchId === matchId && !savedIds.has(x.body.clientId))
 			.map((x) => ({
 				client_id: x.body.clientId, match_id: matchId, for_team_id: x.body.forTeamId, minute: x.body.minute, elapsed_s: x.body.elapsedS,
 				scorer_player_id: x.body.scorerId, assist_player_id: x.body.assistId, own_goal: x.body.ownGoal ? 1 : 0, pending: true,
+				voiding: voidPending.has(x.body.clientId),
 			}));
 		return [...saved, ...waiting];
 	}
@@ -263,18 +297,22 @@ const matchMinutes = {
 		const closed = W.approved;
 		const q = readQueue();
 		fill($("adm-pill"), closed
-			? el("span", { class: "adm-pill is-done" }, "확정됨 · 공개")
+			? el("span", { class: "adm-pill is-done" }, "확정됨 · 사이트 반영 전")
 			: el("span", { class: "adm-pill" }, "입력 중 · 공개 전"));
 		fill($("adm-state"),
 			closed ? el("p", { class: "adm-note" }, "확정된 주차는 고칠 수 없어요. 틀린 게 있으면 회장에게 말해 주세요.") : null,
 		);
 		const box = $("adm-queue");
 		const stale = q.filter((x) => Date.now() - (x.at ?? 0) > STALE_MS);
-		box.hidden = !stale.length && !notes.length;
+		const held = readHeld();
+		box.hidden = !stale.length && !held.length;
 		fill(box,
 			stale.length ? el("p", {}, `이 폰에 보내지 못한 기록 ${q.length}개 · 연결되면 자동으로 보내요`) : null,
-			...notes.map((n) => el("p", { class: "is-warn" }, n)),
-			notes.length ? el("button", { type: "button", class: "adm-link", onclick: () => { notes.length = 0; render(); } }, "알림 지우기") : null,
+			held.length ? el("p", { class: "is-warn" }, `저장되지 않은 기록 ${held.length}개 · 확인해 주세요`) : null,
+			held.length ? el("ul", { class: "adm-held" }, held.map((h) => el("li", {},
+				el("span", {}, el("b", {}, h.label), ` — ${h.why}`),
+				el("button", { type: "button", class: "adm-link", onclick: () => { writeHeld(readHeld().filter((x) => x.id !== h.id)); render(); } }, "확인"),
+			))) : null,
 		);
 		renderMatches(closed);
 		renderAttendance(closed);
@@ -371,7 +409,7 @@ const matchMinutes = {
 			// Back to the match list, ready to pick the next match.
 			openMatch = null;
 			if (st !== "played") {
-				enqueue({ id: newId(), kind: "status", key: m.match_id, path: "match-status", label: `${matchLabel(m)} 상태`, body: { matchId: m.match_id, status: "played" } });
+				enqueue({ id: newId(), kind: "status", key: m.match_id, path: "match-status", label: `${matchLabel(m)} 경기 종료`, body: { matchId: m.match_id, status: "played", from: st } });
 			} else render();
 			$("adm-matches").scrollIntoView({ block: "start" });
 		};
@@ -385,8 +423,9 @@ const matchMinutes = {
 			c.state === "live" || c.state === "paused" ? btn("경기 종료", end) : null,
 		);
 		// Started by mistake: the match starts over (two taps). The clock goes back to
-		// 00:00, the match back to 경기 전, and its goals are voided ("다시 시작") -
-		// still in the record, like any voided goal; goals not sent yet are just dropped.
+		// 00:00, the match back to 경기 전, and every goal of the match is voided ("다시 시작") -
+		// still in the record, like any voided goal. Goals still on their way are voided
+		// too: the voids queue behind them, so a goal that lands late is voided right after.
 		const live = goalsFor(m.match_id).filter((g) => !g.voiding);
 		const reset = c.state === "idle" ? null : el("button", {
 			type: "button", class: "adm-clock-reset",
@@ -398,13 +437,12 @@ const matchMinutes = {
 					setTimeout(() => { if (b.isConnected) { b.dataset.armed = ""; b.textContent = "리셋"; } }, 3000);
 					return;
 				}
-				writeQueue(readQueue().filter((x) => !(x.kind === "goal" && x.body.matchId === m.match_id)));
 				setClock(m.match_id, { state: "idle", startedAt: null, pausedAt: null, pausedMs: 0 });
-				for (const g of live.filter((x) => !x.pending)) {
-					enqueue({ id: newId(), kind: "void", path: "goal/void", label: "골 지우기 (다시 시작)", body: { clientId: g.client_id, reason: "경기 다시 시작" } });
+				for (const g of live) {
+					enqueue({ id: newId(), kind: "void", path: "goal/void", label: `${matchLabel(m)} 골 지우기 (다시 시작)`, body: { clientId: g.client_id, reason: "경기 다시 시작" } });
 				}
 				if (st !== "scheduled") {
-					enqueue({ id: newId(), kind: "status", key: m.match_id, path: "match-status", label: `${matchLabel(m)} 상태`, body: { matchId: m.match_id, status: "scheduled" } });
+					enqueue({ id: newId(), kind: "status", key: m.match_id, path: "match-status", label: `${matchLabel(m)} 리셋`, body: { matchId: m.match_id, status: "scheduled", from: st } });
 				}
 				render();
 			},
@@ -531,10 +569,13 @@ const matchMinutes = {
 	}
 
 	// Present = played every game their team played that week; absent = 0.
+	// `from` = what this phone shows now (sent values included), so a change made on
+	// another phone in between isn't overwritten.
 	const saveAttendance = (p, teamId, present) => enqueue({
 		id: newId(), kind: "attendance", key: `${W.league}/${W.week}/${p.player_id}`, path: "attendance",
 		label: `${p.name} ${present ? "출석" : "불참"}`,
-		body: { league: W.league, week: W.week, playerId: p.player_id, teamId, games: present ? teamGames(teamId) : 0 },
+		body: { league: W.league, week: W.week, playerId: p.player_id, teamId, games: present ? teamGames(teamId) : 0,
+			from: p.games == null ? null : { games: p.games, teamId: p.team_id } },
 	});
 
 	/** After a match is cancelled or un-cancelled, present players' game counts follow it. */
@@ -607,6 +648,7 @@ const matchMinutes = {
 		scorer_marked_absent: (p) => `${playerName(p.playerId)}: 출석이 0경기인데 골이 있어요.`,
 		scorer_not_marked_present: (p) => `${playerName(p.playerId)}: 출석 명단에 없는데 골이 있어요.`,
 		assist_team_mismatch: (p) => `${playerName(p.playerId)}: 도움을 준 선수가 득점자와 같은 팀이 아니에요.`,
+		assist_not_present: (p) => `${playerName(p.playerId)}: 출석이 0경기이거나 출석 명단에 없는데 도움이 있어요.`,
 		goal_in_cancelled_match: (p) => `${matchLabel(W.matches.find((m) => m.match_id === p.matchId))}: 취소된 경기에 골이 있어요.`,
 	};
 
@@ -625,7 +667,7 @@ const matchMinutes = {
 			),
 		];
 		if (closed) {
-			out.push(el("p", { class: "adm-pill is-done" }, "확정됨 · 사이트에 공개"));
+			out.push(el("p", { class: "adm-pill is-done" }, "확정됨 · 사이트 반영 전"));
 		} else {
 			out.push(el("h2", {}, "확정 전에 꼭 고칠 것"));
 			out.push(blocks.length ? el("ul", { class: "adm-problems is-block" }, blocks.map((p) => el("li", {}, PROBLEM[p.code]?.(p) ?? p.code))) : el("p", { class: "adm-note" }, "없어요."));
@@ -639,7 +681,7 @@ const matchMinutes = {
 						e.currentTarget.disabled = true;
 						msg.textContent = "확정하는 중…";
 						const r = await post("approve", { league: W.league, week: W.week, seenVersion: W.draftVersion });
-						if (r.ok) msg.textContent = "확정했어요. 사이트에는 다음 업데이트 때 반영돼요.";
+						if (r.ok) msg.textContent = "확정했어요. 사이트에는 아직 반영되지 않아요.";
 						else if (r.data.status === "stale") msg.textContent = "보는 사이에 새 기록이 들어왔어요. 다시 불러왔으니 한 번 더 확인하고 확정해 주세요.";
 						else if (r.data.status === "blocked") msg.textContent = "확정 전에 꼭 고칠 게 남아 있어요.";
 						else msg.textContent = "확정하지 못했어요. 다시 시도해 주세요.";
@@ -696,16 +738,16 @@ const matchMinutes = {
 			const okM = Number.isInteger(mm) && mm >= 0 && mm <= 60;
 			const okS = Number.isInteger(ss) && ss >= 0 && ss <= 59;
 			const elapsedS = okM && okS ? mm * 60 + ss : null;
-			if (old) enqueue({ id: newId(), kind: "void", path: "goal/void", label: "골 고치기", body: { clientId: old.client_id, reason: "고침 (새로 저장)" } });
-			enqueue({
-				id: newId(), kind: "goal", path: "goal",
-				label: `${teamName(forTeamId)} 골 (${scorerId ? playerName(scorerId) : "득점자 모름"})`,
-				body: {
-					clientId: newId(), matchId: m.match_id, forTeamId,
-					minute: elapsedS == null && okM && mm >= 1 ? mm : null, elapsedS,
-					scorerId, assistId, ownGoal,
-				},
-			});
+			const goal = {
+				clientId: newId(), matchId: m.match_id, forTeamId,
+				minute: elapsedS == null && okM && mm >= 1 ? mm : null, elapsedS,
+				scorerId, assistId, ownGoal,
+			};
+			const label = `${teamName(forTeamId)} 골 (${scorerId ? playerName(scorerId) : "득점자 모름"}${elapsedS != null ? ` ${mmss(elapsedS * 1000)}` : ""})`;
+			// A fix is one write: the server saves the corrected goal and voids the old one together.
+			enqueue(old
+				? { id: newId(), kind: "replace", path: "goal/replace", label: `골 고치기 → ${label}`, body: { ...goal, oldClientId: old.client_id, reason: "고침 (새로 저장)" } }
+				: { id: newId(), kind: "goal", path: "goal", label, body: goal });
 			closeSheet();
 		};
 		openSheet(old ? `골 고치기 · ${teamName(forTeamId)} 골` : `${teamName(forTeamId)} 골 · 누가 넣었어요?`, [
@@ -764,7 +806,10 @@ const matchMinutes = {
 	/* Floats over the bottom of the screen so it never pushes the page around. */
 	.adm-queue { position: fixed; left: 12px; right: 12px; bottom: 16px; z-index: 50; max-width: 560px; margin: 0 auto; padding: 10px 12px; border-left: 3px solid #c08a00; background: #fffaf0; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15); font-size: 0.88rem; }
 	.adm-queue p { margin: 2px 0; }
-	.adm-queue .is-warn { color: #8a1f1f; }
+	.adm-queue .is-warn { color: #8a1f1f; font-weight: 600; }
+	.adm-held { margin: 4px 0 0; padding: 0; list-style: none; max-height: 40vh; overflow-y: auto; }
+	.adm-held li { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 6px 0; border-top: 1px solid #f0e2c0; }
+	.adm-held .adm-link { flex: none; }
 	.adm-tabs { position: sticky; top: 0; z-index: 5; display: flex; margin: 6px 0 6px; border-bottom: 1px solid var(--k-line); background: #fff; }
 	.adm-tabs button { flex: 1; min-height: 46px; border: 0; border-bottom: 2px solid transparent; background: none; font: inherit; font-weight: 600; color: var(--k-muted); cursor: pointer; }
 	.adm-tabs button[aria-selected="true"] { border-bottom-color: var(--k-olive); color: var(--k-ink); }

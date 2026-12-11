@@ -16,12 +16,15 @@
 //   GET  /api/league/week?league=&week=          -> the week for the entry / approval screens
 //   POST /api/league/goal         { clientId, matchId, forTeamId, minute, scorerId, assistId, ownGoal }
 //   POST /api/league/goal/void    { clientId, reason }
-//   POST /api/league/attendance   { league, week, playerId, teamId, games }
-//   POST /api/league/match-status { matchId, status }
+//   POST /api/league/goal/replace { oldClientId, reason, ...goal }  (fix: new goal + void old, together)
+//   POST /api/league/attendance   { league, week, playerId, teamId, games, from: { games, teamId } | null }
+//   POST /api/league/match-status { matchId, status, from }
+// Every answer is JSON with `status` (or `error`); the phone drops a queued
+// write only on such an answer.
 //   POST /api/league/approve      { league, week, seenVersion }            (owner only)
 // POSTs also need same-origin + X-Kicks-League: 1.
 import {
-	addGoal, classifyGoal, voidGoal, classifyVoid, setAttendance, setMatchStatus,
+	addGoal, classifyGoal, voidGoal, classifyVoid, replaceGoal, classifyReplace, setAttendance, setMatchStatus,
 	approveWeek, classifyApproval, newWriteId, runBatch,
 } from "../../src/lib/league-writes.js";
 
@@ -135,7 +138,11 @@ export async function readWeek(db, league, week) {
 
 /**
  * What the owner sees before approving. `block` ones also stop the approval
- * on the server (approveWeek); `check` ones are worth a look but allowed.
+ * on the server (the approve route refuses while any is left, checked at the
+ * draft_version being approved); `check` ones are worth a look but allowed.
+ * Every goal must make sense against the week's attendance: scorer and
+ * assist marked present, the goal on the scorer's side (the other side for
+ * an own goal), no live goal in a cancelled match.
  */
 export function weekProblems(matches, goals, attendance, squad = attendance) {
 	const out = [];
@@ -151,15 +158,17 @@ export function weekProblems(matches, goals, attendance, squad = attendance) {
 	for (const g of live) {
 		if (!g.scorer_player_id) { out.push({ level: "block", code: "unknown_scorer", clientId: g.client_id, matchId: g.match_id }); continue; }
 		const m = matches.find((x) => x.match_id === g.match_id);
-		if (m?.status === "cancelled") out.push({ level: "check", code: "goal_in_cancelled_match", clientId: g.client_id, matchId: g.match_id });
+		if (m?.status === "cancelled") out.push({ level: "block", code: "goal_in_cancelled_match", clientId: g.client_id, matchId: g.match_id });
 		const a = team.get(g.scorer_player_id);
-		if (!a) { out.push({ level: "check", code: "scorer_not_marked_present", clientId: g.client_id, playerId: g.scorer_player_id }); continue; }
-		if (a.games === 0) out.push({ level: "check", code: "scorer_marked_absent", clientId: g.client_id, playerId: g.scorer_player_id });
+		if (!a) { out.push({ level: "block", code: "scorer_not_marked_present", clientId: g.client_id, playerId: g.scorer_player_id }); continue; }
+		if (a.games === 0) out.push({ level: "block", code: "scorer_marked_absent", clientId: g.client_id, playerId: g.scorer_player_id });
+		const plays = m && [m.home_team_id, m.away_team_id].includes(a.team_id);
 		const expected = g.own_goal ? (a.team_id === m?.home_team_id ? m?.away_team_id : m?.home_team_id) : a.team_id;
-		if (m && g.for_team_id !== expected) out.push({ level: "check", code: "goal_team_mismatch", clientId: g.client_id, playerId: g.scorer_player_id });
+		if (m && (!plays || g.for_team_id !== expected)) out.push({ level: "block", code: "goal_team_mismatch", clientId: g.client_id, playerId: g.scorer_player_id });
 		if (g.assist_player_id) {
 			const b = team.get(g.assist_player_id);
-			if (!b || b.team_id !== a.team_id || g.own_goal) out.push({ level: "check", code: "assist_team_mismatch", clientId: g.client_id, playerId: g.assist_player_id });
+			if (!b || b.games === 0) out.push({ level: "block", code: "assist_not_present", clientId: g.client_id, playerId: g.assist_player_id });
+			else if (b.team_id !== a.team_id || g.own_goal) out.push({ level: "block", code: "assist_team_mismatch", clientId: g.client_id, playerId: g.assist_player_id });
 		}
 	}
 	return out;
@@ -213,7 +222,8 @@ export async function onRequest({ request, env }) {
 	const base = { writeId: newWriteId(), by: me.email, at: new Date().toISOString() };
 	const one = (sql, ...args) => db.prepare(sql).bind(...args).first();
 
-	if (route === "goal") {
+	/** The goal in a goal / goal/replace body, or null if it isn't a valid one. */
+	const readGoal = async () => {
 		const g = {
 			...base, clientId: body.clientId, matchId: body.matchId, forTeamId: body.forTeamId,
 			minute: intOrNull(body.minute, 1, 60), elapsedS: intOrNull(body.elapsedS, 0, 3600),
@@ -221,16 +231,28 @@ export async function onRequest({ request, env }) {
 		};
 		// With the time to the second, the minute is always the elapsed minute it falls in (5:20 -> 6).
 		if (g.elapsedS != null) g.minute = Math.min(60, Math.max(1, Math.ceil(g.elapsedS / 60)));
-		if (!CLIENT_ID.test(g.clientId ?? "") || !MATCH_ID.test(g.matchId ?? "") || [g.minute, g.elapsedS, g.scorerId, g.assistId].includes(undefined)) {
-			return respond({ error: "bad_goal" }, 400);
-		}
+		if (!CLIENT_ID.test(g.clientId ?? "") || !MATCH_ID.test(g.matchId ?? "") || [g.minute, g.elapsedS, g.scorerId, g.assistId].includes(undefined)) return null;
 		const match = await one("SELECT home_team_id, away_team_id FROM matches WHERE match_id = ?1", g.matchId);
-		if (!match || ![match.home_team_id, match.away_team_id].includes(g.forTeamId)) return respond({ error: "bad_goal" }, 400);
-		if (g.scorerId && g.scorerId === g.assistId) return respond({ error: "bad_goal" }, 400);
+		if (!match || ![match.home_team_id, match.away_team_id].includes(g.forTeamId)) return null;
+		if (g.scorerId && g.scorerId === g.assistId) return null;
 		const known = await db.prepare("SELECT player_id FROM players WHERE player_id IN (?1, ?2)").bind(g.scorerId, g.assistId).all();
-		if ((g.scorerId && !known.results.some((r) => r.player_id === g.scorerId)) || (g.assistId && !known.results.some((r) => r.player_id === g.assistId))) {
-			return respond({ error: "bad_goal" }, 400);
-		}
+		if ((g.scorerId && !known.results.some((r) => r.player_id === g.scorerId)) || (g.assistId && !known.results.some((r) => r.player_id === g.assistId))) return null;
+		return g;
+	};
+
+	if (route === "goal/replace") {
+		const g = await readGoal();
+		const r = g && { ...g, oldClientId: body.oldClientId, reason: typeof body.reason === "string" ? body.reason.slice(0, 200) : null };
+		if (!r || !CLIENT_ID.test(r.oldClientId ?? "") || r.oldClientId === r.clientId) return respond({ error: "bad_goal" }, 400);
+		await runBatch(db, replaceGoal(r));
+		const result = classifyReplace(await one("SELECT * FROM goal_events WHERE client_id = ?1", r.clientId),
+			await one("SELECT * FROM goal_events WHERE client_id = ?1", r.oldClientId), r);
+		return respond(result, ["saved", "already_saved"].includes(result.status) ? 200 : 409);
+	}
+
+	if (route === "goal") {
+		const g = await readGoal();
+		if (!g) return respond({ error: "bad_goal" }, 400);
 		await runBatch(db, addGoal(g));
 		const result = classifyGoal(await one("SELECT * FROM goal_events WHERE client_id = ?1", g.clientId), g);
 		return respond(result, ["saved", "already_saved"].includes(result.status) ? 200 : 409);
@@ -245,8 +267,10 @@ export async function onRequest({ request, env }) {
 	}
 
 	if (route === "attendance") {
-		const a = { ...base, league: body.league, week: body.week, playerId: body.playerId, teamId: body.teamId, games: intOrNull(body.games, 0, 12) };
-		if (!LEAGUE_ID.test(a.league ?? "") || !Number.isInteger(a.week) || !ID.test(a.playerId ?? "") || !ID.test(a.teamId ?? "") || a.games == null) {
+		const f = body.from;
+		const from = f === null ? null : f && typeof f === "object" && Number.isInteger(f.games) && ID.test(f.teamId ?? "") ? { games: f.games, teamId: f.teamId } : undefined;
+		const a = { ...base, league: body.league, week: body.week, playerId: body.playerId, teamId: body.teamId, games: intOrNull(body.games, 0, 12), from };
+		if (!LEAGUE_ID.test(a.league ?? "") || !Number.isInteger(a.week) || !ID.test(a.playerId ?? "") || !ID.test(a.teamId ?? "") || a.games == null || from === undefined) {
 			return respond({ error: "bad_attendance" }, 400);
 		}
 		const ok = await one(`SELECT (SELECT 1 FROM players WHERE player_id = ?1) AS p, (SELECT 1 FROM teams WHERE league_id = ?2 AND team_id = ?3) AS t`,
@@ -258,24 +282,39 @@ export async function onRequest({ request, env }) {
 		const row = await one("SELECT team_id, games, write_id FROM attendance WHERE league_id = ?1 AND week = ?2 AND player_id = ?3", a.league, a.week, a.playerId);
 		if (row?.write_id === a.writeId) return respond({ status: "saved" });
 		if (row && row.games === a.games && row.team_id === a.teamId) return respond({ status: "unchanged" });
-		return respond({ status: "week_closed" }, 409);
+		if (before.approved_at) return respond({ status: "week_closed" }, 409);
+		// Someone changed it after this phone looked: keep theirs, show this one to check.
+		return respond({ status: "changed_elsewhere", now: row ? { games: row.games, teamId: row.team_id } : null }, 409);
 	}
 
 	if (route === "match-status") {
-		const s = { ...base, matchId: body.matchId, status: body.status };
-		if (!MATCH_ID.test(s.matchId ?? "") || !["scheduled", "played", "cancelled"].includes(s.status)) return respond({ error: "bad_status" }, 400);
+		const STATUSES = ["scheduled", "played", "cancelled"];
+		const s = { ...base, matchId: body.matchId, status: body.status, from: body.from };
+		if (!MATCH_ID.test(s.matchId ?? "") || !STATUSES.includes(s.status) || !STATUSES.includes(s.from)) return respond({ error: "bad_status" }, 400);
 		await runBatch(db, setMatchStatus(s));
 		const row = await one("SELECT status, write_id FROM matches WHERE match_id = ?1", s.matchId);
 		if (!row) return respond({ error: "no_match" }, 404);
 		if (row.write_id === s.writeId) return respond({ status: "saved" });
 		if (row.status === s.status) return respond({ status: "unchanged" });
-		return respond({ status: "week_closed" }, 409);
+		const open = await one(`SELECT 1 AS o FROM matches m JOIN league_weeks w ON w.league_id = m.league_id AND w.week = m.week
+			WHERE m.match_id = ?1 AND w.approved_at IS NULL`, s.matchId);
+		if (!open) return respond({ status: "week_closed" }, 409);
+		return respond({ status: "changed_elsewhere", now: row.status }, 409);
 	}
 
 	if (route === "approve") {
 		if (me.role !== "owner") return respond({ error: "owner_only" }, 403);
 		const p = { ...base, league: body.league, week: body.week, seenVersion: body.seenVersion };
 		if (!LEAGUE_ID.test(p.league ?? "") || !Number.isInteger(p.week) || !Number.isInteger(p.seenVersion)) return respond({ error: "bad_approve" }, 400);
+		// Every write bumps draft_version, and approveWeek only closes the week
+		// at p.seenVersion, so the problems read here are those of exactly the
+		// records being approved.
+		const now = await readWeek(db, p.league, p.week);
+		if (!now) return respond({ error: "no_week" }, 404);
+		if (!now.approved && now.draftVersion === p.seenVersion) {
+			const blocks = now.problems.filter((x) => x.level === "block");
+			if (blocks.length) return respond({ status: "blocked", problems: blocks }, 409);
+		}
 		await runBatch(db, approveWeek(p));
 		const result = classifyApproval(await one("SELECT * FROM league_weeks WHERE league_id = ?1 AND week = ?2", p.league, p.week), p);
 		if (result.status === "approved") {

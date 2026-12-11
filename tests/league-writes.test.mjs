@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import {
-	addGoal, classifyGoal, voidGoal, classifyVoid, setAttendance, setMatchStatus,
+	addGoal, classifyGoal, voidGoal, classifyVoid, replaceGoal, classifyReplace, setAttendance, setMatchStatus,
 	approveWeek, classifyApproval,
 } from "../src/lib/league-writes.js";
 
@@ -73,13 +73,19 @@ function approve(db, seenVersion) {
 	return classifyApproval(one(db, "SELECT * FROM league_weeks WHERE league_id = ? AND week = 1", L), p);
 }
 
+/** What a phone would have seen before changing this attendance row. */
+const seen = (db, playerId, week = 1) => {
+	const r = one(db, "SELECT games, team_id FROM attendance WHERE league_id = ? AND week = ? AND player_id = ?", L, week, playerId);
+	return r ? { games: r.games, teamId: r.team_id } : null;
+};
+
 function finishWeek(db) {
-	for (const m of [M1, M2]) runBatch(db, setMatchStatus({ matchId: m, status: "played", writeId: wid(), by: "mgr", at: AT }));
+	for (const m of [M1, M2]) runBatch(db, setMatchStatus({ matchId: m, status: "played", from: "scheduled", writeId: wid(), by: "mgr", at: AT }));
 	markPresent(db, "P002", "T2");
 }
 
 function markPresent(db, playerId, teamId, week = 1, games = 6) {
-	runBatch(db, setAttendance({ league: L, week, playerId, teamId, games, writeId: wid(), by: "mgr", at: AT }));
+	runBatch(db, setAttendance({ league: L, week, playerId, teamId, games, from: seen(db, playerId, week), writeId: wid(), by: "mgr", at: AT }));
 }
 
 test("a goal is saved once: one row, one version bump, one log line", () => {
@@ -190,7 +196,7 @@ test("after approval a new goal is refused, and a resend of a saved goal still r
 	const v = { clientId: "g1", writeId: wid(), by: "mgr", at: AT };
 	runBatch(db, voidGoal(v));
 	assert.equal(classifyVoid(goalRow(db, "g1"), v).status, "week_closed");
-	const r = { league: L, week: 1, playerId: "P001", teamId: "T1", games: 6, writeId: wid(), by: "mgr", at: AT };
+	const r = { league: L, week: 1, playerId: "P001", teamId: "T1", games: 6, from: null, writeId: wid(), by: "mgr", at: AT };
 	runBatch(db, setAttendance(r));
 	assert.equal(count(db, "SELECT COUNT(*) FROM attendance WHERE player_id = 'P001'"), 0, "attendance is closed too");
 });
@@ -201,9 +207,9 @@ test("approval is blocked by an unknown scorer or a match not yet played or canc
 	finishWeek(db);
 	assert.equal(approve(db, version(db)).status, "blocked");
 	const db2 = setup();
-	runBatch(db2, setMatchStatus({ matchId: M1, status: "played", writeId: wid(), by: "mgr", at: AT }));
+	runBatch(db2, setMatchStatus({ matchId: M1, status: "played", from: "scheduled", writeId: wid(), by: "mgr", at: AT }));
 	assert.equal(approve(db2, version(db2)).status, "blocked", "M2 is still scheduled");
-	runBatch(db2, setMatchStatus({ matchId: M2, status: "cancelled", writeId: wid(), by: "mgr", at: AT }));
+	runBatch(db2, setMatchStatus({ matchId: M2, status: "cancelled", from: "scheduled", writeId: wid(), by: "mgr", at: AT }));
 	assert.equal(approve(db2, version(db2)).status, "blocked", "no attendance entered yet");
 	markPresent(db2, "P001", "T1");
 	assert.equal(approve(db2, version(db2)).status, "approved");
@@ -251,7 +257,7 @@ test("approving twice publishes once", () => {
 
 test("attendance: a change bumps the version and logs before/after; the same value again does nothing", () => {
 	const db = setup();
-	const set = (games) => runBatch(db, setAttendance({ league: L, week: 1, playerId: "P001", teamId: "T1", games, writeId: wid(), by: "mgr", at: AT }));
+	const set = (games) => runBatch(db, setAttendance({ league: L, week: 1, playerId: "P001", teamId: "T1", games, from: seen(db, "P001"), writeId: wid(), by: "mgr", at: AT }));
 	set(6);
 	assert.equal(version(db), 1);
 	set(6);
@@ -262,6 +268,27 @@ test("attendance: a change bumps the version and logs before/after; the same val
 	const last = one(db, "SELECT before_json, after_json FROM change_log ORDER BY change_id DESC LIMIT 1");
 	assert.deepEqual(JSON.parse(last.before_json), { team_id: "T1", games: 6 });
 	assert.deepEqual(JSON.parse(last.after_json), { team_id: "T1", games: 3 });
+});
+
+test("a fix is one change: new goal in, old voided, one version bump, two log lines", () => {
+	const db = setup();
+	goal(db);
+	const r = { clientId: "g2", writeId: wid(), matchId: M1, forTeamId: "T1", minute: 4, scorerId: "P001", assistId: null,
+		ownGoal: false, by: "mgr", at: AT, oldClientId: "g1", reason: "고침" };
+	runBatch(db, replaceGoal(r));
+	assert.equal(classifyReplace(goalRow(db, "g2"), goalRow(db, "g1"), r).status, "saved");
+	assert.equal(goalRow(db, "g1").void_reason, "고침");
+	assert.equal(version(db), 2);
+	assert.equal(logs(db), 3);
+	const again = { ...r, writeId: wid() };
+	runBatch(db, replaceGoal(again));
+	assert.equal(classifyReplace(goalRow(db, "g2"), goalRow(db, "g1"), again).status, "already_saved");
+	assert.equal(version(db), 2, "a resend changes nothing");
+	assert.equal(logs(db), 3);
+	const other = { ...r, clientId: "g3", writeId: wid(), matchId: M2, forTeamId: "T1", oldClientId: "g2" };
+	runBatch(db, replaceGoal(other));
+	assert.equal(goalRow(db, "g3"), undefined, "a fix can't move a goal to another match");
+	assert.equal(goalRow(db, "g2").voided_at, null);
 });
 
 test("a batch that fails part-way leaves no goal, no version bump and no log", () => {
@@ -280,7 +307,7 @@ test("draft goals don't change the public snapshot or published_version until ap
 	goal(db);
 	goal(db, { clientId: "g2", forTeamId: "T2", scorerId: "P003", assistId: null, minute: 7 });
 	finishWeek(db);
-	runBatch(db, setAttendance({ league: L, week: 1, playerId: "P001", teamId: "T1", games: 6, writeId: wid(), by: "mgr", at: AT }));
+	runBatch(db, setAttendance({ league: L, week: 1, playerId: "P001", teamId: "T1", games: 6, from: seen(db, "P001"), writeId: wid(), by: "mgr", at: AT }));
 	assert.equal(snapshot(db), published, "drafts stay out");
 	approve(db, version(db));
 	const after = JSON.parse(snapshot(db));
