@@ -207,8 +207,10 @@ and write rules → remote D1 + public read → one match end to end on a phone
   ✕. No status buttons: every match is timed with 킥오프 → 경기 종료, and
   경기 종료 marks it played (the server still accepts `cancelled`, shown as
   취소됨 if ever set); 출석 (tap a name: present = the team's games that week, absent =
-  0; last week's squad is offered unmarked; 확정 waits until everyone is
-  marked), and 확인·확정 for the owner (the
+  0; present is a filled olive chip with ✓, absent grey with 불참, not yet
+  entered plain white; a full-width 전원 출석 per team marks only those not
+  entered yet, so a 불참 stays; last week's squad is offered unmarked; 확정
+  waits until everyone is marked; "+ 명단에 없는 선수" opens the add form), and 확인·확정 for the owner (the
   weekly sign-off is called **확정** on screen). Every write is queued in the
   phone's localStorage until the server gives a JSON answer (the Access
   sign-in page coming back instead keeps it queued), so a weak signal never

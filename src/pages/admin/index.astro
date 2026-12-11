@@ -585,56 +585,60 @@ const matchMinutes = {
 		}
 	}
 
+	let addOpen = false; // "명단에 없는 선수" opened
+
 	function renderAttendance(closed) {
 		const rows = attendanceRows();
-		const fromPrev = rows.some((p) => p.games == null);
-		const out = [
-			el("div", { class: "adm-legend" },
-				el("span", {}, "이름을 누르면 바뀌어요"),
-				el("span", { class: "adm-chip is-in" }, "출석"),
-				el("span", { class: "adm-chip is-out" }, "불참"),
-				fromPrev ? el("span", { class: "adm-chip is-unset" }, "미입력") : null,
-			),
-		];
+		const out = [el("p", { class: "adm-att-hint" }, closed ? "확정된 주차예요." : "이름을 누르면 출석 ↔ 불참이 바뀌어요. 보통은 전원 출석을 누르고, 안 온 사람만 누르면 돼요.")];
 		for (const t of W.teams) {
 			const list = rows.filter((r) => r.team_id === t.team_id);
-			const here = list.filter((p) => p.games > 0).length;
-			const unmarked = list.filter((p) => p.games == null).length;
+			const n = (f) => list.filter(f).length;
+			const here = n((p) => p.games > 0), away = n((p) => p.games === 0), unset = n((p) => p.games == null);
 			out.push(el("div", { class: "adm-team-head" },
 				el("span", { class: "adm-dot", style: `background:${t.color ?? "#999"}` }),
 				el("h2", {}, t.name),
-				el("span", { class: "adm-count" }, unmarked ? `${unmarked}명 미입력` : `출석 ${here}/${list.length}`),
-				closed || !list.length ? null : el("button", {
-					type: "button", class: "adm-link",
-					onclick: () => list.forEach((p) => !(p.games > 0) && saveAttendance(p, t.team_id, true)),
-				}, "전원 출석"),
+				el("span", { class: "adm-count" }, [`출석 ${here}`, away ? `불참 ${away}` : null, unset ? `아직 ${unset}` : null].filter(Boolean).join(" · ")),
 			));
+			// Marks only the ones not entered yet, so someone already marked 불참 stays 불참.
+			if (!closed && unset) {
+				out.push(el("button", {
+					type: "button", class: "adm-all-in",
+					onclick: () => list.forEach((p) => p.games == null && saveAttendance(p, t.team_id, true)),
+				}, unset === list.length ? "전원 출석" : `나머지 ${unset}명 출석`));
+			}
 			out.push(el("div", { class: "adm-chips" }, list.map((p) => {
 				const state = p.games == null ? "is-unset" : p.games > 0 ? "is-in" : "is-out";
 				return el("button", {
 					type: "button", class: `adm-chip ${state}${p.pending ? " is-pending" : ""}`, disabled: closed,
 					"aria-pressed": String(p.games > 0),
 					onclick: () => saveAttendance(p, t.team_id, !(p.games > 0)),
-					"aria-label": `${p.name} ${p.games == null ? "미입력" : p.games > 0 ? "출석" : "불참"}`,
-				}, p.name);
+					"aria-label": `${p.name} ${p.games == null ? "아직" : p.games > 0 ? "출석" : "불참"}`,
+				},
+				el("span", { class: "adm-chip-name" }, p.games > 0 ? `✓ ${p.name}` : p.name),
+				p.games === 0 ? el("span", { class: "adm-chip-sub" }, "불참") : null);
 			})));
 		}
 		if (!closed) {
-			const listed = new Set(rows.map((r) => r.player_id));
-			const others = W.players.filter((p) => !listed.has(p.player_id));
-			const who = el("select", { "aria-label": "선수" }, el("option", { value: "" }, "선수 고르기"), others.map((p) => el("option", { value: p.player_id }, p.name)));
-			const team = el("select", { "aria-label": "팀" }, W.teams.map((t) => el("option", { value: t.team_id }, t.name)));
-			out.push(el("div", { class: "adm-addrow" },
-				el("h2", {}, "명단에 없는 선수 추가"),
-				el("div", {}, who, team, el("button", {
-					type: "button", class: "adm-btn",
-					onclick: () => {
-						const p = W.players.find((x) => x.player_id === who.value);
-						if (p) saveAttendance(p, team.value, true);
-					},
-				}, "출석 추가")),
-				el("p", { class: "adm-note" }, "새로 온 선수가 목록에 없으면 회장에게 말해 주세요."),
-			));
+			if (!addOpen) {
+				out.push(el("button", { type: "button", class: "adm-link adm-add-open", onclick: () => { addOpen = true; render(); } }, "+ 명단에 없는 선수"));
+			} else {
+				const listed = new Set(rows.map((r) => r.player_id));
+				const others = W.players.filter((p) => !listed.has(p.player_id));
+				const who = el("select", { "aria-label": "선수" }, el("option", { value: "" }, "선수 고르기"), others.map((p) => el("option", { value: p.player_id }, p.name)));
+				const team = el("select", { "aria-label": "팀" }, W.teams.map((t) => el("option", { value: t.team_id }, t.name)));
+				out.push(el("div", { class: "adm-addrow" },
+					el("h2", {}, "명단에 없는 선수 추가"),
+					el("div", {}, who, team, el("button", {
+						type: "button", class: "adm-btn",
+						onclick: () => {
+							const p = W.players.find((x) => x.player_id === who.value);
+							if (p) { saveAttendance(p, team.value, true); addOpen = false; }
+						},
+					}, "출석 추가")),
+					el("p", { class: "adm-note" }, "새로 온 선수가 목록에 없으면 회장에게 말해 주세요. ",
+						el("button", { type: "button", class: "adm-link", onclick: () => { addOpen = false; render(); } }, "닫기")),
+				));
+			}
 		}
 		fill($("adm-attendance"), out);
 	}
@@ -887,15 +891,17 @@ const matchMinutes = {
 	.adm-team-head { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
 	.adm-team-head h2 { flex: 1; margin: 0; font-size: 1rem; }
 	.adm-count { color: var(--k-muted); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
-	.adm-legend { display: flex; align-items: center; gap: 6px; margin: 4px 0 2px; color: var(--k-muted); font-size: 0.8rem; }
-	.adm-legend span:first-child { margin-right: auto; }
-	.adm-legend .adm-chip { min-height: 0; padding: 2px 8px; font-size: 0.75rem; cursor: default; }
-	.adm-chips { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-top: 6px; }
-	.adm-chip { min-height: 42px; padding: 4px 2px; border: 1px solid var(--k-line); background: #fff; color: var(--k-ink); font: inherit; font-size: 0.92rem; font-weight: 600; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
-	.adm-chip.is-in { border-color: var(--k-olive); background: #e8eedd; color: #2c3a1b; }
-	.adm-chip.is-out { color: #a3a3a3; font-weight: 500; text-decoration: line-through; }
-	.adm-chip.is-unset { border-style: dashed; color: var(--k-muted); font-weight: 500; }
+	.adm-att-hint { margin: 4px 0 0; color: var(--k-muted); font-size: 0.85rem; }
+	.adm-all-in { width: 100%; min-height: 46px; margin-top: 8px; border: 1px solid var(--k-olive); background: #fff; color: var(--k-olive); font: inherit; font-weight: 700; cursor: pointer; }
+	.adm-chips { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px; }
+	.adm-chip { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 52px; padding: 4px 2px; border: 1px solid #cfcfcf; background: #fff; color: var(--k-ink); font: inherit; font-size: 0.95rem; font-weight: 600; text-align: center; cursor: pointer; }
+	.adm-chip-name { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+	.adm-chip-sub { font-size: 0.72rem; font-weight: 600; }
+	.adm-chip.is-in { border-color: var(--k-olive); background: var(--k-olive); color: #fff; }
+	.adm-chip.is-out { border-color: #e2e2e2; background: #ededed; color: #8a8a8a; }
+	.adm-chip.is-unset { color: var(--k-ink); }
 	.adm-chip.is-pending { box-shadow: inset 0 -3px 0 #e0b100; }
+	.adm-add-open { display: inline-block; margin-top: 22px; }
 	.adm-chip:disabled { cursor: default; }
 	.adm-addrow > div { display: grid; grid-template-columns: 1.4fr 1fr auto; gap: 8px; }
 	.adm-table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 0.9rem; }
