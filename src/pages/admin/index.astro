@@ -172,7 +172,7 @@ const matchMinutes = {
 				: "서버에 연결하지 못했어요. 잠시 후 새로고침해 주세요.");
 			return;
 		}
-		$("adm-me").textContent = `운영진 전용 · ${me.email} · ${me.role === "owner" ? "오너" : "매니저"}`;
+		$("adm-me").textContent = `${me.name || me.email} (${me.role === "owner" ? "회장" : "매니저"})`;
 		$("adm-tab-approve").hidden = me.role !== "owner";
 
 		const { weeks } = await get("weeks");
