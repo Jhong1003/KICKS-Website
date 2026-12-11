@@ -5,6 +5,7 @@ import { onRequest as freekick } from '../functions/api/freekick.js';
 import { onRequest as reactions } from '../functions/api/reactions.js';
 import { onRequest as ratings } from '../functions/api/ratings.js';
 import { onRequest as league } from '../functions/api/league.js';
+import { onRequest as finance } from '../functions/api/finance.js';
 
 export default {
   fetch(request, env) {
@@ -26,6 +27,9 @@ export default {
     }
     if (pathname === '/api/league' || pathname.startsWith('/api/league/')) {
       return league({ request, env });
+    }
+    if (pathname === '/api/finance' || pathname.startsWith('/api/finance/')) {
+      return finance({ request, env });
     }
     if (pathname.startsWith('/api/perks/')) {
       return perks({ request, env });
