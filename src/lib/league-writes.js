@@ -196,7 +196,9 @@ export function setMatchStatus(s) {
 /**
  * Close a week and publish it, if it is still at the draft_version the owner
  * reviewed (p.seenVersion) and nothing blocks it: no live goal with an
- * unknown scorer, no match still 'scheduled'. Played matches get their score
+ * unknown scorer, no match still 'scheduled', attendance entered, and every
+ * (non-inactive) player of the previous attended week marked present or
+ * absent this week. Played matches get their score
  * from their live goals; cancelled matches keep no score. Bumps
  * published_version. p = { league, week, seenVersion, writeId, by, at }.
  */
@@ -210,7 +212,12 @@ export function approveWeek(p) {
 			WHERE league_id = ?1 AND week = ?2 AND draft_version = ?3 AND approved_at IS NULL
 				AND NOT EXISTS (SELECT 1 FROM goal_events g JOIN matches m ON m.match_id = g.match_id
 					WHERE m.league_id = ?1 AND m.week = ?2 AND g.voided_at IS NULL AND g.scorer_player_id IS NULL)
-				AND NOT EXISTS (SELECT 1 FROM matches WHERE league_id = ?1 AND week = ?2 AND status = 'scheduled')`,
+				AND NOT EXISTS (SELECT 1 FROM matches WHERE league_id = ?1 AND week = ?2 AND status = 'scheduled')
+				AND EXISTS (SELECT 1 FROM attendance WHERE league_id = ?1 AND week = ?2)
+				AND NOT EXISTS (SELECT 1 FROM attendance a JOIN players pl ON pl.player_id = a.player_id
+					WHERE a.league_id = ?1 AND pl.status <> 'inactive'
+						AND a.week = (SELECT MAX(week) FROM attendance WHERE league_id = ?1 AND week < ?2)
+						AND NOT EXISTS (SELECT 1 FROM attendance b WHERE b.league_id = ?1 AND b.week = ?2 AND b.player_id = a.player_id))`,
 			[p.league, p.week, p.seenVersion, p.writeId, p.at, p.by],
 		],
 		[
@@ -243,5 +250,5 @@ export function classifyApproval(week, p) {
 	if (week.write_id === p.writeId && week.approved_at) return { status: "approved" };
 	if (week.approved_at) return { status: "already_approved" };
 	if (week.draft_version !== p.seenVersion) return { status: "stale", draftVersion: week.draft_version };
-	return { status: "blocked" }; // unknown scorer or a match still scheduled
+	return { status: "blocked" }; // unknown scorer, a match still scheduled, or attendance not all marked
 }

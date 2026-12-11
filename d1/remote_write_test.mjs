@@ -126,6 +126,7 @@ try {
 	});
 	await check("a goal arriving while the owner reviews makes the approval stale", async () => {
 		for (const m of [M1, M2]) await call("match-status", { matchId: m, status: m === M2 ? "cancelled" : "played" });
+		await call("attendance", { league: L, week: 1, playerId: P1, teamId: "T1", games: 1 });
 		const seen = (await week()).draftVersion;
 		await call("goal", goal({ scorerId: P2, assistId: null, minute: 8 }));
 		const r = await call("approve", { league: L, week: 1, seenVersion: seen });

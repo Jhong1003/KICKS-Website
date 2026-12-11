@@ -111,6 +111,7 @@ test("only the owner approves, at the version they saw", async () => {
 	const { mgr, owner } = setup();
 	await mgr("goal", goal());
 	for (const m of [M1, M2]) await mgr("match-status", { matchId: m, status: "played" });
+	await mgr("attendance", { league: L, week: 1, playerId: "P001", teamId: "T1", games: 6 });
 	const week = (await mgr(`week?league=${L}&week=1`)).data;
 	assert.equal((await mgr("approve", { league: L, week: 1, seenVersion: week.draftVersion })).status, 403);
 	await mgr("goal", goal({ clientId: "phone-goal-0002", minute: 9 }));
@@ -131,7 +132,7 @@ test("a blocked approval says why", async () => {
 	const week = (await owner(`week?league=${L}&week=1`)).data;
 	const res = await owner("approve", { league: L, week: 1, seenVersion: week.draftVersion });
 	assert.equal(res.data.status, "blocked");
-	assert.deepEqual(res.data.problems.map((p) => p.code).sort(), ["match_not_finished", "match_not_finished", "unknown_scorer"]);
+	assert.deepEqual(res.data.problems.map((p) => p.code).sort(), ["attendance_missing", "match_not_finished", "match_not_finished", "unknown_scorer"]);
 });
 
 test("attendance: saved, unchanged on resend, and the week offers last week's squad before anyone is marked", async () => {

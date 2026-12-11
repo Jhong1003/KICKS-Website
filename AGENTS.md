@@ -167,7 +167,9 @@ and write rules → remote D1 + public read → one match end to end on a phone
   resend, a no-op or a refused write leaves no trace. Never reuse a
   `write_id`. A week is open for managers until the owner approves it at the
   `draft_version` they reviewed (otherwise 409, "stale"); approval is blocked
-  by a live goal with no scorer or a match still `scheduled`, writes played
+  by a live goal with no scorer, a match still `scheduled`, no attendance at
+  all, or a (non-inactive) player of the previous attended week not yet
+  marked present or absent this week, and it writes played
   matches' scores from their live goals, keeps cancelled ones scoreless, and
   bumps `published_version`. Goals are voided, never deleted. A goal stores
   the team whose score went up (`for_team_id`); the scorer's team that week
@@ -184,6 +186,14 @@ and write rules → remote D1 + public read → one match end to end on a phone
   be an enabled row in `accounts` (owner / manager). `LEAGUE_DEV_EMAIL`
   stands in for it only on localhost (`wrangler dev`). Tests:
   `node --test tests/league-api.test.mjs`.
+- **Admin page** [src/pages/admin/index.astro](src/pages/admin/index.astro)
+  (`/admin/`, Korean only, behind the same Access app): 경기·골 (status
+  경기 전 / 끝남 / 취소, goals by tapping scorer then assist, ✕ voids with a
+  reason), 출석 (tap a name: present = the team's games that week, absent =
+  0; last week's squad is offered unmarked), and 확인·확정 for the owner (the
+  weekly sign-off is called **확정** on screen). Every write is queued in the
+  phone's localStorage until the server answers, so a weak signal never
+  loses a goal; resends are safe through `client_id`.
 - **Real-D1 check** [d1/remote_write_test.mjs](d1/remote_write_test.mjs):
   `node d1/remote_write_test.mjs` runs the Worker on your computer
   ([wrangler.league-test.jsonc](wrangler.league-test.jsonc), never deployed)

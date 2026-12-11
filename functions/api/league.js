@@ -123,7 +123,7 @@ export async function readWeek(db, league, week) {
 	return {
 		league, week, draftVersion: state.draft_version, approved: state.approved_at != null,
 		approvedVersion: state.approved_version, teams, matches, goals, attendance, squad, squadFromWeek, players,
-		problems: weekProblems(matches, goals, attendance),
+		problems: weekProblems(matches, goals, attendance, squad),
 	};
 }
 
@@ -131,8 +131,12 @@ export async function readWeek(db, league, week) {
  * What the owner sees before approving. `block` ones also stop the approval
  * on the server (approveWeek); `check` ones are worth a look but allowed.
  */
-export function weekProblems(matches, goals, attendance) {
+export function weekProblems(matches, goals, attendance, squad = attendance) {
 	const out = [];
+	if (!attendance.length) out.push({ level: "block", code: "attendance_missing" });
+	const unmarked = new Map();
+	for (const p of squad) if (p.games == null) unmarked.set(p.team_id, (unmarked.get(p.team_id) ?? 0) + 1);
+	if (attendance.length) for (const [teamId, count] of unmarked) out.push({ level: "block", code: "attendance_unmarked", teamId, count });
 	const live = goals.filter((g) => !g.voided_at);
 	const team = new Map(attendance.map((a) => [a.player_id, a]));
 	for (const m of matches) {

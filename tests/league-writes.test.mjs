@@ -72,6 +72,11 @@ function approve(db, seenVersion) {
 
 function finishWeek(db) {
 	for (const m of [M1, M2]) runBatch(db, setMatchStatus({ matchId: m, status: "played", writeId: wid(), by: "mgr", at: AT }));
+	markPresent(db, "P002", "T2");
+}
+
+function markPresent(db, playerId, teamId, week = 1, games = 6) {
+	runBatch(db, setAttendance({ league: L, week, playerId, teamId, games, writeId: wid(), by: "mgr", at: AT }));
 }
 
 test("a goal is saved once: one row, one version bump, one log line", () => {
@@ -184,7 +189,7 @@ test("after approval a new goal is refused, and a resend of a saved goal still r
 	assert.equal(classifyVoid(goalRow(db, "g1"), v).status, "week_closed");
 	const r = { league: L, week: 1, playerId: "P001", teamId: "T1", games: 6, writeId: wid(), by: "mgr", at: AT };
 	runBatch(db, setAttendance(r));
-	assert.equal(count(db, "SELECT COUNT(*) FROM attendance"), 0, "attendance is closed too");
+	assert.equal(count(db, "SELECT COUNT(*) FROM attendance WHERE player_id = 'P001'"), 0, "attendance is closed too");
 });
 
 test("approval is blocked by an unknown scorer or a match not yet played or cancelled", () => {
@@ -196,9 +201,29 @@ test("approval is blocked by an unknown scorer or a match not yet played or canc
 	runBatch(db2, setMatchStatus({ matchId: M1, status: "played", writeId: wid(), by: "mgr", at: AT }));
 	assert.equal(approve(db2, version(db2)).status, "blocked", "M2 is still scheduled");
 	runBatch(db2, setMatchStatus({ matchId: M2, status: "cancelled", writeId: wid(), by: "mgr", at: AT }));
+	assert.equal(approve(db2, version(db2)).status, "blocked", "no attendance entered yet");
+	markPresent(db2, "P001", "T1");
 	assert.equal(approve(db2, version(db2)).status, "approved");
 	assert.deepEqual({ ...one(db2, `SELECT home_score, away_score FROM matches WHERE match_id = '${M2}'`) },
 		{ home_score: null, away_score: null }, "a cancelled match is never a 0-0");
+});
+
+test("approval waits until everyone from last week is marked present or absent this week", () => {
+	const db = setup();
+	finishWeek(db);
+	assert.equal(approve(db, version(db)).status, "approved", "week 1 has no earlier week to compare with");
+	db.exec(`INSERT INTO league_weeks (league_id, week) VALUES ('${L}', 2);
+		INSERT INTO matches (match_id, league_id, week, home_team_id, away_team_id, status, sort_order) VALUES ('${L}-W02-M01', '${L}', 2, 'T1', 'T2', 'played', 9);
+		INSERT INTO attendance (league_id, week, player_id, team_id, games, sort_order) VALUES ('${L}', 1, 'P003', 'T1', 6, 5);`);
+	const approve2 = () => {
+		const p = { league: L, week: 2, seenVersion: one(db, "SELECT draft_version FROM league_weeks WHERE week = 2").draft_version, writeId: wid(), by: "own", at: AT };
+		runBatch(db, approveWeek(p));
+		return classifyApproval(one(db, "SELECT * FROM league_weeks WHERE league_id = ? AND week = 2", L), p);
+	};
+	markPresent(db, "P002", "T2", 2, 1);
+	assert.equal(approve2().status, "blocked", "P003 played week 1 and isn't marked for week 2");
+	markPresent(db, "P003", "T1", 2, 0);
+	assert.equal(approve2().status, "approved", "absent counts as marked");
 });
 
 test("approving twice publishes once", () => {
@@ -248,6 +273,6 @@ test("draft goals don't change the public snapshot or published_version until ap
 	const after = JSON.parse(snapshot(db));
 	assert.equal(after.published_version, 1);
 	assert.equal(after.goal_events.length, 2);
-	assert.equal(after.attendance.length, 1);
+	assert.equal(after.attendance.length, 2);
 	assert.equal(after.matches.find((m) => m.match_id === M1).home_score, 1);
 });

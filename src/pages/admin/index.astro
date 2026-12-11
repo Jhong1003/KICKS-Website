@@ -417,6 +417,8 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 	}
 
 	const PROBLEM = {
+		attendance_missing: () => "출석을 아직 아무도 안 넣었어요. 출석 탭에서 넣어 주세요.",
+		attendance_unmarked: (p) => `${teamName(p.teamId)}: 출석을 안 넣은 선수가 ${p.count}명 있어요.`,
 		match_not_finished: (p) => `${matchLabel(W.matches.find((m) => m.match_id === p.matchId))}: 아직 ‘경기 전’이에요. 끝남이나 취소로 바꿔 주세요.`,
 		unknown_scorer: (p) => `${matchLabel(W.matches.find((m) => m.match_id === p.matchId))}: 득점자를 모르는 골이 있어요.`,
 		goal_team_mismatch: (p) => `${playerName(p.playerId)}의 골이 그 선수 팀이 아닌 쪽 골로 들어가 있어요.`,
