@@ -124,13 +124,79 @@ export function classifyVoid(row, v) {
 	return { status: "week_closed" };
 }
 
+/**
+ * Fix a goal in one step: the corrected goal is saved and the old one voided
+ * together, or neither happens. r = addGoal's g plus { oldClientId, reason }.
+ * The new goal goes in only while the old one is still live in the same match
+ * and the week is open; the old one is voided only if the new one went in
+ * with this writeId, so a resend, a closed week or an old goal voided
+ * meanwhile leaves everything as it was.
+ */
+export function replaceGoal(r) {
+	const did = `EXISTS (SELECT 1 FROM goal_events WHERE client_id = ?2 AND write_id = ?3)`;
+	const oldLive = `EXISTS (SELECT 1 FROM goal_events WHERE client_id = ?12 AND match_id = ?1 AND voided_at IS NULL)`;
+	const params = [r.matchId, r.clientId, r.writeId, r.forTeamId, r.minute ?? null, r.scorerId ?? null,
+		r.assistId ?? null, r.ownGoal ? 1 : 0, r.at, r.by, r.elapsedS ?? null, r.oldClientId];
+	return [
+		[
+			`INSERT INTO goal_events (match_id, client_id, write_id, for_team_id, minute,
+				scorer_player_id, assist_player_id, own_goal, sort_order, created_at, created_by, elapsed_s)
+			SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+				(SELECT COALESCE(MAX(sort_order), -1) + 1 FROM goal_events), ?9, ?10, ?11
+			WHERE ${MATCH_WEEK_OPEN} AND ${oldLive}
+			ON CONFLICT (client_id) DO NOTHING`,
+			params,
+		],
+		[
+			`UPDATE goal_events SET voided_at = ?4, void_reason = ?5, void_write_id = ?3
+			WHERE client_id = ?1 AND voided_at IS NULL
+				AND EXISTS (SELECT 1 FROM goal_events WHERE client_id = ?2 AND write_id = ?3)`,
+			[r.oldClientId, r.clientId, r.writeId, r.at, r.reason ?? null],
+		],
+		[
+			bumpWeekOf(`SELECT league_id, week FROM matches WHERE match_id = ?1`).replace("?W", "?3") + ` AND ${did}`,
+			[r.matchId, r.clientId, r.writeId],
+		],
+		[
+			`INSERT INTO change_log (changed_at, account_id, table_name, row_key, action, after_json, reason, write_id)
+			SELECT ?4, ?5, 'goal_events', ?2, 'insert', json_object(
+				'match_id', ?1, 'for_team_id', ?6, 'minute', ?7, 'scorer', ?8, 'assist', ?9, 'own_goal', ?10,
+				'elapsed_s', ?11, 'replaces', ?12), ?13, ?3
+			WHERE ${did}`,
+			[r.matchId, r.clientId, r.writeId, r.at, r.by, r.forTeamId, r.minute ?? null, r.scorerId ?? null,
+				r.assistId ?? null, r.ownGoal ? 1 : 0, r.elapsedS ?? null, r.oldClientId, r.reason ?? null],
+		],
+		[
+			`INSERT INTO change_log (changed_at, account_id, table_name, row_key, action, reason, write_id)
+			SELECT ?4, ?5, 'goal_events', ?1, 'void', ?6, ?3
+			WHERE EXISTS (SELECT 1 FROM goal_events WHERE client_id = ?1 AND void_write_id = ?3)`,
+			[r.oldClientId, r.clientId, r.writeId, r.at, r.by, r.reason ?? null],
+		],
+	];
+}
+
+/**
+ * What happened to replaceGoal(r), from the new goal's row (or null) and the
+ * old goal's row: saved | already_saved | conflict | old_gone (the old goal
+ * was voided or isn't in this match) | not_found (old goal not sent yet) | week_closed.
+ */
+export function classifyReplace(newRow, oldRow, r) {
+	if (newRow) return classifyGoal(newRow, r);
+	if (!oldRow) return { status: "not_found" };
+	if (oldRow.voided_at != null || oldRow.match_id !== r.matchId) return { status: "old_gone" };
+	return { status: "week_closed" };
+}
+
 // ---------------------------------------------------------------------------
 // Attendance and match status
 // ---------------------------------------------------------------------------
 
 /**
  * Set a player's games (and team) for a week. a = { league, week, playerId,
- * teamId, games, writeId, by, at }. A same-value resend changes nothing.
+ * teamId, games, from, writeId, by, at }. `from` is what the phone saw before
+ * the change ({ games, teamId }, or null for a player with no row yet): an
+ * existing row changes only if it still holds that, so an old request sent
+ * late never undoes a newer change. A same-value resend changes nothing.
  */
 export function setAttendance(a) {
 	const open = `EXISTS (SELECT 1 FROM league_weeks WHERE league_id = ?1 AND week = ?2 AND approved_at IS NULL)`;
@@ -144,8 +210,8 @@ export function setAttendance(a) {
 			SELECT ?7, ?8, 'attendance', ?9, 'update',
 				json_object('team_id', team_id, 'games', games), json_object('team_id', ?4, 'games', ?5), ?6
 			FROM attendance WHERE league_id = ?1 AND week = ?2 AND player_id = ?3
-				AND (games IS NOT ?5 OR team_id IS NOT ?4) AND ${open}`,
-			[a.league, a.week, a.playerId, a.teamId, a.games, a.writeId, a.at, a.by, key],
+				AND (games IS NOT ?5 OR team_id IS NOT ?4) AND games IS ?10 AND team_id IS ?11 AND ${open}`,
+			[a.league, a.week, a.playerId, a.teamId, a.games, a.writeId, a.at, a.by, key, a.from?.games ?? null, a.from?.teamId ?? null],
 		],
 		[
 			`INSERT INTO attendance (league_id, week, player_id, team_id, games, sort_order, write_id)
@@ -153,8 +219,9 @@ export function setAttendance(a) {
 			WHERE ${open}
 			ON CONFLICT (league_id, week, player_id) DO UPDATE
 				SET team_id = excluded.team_id, games = excluded.games, write_id = excluded.write_id
-				WHERE attendance.games IS NOT excluded.games OR attendance.team_id IS NOT excluded.team_id`,
-			[a.league, a.week, a.playerId, a.teamId, a.games, a.writeId],
+				WHERE (attendance.games IS NOT excluded.games OR attendance.team_id IS NOT excluded.team_id)
+					AND attendance.games IS ?10 AND attendance.team_id IS ?11`,
+			[a.league, a.week, a.playerId, a.teamId, a.games, a.writeId, a.at, a.by, key, a.from?.games ?? null, a.from?.teamId ?? null],
 		],
 		[
 			`INSERT INTO change_log (changed_at, account_id, table_name, row_key, action, after_json, write_id)
@@ -170,20 +237,24 @@ export function setAttendance(a) {
 	];
 }
 
-/** Mark a match played / cancelled / scheduled. s = { matchId, status, writeId, by, at }. */
+/**
+ * Mark a match played / cancelled / scheduled. s = { matchId, status, from,
+ * writeId, by, at }: the match changes only if it is still at `from` (the
+ * status the phone saw), so an old request sent late never undoes a newer one.
+ */
 export function setMatchStatus(s) {
 	const did = `EXISTS (SELECT 1 FROM matches WHERE match_id = ?1 AND write_id = ?3)`;
 	return [
 		[
 			`INSERT INTO change_log (changed_at, account_id, table_name, row_key, action, before_json, after_json, write_id)
 			SELECT ?4, ?5, 'matches', ?1, 'update', json_object('status', status), json_object('status', ?2), ?3
-			FROM matches WHERE match_id = ?1 AND status IS NOT ?2 AND ${MATCH_WEEK_OPEN}`,
-			[s.matchId, s.status, s.writeId, s.at, s.by],
+			FROM matches WHERE match_id = ?1 AND status IS NOT ?2 AND status IS ?6 AND ${MATCH_WEEK_OPEN}`,
+			[s.matchId, s.status, s.writeId, s.at, s.by, s.from],
 		],
 		[
 			`UPDATE matches SET status = ?2, write_id = ?3
-			WHERE match_id = ?1 AND status IS NOT ?2 AND ${MATCH_WEEK_OPEN}`,
-			[s.matchId, s.status, s.writeId],
+			WHERE match_id = ?1 AND status IS NOT ?2 AND status IS ?4 AND ${MATCH_WEEK_OPEN}`,
+			[s.matchId, s.status, s.writeId, s.from],
 		],
 		[bumpWeekOf(`SELECT league_id, week FROM matches WHERE match_id = ?1`).replace("?W", "?3") + ` AND ${did}`,
 			[s.matchId, s.status, s.writeId]],

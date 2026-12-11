@@ -112,12 +112,12 @@ test("bad goals are refused before touching the database", async () => {
 
 test("only the owner approves, at the version they saw", async () => {
 	const { mgr, owner } = setup();
-	await mgr("goal", goal());
-	for (const m of [M1, M2]) await mgr("match-status", { matchId: m, status: "played" });
-	await mgr("attendance", { league: L, week: 1, playerId: "P001", teamId: "T1", games: 6 });
+	await mgr("goal", goal({ assistId: null }));
+	for (const m of [M1, M2]) await mgr("match-status", { matchId: m, status: "played", from: "scheduled" });
+	await mgr("attendance", { league: L, week: 1, playerId: "P001", teamId: "T1", games: 6, from: null });
 	const week = (await mgr(`week?league=${L}&week=1`)).data;
 	assert.equal((await mgr("approve", { league: L, week: 1, seenVersion: week.draftVersion })).status, 403);
-	await mgr("goal", goal({ clientId: "phone-goal-0002", minute: 9 }));
+	await mgr("goal", goal({ clientId: "phone-goal-0002", minute: 9, assistId: null }));
 	const stale = await owner("approve", { league: L, week: 1, seenVersion: week.draftVersion });
 	assert.equal(stale.status, 409);
 	assert.equal(stale.data.status, "stale");
@@ -151,7 +151,7 @@ test("a blocked approval says why", async () => {
 
 test("attendance: saved, unchanged on resend, and the week offers last week's squad before anyone is marked", async () => {
 	const { env, mgr } = setup();
-	const a = { league: L, week: 1, playerId: "P001", teamId: "T1", games: 6 };
+	const a = { league: L, week: 1, playerId: "P001", teamId: "T1", games: 6, from: null };
 	assert.equal((await mgr("attendance", a)).data.status, "saved");
 	assert.equal((await mgr("attendance", a)).data.status, "unchanged");
 	env.LEAGUE_DB.raw.exec(`INSERT INTO league_weeks (league_id, week) VALUES ('${L}', 2);
@@ -169,7 +169,7 @@ test("week 1 offers the league's drawn roster, unmarked, until people are marked
 	assert.equal(w.squadFromWeek, 0);
 	assert.deepEqual(w.squad.map((s) => [s.player_id, s.games]), [["P001", null], ["P002", null]], "inactive P004 left out");
 	assert.deepEqual(w.problems.filter((p) => p.code === "attendance_missing").length, 1);
-	await mgr("attendance", { league: L, week: 1, playerId: "P001", teamId: "T1", games: 6 });
+	await mgr("attendance", { league: L, week: 1, playerId: "P001", teamId: "T1", games: 6, from: null });
 	w = (await mgr(`week?league=${L}&week=1`)).data;
 	assert.deepEqual(w.squad.map((s) => [s.player_id, s.games]), [["P001", 6], ["P002", null]]);
 	assert.deepEqual(w.problems.filter((p) => p.code === "attendance_unmarked").map((p) => [p.teamId, p.count]), [["T2", 1]]);
@@ -177,7 +177,8 @@ test("week 1 offers the league's drawn roster, unmarked, until people are marked
 
 test("weekProblems flags goals that don't fit the week's attendance", () => {
 	const matches = [{ match_id: M1, home_team_id: "T1", away_team_id: "T2", status: "played" }];
-	const attendance = [{ player_id: "P001", team_id: "T1", games: 6 }, { player_id: "P002", team_id: "T2", games: 0 }];
+	const attendance = [{ player_id: "P001", team_id: "T1", games: 6 }, { player_id: "P002", team_id: "T2", games: 0 },
+		{ player_id: "P005", team_id: "T2", games: 6 }];
 	const g = (o) => ({ client_id: "c", match_id: M1, for_team_id: "T1", scorer_player_id: "P001", own_goal: 0, voided_at: null, ...o });
 	const codes = (goals) => weekProblems(matches, goals, attendance).map((p) => p.code);
 	assert.deepEqual(codes([g()]), []);
@@ -185,8 +186,82 @@ test("weekProblems flags goals that don't fit the week's attendance", () => {
 	assert.deepEqual(codes([g({ own_goal: 1, for_team_id: "T2" })]), [], "an own goal counts for the other side");
 	assert.deepEqual(codes([g({ scorer_player_id: "P002", for_team_id: "T2" })]), ["scorer_marked_absent"]);
 	assert.deepEqual(codes([g({ scorer_player_id: "P003" })]), ["scorer_not_marked_present"]);
-	assert.deepEqual(codes([g({ assist_player_id: "P002" })]), ["assist_team_mismatch"]);
+	assert.deepEqual(codes([g({ assist_player_id: "P002" })]), ["assist_not_present"], "assist marked absent");
+	assert.deepEqual(codes([g({ assist_player_id: "P005" })]), ["assist_team_mismatch"], "assist on the other team");
+	assert.deepEqual(codes([g({ assist_player_id: "P003" })]), ["assist_not_present"], "assist not marked at all");
+	const cancelled = [{ ...matches[0], status: "cancelled" }];
+	assert.deepEqual(weekProblems(cancelled, [g()], attendance).map((p) => p.code), ["goal_in_cancelled_match"]);
+	assert.ok(weekProblems(matches, [g({ for_team_id: "T2" })], attendance).every((p) => p.level === "block"), "these all stop 확정");
 	assert.deepEqual(codes([g({ voided_at: "x", scorer_player_id: null })]), [], "voided goals are ignored");
+});
+
+test("확정 is refused on the server while a goal doesn't fit attendance; a normal own goal passes", async () => {
+	const { mgr, owner } = setup();
+	for (const m of [M1, M2]) await mgr("match-status", { matchId: m, status: "played", from: "scheduled" });
+	await mgr("attendance", { league: L, week: 1, playerId: "P001", teamId: "T1", games: 6, from: null });
+	await mgr("attendance", { league: L, week: 1, playerId: "P002", teamId: "T2", games: 0, from: null });
+	await mgr("goal", goal({ assistId: "P002" })); // assist marked absent
+	let w = (await owner(`week?league=${L}&week=1`)).data;
+	let res = await owner("approve", { league: L, week: 1, seenVersion: w.draftVersion });
+	assert.equal(res.status, 409);
+	assert.equal(res.data.status, "blocked");
+	assert.deepEqual(res.data.problems.map((p) => p.code), ["assist_not_present"]);
+	// Fix it in one step, then add an own goal by P001 (counts for T2): approval goes through.
+	await mgr("goal/replace", { ...goal({ clientId: "phone-goal-0002", assistId: null }), oldClientId: "phone-goal-0001", reason: "도움 잘못" });
+	await mgr("goal", goal({ clientId: "phone-goal-0003", forTeamId: "T2", assistId: null, ownGoal: true, minute: 8 }));
+	w = (await owner(`week?league=${L}&week=1`)).data;
+	res = await owner("approve", { league: L, week: 1, seenVersion: w.draftVersion });
+	assert.equal(res.data.status, "approved", JSON.stringify(res.data));
+});
+
+test("goal/replace saves the corrected goal and voids the old one together, or changes nothing", async () => {
+	const { env, mgr, owner } = setup();
+	const row = (c) => env.LEAGUE_DB.raw.prepare("SELECT voided_at, void_reason FROM goal_events WHERE client_id = ?").get(c);
+	await mgr("goal", goal());
+	const fix = { ...goal({ clientId: "phone-goal-0002", minute: 4, assistId: null }), oldClientId: "phone-goal-0001", reason: "시간 고침" };
+	const r1 = await mgr("goal/replace", fix);
+	assert.equal(r1.data.status, "saved");
+	assert.equal(row("phone-goal-0001").void_reason, "시간 고침");
+	assert.equal(row("phone-goal-0002").voided_at, null);
+	assert.equal((await mgr("goal/replace", fix)).data.status, "already_saved", "a resend is one fix");
+	assert.equal(env.LEAGUE_DB.raw.prepare("SELECT COUNT(*) AS n FROM goal_events WHERE voided_at IS NULL").get().n, 1);
+	// A new goal that fails validation: refused, the old one stays live.
+	const bad = await mgr("goal/replace", { ...goal({ clientId: "phone-goal-0003", scorerId: "P999" }), oldClientId: "phone-goal-0002" });
+	assert.equal(bad.status, 400);
+	assert.equal(row("phone-goal-0002").voided_at, null);
+	// Fixing a goal someone already voided: nothing is added.
+	const gone = await mgr("goal/replace", { ...goal({ clientId: "phone-goal-0004" }), oldClientId: "phone-goal-0001" });
+	assert.equal(gone.data.status, "old_gone");
+	assert.equal(row("phone-goal-0004"), undefined);
+	// The owner approves first: a late fix changes nothing.
+	for (const m of [M1, M2]) await mgr("match-status", { matchId: m, status: "played", from: "scheduled" });
+	await mgr("attendance", { league: L, week: 1, playerId: "P001", teamId: "T1", games: 6, from: null });
+	const w = (await owner(`week?league=${L}&week=1`)).data;
+	assert.equal((await owner("approve", { league: L, week: 1, seenVersion: w.draftVersion })).data.status, "approved");
+	const late = await mgr("goal/replace", { ...goal({ clientId: "phone-goal-0005", minute: 9, assistId: null }), oldClientId: "phone-goal-0002" });
+	assert.equal(late.data.status, "week_closed");
+	assert.equal(row("phone-goal-0002").voided_at, null, "the approved goal is untouched");
+	assert.equal(row("phone-goal-0005"), undefined);
+	// Fixing a goal that never reached the server.
+	assert.equal((await mgr("goal/replace", { ...goal({ clientId: "phone-goal-0006" }), oldClientId: "phone-goal-0099" })).data.status, "not_found");
+});
+
+test("an old attendance or status request sent late never undoes a newer change", async () => {
+	const { env, mgr } = setup();
+	const games = () => env.LEAGUE_DB.raw.prepare("SELECT games FROM attendance WHERE player_id = 'P001'").get().games;
+	const first = { league: L, week: 1, playerId: "P001", teamId: "T1", games: 6, from: null };
+	assert.equal((await mgr("attendance", first)).data.status, "saved");
+	assert.equal((await mgr("attendance", { ...first, games: 0, from: { games: 6, teamId: "T1" } })).data.status, "saved");
+	const replay = await mgr("attendance", first);
+	assert.equal(replay.status, 409);
+	assert.equal(replay.data.status, "changed_elsewhere");
+	assert.deepEqual(replay.data.now, { games: 0, teamId: "T1" });
+	assert.equal(games(), 0, "the newer value stays");
+	assert.equal((await mgr("attendance", { league: L, week: 1, playerId: "P001", teamId: "T1", games: 6 })).status, 400, "from is required");
+	assert.equal((await mgr("match-status", { matchId: M1, status: "played", from: "scheduled" })).data.status, "saved");
+	assert.equal((await mgr("match-status", { matchId: M1, status: "cancelled", from: "scheduled" })).data.status, "changed_elsewhere");
+	assert.equal((await mgr("match-status", { matchId: M1, status: "played", from: "scheduled" })).data.status, "unchanged", "a resend of the same change");
+	assert.equal((await mgr("match-status", { matchId: M1, status: "played" })).status, 400, "from is required");
 });
 
 // --- Access JWT -------------------------------------------------------------

@@ -171,14 +171,24 @@ and write rules → remote D1 + public read → one match end to end on a phone
   all, or a (non-inactive) player of the previous attended week not yet
   marked present or absent this week, and it writes played
   matches' scores from their live goals, keeps cancelled ones scoreless, and
-  bumps `published_version`. Goals are voided, never deleted. A goal stores
+  bumps `published_version`. The approve route also refuses while any `block`
+  problem is left at the version being approved: a goal whose scorer or assist
+  isn't marked present, a goal on the wrong side for its scorer's team (the
+  other side for an own goal), or a live goal in a cancelled match. Goals are
+  voided, never deleted. A fix (고치기) is one batch, `replaceGoal`: the
+  corrected goal goes in and the old one is voided together, or neither.
+  Attendance and match-status writes carry `from` (what the phone saw before
+  the change); a row that has changed since is left alone and the answer is
+  `changed_elsewhere`, so an old request sent late never undoes a newer one.
+  확정 is not yet "on the site": the site still reads the Sheet, so the admin
+  page says 확정됨 · 사이트 반영 전. A goal stores
   the team whose score went up (`for_team_id`); the scorer's team that week
   comes from attendance.
 - **API** [functions/api/league.js](functions/api/league.js) (`/api/league/*`,
   Worker-first, binding `LEAGUE_DB`): `GET me`, `GET week?league=&week=` (the
   week for the entry / approval screens, with last week's squad offered before
   anyone is marked, and `problems`: `block` ones also stop the approval,
-  `check` ones are worth a look), `POST goal`, `goal/void`, `attendance`,
+  `check` ones are worth a look), `POST goal`, `goal/void`, `goal/replace`, `attendance`,
   `match-status`, and `approve` (owner only). POSTs need same-origin +
   `X-Kicks-League: 1`. Sign-in is **Cloudflare Access**; the Worker also
   verifies the Access JWT itself (`ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` vars),
@@ -197,11 +207,18 @@ and write rules → remote D1 + public read → one match end to end on a phone
   ✕. No status buttons: every match is timed with 킥오프 → 경기 종료, and
   경기 종료 marks it played (the server still accepts `cancelled`, shown as
   취소됨 if ever set); 출석 (tap a name: present = the team's games that week, absent =
-  0; last week's squad is offered unmarked; 확정 waits until everyone is
-  marked), and 확인·확정 for the owner (the
+  0; present is a filled olive chip with ✓, absent grey with 불참, not yet
+  entered plain white; a full-width 전원 출석 per team marks only those not
+  entered yet, so a 불참 stays; last week's squad is offered unmarked; 확정
+  waits until everyone is marked; "+ 명단에 없는 선수" opens the add form), and 확인·확정 for the owner (the
   weekly sign-off is called **확정** on screen). Every write is queued in the
-  phone's localStorage until the server answers, so a weak signal never
-  loses a goal; resends are safe through `client_id`. Each match has the old
+  phone's localStorage until the server gives a JSON answer (the Access
+  sign-in page coming back instead keeps it queued), so a weak signal never
+  loses a goal; resends are safe through `client_id`. A write the server
+  refuses (week closed, changed on another phone, fixed goal already gone) is
+  kept in `kicks-admin-held` with the reason, shown at the bottom until
+  someone taps 확인. 리셋 voids every goal of the match, ones still on their
+  way included (the voids queue behind them). Each match has the old
   match log's clock (킥오프 / 일시정지 / 재개 / 경기 종료, kept on the phone in
   localStorage `kicks-admin-clock`; 경기 종료 marks the match played): tapping
   "+ 팀 골" fixes the goal's time from it, shown and stored to the second —
