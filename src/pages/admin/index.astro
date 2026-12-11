@@ -28,7 +28,7 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 			<div class="adm-tabs" role="tablist">
 				<button type="button" role="tab" data-tab="matches" aria-selected="true">경기·골</button>
 				<button type="button" role="tab" data-tab="attendance" aria-selected="false">출석</button>
-				<button type="button" role="tab" data-tab="approve" aria-selected="false" id="adm-tab-approve" hidden>확인·승인</button>
+				<button type="button" role="tab" data-tab="approve" aria-selected="false" id="adm-tab-approve" hidden>확인·확정</button>
 			</div>
 
 			<section data-pane="matches" id="adm-matches"></section>
@@ -125,7 +125,7 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 				changed = true;
 				const s = r.data.status;
 				if (s === "conflict") notes.push(`${item.label}: 같은 골이 다른 내용으로 이미 저장돼 있어서, 먼저 저장된 쪽을 남겼어요.`);
-				else if (s === "week_closed") notes.push(`${item.label}: 이미 승인된 주차라 저장하지 않았어요. 회장에게 말해 주세요.`);
+				else if (s === "week_closed") notes.push(`${item.label}: 이미 확정된 주차라 저장하지 않았어요. 회장에게 말해 주세요.`);
 				else if (s === "not_found") notes.push(`${item.label}: 지울 골을 찾지 못했어요.`);
 				else if (!r.ok) notes.push(`${item.label}: 저장하지 못했어요 (${r.data.error || r.status}).`);
 			}
@@ -173,7 +173,7 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 		const fillWeeks = (l, want) => {
 			const ws = weeks.filter((w) => w.league === l);
 			const pick = ws.find((w) => w.week === want) || ws.find((w) => !w.approved) || ws[ws.length - 1];
-			fill($("adm-week"), ...ws.map((w) => el("option", { value: w.week, selected: w === pick }, `${w.week}주차${w.approved ? " · 승인됨" : ""}`)));
+			fill($("adm-week"), ...ws.map((w) => el("option", { value: w.week, selected: w === pick }, `${w.week}주차${w.approved ? " · 확정됨" : ""}`)));
 		};
 		fillWeeks(league, Number(params.get("week")));
 		$("adm-league").addEventListener("change", () => { fillWeeks($("adm-league").value); reloadWeek(); });
@@ -247,9 +247,9 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 		const q = readQueue();
 		fill($("adm-state"), 
 			closed
-				? el("p", { class: "adm-pill is-done" }, "승인 완료 · 사이트에 공개됨")
+				? el("p", { class: "adm-pill is-done" }, "확정됨 · 사이트에 공개")
 				: el("p", { class: "adm-pill" }, "입력 중 · 아직 공개 안 됨"),
-			closed ? el("p", { class: "adm-note" }, "승인된 주차는 고칠 수 없어요. 틀린 게 있으면 회장에게 말해 주세요.") : null,
+			closed ? el("p", { class: "adm-note" }, "확정된 주차는 고칠 수 없어요. 틀린 게 있으면 회장에게 말해 주세요.") : null,
 		);
 		const box = $("adm-queue");
 		box.hidden = !q.length && !notes.length;
@@ -411,11 +411,11 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 			),
 		];
 		if (closed) {
-			out.push(el("p", { class: "adm-pill is-done" }, `승인 완료 (버전 ${W.approvedVersion})`));
+			out.push(el("p", { class: "adm-pill is-done" }, "확정됨 · 사이트에 공개"));
 		} else {
-			out.push(el("h2", {}, "승인을 막는 것"));
+			out.push(el("h2", {}, "확정 전에 꼭 고칠 것"));
 			out.push(blocks.length ? el("ul", { class: "adm-problems is-block" }, blocks.map((p) => el("li", {}, PROBLEM[p.code]?.(p) ?? p.code))) : el("p", { class: "adm-note" }, "없어요."));
-			out.push(el("h2", {}, "한 번 볼 것"));
+			out.push(el("h2", {}, "확인해 볼 것 (확정은 돼요)"));
 			out.push(checks.length ? el("ul", { class: "adm-problems" }, checks.map((p) => el("li", {}, PROBLEM[p.code]?.(p) ?? p.code))) : el("p", { class: "adm-note" }, "없어요."));
 			const msg = el("p", { class: "adm-note", "aria-live": "polite" });
 			out.push(el("div", { class: "adm-approve" },
@@ -423,17 +423,17 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 					type: "button", class: "adm-btn is-primary", disabled: blocks.length > 0 || waiting > 0,
 					onclick: async (e) => {
 						e.currentTarget.disabled = true;
-						msg.textContent = "승인하는 중…";
+						msg.textContent = "확정하는 중…";
 						const r = await post("approve", { league: W.league, week: W.week, seenVersion: W.draftVersion });
-						if (r.ok) msg.textContent = "승인했어요. 사이트에는 다음 업데이트 때 반영돼요.";
-						else if (r.data.status === "stale") msg.textContent = "보는 사이에 새 기록이 들어왔어요. 다시 불러왔으니 한 번 더 확인하고 승인해 주세요.";
-						else if (r.data.status === "blocked") msg.textContent = "승인을 막는 게 남아 있어요.";
-						else msg.textContent = "승인하지 못했어요. 다시 시도해 주세요.";
+						if (r.ok) msg.textContent = "확정했어요. 사이트에는 다음 업데이트 때 반영돼요.";
+						else if (r.data.status === "stale") msg.textContent = "보는 사이에 새 기록이 들어왔어요. 다시 불러왔으니 한 번 더 확인하고 확정해 주세요.";
+						else if (r.data.status === "blocked") msg.textContent = "확정 전에 꼭 고칠 게 남아 있어요.";
+						else msg.textContent = "확정하지 못했어요. 다시 시도해 주세요.";
 						await reloadWeek();
 					},
-				}, `${W.week}주차 승인하고 공개`),
+				}, `${W.week}주차 기록 확정하기`),
 				waiting ? el("p", { class: "adm-note" }, "이 폰에 아직 보내지 못한 기록이 있어서 기다리는 중이에요.") : null,
-				el("p", { class: "adm-note" }, `지금 보고 있는 버전: ${W.draftVersion}. 그 사이에 기록이 바뀌면 승인되지 않고 다시 확인하라고 나와요.`),
+				el("p", { class: "adm-note" }, `지금 보고 있는 버전: ${W.draftVersion}. 그 사이에 기록이 바뀌면 확정되지 않고 다시 확인하라고 나와요.`),
 				msg,
 			));
 		}
