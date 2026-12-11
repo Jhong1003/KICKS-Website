@@ -201,7 +201,10 @@ and write rules → remote D1 + public read → one match end to end on a phone
   `goal_events.elapsed_s` (migration 0002; 5'20" = 320), with `minute` still
   the elapsed minute (6) so everything reading minutes is unchanged. No fixed
   amount is taken off for the tap delay: measure it against the match videos
-  first. Showing seconds on the public site comes with the switch to D1.
+  first. On the public site a goal with `elapsed_s` reads 5'20" in the match
+  timeline (`goalTimeLabel` in src/lib/match-timeline.ts, sits at that second
+  on the bar); `build_goal_events` carries `elapsed_s` into goal_events.json
+  only when present, so the Sheet era's file is unchanged.
 - **Real-D1 check** [d1/remote_write_test.mjs](d1/remote_write_test.mjs):
   `node d1/remote_write_test.mjs` runs the Worker on your computer
   ([wrangler.league-test.jsonc](wrangler.league-test.jsonc), never deployed)
@@ -214,6 +217,18 @@ and write rules → remote D1 + public read → one match end to end on a phone
   setup` adds a throwaway league `ZZ98-L1` on the real D1 (3 teams of 3 active
   players, week 1 already 확정, week 2 open) for trying /admin end to end on a
   phone; `cleanup` removes it and puts change_log and `published_version` back.
+- **New league** [d1/new_league.py](d1/new_league.py): one JSON file (teams,
+  colours, players by exact name, `new_players`, weeks, rounds per week, or
+  explicit `fixtures`) → `d1/out/new_league_<id>.sql`, checked first on a
+  throwaway copy with every constraint on; nothing is guessed (unknown names
+  stop it). The drawn teams go into `league_rosters` (migration 0003): week 1
+  has no earlier week, so the admin page offers that roster and 확정 waits
+  for everyone on it. Warns when schedule.json / league-config.json disagree.
+- **Shadow build** [d1/build_from_d1.py](d1/build_from_d1.py): builds the
+  site files from the D1 snapshot (wrangler, a saved export, or `--api` with
+  `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`) into a temp folder and
+  compares with the committed src/data; writes nothing unless `--write` (the
+  switch, not used yet).
 - [d1/public_snapshot.sql](d1/public_snapshot.sql): everything the site is
   built from in **one SELECT** (one consistent point in time), approved weeks
   only — drafts never reach the site until approval.

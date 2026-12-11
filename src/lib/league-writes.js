@@ -198,8 +198,8 @@ export function setMatchStatus(s) {
  * Close a week and publish it, if it is still at the draft_version the owner
  * reviewed (p.seenVersion) and nothing blocks it: no live goal with an
  * unknown scorer, no match still 'scheduled', attendance entered, and every
- * (non-inactive) player of the previous attended week marked present or
- * absent this week. Played matches get their score
+ * (non-inactive) player of the previous attended week (in week 1: of the
+ * league's drawn roster, league_rosters) marked present or absent this week. Played matches get their score
  * from their live goals; cancelled matches keep no score. Bumps
  * published_version. p = { league, week, seenVersion, writeId, by, at }.
  */
@@ -215,10 +215,15 @@ export function approveWeek(p) {
 					WHERE m.league_id = ?1 AND m.week = ?2 AND g.voided_at IS NULL AND g.scorer_player_id IS NULL)
 				AND NOT EXISTS (SELECT 1 FROM matches WHERE league_id = ?1 AND week = ?2 AND status = 'scheduled')
 				AND EXISTS (SELECT 1 FROM attendance WHERE league_id = ?1 AND week = ?2)
-				AND NOT EXISTS (SELECT 1 FROM attendance a JOIN players pl ON pl.player_id = a.player_id
-					WHERE a.league_id = ?1 AND pl.status <> 'inactive'
-						AND a.week = (SELECT MAX(week) FROM attendance WHERE league_id = ?1 AND week < ?2)
-						AND NOT EXISTS (SELECT 1 FROM attendance b WHERE b.league_id = ?1 AND b.week = ?2 AND b.player_id = a.player_id))`,
+				AND NOT EXISTS (SELECT 1 FROM (
+						SELECT a.player_id FROM attendance a
+						WHERE a.league_id = ?1 AND a.week = (SELECT MAX(week) FROM attendance WHERE league_id = ?1 AND week < ?2)
+						UNION ALL
+						SELECT r.player_id FROM league_rosters r
+						WHERE r.league_id = ?1 AND NOT EXISTS (SELECT 1 FROM attendance WHERE league_id = ?1 AND week < ?2)
+					) squad JOIN players pl ON pl.player_id = squad.player_id
+					WHERE pl.status <> 'inactive'
+						AND NOT EXISTS (SELECT 1 FROM attendance b WHERE b.league_id = ?1 AND b.week = ?2 AND b.player_id = squad.player_id))`,
 			[p.league, p.week, p.seenVersion, p.writeId, p.at, p.by],
 		],
 		[

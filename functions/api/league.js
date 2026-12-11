@@ -111,14 +111,20 @@ export async function readWeek(db, league, week) {
 	// The week's squad: everyone marked so far, then last week's players who
 	// aren't marked yet (games null), so nobody drops off the list half-way.
 	let squad = attendance.map((a) => ({ ...a })), squadFromWeek = week;
+	// Week 1 (no earlier week) takes the league's drawn roster instead (squadFromWeek 0).
 	const prev = await db.prepare("SELECT MAX(week) AS w FROM attendance WHERE league_id = ?1 AND week < ?2").bind(league, week).first();
+	const marked = new Set(attendance.map((a) => a.player_id));
+	let last = [];
 	if (prev?.w != null) {
 		squadFromWeek = prev.w;
-		const marked = new Set(attendance.map((a) => a.player_id));
-		const last = await all(`SELECT a.player_id, p.name, a.team_id, NULL AS games FROM attendance a JOIN players p ON p.player_id = a.player_id
+		last = await all(`SELECT a.player_id, p.name, a.team_id, NULL AS games FROM attendance a JOIN players p ON p.player_id = a.player_id
 			WHERE a.league_id = ?1 AND a.week = ?2 AND p.status <> 'inactive' ORDER BY a.sort_order`, league, prev.w);
-		squad = [...squad, ...last.filter((r) => !marked.has(r.player_id))];
+	} else {
+		last = await all(`SELECT r.player_id, p.name, r.team_id, NULL AS games FROM league_rosters r JOIN players p ON p.player_id = r.player_id
+			WHERE r.league_id = ?1 AND p.status <> 'inactive' ORDER BY r.sort_order`, league);
+		if (last.length) squadFromWeek = 0;
 	}
+	squad = [...squad, ...last.filter((r) => !marked.has(r.player_id))];
 	const players = await all("SELECT player_id, name FROM players WHERE status <> 'inactive' ORDER BY name");
 	return {
 		league, week, draftVersion: state.draft_version, approved: state.approved_at != null,

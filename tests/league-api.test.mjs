@@ -161,6 +161,20 @@ test("attendance: saved, unchanged on resend, and the week offers last week's sq
 	assert.deepEqual(w2.squad.map((s) => [s.player_id, s.team_id, s.games]), [["P001", "T1", null]], "inactive players are left out");
 });
 
+test("week 1 offers the league's drawn roster, unmarked, until people are marked", async () => {
+	const { env, mgr } = setup();
+	env.LEAGUE_DB.raw.exec(`INSERT INTO league_rosters (league_id, player_id, team_id, sort_order) VALUES
+		('${L}', 'P001', 'T1', 0), ('${L}', 'P002', 'T2', 1), ('${L}', 'P004', 'T2', 2);`);
+	let w = (await mgr(`week?league=${L}&week=1`)).data;
+	assert.equal(w.squadFromWeek, 0);
+	assert.deepEqual(w.squad.map((s) => [s.player_id, s.games]), [["P001", null], ["P002", null]], "inactive P004 left out");
+	assert.deepEqual(w.problems.filter((p) => p.code === "attendance_missing").length, 1);
+	await mgr("attendance", { league: L, week: 1, playerId: "P001", teamId: "T1", games: 6 });
+	w = (await mgr(`week?league=${L}&week=1`)).data;
+	assert.deepEqual(w.squad.map((s) => [s.player_id, s.games]), [["P001", 6], ["P002", null]]);
+	assert.deepEqual(w.problems.filter((p) => p.code === "attendance_unmarked").map((p) => [p.teamId, p.count]), [["T2", 1]]);
+});
+
 test("weekProblems flags goals that don't fit the week's attendance", () => {
 	const matches = [{ match_id: M1, home_team_id: "T1", away_team_id: "T2", status: "played" }];
 	const attendance = [{ player_id: "P001", team_id: "T1", games: 6 }, { player_id: "P002", team_id: "T2", games: 0 }];
