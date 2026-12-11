@@ -285,7 +285,11 @@ Access sign-in via `accessEmail` in league.js, but roles only from the finance
 uploads only). Integer cents; every total comes from live `entries`; entries
 are voided, never deleted; amount fixes logged with before/after and reason;
 one live entry per dues payment and per reimbursement payout (partial unique
-indexes); SORF applied/approved never touch the balance; money held in more
+indexes); SORF is a checklist per application (`grants` → `grant_items`): each
+item requested → approved/denied → bought with club money (`item/buy`, a direct
+entry with its receipt, or a reimbursement approved for the item) → refund asked
+(`refund_requested_on`) → refund received (a `grant` entry linked to one or
+several items through `refund_items`); asking and approval never touch the balance; money held in more
 than one account (`money_accounts`), moves between them are `transfer` pairs
 outside income/spending; balance checks store the book `revision`, so any later
 change shows. Same write_id pattern as the league writes. Also: events (a tag on

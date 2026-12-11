@@ -160,55 +160,80 @@ test("reimbursement: review → approve → paid once; undo puts it back to wait
 	assert.equal((await treas("entry/edit", edit(payout, { cents: 100 }, "x"))).data.status, "changed_elsewhere");
 });
 
-test("SORF: asking and approval move nothing; only money received does, split, edited and voided", async () => {
-	const { treas, book, personal, rso } = await setup();
-	const g = { book: B, clientId: cid(), label: "실내 코트 비용", planned: 60000 };
-	assert.equal((await treas("grant/create", g)).data.status, "saved");
-	assert.equal((await treas("grant/create", g)).data.status, "saved");
+test("SORF items: ask, approve or deny, buy with club money, ask for the refund, get it back (one item or several at once)", async () => {
+	const { treas, staff1, book, personal, rso } = await setup();
+	const app = { book: B, clientId: cid(), label: "SP27 SORF" };
+	assert.equal((await treas("grant/create", app)).data.status, "saved");
+	assert.equal((await treas("grant/create", app)).data.status, "saved");
 	let b = await book();
-	assert.equal(b.grants.length, 1, "a resend makes one line");
+	assert.equal(b.grants.length, 1, "a resend makes one application");
 	const grantId = b.grants[0].grant_id;
-	await treas("grant/edit", { book: B, grantId, label: "실내 코트 비용", planned: 60000, applied: 60000, approved: 50000 });
+	const add = async (name, requested) => { const c = cid(); await treas("item/add", { book: B, grantId, clientId: c, name, requested }); return c; };
+	const ballC = await add("풋살공 10개", 25000);
+	await treas("item/add", { book: B, grantId, clientId: ballC, name: "풋살공 10개", requested: 25000 });
+	await add("조끼 20벌", 15000); await add("콘 세트", 4000); await add("코트 대여", 60000);
 	b = await book();
-	assert.equal(b.totals.balance_cents, 120000, "applied and approved don't change the balance");
-	assert.equal(b.grants[0].waiting_cents, 50000);
-	assert.equal(b.grants[0].stage, "waiting");
-	const r1 = { book: B, grantId, cents: 30000, accountId: rso, occurredOn: "2027-02-10", clientId: cid() };
-	assert.equal((await treas("grant/receipt", r1)).data.status, "saved");
-	assert.equal((await treas("grant/receipt", r1)).data.status, "already_saved");
-	await treas("grant/receipt", { ...r1, cents: 20000, clientId: cid(), occurredOn: "2027-03-01" });
+	const item = (name) => b.grants[0].items.find((it) => it.name === name);
+	assert.equal(b.grants[0].items.length, 4, "a resend adds one item");
+	assert.equal(b.grants[0].requested_cents, 104000);
+	assert.ok(b.grants[0].items.every((it) => it.stage === "requested"));
+	const decide = (it, decision, approved) => treas("item/edit", { book: B, itemId: it.item_id, name: it.name, requested: it.requested_cents, decision, approved, refundRequestedOn: it.refund_requested_on });
+	await decide(item("풋살공 10개"), "approved", 20000);
+	await decide(item("조끼 20벌"), "denied");
+	await decide(item("콘 세트"), "approved", 4000);
+	await decide(item("코트 대여"), "approved", 60000);
 	b = await book();
-	assert.deepEqual([b.grants[0].received_cents, b.grants[0].waiting_cents, b.grants[0].stage], [50000, 0, "received"]);
-	assert.equal(b.accounts.find((a) => a.account_id === rso).balance_cents, 20000 + 50000);
-	assert.equal(b.totals.income_cents, 50000);
-	// A received amount fixed, then voided: received, waiting, income and balance all follow.
-	const first = b.entries.find((e) => e.grant_id === grantId && e.cents === 30000);
-	assert.equal((await treas("entry/edit", edit(first, { cents: 25000 }, "실제 입금액 확인"))).data.status, "saved");
-	assert.equal((await treas("entry/edit", edit(first, { cents: 26000 }, "x"))).data.status, "changed_elsewhere", "an edit made on an old value");
+	assert.deepEqual([b.grants[0].approved_cents, b.totals.balance_cents], [84000, 120000], "approval moves no money");
+	assert.deepEqual([item("풋살공 10개").stage, item("조끼 20벌").stage], ["to_buy", "denied"]);
+	// Buying needs an approved item and a receipt; it is club spending tied to the item.
+	const rec = async (call) => (await call("receipt", null, JPEG)).data.key;
+	const buy = (it, cents, extra = {}) => treas("item/buy", { book: B, itemId: it.item_id, cents, accountId: personal, occurredOn: "2027-02-10", category: "장비", merchant: "Amazon", clientId: cid(), ...extra });
+	assert.equal((await buy(item("조끼 20벌"), 15000, { receiptKey: await rec(treas) })).data.status, "not_approved");
+	assert.equal((await buy(item("풋살공 10개"), 19800)).status, 400, "no receipt");
+	assert.equal((await buy(item("풋살공 10개"), 19800, { receiptKey: await rec(treas) })).data.status, "saved");
+	await buy(item("코트 대여"), 60000, { receiptKey: await rec(treas), category: "코트", merchant: "CRCE" });
+	// The cones were bought by a board member with their own card: the reimbursement payout is the purchase.
+	await staff1("reimb", { book: B, clientId: cid(), purchaseDate: "2027-02-09", merchant: "Target", purpose: "콘 세트", category: "장비", cents: 3900, receiptKey: await rec(staff1) });
 	b = await book();
-	assert.deepEqual([b.grants[0].received_cents, b.grants[0].waiting_cents, b.grants[0].stage], [45000, 5000, "partly_received"]);
-	assert.equal((await treas("entry/void", { book: B, entryId: first.entry_id, reason: "중복 입력" })).data.status, "voided");
+	const reqId = b.requests[0].req_id;
+	await treas("reimb/approve", { book: B, reqId, itemId: item("콘 세트").item_id });
 	b = await book();
-	assert.deepEqual([b.grants[0].received_cents, b.grants[0].waiting_cents], [20000, 30000]);
-	assert.equal(b.totals.balance_cents, 120000 + 20000);
-	// Spending paid from the grant shows against it.
-	await entry(treas, { book: B, direction: "expense", accountId: rso, occurredOn: "2027-02-12", category: "코트", merchant: "CRCE", purpose: "코트 예약", cents: 25000, linkedGrantId: grantId, clientId: cid() });
+	assert.equal(item("콘 세트").stage, "buying", "approved request, not paid yet");
+	await treas("reimb/pay", { book: B, reqId, accountId: personal, occurredOn: "2027-02-11", clientId: cid() });
 	b = await book();
-	assert.equal(b.grants[0].linked_spending_cents, 25000);
-	// A line with history - even only voided money - can't be cancelled, and stays listed.
+	assert.deepEqual([item("풋살공 10개").stage, item("콘 세트").stage, item("콘 세트").bought_cents], ["bought", "bought", 3900]);
+	assert.equal(b.grants[0].bought_cents, 19800 + 60000 + 3900);
+	assert.equal(b.grants[0].refund_waiting_cents, 83700, "paid from club money, waiting for the refund");
+	assert.equal(b.totals.balance_cents, 120000 - 83700);
+	// A bought item can't be turned into denied or removed.
+	assert.equal((await decide(item("풋살공 10개"), "denied")).data.status, "has_history");
+	assert.equal((await treas("item/remove", { book: B, itemId: item("풋살공 10개").item_id })).data.status, "has_history");
+	// Refund asked for, then two items refunded together in one deposit, one on its own.
+	const ball = item("풋살공 10개");
+	await treas("item/edit", { book: B, itemId: ball.item_id, name: ball.name, requested: ball.requested_cents, decision: "approved", approved: 20000, refundRequestedOn: "2027-02-12" });
+	b = await book();
+	assert.equal(item("풋살공 10개").stage, "refund_requested");
+	const both = { book: B, grantId, cents: 23700, accountId: rso, occurredOn: "2027-03-01", itemIds: [item("풋살공 10개").item_id, item("콘 세트").item_id], clientId: cid() };
+	assert.equal((await treas("grant/receipt", both)).data.status, "saved");
+	assert.equal((await treas("grant/receipt", both)).data.status, "already_saved");
+	await treas("grant/receipt", { book: B, grantId, cents: 60000, accountId: rso, occurredOn: "2027-03-05", itemIds: [item("코트 대여").item_id], clientId: cid() });
+	b = await book();
+	assert.deepEqual(b.grants[0].items.map((it) => it.stage), ["refunded", "denied", "refunded", "refunded"]);
+	assert.deepEqual([b.grants[0].received_cents, b.grants[0].refund_waiting_cents, b.grants[0].stage], [83700, 0, "done"]);
+	assert.equal(b.totals.balance_cents, 120000);
+	assert.ok(b.entries.find((e) => e.cents === 23700).purpose.includes("풋살공 10개"), "the refund line names its items");
+	// Voiding the joint refund puts both items back.
+	await treas("entry/void", { book: B, entryId: b.entries.find((e) => e.cents === 23700).entry_id, reason: "중복" });
+	b = await book();
+	assert.deepEqual([item("풋살공 10개").stage, item("콘 세트").stage], ["refund_requested", "bought"]);
 	assert.equal((await treas("grant/cancel", { book: B, grantId })).data.status, "has_history");
-	const g2 = { book: B, clientId: cid(), label: "장비", planned: 18000 };
-	await treas("grant/create", g2);
-	const id2 = (await book()).grants.find((x) => x.label === "장비").grant_id;
-	await treas("grant/receipt", { book: B, grantId: id2, cents: 1000, accountId: personal, occurredOn: "2027-02-11", clientId: cid() });
-	const e2 = (await book()).entries.find((e) => e.grant_id === id2);
-	await treas("entry/void", { book: B, entryId: e2.entry_id, reason: "잘못 입력" });
-	assert.equal((await treas("grant/cancel", { book: B, grantId: id2 })).data.status, "has_history", "a voided receipt still protects the line");
-	const g3 = { book: B, clientId: cid(), label: "취소할 항목", planned: 5000 };
-	await treas("grant/create", g3);
-	const id3 = (await book()).grants.find((x) => x.label === "취소할 항목").grant_id;
-	assert.equal((await treas("grant/cancel", { book: B, grantId: id3 })).data.status, "cancelled");
-	assert.equal((await book()).grants.length, 3, "a cancelled line is kept, marked cancelled");
+	// A new application with only an unused item can be cancelled; an unused item removed.
+	await treas("grant/create", { book: B, clientId: cid(), label: "취소할 신청" });
+	const g2 = (await book()).grants.find((g) => g.label === "취소할 신청").grant_id;
+	await treas("item/add", { book: B, grantId: g2, clientId: cid(), name: "x", requested: 100 });
+	const x = (await book()).grants.find((g) => g.grant_id === g2).items[0];
+	assert.equal((await treas("item/remove", { book: B, itemId: x.item_id })).data.status, "removed");
+	assert.equal((await treas("grant/cancel", { book: B, grantId: g2 })).data.status, "cancelled");
 });
 
 test("a balance check is flagged as out of date after any change, even when the total comes out the same", async () => {

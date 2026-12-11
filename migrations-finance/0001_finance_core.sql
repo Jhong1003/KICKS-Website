@@ -65,18 +65,33 @@ CREATE TABLE IF NOT EXISTS dues_members (
 	UNIQUE (book_id, name)
 );
 
--- SORF funding lines. Planned / applied / approved are what was asked and
--- granted; what actually came in is only ever the live `grant` entries.
+-- SORF: one application (a "신청") holds a list of items. Each item is
+-- requested, then approved or denied; an approved item is bought with club
+-- money first (a direct entry, or a staff member's reimbursement, that points
+-- at the item), the refund is asked for, and the refund money comes in as a
+-- `grant` entry that covers one or several items (refund_items). Approval and
+-- asking never touch a balance: only purchases and refunds received do.
 CREATE TABLE IF NOT EXISTS grants (
-	grant_id       INTEGER PRIMARY KEY AUTOINCREMENT,
-	book_id        TEXT NOT NULL REFERENCES books(book_id),
-	client_id      TEXT NOT NULL UNIQUE,
-	label          TEXT NOT NULL,
-	planned_cents  INTEGER NOT NULL CHECK (planned_cents > 0),
-	applied_cents  INTEGER CHECK (applied_cents > 0),
-	approved_cents INTEGER CHECK (approved_cents >= 0),
-	cancelled_at   TEXT,
-	write_id       TEXT
+	grant_id     INTEGER PRIMARY KEY AUTOINCREMENT,
+	book_id      TEXT NOT NULL REFERENCES books(book_id),
+	client_id    TEXT NOT NULL UNIQUE,
+	label        TEXT NOT NULL,
+	cancelled_at TEXT,
+	write_id     TEXT
+);
+
+CREATE TABLE IF NOT EXISTS grant_items (
+	item_id             INTEGER PRIMARY KEY AUTOINCREMENT,
+	book_id             TEXT NOT NULL REFERENCES books(book_id),
+	grant_id            INTEGER NOT NULL REFERENCES grants(grant_id),
+	client_id           TEXT NOT NULL UNIQUE,
+	name                TEXT NOT NULL,
+	requested_cents     INTEGER NOT NULL CHECK (requested_cents > 0),
+	decision            TEXT NOT NULL DEFAULT 'pending' CHECK (decision IN ('pending', 'approved', 'denied')),
+	approved_cents      INTEGER CHECK (approved_cents >= 0),
+	refund_requested_on TEXT,                   -- the day the refund paperwork went in
+	sort_order          INTEGER NOT NULL,
+	write_id            TEXT
 );
 
 -- Events (a dinner, the awards night, a tournament): entries and requests can
@@ -115,6 +130,7 @@ CREATE TABLE IF NOT EXISTS reimbursements (
 	cents           INTEGER NOT NULL CHECK (cents > 0),
 	receipt_key     TEXT NOT NULL REFERENCES receipts(receipt_key),
 	grant_id        INTEGER REFERENCES grants(grant_id),
+	grant_item_id   INTEGER REFERENCES grant_items(item_id),
 	event_id        INTEGER REFERENCES events(event_id),
 	status          TEXT NOT NULL DEFAULT 'review' CHECK (status IN ('review', 'approved', 'rejected', 'withdrawn')),
 	decided_by      TEXT,
@@ -140,6 +156,7 @@ CREATE TABLE IF NOT EXISTS entries (
 	dues_member_id   INTEGER REFERENCES dues_members(member_id),
 	reimbursement_id INTEGER REFERENCES reimbursements(req_id),
 	grant_id         INTEGER REFERENCES grants(grant_id),  -- SORF money received
+	grant_item_id    INTEGER REFERENCES grant_items(item_id),  -- a SORF item bought with this money
 	transfer_id      TEXT,                      -- both halves of a move between accounts
 	event_id         INTEGER REFERENCES events(event_id),
 	recorded_at      TEXT NOT NULL,             -- server time
@@ -156,6 +173,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_live_payout ON entries (reimbursement_id)
 	WHERE reimbursement_id IS NOT NULL AND voided_at IS NULL;
 CREATE INDEX IF NOT EXISTS entries_by_book ON entries (book_id, occurred_on);
 CREATE INDEX IF NOT EXISTS entries_by_write ON entries (write_id);
+
+-- Which SORF items a refund received covers (one item, or several at once).
+CREATE TABLE IF NOT EXISTS refund_items (
+	entry_id INTEGER NOT NULL REFERENCES entries(entry_id),
+	item_id  INTEGER NOT NULL REFERENCES grant_items(item_id),
+	PRIMARY KEY (entry_id, item_id)
+);
 
 CREATE TABLE IF NOT EXISTS changes (
 	change_id   INTEGER PRIMARY KEY AUTOINCREMENT,

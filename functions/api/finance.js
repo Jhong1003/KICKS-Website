@@ -78,12 +78,12 @@ function logged(w, did, didParams, { table, key, action, before = null, after = 
 }
 
 const ENTRY_COLS = ["book_id", "client_id", "account_id", "source", "occurred_on", "category", "merchant", "purpose", "cents",
-	"receipt_key", "linked_grant_id", "dues_member_id", "reimbursement_id", "grant_id", "transfer_id", "event_id", "recorded_at", "recorded_by", "write_id"];
+	"receipt_key", "linked_grant_id", "grant_item_id", "dues_member_id", "reimbursement_id", "grant_id", "transfer_id", "event_id", "recorded_at", "recorded_by", "write_id"];
 
 /** Adds an entry if `cond` holds (and the clientId is new); logs it and bumps the revision. */
 function addEntry(w, e, cond = "1", condParams = []) {
 	const row = { book_id: w.book, recorded_at: w.at, recorded_by: w.by, write_id: w.id, merchant: null, purpose: null, receipt_key: null,
-		linked_grant_id: null, dues_member_id: null, reimbursement_id: null, grant_id: null, transfer_id: null, event_id: null, ...e };
+		linked_grant_id: null, grant_item_id: null, dues_member_id: null, reimbursement_id: null, grant_id: null, transfer_id: null, event_id: null, ...e };
 	const did = "EXISTS (SELECT 1 FROM entries WHERE client_id = ? AND write_id = ?)";
 	return [
 		S(`INSERT INTO entries (${ENTRY_COLS.join(", ")}) SELECT ${ENTRY_COLS.map(() => "?").join(", ")}
@@ -123,25 +123,28 @@ async function one(db, sql, ...args) {
 export async function readBook(db, book) {
 	const b = await one(db, "SELECT * FROM books WHERE book_id = ?", book);
 	if (!b) return null;
-	const [accounts, entries, members, grants, requests, checks, changes, events, budgets] = await Promise.all([
+	const [accounts, entries, members, grants, requests, checks, changes, events, budgets, items, refundItems] = await Promise.all([
 		all(db, "SELECT account_id, name, opening_cents FROM money_accounts WHERE book_id = ? ORDER BY sort_order, account_id", book),
 		all(db, `SELECT entry_id, client_id, account_id, source, occurred_on, category, merchant, purpose, cents, receipt_key,
-			linked_grant_id, dues_member_id, reimbursement_id, grant_id, transfer_id, event_id, recorded_at, recorded_by, voided_at, voided_by, void_reason
+			linked_grant_id, grant_item_id, dues_member_id, reimbursement_id, grant_id, transfer_id, event_id, recorded_at, recorded_by, voided_at, voided_by, void_reason
 			FROM entries WHERE book_id = ? ORDER BY occurred_on, entry_id`, book),
 		all(db, "SELECT member_id, name, player_id, cents, waived FROM dues_members WHERE book_id = ? ORDER BY sort_order, member_id", book),
-		all(db, "SELECT grant_id, label, planned_cents, applied_cents, approved_cents, cancelled_at FROM grants WHERE book_id = ? ORDER BY grant_id", book),
-		all(db, `SELECT req_id, requester_email, requester_name, purchase_date, merchant, purpose, category, cents, receipt_key, grant_id, event_id,
+		all(db, "SELECT grant_id, label, cancelled_at FROM grants WHERE book_id = ? ORDER BY grant_id", book),
+		all(db, `SELECT req_id, requester_email, requester_name, purchase_date, merchant, purpose, category, cents, receipt_key, grant_id, grant_item_id, event_id,
 			status, decided_by, decided_at, decision_note, created_at FROM reimbursements WHERE book_id = ? ORDER BY req_id`, book),
 		all(db, "SELECT check_id, account_id, checked_on, actual_cents, ledger_cents, revision, by, at FROM checks WHERE book_id = ? ORDER BY check_id", book),
 		all(db, "SELECT at, by, table_name, row_key, action, before_json, after_json, reason FROM changes WHERE book_id = ? ORDER BY change_id DESC LIMIT 300", book),
 		all(db, "SELECT event_id, name, event_date, cancelled_at FROM events WHERE book_id = ? ORDER BY COALESCE(event_date, '9999'), event_id", book),
 		all(db, "SELECT direction, category, cents FROM budgets WHERE book_id = ?", book),
+		all(db, `SELECT item_id, grant_id, name, requested_cents, decision, approved_cents, refund_requested_on
+			FROM grant_items WHERE book_id = ? ORDER BY grant_id, sort_order, item_id`, book),
+		all(db, "SELECT r.entry_id, r.item_id FROM refund_items r JOIN entries e ON e.entry_id = r.entry_id WHERE e.book_id = ?", book),
 	]);
-	return { ...summarize(b, accounts, entries, members, grants, requests, checks, events, budgets), changes };
+	return { ...summarize(b, accounts, entries, members, grants, requests, checks, events, budgets, items, refundItems), changes };
 }
 
 /** Every number on the screens, from the live entries only. Exported for tests. */
-export function summarize(b, accounts, entries, members, grants, requests, checks, events = [], budgets = []) {
+export function summarize(b, accounts, entries, members, grants, requests, checks, events = [], budgets = [], items = [], refundItems = []) {
 	const live = entries.filter((e) => !e.voided_at);
 	const sum = (rows) => rows.reduce((s, e) => s + e.cents, 0);
 	const notTransfer = live.filter((e) => e.source !== "transfer");
@@ -165,16 +168,37 @@ export function summarize(b, accounts, entries, members, grants, requests, check
 		const e = payoutOf.get(r.req_id);
 		return { ...r, stage: e ? "paid" : r.status === "approved" ? "to_pay" : r.status, paid_on: e?.occurred_on ?? null, entry_id: e?.entry_id ?? null };
 	});
+	// SORF: each item's progress, then each application's totals.
+	const liveIds = new Set(live.map((e) => e.entry_id));
+	const refundsOf = (itemId) => refundItems.filter((r) => r.item_id === itemId && liveIds.has(r.entry_id))
+		.map((r) => live.find((e) => e.entry_id === r.entry_id));
+	const itemRows = items.map((it) => {
+		const buys = live.filter((e) => e.grant_item_id === it.item_id);
+		const pending = reqs.filter((r) => r.grant_item_id === it.item_id && ["review", "to_pay"].includes(r.stage));
+		const refunds = refundsOf(it.item_id);
+		const bought = -sum(buys);
+		const stage = it.decision === "denied" ? "denied" : it.decision === "pending" ? "requested"
+			: refunds.length ? "refunded" : it.refund_requested_on ? "refund_requested" : buys.length ? "bought" : pending.length ? "buying" : "to_buy";
+		return { ...it, bought_cents: bought, bought_on: buys.map((e) => e.occurred_on).sort()[0] ?? null, purchases: buys.map((e) => e.entry_id),
+			pending_requests: pending.length, refunded_on: refunds.map((e) => e.occurred_on).sort()[0] ?? null,
+			has_history: entries.some((e) => e.grant_item_id === it.item_id) || requests.some((r) => r.grant_item_id === it.item_id)
+				|| refundItems.some((r) => r.item_id === it.item_id), stage };
+	});
 	const grantRows = grants.map((g) => {
+		const mine = itemRows.filter((it) => it.grant_id === g.grant_id);
 		const received = sum(live.filter((e) => e.grant_id === g.grant_id));
 		const spent = -sum(live.filter((e) => e.linked_grant_id === g.grant_id));
+		const approvedItems = mine.filter((it) => it.decision === "approved");
 		const history = entries.some((e) => e.grant_id === g.grant_id || e.linked_grant_id === g.grant_id)
-			|| requests.some((r) => r.grant_id === g.grant_id);
-		const approved = g.approved_cents;
-		const stage = g.cancelled_at ? "cancelled" : approved != null ? (received >= approved ? "received" : received > 0 ? "partly_received" : "waiting")
-			: g.applied_cents != null ? "in_review" : "planned";
-		return { ...g, received_cents: received, linked_spending_cents: spent, waiting_cents: approved != null ? Math.max(0, approved - received) : 0,
-			over_cents: approved != null ? Math.max(0, received - approved) : 0, has_history: history, stage };
+			|| requests.some((r) => r.grant_id === g.grant_id) || mine.some((it) => it.has_history);
+		return { ...g, items: mine, received_cents: received, linked_spending_cents: spent, has_history: history,
+			requested_cents: mine.reduce((s, it) => s + it.requested_cents, 0),
+			approved_cents: approvedItems.reduce((s, it) => s + (it.approved_cents ?? 0), 0),
+			bought_cents: mine.reduce((s, it) => s + it.bought_cents, 0),
+			// paid out of club money for an approved item, not refunded yet
+			refund_waiting_cents: approvedItems.filter((it) => it.bought_cents > 0 && it.stage !== "refunded").reduce((s, it) => s + it.bought_cents, 0),
+			counts: Object.fromEntries(["requested", "denied", "to_buy", "buying", "bought", "refund_requested", "refunded"].map((k) => [k, mine.filter((it) => it.stage === k).length])),
+			stage: g.cancelled_at ? "cancelled" : !mine.length ? "empty" : mine.every((it) => ["denied", "refunded"].includes(it.stage)) ? "done" : "open" };
 	});
 	const toPay = reqs.filter((r) => r.stage === "to_pay");
 	const eventRows = events.map((ev) => {
@@ -212,7 +236,7 @@ export function summarize(b, accounts, entries, members, grants, requests, check
 			dues_unpaid: dues.filter((d) => d.status === "unpaid").length,
 			requests_to_review: reqs.filter((r) => r.stage === "review").length,
 			requests_to_pay: toPay.length,
-			grants_waiting: grantRows.filter((g) => g.stage === "waiting" || g.stage === "partly_received").length,
+			grants_waiting: itemRows.filter((it) => ["requested", "to_buy", "bought", "refund_requested"].includes(it.stage)).length,
 		},
 	};
 }
@@ -485,60 +509,139 @@ const ACTIONS = {
 
 	// --- SORF ---------------------------------------------------------------------
 	async "grant/create"(db, me, body, w) {
-		const label = text(body.label, 80), planned = cents(body.planned);
-		if (bad(label, planned) || !CLIENT_ID.test(body.clientId ?? "")) return { error: "bad_grant" };
+		const label = text(body.label, 80);
+		if (bad(label) || !CLIENT_ID.test(body.clientId ?? "")) return { error: "bad_grant" };
 		const did = "EXISTS (SELECT 1 FROM grants WHERE client_id = ? AND write_id = ?)";
 		return {
 			statements: [
-				S(`INSERT INTO grants (book_id, client_id, label, planned_cents, write_id) VALUES (?, ?, ?, ?, ?) ON CONFLICT (client_id) DO NOTHING`,
-					w.book, body.clientId, label, planned, w.id),
-				...logged(w, did, [body.clientId, w.id], { table: "grants", key: body.clientId, action: "insert", after: { label, planned_cents: planned } }),
+				S("INSERT INTO grants (book_id, client_id, label, write_id) VALUES (?, ?, ?, ?) ON CONFLICT (client_id) DO NOTHING", w.book, body.clientId, label, w.id),
+				...logged(w, did, [body.clientId, w.id], { table: "grants", key: body.clientId, action: "insert", after: { label } }),
 			],
 			result: { status: "saved" },
 		};
 	},
 	async "grant/edit"(db, me, body, w) {
-		const grant = id(body.grantId), label = text(body.label, 80), planned = cents(body.planned);
-		const applied = body.applied == null ? null : cents(body.applied);
-		const approved = body.approved == null ? null : cents(body.approved, 0);
-		if (bad(grant, label, planned, applied, approved)) return { error: "bad_grant" };
-		const before = await one(db, "SELECT label, planned_cents, applied_cents, approved_cents FROM grants WHERE grant_id = ? AND book_id = ? AND cancelled_at IS NULL", grant, w.book);
+		const grant = id(body.grantId), label = text(body.label, 80);
+		if (bad(grant, label)) return { error: "bad_grant" };
+		const before = await one(db, "SELECT label FROM grants WHERE grant_id = ? AND book_id = ? AND cancelled_at IS NULL", grant, w.book);
 		if (!before) return { error: "no_grant", code: 404 };
-		const after = { label, planned_cents: planned, applied_cents: applied, approved_cents: approved };
 		const did = "EXISTS (SELECT 1 FROM grants WHERE grant_id = ? AND write_id = ?)";
 		return {
 			statements: [
-				S(`UPDATE grants SET label = ?, planned_cents = ?, applied_cents = ?, approved_cents = ?, write_id = ?
-					WHERE grant_id = ? AND cancelled_at IS NULL`, label, planned, applied, approved, w.id, grant),
-				...logged(w, did, [grant, w.id], { table: "grants", key: grant, action: "update", before, after }),
+				S("UPDATE grants SET label = ?, write_id = ? WHERE grant_id = ? AND cancelled_at IS NULL", label, w.id, grant),
+				...logged(w, did, [grant, w.id], { table: "grants", key: grant, action: "update", before, after: { label } }),
 			],
 			result: { status: "saved" },
 		};
 	},
 	async "grant/cancel"(db, me, body, w) {
-		// Never once money in, spending linked or a request pointing at it - voided ones included.
+		// Never once money in, spending linked, a request or a bought item pointing at it - voided ones included.
 		const grant = id(body.grantId);
 		if (bad(grant)) return { error: "bad_grant" };
 		const did = "EXISTS (SELECT 1 FROM grants WHERE grant_id = ? AND write_id = ?)";
 		return {
 			statements: [
 				S(`UPDATE grants SET cancelled_at = ?, write_id = ? WHERE grant_id = ? AND book_id = ? AND cancelled_at IS NULL
-					AND NOT EXISTS (SELECT 1 FROM entries WHERE grant_id = ? OR linked_grant_id = ?)
-					AND NOT EXISTS (SELECT 1 FROM reimbursements WHERE grant_id = ?)`, w.at, w.id, grant, w.book, grant, grant, grant),
+					AND NOT EXISTS (SELECT 1 FROM entries WHERE grant_id = ? OR linked_grant_id = ?
+						OR grant_item_id IN (SELECT item_id FROM grant_items WHERE grant_id = ?))
+					AND NOT EXISTS (SELECT 1 FROM reimbursements WHERE grant_id = ?
+						OR grant_item_id IN (SELECT item_id FROM grant_items WHERE grant_id = ?))`, w.at, w.id, grant, w.book, grant, grant, grant, grant, grant),
 				...logged(w, did, [grant, w.id], { table: "grants", key: grant, action: "void" }),
 			],
 			check: async () => ((await one(db, "SELECT write_id FROM grants WHERE grant_id = ?", grant))?.write_id === w.id ? "cancelled" : "has_history"),
 		};
 	},
+	async "item/add"(db, me, body, w) {
+		const grant = id(body.grantId), name = text(body.name, 80), requested = cents(body.requested);
+		if (bad(grant, name, requested) || !CLIENT_ID.test(body.clientId ?? "")) return { error: "bad_item" };
+		const did = "EXISTS (SELECT 1 FROM grant_items WHERE client_id = ? AND write_id = ?)";
+		return {
+			statements: [
+				S(`INSERT INTO grant_items (book_id, grant_id, client_id, name, requested_cents, sort_order, write_id)
+					SELECT ?, ?, ?, ?, ?, COALESCE((SELECT MAX(sort_order) FROM grant_items WHERE grant_id = ?), -1) + 1, ?
+					WHERE EXISTS (SELECT 1 FROM grants WHERE grant_id = ? AND book_id = ? AND cancelled_at IS NULL)
+					ON CONFLICT (client_id) DO NOTHING`, w.book, grant, body.clientId, name, requested, grant, w.id, grant, w.book),
+				...logged(w, did, [body.clientId, w.id], { table: "grant_items", key: body.clientId, action: "insert", after: { grant_id: grant, name, requested_cents: requested } }),
+			],
+			check: async () => ((await one(db, "SELECT 1 AS x FROM grant_items WHERE client_id = ?", body.clientId)) ? "saved" : "refused"),
+		};
+	},
+	async "item/edit"(db, me, body, w) {
+		// Name and amount asked; also the decision (approved with its amount, denied, or back to waiting)
+		// and the day the refund was asked for. Logged with the old values.
+		const item = id(body.itemId), name = text(body.name, 80), requested = cents(body.requested);
+		const decision = ["pending", "approved", "denied"].includes(body.decision) ? body.decision : undefined;
+		const approved = decision === "approved" ? cents(body.approved, 0) : null;
+		const asked = body.refundRequestedOn == null || body.refundRequestedOn === "" ? null : isDate(body.refundRequestedOn) ? body.refundRequestedOn : undefined;
+		if (bad(item, name, requested, decision, approved, asked)) return { error: "bad_item" };
+		const before = await one(db, "SELECT name, requested_cents, decision, approved_cents, refund_requested_on FROM grant_items WHERE item_id = ? AND book_id = ?", item, w.book);
+		if (!before) return { error: "no_item", code: 404 };
+		const after = { name, requested_cents: requested, decision, approved_cents: approved, refund_requested_on: decision === "approved" ? asked : null };
+		if (JSON.stringify(before) === JSON.stringify(after)) return { status: "unchanged" };
+		// An item already bought or refunded can't go back to waiting or denied.
+		const used = "EXISTS (SELECT 1 FROM entries WHERE grant_item_id = ? AND voided_at IS NULL) OR EXISTS (SELECT 1 FROM reimbursements WHERE grant_item_id = ? AND status IN ('review', 'approved'))";
+		const did = "EXISTS (SELECT 1 FROM grant_items WHERE item_id = ? AND write_id = ?)";
+		return {
+			statements: [
+				S(`UPDATE grant_items SET name = ?, requested_cents = ?, decision = ?, approved_cents = ?, refund_requested_on = ?, write_id = ?
+					WHERE item_id = ? AND (? = 'approved' OR NOT (${used}))`,
+					after.name, after.requested_cents, after.decision, after.approved_cents, after.refund_requested_on, w.id, item, decision, item, item),
+				...logged(w, did, [item, w.id], { table: "grant_items", key: item, action: "update", before, after }),
+			],
+			check: async () => ((await one(db, "SELECT write_id FROM grant_items WHERE item_id = ?", item))?.write_id === w.id ? "saved" : "has_history"),
+		};
+	},
+	async "item/remove"(db, me, body, w) {
+		const item = id(body.itemId);
+		if (bad(item)) return { error: "bad_item" };
+		const row = await one(db, "SELECT name FROM grant_items WHERE item_id = ? AND book_id = ?", item, w.book);
+		if (!row) return { error: "no_item", code: 404 };
+		if (await one(db, `SELECT 1 AS x FROM entries WHERE grant_item_id = ? UNION SELECT 1 FROM reimbursements WHERE grant_item_id = ?
+			UNION SELECT 1 FROM refund_items WHERE item_id = ?`, item, item, item)) return { status: "has_history", code: 409 };
+		return {
+			statements: [
+				S(`INSERT INTO changes (book_id, at, by, table_name, row_key, action, before_json, write_id) VALUES (?, ?, ?, 'grant_items', ?, 'delete', ?, ?)`,
+					w.book, w.at, w.by, String(item), json(row), w.id),
+				S(`DELETE FROM grant_items WHERE item_id = ? AND NOT EXISTS (SELECT 1 FROM entries WHERE grant_item_id = ?)
+					AND NOT EXISTS (SELECT 1 FROM reimbursements WHERE grant_item_id = ?) AND NOT EXISTS (SELECT 1 FROM refund_items WHERE item_id = ?)`, item, item, item, item),
+			],
+			result: { status: "removed" },
+		};
+	},
+	async "item/buy"(db, me, body, w) {
+		// Bought with club money: a spending entry with its receipt, tied to the item and its application.
+		const item = id(body.itemId), amount = cents(body.cents), account = id(body.accountId);
+		const category = EXPENSE_CATEGORIES.includes(body.category) ? body.category : undefined;
+		const merchant = text(body.merchant, 80);
+		if (bad(item, amount, account, category, merchant) || !isDate(body.occurredOn) || !CLIENT_ID.test(body.clientId ?? "")
+			|| typeof body.receiptKey !== "string" || !(await receiptOk(db, me, body.receiptKey))) return { error: "bad_item" };
+		const it = await one(db, "SELECT grant_id, name FROM grant_items WHERE item_id = ? AND book_id = ?", item, w.book);
+		if (!it) return { error: "no_item", code: 404 };
+		return {
+			statements: addEntry(w, { client_id: body.clientId, account_id: account, source: "direct", occurred_on: body.occurredOn, category,
+				merchant, purpose: `SORF 물품 · ${it.name}`, cents: -amount, receipt_key: body.receiptKey, linked_grant_id: it.grant_id, grant_item_id: item },
+			"EXISTS (SELECT 1 FROM grant_items WHERE item_id = ? AND decision = 'approved')", [item]),
+			clientId: body.clientId, refused: "not_approved",
+		};
+	},
 	async "grant/receipt"(db, me, body, w) {
+		// Refund money in. It can cover one item or several at once (itemIds), all of this application.
 		const grant = id(body.grantId), amount = cents(body.cents), account = id(body.accountId);
-		if (bad(grant, amount, account) || !isDate(body.occurredOn) || !CLIENT_ID.test(body.clientId ?? "")) return { error: "bad_grant" };
+		const itemIds = Array.isArray(body.itemIds) ? [...new Set(body.itemIds)] : [];
+		if (bad(grant, amount, account) || !isDate(body.occurredOn) || !CLIENT_ID.test(body.clientId ?? "") || itemIds.some((x) => !id(x)) || itemIds.length > 100) return { error: "bad_grant" };
 		const g = await one(db, "SELECT label FROM grants WHERE grant_id = ? AND book_id = ?", grant, w.book);
 		if (!g) return { error: "no_grant", code: 404 };
+		const mine = itemIds.length ? (await all(db, `SELECT item_id FROM grant_items WHERE grant_id = ? AND item_id IN (${itemIds.map(() => "?").join(", ")})`, grant, ...itemIds)) : [];
+		if (mine.length !== itemIds.length) return { error: "bad_grant" };
+		const names = itemIds.length ? (await all(db, `SELECT name FROM grant_items WHERE item_id IN (${itemIds.map(() => "?").join(", ")}) ORDER BY sort_order`, ...itemIds)).map((r) => r.name) : [];
 		return {
-			statements: addEntry(w, { client_id: body.clientId, account_id: account, source: "grant", occurred_on: body.occurredOn,
-				category: "SORF 지원금", purpose: `SORF · ${g.label}`, cents: amount, grant_id: grant },
-			"EXISTS (SELECT 1 FROM grants WHERE grant_id = ? AND cancelled_at IS NULL)", [grant]),
+			statements: [
+				...addEntry(w, { client_id: body.clientId, account_id: account, source: "grant", occurred_on: body.occurredOn,
+					category: "SORF 지원금", purpose: `SORF 환급 · ${g.label}${names.length ? ` (${names.join(", ")})` : ""}`, cents: amount, grant_id: grant },
+				"EXISTS (SELECT 1 FROM grants WHERE grant_id = ? AND cancelled_at IS NULL)", [grant]),
+				...itemIds.map((it) => S(`INSERT INTO refund_items (entry_id, item_id)
+					SELECT entry_id, ? FROM entries WHERE client_id = ? AND write_id = ?`, it, body.clientId, w.id)),
+			],
 			clientId: body.clientId,
 		};
 	},
@@ -576,15 +679,22 @@ const ACTIONS = {
 		};
 	},
 	async "reimb/approve"(db, me, body, w) {
-		const req = id(body.reqId), grant = optId(body.grantId), event = optId(body.eventId);
-		if (bad(req, grant, event)) return { error: "bad_request" };
+		const req = id(body.reqId), event = optId(body.eventId), item = optId(body.itemId);
+		let grant = optId(body.grantId);
+		if (bad(req, grant, event, item)) return { error: "bad_request" };
+		// A SORF item someone bought with their own money: the payout counts as that item's purchase.
+		if (item != null) {
+			const it = await one(db, "SELECT grant_id FROM grant_items WHERE item_id = ? AND book_id = ? AND decision = 'approved'", item, w.book);
+			if (!it) return { error: "bad_request" };
+			grant = it.grant_id;
+		}
 		const did = "EXISTS (SELECT 1 FROM reimbursements WHERE req_id = ? AND write_id = ?)";
 		return {
 			statements: [
-				S(`UPDATE reimbursements SET status = 'approved', grant_id = ?, event_id = ?, decided_by = ?, decided_at = ?, write_id = ?
+				S(`UPDATE reimbursements SET status = 'approved', grant_id = ?, grant_item_id = ?, event_id = ?, decided_by = ?, decided_at = ?, write_id = ?
 					WHERE req_id = ? AND book_id = ? AND status = 'review' AND ${links(w, grant, event)[0]}`,
-					grant, event, w.by, w.at, w.id, req, w.book, ...links(w, grant, event)[1]),
-				...logged(w, did, [req, w.id], { table: "reimbursements", key: req, action: "update", before: { status: "review" }, after: { status: "approved", grant_id: grant, event_id: event } }),
+					grant, item, event, w.by, w.at, w.id, req, w.book, ...links(w, grant, event)[1]),
+				...logged(w, did, [req, w.id], { table: "reimbursements", key: req, action: "update", before: { status: "review" }, after: { status: "approved", grant_id: grant, grant_item_id: item, event_id: event } }),
 			],
 			check: async () => ((await one(db, "SELECT write_id FROM reimbursements WHERE req_id = ?", req))?.write_id === w.id ? "saved" : "unchanged"),
 		};
@@ -612,7 +722,7 @@ const ACTIONS = {
 			// The money leaves on the day it was actually sent; one live payout per request.
 			statements: addEntry(w, { client_id: body.clientId, account_id: account, source: "reimbursement", occurred_on: body.occurredOn,
 				category: r.category, merchant: r.merchant, purpose: `${r.purpose} (정산 · ${r.requester_name})`, cents: -r.cents,
-				receipt_key: r.receipt_key, linked_grant_id: r.grant_id, event_id: r.event_id, reimbursement_id: req },
+				receipt_key: r.receipt_key, linked_grant_id: r.grant_id, grant_item_id: r.grant_item_id, event_id: r.event_id, reimbursement_id: req },
 			"NOT EXISTS (SELECT 1 FROM entries WHERE reimbursement_id = ? AND voided_at IS NULL) AND EXISTS (SELECT 1 FROM reimbursements WHERE req_id = ? AND status = 'approved')",
 			[req, req]),
 			clientId: body.clientId, refused: "not_payable",
@@ -788,8 +898,8 @@ export function summaryCsv(data) {
 		["장부 잔액 (전체)", dollars(t.balance_cents)],
 		...data.accounts.map((a) => [`잔액 · ${a.name}`, dollars(a.balance_cents)]),
 		["승인된 미송금 정산", dollars(t.to_pay_cents)],
-		...data.grants.filter((g) => !g.cancelled_at).map((g) => [`SORF · ${g.label} (승인 / 수령 / 연결 지출)`,
-			`${g.approved_cents == null ? "-" : dollars(g.approved_cents)} / ${dollars(g.received_cents)} / ${dollars(g.linked_spending_cents)}`]),
+		...data.grants.filter((g) => !g.cancelled_at).map((g) => [`SORF · ${g.label} (신청 / 승인 / 구매 / 환급 받음 / 환급 대기)`,
+			[g.requested_cents, g.approved_cents, g.bought_cents, g.received_cents, g.refund_waiting_cents].map(dollars).join(" / ")]),
 	]);
 }
 

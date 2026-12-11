@@ -254,7 +254,7 @@ const players = (profiles as any[])
 			el("h2", {}, "처리할 일"),
 			el("div", { class: "fin-todo" },
 				go("dues", `아직 확인 안 된 회비 ${d.dues_unpaid}명`, d.dues_unpaid), go("requests", `검토할 정산 ${d.requests_to_review}건`, d.requests_to_review),
-				go("requests", `송금할 정산 ${d.requests_to_pay}건`, d.requests_to_pay), go("grants", `SORF 입금 대기 ${d.grants_waiting}건`, d.grants_waiting)),
+				go("requests", `송금할 정산 ${d.requests_to_pay}건`, d.requests_to_pay), go("grants", `SORF 진행 중인 물품 ${d.grants_waiting}개`, d.grants_waiting)),
 			el("div", { class: "fin-two" },
 				el("div", {}, el("h2", {}, "수입 ", el("span", { class: "fin-in" }, money(t.income_cents))),
 					table(["분류", "$금액"], t.income_by_category.map((r) => el("tr", {}, td(r.category), td(money(r.cents), "num"))), "아직 수입이 없습니다.")),
@@ -525,8 +525,9 @@ const players = (profiles as any[])
 		const review = by("review").map((r) => row(r, el("div", { class: "fin-acts" },
 			btn("검토 후 승인", () => openDialog("정산 승인", el("p", { class: "fin-note" }, `${r.requester_name} · ${r.purchase_date} · ${r.merchant} · ${r.purpose} · ${money(r.cents)}`),
 				el("p", { class: "fin-note" }, "영수증의 날짜·금액·구매처가 요청과 같은지 확인한 뒤 승인하세요. 승인만으로는 장부가 바뀌지 않습니다."),
-				form(async (fd, _f, b) => act("reimb/approve", { reqId: r.req_id, grantId: numOrNull(fd.get("g")), eventId: numOrNull(fd.get("e")) }, b),
-					field("SORF 항목 (해당되면)", select("g", grantOptions())), field("행사 (해당되면)", select("e", eventOptions())),
+				form(async (fd, _f, b) => act("reimb/approve", { reqId: r.req_id, grantId: numOrNull(fd.get("g")), itemId: numOrNull(fd.get("i")), eventId: numOrNull(fd.get("e")) }, b),
+					field("SORF 물품을 산 거라면 (해당되면)", select("i", [["", "해당 없음"], ...B.grants.filter((g) => !g.cancelled_at).flatMap((g) => g.items.filter((it) => it.stage === "to_buy").map((it) => [it.item_id, `${g.label} · ${it.name}`]))])),
+					field("SORF 신청 (물품이 아니라 신청 전체에 해당하면)", select("g", grantOptions())), field("행사 (해당되면)", select("e", eventOptions())),
 					el("div", { class: "fin-acts is-wide" }, el("button", { class: "fin-btn is-primary" }, "승인"), receiptLink(r.receipt_key), btn("닫기", closeDialog, "is-quiet")))), "is-primary"),
 			reject(r))));
 		const toPay = by("to_pay").map((r) => row(r, el("div", { class: "fin-acts" },
@@ -555,58 +556,125 @@ const players = (profiles as any[])
 
 	// ---------- SORF ----------
 
-	const GSTAGE = { planned: "신청 예정", in_review: "심사 중", waiting: "입금 대기", partly_received: "일부 입금", received: "입금 완료", cancelled: "취소" };
+	const ISTAGE = { requested: "결과 대기", denied: "거절", to_buy: "구매 전", buying: "정산 요청으로 구매 중", bought: "구매함", refund_requested: "환급 신청함", refunded: "환급 받음" };
 	function grants() {
 		const live = B.grants.filter((g) => !g.cancelled_at);
 		const sum = (k) => live.reduce((s, g) => s + (g[k] ?? 0), 0);
 		const acct = new Map(B.accounts.map((a) => [a.account_id, a.name]));
-		const blocks = B.grants.map((g) => {
-			const ins = B.entries.filter((e) => e.grant_id === g.grant_id);
-			const opt = (c) => (c == null ? null : (c / 100).toFixed(2));
-			const edit = () => openDialog(`${g.label} 고치기`, form(async (fd, _f, b) => {
-				const o = (k) => (String(fd.get(k) ?? "").trim() === "" ? null : toCents(fd.get(k)));
-				const planned = toCents(fd.get("planned"));
-				if (!planned) return flash("예정 금액을 확인해 주세요.", true);
-				await act("grant/edit", { grantId: g.grant_id, label: fd.get("label"), planned, applied: o("applied"), approved: o("approved") }, b);
-			}, field("항목 이름", input({ name: "label", value: g.label, maxlength: "80", required: true })), field("신청 예정 ($)", moneyInput("planned", opt(g.planned_cents))),
-			field("실제 신청한 금액 ($)", input({ name: "applied", inputmode: "decimal", value: opt(g.applied_cents), placeholder: "아직이면 비움" })),
-			field("승인된 금액 ($)", input({ name: "approved", inputmode: "decimal", value: opt(g.approved_cents), placeholder: "아직이면 비움" })),
-			el("div", { class: "fin-acts is-wide" }, el("button", { class: "fin-btn is-primary" }, "저장"), btn("닫기", closeDialog, "is-quiet"))));
-			const receive = () => openDialog(`${g.label} 입금 기록`, form(async (fd, f, b) => {
+		const close = el("div", { class: "fin-acts is-wide" });
+		const actions = (...b) => el("div", { class: "fin-acts is-wide" }, ...b, btn("닫기", closeDialog, "is-quiet"));
+		const tick = (on, text) => el("span", { class: on ? "fin-tick is-on" : "fin-tick" }, on ? `✓ ${text}` : text);
+
+		function editItem(it, focus) {
+			const dec = select("decision", [["pending", "결과 대기"], ["approved", "승인"], ["denied", "거절"]], focus === "decide" && it.decision === "pending" ? "approved" : it.decision);
+			const appr = field("승인된 금액 ($)", input({ name: "approved", inputmode: "decimal", value: it.approved_cents != null ? (it.approved_cents / 100).toFixed(2) : (it.requested_cents / 100).toFixed(2) }));
+			const asked = field("환급 신청한 날 (아직이면 비움)", input({ type: "date", name: "asked", value: focus === "asked" && !it.refund_requested_on ? today() : it.refund_requested_on }));
+			const sync = () => { appr.hidden = asked.hidden = dec.value !== "approved"; };
+			dec.addEventListener("change", sync); sync();
+			openDialog(focus === "asked" ? `${it.name} · 환급 신청 기록` : focus === "decide" ? `${it.name} · 승인 결과` : `${it.name} 고치기`, form(async (fd, _f, b) => {
+				const requested = toCents(fd.get("requested"));
+				const approved = fd.get("decision") === "approved" ? toCents(fd.get("approved")) : null;
+				if (!requested || (fd.get("decision") === "approved" && approved == null)) return flash("금액을 확인해 주세요.", true);
+				await act("item/edit", { itemId: it.item_id, name: fd.get("name"), requested, decision: fd.get("decision"), approved, refundRequestedOn: fd.get("asked") || null }, b);
+			}, field("물품", input({ name: "name", value: it.name, maxlength: "80", required: true })), field("신청 금액 ($)", moneyInput("requested", (it.requested_cents / 100).toFixed(2))),
+			field("결과", dec), appr, asked,
+			el("p", { class: "fin-note is-wide" }, "이미 구매한 물품은 거절이나 결과 대기로 되돌릴 수 없습니다. 바뀐 내용은 변경 기록에 남습니다."), actions(el("button", { class: "fin-btn is-primary" }, "저장"))));
+		}
+		function buyItem(it) {
+			const f = form(async (fd, f, b) => {
+				const cents = toCents(fd.get("cents")), file = fd.get("receipt");
+				if (!cents) return flash("금액을 확인해 주세요.", true);
+				if (!file?.size) return flash("영수증 사진을 붙여 주세요.", true);
+				b.disabled = true;
+				let receiptKey; try { receiptKey = await uploadReceipt(file); } catch (err) { b.disabled = false; return flash(err.message, true); }
+				const r = await act("item/buy", { itemId: it.item_id, cents, accountId: Number(fd.get("accountId")), occurredOn: fd.get("occurredOn"), category: fd.get("category"),
+					merchant: fd.get("merchant"), receiptKey, clientId: f.dataset.cid ||= newId() }, b);
+				if (r.ok) delete f.dataset.cid;
+			}, field("산 날", dateInput("occurredOn")), field("낸 계좌", accountSelect()), field("분류", select("category", EXPENSE.map((c) => [c, c]), "장비")),
+			field("구매처", input({ name: "merchant", maxlength: "80", placeholder: "예: Amazon", required: true })), field("실제로 낸 금액 ($)", moneyInput("cents", ((it.approved_cents ?? it.requested_cents) / 100).toFixed(2))),
+			field("영수증 사진 (필수, 환급 신청에도 씁니다)", input({ type: "file", name: "receipt", accept: "image/*", required: true })), actions(el("button", { class: "fin-btn is-primary" }, "구매 기록")));
+			openDialog(`${it.name} · 동아리 돈으로 구매`, el("p", { class: "fin-note" }, "장부에 지출로 들어갑니다. 운영진이 자기 돈으로 샀다면 이 버튼 대신 정산 요청을 받고, 승인할 때 이 물품을 고르세요."), f);
+		}
+		function refund(g, preset) {
+			const can = g.items.filter((it) => ["bought", "refund_requested"].includes(it.stage) || preset === it.item_id);
+			const f = form(async (fd, f, b) => {
 				const cents = toCents(fd.get("cents"));
 				if (!cents) return flash("금액을 확인해 주세요.", true);
-				const r = await act("grant/receipt", { grantId: g.grant_id, cents, accountId: Number(fd.get("accountId")), occurredOn: fd.get("occurredOn"), clientId: f.dataset.cid ||= newId() }, b);
+				const itemIds = [...f.querySelectorAll("input[name=it]:checked")].map((c) => Number(c.value));
+				const r = await act("grant/receipt", { grantId: g.grant_id, cents, accountId: Number(fd.get("accountId")), occurredOn: fd.get("occurredOn"), itemIds, clientId: f.dataset.cid ||= newId() }, b);
 				if (r.ok) delete f.dataset.cid;
-			}, field("실제로 들어온 날", dateInput("occurredOn")), field("들어온 계좌", accountSelect()), field("들어온 금액 ($)", moneyInput("cents")),
-			el("div", { class: "fin-acts is-wide" }, el("button", { class: "fin-btn is-primary" }, "입금 기록"), btn("닫기", closeDialog, "is-quiet"))));
+			}, field("돈이 들어온 날", dateInput("occurredOn")), field("들어온 계좌", accountSelect()), field("들어온 금액 ($)", moneyInput("cents")),
+			el("fieldset", { class: "fin-pickitems is-wide" }, el("legend", {}, "이 돈이 어느 물품의 환급인가요? (여러 개 묶어서 들어왔으면 모두 체크)"),
+				can.length ? can.map((it) => el("label", {}, el("input", { type: "checkbox", name: "it", value: it.item_id, checked: (preset ? preset === it.item_id : it.stage === "refund_requested") || null }),
+					`${it.name} · 구매 ${money(it.bought_cents)}${it.refund_requested_on ? ` · 환급 신청 ${it.refund_requested_on}` : ""}`)) : el("p", { class: "fin-muted" }, "구매한 물품이 없습니다. 물품과 상관없는 입금이면 체크 없이 기록해도 됩니다.")),
+			actions(el("button", { class: "fin-btn is-primary" }, "환급 입금 기록")));
+			openDialog(`${g.label} · 환급 받은 돈`, f);
+		}
+		function itemActions(it, g) {
+			const edit = btn("고치기", () => editItem(it), "is-quiet");
+			switch (it.stage) {
+				case "requested": return el("div", { class: "fin-acts" }, btn("결과 기록", () => editItem(it, "decide"), "is-primary"), edit,
+					it.has_history ? null : btn("빼기", (ev) => act("item/remove", { itemId: it.item_id }, ev.currentTarget), "is-quiet"));
+				case "denied": return el("div", { class: "fin-acts" }, edit);
+				case "to_buy": return el("div", { class: "fin-acts" }, btn("구매 기록", () => buyItem(it), "is-primary"), edit);
+				case "buying": return el("div", { class: "fin-acts" }, btn("정산 화면 보기", () => goTo("requests"), "is-quiet"));
+				case "bought": return el("div", { class: "fin-acts" }, btn("환급 신청함", () => editItem(it, "asked"), "is-primary"), btn("환급 받음", () => refund(g, it.item_id), "is-quiet"), edit);
+				case "refund_requested": return el("div", { class: "fin-acts" }, btn("환급 받음", () => refund(g, it.item_id), "is-primary"), edit);
+				default: return el("span", { class: "fin-muted" }, `환급 ${it.refunded_on}`);
+			}
+		}
+		const blocks = B.grants.map((g) => {
+			const ins = B.entries.filter((e) => e.grant_id === g.grant_id);
+			const addItem = form(async (fd, f, b) => {
+				const requested = toCents(fd.get("requested"));
+				if (!requested) return flash("금액을 확인해 주세요.", true);
+				const r = await act("item/add", { grantId: g.grant_id, name: fd.get("name"), requested, clientId: f.dataset.cid ||= newId() }, b);
+				if (r.ok) { delete f.dataset.cid; f.reset(); }
+			}, field("물품", input({ name: "name", maxlength: "80", placeholder: "예: 풋살공 10개", required: true })), field("신청 금액 ($)", moneyInput("requested")), el("button", { class: "fin-btn is-primary" }, "물품 추가"));
+			const c = g.counts;
 			return el("div", { class: `fin-box${g.cancelled_at ? " is-void" : ""}` },
-				el("div", { class: "fin-box-head" }, el("b", {}, g.label), el("span", { class: "fin-pill" }, GSTAGE[g.stage])),
-				el("p", { class: "fin-nums" }, `예정 ${money(g.planned_cents)} · 신청 ${money(g.applied_cents)} · 승인 ${money(g.approved_cents)} · 받음 ${money(g.received_cents)}`
-					+ `${g.waiting_cents ? ` · 아직 안 들어옴 ${money(g.waiting_cents)}` : ""} · 이 항목으로 쓴 돈 ${money(g.linked_spending_cents)}`),
-				g.over_cents ? el("p", { class: "fin-warn" }, `승인액보다 ${money(g.over_cents)} 더 들어왔습니다. 확인해 주세요.`) : null,
-				ins.length ? table(["들어온 날", "계좌", "$금액", "처리"], ins.map((e) => el("tr", { class: e.voided_at ? "is-void" : null }, td(e.occurred_on), td(acct.get(e.account_id)), td(money(e.cents), "num"), td(entryActions(e))))) : null,
-				g.cancelled_at ? null : el("div", { class: "fin-acts" },
-					btn("입금 기록", receive, "is-primary"), btn("신청·승인 금액, 이름 고치기", edit),
-					g.has_history ? el("span", { class: "fin-muted" }, "입금·지출·정산이 연결된 적이 있어 취소할 수 없습니다.")
-						: btn("항목 취소", () => openDialog(`${g.label} 항목을 취소할까요?`, el("div", { class: "fin-acts" }, btn("취소", (ev) => act("grant/cancel", { grantId: g.grant_id }, ev.currentTarget), "is-danger"), btn("닫기", closeDialog, "is-quiet"))), "is-quiet")),
+				el("div", { class: "fin-box-head" }, el("b", {}, g.label),
+					el("span", { class: "fin-pill" }, g.cancelled_at ? "취소" : g.stage === "done" ? "모두 끝남" : `물품 ${g.items.length}개`)),
+				el("p", { class: "fin-nums" }, `신청 ${money(g.requested_cents)} · 승인 ${money(g.approved_cents)} · 우리 돈으로 산 것 ${money(g.bought_cents)} · 환급 받음 ${money(g.received_cents)}`
+					+ (g.refund_waiting_cents ? ` · 환급 기다리는 돈 ${money(g.refund_waiting_cents)}` : "")),
+				g.items.length ? el("p", { class: "fin-muted" }, [["결과 대기", c.requested], ["구매 전", c.to_buy + c.buying], ["환급 신청 전", c.bought], ["환급 대기", c.refund_requested], ["끝", c.refunded], ["거절", c.denied]]
+					.filter(([, n]) => n).map(([t, n]) => `${t} ${n}`).join(" · ")) : null,
+				table(["물품", "$신청", "승인", "구매", "환급 신청", "환급", "처리"], g.items.map((it) => el("tr", { class: it.stage === "denied" ? "is-void" : null },
+					td(it.name), td(money(it.requested_cents), "num"),
+					td(it.decision === "pending" ? tick(false, "대기") : it.decision === "denied" ? "✗ 거절" : tick(true, money(it.approved_cents))),
+					td(it.decision !== "approved" ? "—" : it.bought_cents ? tick(true, `${money(it.bought_cents)} · ${it.bought_on}`) : tick(false, it.stage === "buying" ? "정산 중" : "아직")),
+					td(it.decision !== "approved" ? "—" : (it.refund_requested_on ? tick(true, it.refund_requested_on) : it.stage === "refunded" ? "날짜 기록 없음" : tick(false, "아직"))),
+					td(it.decision !== "approved" ? "—" : tick(it.stage === "refunded", it.refunded_on ?? "아직")),
+					td(g.cancelled_at ? "" : itemActions(it, g)))), "아직 물품이 없습니다. 아래에서 신청한 물품을 추가하세요."),
+				ins.length ? el("details", { class: "fin-more" }, el("summary", {}, `환급 입금 ${ins.length}건 보기`),
+					table(["들어온 날", "내용", "계좌", "$금액", "처리"], ins.map((e) => el("tr", { class: e.voided_at ? "is-void" : null }, td(e.occurred_on), td(e.purpose), td(acct.get(e.account_id)), td(money(e.cents), "num"), td(entryActions(e)))))) : null,
+				g.cancelled_at ? null : [
+					el("details", { class: "fin-more", open: !g.items.length || null }, el("summary", {}, "+ 물품 추가"), addItem),
+					el("div", { class: "fin-acts" },
+						btn("환급 입금 기록", () => refund(g), "is-primary"),
+						btn("신청 이름 고치기", () => openDialog("신청 이름", form(async (fd, _f, b) => act("grant/edit", { grantId: g.grant_id, label: fd.get("label") }, b),
+							field("신청 이름", input({ name: "label", value: g.label, maxlength: "80", required: true })), actions(el("button", { class: "fin-btn is-primary" }, "저장"))))),
+						g.has_history ? null : btn("신청 취소", () => openDialog(`${g.label}을(를) 취소할까요?`, el("div", { class: "fin-acts" }, btn("취소", (ev) => act("grant/cancel", { grantId: g.grant_id }, ev.currentTarget), "is-danger"), btn("닫기", closeDialog, "is-quiet"))), "is-quiet")),
+				],
 			);
 		});
 		const add = form(async (fd, f, b) => {
-			const planned = toCents(fd.get("planned"));
-			if (!planned) return flash("금액을 확인해 주세요.", true);
-			const r = await act("grant/create", { clientId: f.dataset.cid ||= newId(), label: fd.get("label"), planned }, b);
+			const r = await act("grant/create", { clientId: f.dataset.cid ||= newId(), label: fd.get("label") }, b);
 			if (r.ok) { delete f.dataset.cid; f.reset(); }
-		}, field("항목 이름", input({ name: "label", maxlength: "80", placeholder: "예: 실내 코트 비용", required: true })), field("신청할 예정 금액 ($)", moneyInput("planned")), el("button", { class: "fin-btn is-primary" }, "항목 추가"));
+		}, field("신청 이름", input({ name: "label", maxlength: "80", placeholder: "예: SP27 SORF 1차", required: true })), el("button", { class: "fin-btn is-primary" }, "신청 만들기"));
 		return [
-			guide("학교 SORF 지원금을 항목별로 관리합니다. 신청·승인 금액은 기록용이고, 실제로 돈이 들어온 날 '입금 기록'을 해야 잔액에 들어갑니다.",
-				"순서: 항목 추가(예정 금액) → 신청하면 '신청한 금액' 적기 → 승인되면 '승인된 금액' 적기 → 돈이 들어올 때마다 '입금 기록'(나눠 들어와도 됩니다).",
-				"이 지원금으로 낸 비용은 장부에서 지출을 적을 때 'SORF 연결'로 고르면 항목별로 얼마 썼는지 보입니다.",
-				"입금이 한 번이라도 기록됐거나 지출이 연결된 항목은 기록 보호를 위해 취소할 수 없습니다."),
+			guide("SORF에 신청한 물품을 하나씩 체크하는 목록입니다. 물품마다 신청 → 승인 결과 → 우리 돈으로 구매 → 환급 신청 → 환급 받음 순서로 진행합니다.",
+				"1) '+ 새 SORF 신청'으로 신청을 만들고, 신청한 물품과 금액을 하나씩 추가합니다.",
+				"2) 결과가 나오면 물품마다 '결과 기록'에서 승인(승인 금액) 또는 거절을 고릅니다. 승인만으로는 잔액이 바뀌지 않습니다.",
+				"3) 승인된 물품을 동아리 돈으로 사면 '구매 기록'(산 날·금액·영수증). 장부에 지출로 들어갑니다. 운영진이 자기 돈으로 샀다면 정산 요청을 승인할 때 이 물품을 고르면 됩니다.",
+				"4) 환급 서류를 내면 '환급 신청함'에 날짜를 적습니다.",
+				"5) 환급금이 들어오면 '환급 받음' 또는 '환급 입금 기록'. 여러 물품 환급이 한 번에 들어왔으면 해당 물품을 모두 체크합니다. 장부에 수입으로 들어갑니다.",
+				"'환급 기다리는 돈'은 우리 돈으로 먼저 냈는데 아직 돌려받지 못한 금액입니다."),
 			el("div", { class: "fin-cards" },
-				card("아직 신청 전", money(live.filter((g) => g.applied_cents == null).reduce((s, g) => s + g.planned_cents, 0))), card("신청한 금액", money(sum("applied_cents"))),
-				card("승인된 금액", money(sum("approved_cents"))), card("실제로 받은 돈", money(sum("received_cents"))), card("아직 안 들어온 돈", money(sum("waiting_cents")))),
-			blocks.length ? blocks : el("p", { class: "fin-muted" }, "아직 SORF 항목이 없습니다."),
-			el("details", { class: "fin-more", open: !blocks.length || null }, el("summary", {}, "+ 새 SORF 항목"), add),
+				card("신청한 금액", money(sum("requested_cents"))), card("승인된 금액", money(sum("approved_cents"))),
+				card("우리 돈으로 산 것", money(sum("bought_cents"))), card("환급 받은 돈", money(sum("received_cents"))), card("환급 기다리는 돈", money(sum("refund_waiting_cents")))),
+			blocks.length ? blocks : el("p", { class: "fin-muted" }, "아직 SORF 신청이 없습니다."),
+			el("details", { class: "fin-more", open: !blocks.length || null }, el("summary", {}, "+ 새 SORF 신청"), add),
 		];
 	}
 
@@ -706,14 +774,14 @@ const players = (profiles as any[])
 				el("h3", {}, "4. 회비"),
 				el("p", {}, `납부 ${paid.length}명 ${money(sumBy(paid, "cents"))} · 미확인 ${unpaid.length}명 ${money(sumBy(unpaid, "cents"))} · 면제 ${B.dues.filter((d) => d.status === "waived").length}명`),
 				el("h3", {}, "5. SORF 지원금"),
-				table(["항목", "$신청", "$승인", "$받음", "$이 항목으로 쓴 돈"], liveGrants.map((g) => el("tr", {}, td(g.label), td(money(g.applied_cents), "num"), td(money(g.approved_cents), "num"), td(money(g.received_cents), "num"), td(money(g.linked_spending_cents), "num"))), "없습니다."),
+				table(["신청", "$신청", "$승인", "$우리 돈으로 산 것", "$환급 받음", "$환급 대기"], liveGrants.map((g) => el("tr", {}, td(`${g.label} (물품 ${g.items.length}개, 거절 ${g.counts.denied}개)`), td(money(g.requested_cents), "num"), td(money(g.approved_cents), "num"), td(money(g.bought_cents), "num"), td(money(g.received_cents), "num"), td(money(g.refund_waiting_cents), "num"))), "없습니다."),
 				el("h3", {}, "6. 행사별"),
 				table(["행사", "$들어온 돈", "$나간 돈", "$순수익"], B.events.filter((e) => !e.cancelled_at).map((e) => el("tr", {}, td(`${e.name}${e.event_date ? ` (${e.event_date})` : ""}`), td(money(e.income_cents), "num"), td(money(e.expense_cents), "num"), td(money(e.net_cents), "num"))), "없습니다."),
 				el("h3", {}, "7. 정산"),
 				el("p", {}, `송금 완료 ${reqPaid.length}건 ${money(sumBy(reqPaid, "cents"))} · 송금 대기 ${B.todo.requests_to_pay}건 ${money(t.to_pay_cents)} · 검토 대기 ${B.todo.requests_to_review}건`),
 				el("h3", {}, "8. 넘겨받는 사람이 확인할 것"),
 				el("ul", {},
-					el("li", {}, `아직 확인 안 된 회비 ${unpaid.length}명, 보내지 않은 정산 ${B.todo.requests_to_pay}건, 들어오지 않은 SORF ${money(sumBy(liveGrants, "waiting_cents"))}`),
+					el("li", {}, `아직 확인 안 된 회비 ${unpaid.length}명, 보내지 않은 정산 ${B.todo.requests_to_pay}건, 환급을 기다리는 SORF ${money(sumBy(liveGrants, "refund_waiting_cents"))}`),
 					el("li", {}, "은행 거래내역(명세서)은 동아리 폴더에 따로 보관돼 있어야 합니다. 이 보고서의 잔액과 은행 잔액을 함께 확인하세요."),
 					el("li", {}, "취소된 거래와 고친 기록은 거래 장부 CSV와 변경 기록에서 볼 수 있습니다.")),
 			),
@@ -852,6 +920,11 @@ const players = (profiles as any[])
 	.fin-src { display: block; color: var(--k-muted); font-size: 0.75rem; }
 	.fin-filters { display: grid; grid-template-columns: 2fr repeat(4, 1fr) auto; gap: 6px; align-items: center; margin: 6px 0; }
 	.fin-check { display: flex; align-items: center; gap: 6px; font-size: 0.85rem; color: var(--k-muted); white-space: nowrap; }
+	.fin-tick { white-space: nowrap; color: var(--k-muted); }
+	.fin-tick.is-on { color: #2f5a2a; font-weight: 600; }
+	.fin-pickitems { margin: 0; padding: 8px 10px; border: 1px solid var(--k-line); }
+	.fin-pickitems legend { padding: 0 4px; font-size: 0.85rem; color: var(--k-muted); }
+	.fin-pickitems label { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 0.92rem; }
 	.fin-pill.is-neg { background: #fbeee9; color: #8a3a1f; }
 	.fin-table .fin-budget-input { max-width: 130px; min-height: 36px; }
 	.fin-table tr.is-total td { font-weight: 700; border-top: 2px solid var(--k-ink); }
