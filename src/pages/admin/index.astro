@@ -61,6 +61,9 @@ const matchMinutes = {
 <script>
 	const API = "/api/league";
 	const QKEY = "kicks-admin-queue";
+	// A write still unsent after this long is worth telling the user about; a normal
+	// save takes well under a second and shouldn't flash a notice (it moved the page).
+	const STALE_MS = 4000;
 	const CKEY = "kicks-admin-clock";
 	const $ = (id) => document.getElementById(id);
 	const el = (tag, attrs = {}, ...kids) => {
@@ -116,9 +119,11 @@ const matchMinutes = {
 		const q = readQueue();
 		// Attendance and match status: only the latest value for the same row matters.
 		const same = (x) => x.kind === item.kind && x.key && x.key === item.key;
-		writeQueue([...q.filter((x) => !same(x)), item]);
+		writeQueue([...q.filter((x) => !same(x)), { at: Date.now(), ...item }]);
 		render();
 		flush();
+		// If it's still waiting a few seconds from now, the notice below shows up.
+		setTimeout(render, STALE_MS + 100);
 	}
 
 	async function flush() {
@@ -264,9 +269,10 @@ const matchMinutes = {
 			closed ? el("p", { class: "adm-note" }, "확정된 주차는 고칠 수 없어요. 틀린 게 있으면 회장에게 말해 주세요.") : null,
 		);
 		const box = $("adm-queue");
-		box.hidden = !q.length && !notes.length;
-		fill(box, 
-			q.length ? el("p", {}, `이 폰에 보내지 못한 기록 ${q.length}개 · 연결되면 자동으로 보내요`) : null,
+		const stale = q.filter((x) => Date.now() - (x.at ?? 0) > STALE_MS);
+		box.hidden = !stale.length && !notes.length;
+		fill(box,
+			stale.length ? el("p", {}, `이 폰에 보내지 못한 기록 ${q.length}개 · 연결되면 자동으로 보내요`) : null,
 			...notes.map((n) => el("p", { class: "is-warn" }, n)),
 			notes.length ? el("button", { type: "button", class: "adm-link", onclick: () => { notes.length = 0; render(); } }, "알림 지우기") : null,
 		);
@@ -313,7 +319,19 @@ const matchMinutes = {
 	const goalSeconds = (g) => g.elapsed_s ?? (g.minute != null ? g.minute * 60 - 1 : 1e6);
 	const mmss = (ms) => { const t = Math.floor(ms / 1000); return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`; };
 
+	/** Under the big clock: time left in the match, then how far past it. */
+	function timeLeftText(c) {
+		if (c.state === "idle") return "";
+		const left = matchMinutes() * 60000 - elapsedMs(c);
+		return left > 0 ? `남은 시간 ${mmss(left + 999)}` : `${matchMinutes()}분 지남 · +${mmss(-left)}`;
+	}
+
 	function tickClocks() {
+		for (const node of document.querySelectorAll("[data-clock-left]")) {
+			const c = clockOf(node.dataset.clockLeft);
+			node.textContent = timeLeftText(c);
+			node.classList.toggle("is-over", elapsedMs(c) >= matchMinutes() * 60000);
+		}
 		for (const node of document.querySelectorAll("[data-clock]")) {
 			const c = clockOf(node.dataset.clock);
 			const ms = elapsedMs(c);
@@ -358,7 +376,8 @@ const matchMinutes = {
 			$("adm-matches").scrollIntoView({ block: "start" });
 		};
 		const time = el("div", { class: `adm-clock${c.state === "live" ? " is-live" : ""}` },
-			el("span", { class: "adm-clock-time", "data-clock": m.match_id }, mmss(elapsedMs(c))));
+			el("span", { class: "adm-clock-time", "data-clock": m.match_id }, mmss(elapsedMs(c))),
+			c.state === "idle" ? null : el("span", { class: "adm-clock-left", "data-clock-left": m.match_id }, timeLeftText(c)));
 		const controls = el("div", { class: "adm-clock-controls" },
 			c.state === "idle" ? btn("킥오프", () => go({ state: "live", startedAt: Date.now(), pausedAt: null, pausedMs: 0 }), "is-primary is-big") : null,
 			c.state === "live" ? btn("일시정지", () => go({ ...c, state: "paused", pausedAt: Date.now() })) : null,
@@ -742,7 +761,8 @@ const matchMinutes = {
 	.adm-pill.is-done { background: var(--k-olive); color: #fff; }
 	.adm-note { margin: 6px 0; color: var(--k-muted); font-size: 0.85rem; }
 	.adm-note.is-info { padding: 10px 12px; background: #f6f7f3; color: var(--k-ink); }
-	.adm-queue { margin: 8px 0; padding: 10px 12px; border-left: 3px solid #c08a00; background: #fffaf0; font-size: 0.88rem; }
+	/* Floats over the bottom of the screen so it never pushes the page around. */
+	.adm-queue { position: fixed; left: 12px; right: 12px; bottom: 16px; z-index: 50; max-width: 560px; margin: 0 auto; padding: 10px 12px; border-left: 3px solid #c08a00; background: #fffaf0; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15); font-size: 0.88rem; }
 	.adm-queue p { margin: 2px 0; }
 	.adm-queue .is-warn { color: #8a1f1f; }
 	.adm-tabs { position: sticky; top: 0; z-index: 5; display: flex; margin: 6px 0 6px; border-bottom: 1px solid var(--k-line); background: #fff; }
@@ -774,7 +794,7 @@ const matchMinutes = {
 	.adm-sb .adm-clock { justify-content: center; margin-top: 0; }
 	.adm-sb .adm-clock-time, .adm-sb .adm-clock.is-live .adm-clock-time { flex: none; color: var(--k-ink); text-align: center; font-size: 4.6rem; line-height: 1.05; }
 	.adm-sb .adm-clock:not(.is-live) .adm-clock-time { color: #9a9a9a; }
-	.adm-sb .adm-clock-time.is-over { color: #b42318; }
+	.adm-sb .adm-clock .adm-clock-time.is-over { color: #b42318; }
 	.adm-detail .adm-add { gap: 6px; margin-top: 14px; }
 	.adm-detail .adm-add button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 84px; border: 0; font-size: 1.02rem; font-weight: 700; }
 	.adm-goal-team { font-size: 0.95rem; font-weight: 700; }
@@ -787,6 +807,9 @@ const matchMinutes = {
 	.adm-clock-controls .adm-clock-btn.is-big { min-height: 56px; font-size: 1.1rem; }
 	.adm-goal-list h3 { margin: 18px 0 2px; color: var(--k-muted); font-size: 0.82rem; }
 	.adm-goal-none { margin-top: 16px; text-align: center; }
+	.adm-sb .adm-clock { flex-direction: column; }
+	.adm-clock-left { margin-top: 2px; color: var(--k-muted); font-size: 0.88rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+	.adm-clock-left.is-over { color: #b42318; }
 	.adm-clock-reset { display: block; margin: 8px auto 0; padding: 6px; border: 0; background: none; color: var(--k-muted); font: inherit; font-size: 0.8rem; text-decoration: underline; cursor: pointer; }
 	.adm-clock-reset[data-armed="1"] { color: #b42318; font-weight: 600; }
 	.adm-clock-btn.is-armed { border-color: #b42318; background: #b42318; color: #fff; }
