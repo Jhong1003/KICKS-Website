@@ -11,15 +11,15 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 	<main class="adm">
 		<div class="adm-top">
 			<h1>기록 입력</h1>
-			<p class="adm-me" id="adm-me"></p>
+			<span id="adm-pill"></span>
 		</div>
 
 		<p class="adm-error" id="adm-error" hidden></p>
 
 		<div id="adm-body" hidden>
 			<div class="adm-pick">
-				<label>리그<select id="adm-league"></select></label>
-				<label>주차<select id="adm-week"></select></label>
+				<select id="adm-league" aria-label="리그"></select>
+				<select id="adm-week" aria-label="주차"></select>
 			</div>
 
 			<div class="adm-state" id="adm-state"></div>
@@ -35,6 +35,8 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 			<section data-pane="attendance" id="adm-attendance" hidden></section>
 			<section data-pane="approve" id="adm-approve" hidden></section>
 		</div>
+
+		<p class="adm-me" id="adm-me"></p>
 
 		<div class="adm-sheet" id="adm-sheet" hidden>
 			<div class="adm-sheet-box" role="dialog" aria-modal="true" aria-labelledby="adm-sheet-title">
@@ -245,10 +247,10 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 		if (!W) return;
 		const closed = W.approved;
 		const q = readQueue();
-		fill($("adm-state"), 
-			closed
-				? el("p", { class: "adm-pill is-done" }, "확정됨 · 사이트에 공개")
-				: el("p", { class: "adm-pill" }, "입력 중 · 아직 공개 안 됨"),
+		fill($("adm-pill"), closed
+			? el("span", { class: "adm-pill is-done" }, "확정됨 · 공개")
+			: el("span", { class: "adm-pill" }, "입력 중 · 공개 전"));
+		fill($("adm-state"),
 			closed ? el("p", { class: "adm-note" }, "확정된 주차는 고칠 수 없어요. 틀린 게 있으면 회장에게 말해 주세요.") : null,
 		);
 		const box = $("adm-queue");
@@ -542,12 +544,14 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 </script>
 
 <style is:global>
-	.adm { max-width: 760px; margin: 0 auto; padding: 28px 16px 96px; }
-	.adm-top h1 { margin: 2px 0 4px; font-size: 2rem; }
-	.adm-me { margin: 0; color: var(--k-muted); font-size: 0.85rem; }
+	.adm { max-width: 760px; margin: 0 auto; padding: 16px 16px 96px; }
+	.adm-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+	.adm-top h1 { margin: 0; font-size: 1.35rem; }
+	.adm-top .adm-pill { margin: 0; }
+	.adm-me { margin: 28px 0 0; color: var(--k-muted); font-size: 0.8rem; }
 	.adm-error { margin: 20px 0; padding: 14px; border: 1px solid #e0b4b4; background: #fff6f6; color: #8a1f1f; }
-	.adm-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 22px 0 12px; }
-	.adm-pick label { display: grid; gap: 4px; font-size: 0.8rem; color: var(--k-muted); }
+	.adm-pick { display: grid; grid-template-columns: 1.4fr 1fr; gap: 8px; margin: 10px 0 4px; }
+	.adm-pick select { min-height: 40px; padding: 6px 8px; font-size: 0.95rem; }
 	.adm select, .adm input { width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid var(--k-line); border-radius: 0; background: #fff; font: inherit; font-size: 1rem; color: var(--k-ink); }
 	.adm-pill { display: inline-block; margin: 0 0 6px; padding: 4px 10px; border-radius: 999px; background: #f1f3ed; color: var(--k-olive); font-size: 0.82rem; font-weight: 600; }
 	.adm-pill.is-done { background: var(--k-olive); color: #fff; }
@@ -556,7 +560,7 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 	.adm-queue { margin: 8px 0; padding: 10px 12px; border-left: 3px solid #c08a00; background: #fffaf0; font-size: 0.88rem; }
 	.adm-queue p { margin: 2px 0; }
 	.adm-queue .is-warn { color: #8a1f1f; }
-	.adm-tabs { position: sticky; top: 0; z-index: 5; display: flex; margin: 14px 0 6px; border-bottom: 1px solid var(--k-line); background: #fff; }
+	.adm-tabs { position: sticky; top: 0; z-index: 5; display: flex; margin: 6px 0 6px; border-bottom: 1px solid var(--k-line); background: #fff; }
 	.adm-tabs button { flex: 1; min-height: 46px; border: 0; border-bottom: 2px solid transparent; background: none; font: inherit; font-weight: 600; color: var(--k-muted); cursor: pointer; }
 	.adm-tabs button[aria-selected="true"] { border-bottom-color: var(--k-olive); color: var(--k-ink); }
 	.adm h2 { margin: 22px 0 8px; font-size: 1.05rem; }
