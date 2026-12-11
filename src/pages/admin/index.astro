@@ -350,9 +350,12 @@ const matchMinutes = {
 				return;
 			}
 			setClock(m.match_id, { ...c, state: "done", pausedAt: c.state === "live" ? Date.now() : c.pausedAt });
+			// Back to the match list, ready to pick the next match.
+			openMatch = null;
 			if (st !== "played") {
 				enqueue({ id: newId(), kind: "status", key: m.match_id, path: "match-status", label: `${matchLabel(m)} 상태`, body: { matchId: m.match_id, status: "played" } });
 			} else render();
+			$("adm-matches").scrollIntoView({ block: "start" });
 		};
 		const time = el("div", { class: `adm-clock${c.state === "live" ? " is-live" : ""}` },
 			el("span", { class: "adm-clock-time", "data-clock": m.match_id }, mmss(elapsedMs(c))));
