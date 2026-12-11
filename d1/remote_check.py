@@ -1,17 +1,18 @@
 """Check the REAL kicks-league D1 against the Sheet.
 
-Reads the public snapshot exported from the remote database with
-    npx wrangler d1 execute kicks-league --remote --file d1/public_snapshot.sql --json > d1/out/remote_snapshot.json
-and checks, like d1/roundtrip_check.py does for a local copy, that the
+Reads the public snapshot from the remote database (through wrangler, so you
+need to be logged in to the club's Cloudflare account) and checks, like d1/roundtrip_check.py does for a local copy, that the
 Sheet tabs rebuilt from it are identical to the Sheet right now and that
 every generated site file comes out byte-for-byte the same.
 
-    python d1/remote_check.py d1/out/remote_snapshot.json
+    python3 d1/remote_check.py            # asks the remote D1 itself
+    python3 d1/remote_check.py FILE.json  # or checks a saved `wrangler --json` export
 """
 from __future__ import annotations
 
 import filecmp
 import json
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -31,8 +32,22 @@ def load_snapshot(path: Path) -> dict:
     return json.loads(data) if isinstance(data, str) else data
 
 
+def fetch_remote() -> Path:
+    """Run d1/public_snapshot.sql on the remote kicks-league D1. Comment lines
+    are dropped first: wrangler reads a --command starting with "--" as a flag."""
+    sql = "\n".join(line for line in s2d.SNAPSHOT_SQL.read_text().splitlines() if not line.lstrip().startswith("--"))
+    out = Path(__file__).resolve().parent / "out" / "remote_snapshot.json"
+    out.parent.mkdir(exist_ok=True)
+    result = subprocess.run(["npx", "wrangler", "d1", "execute", "kicks-league", "--remote", "--json", "--command", sql],
+                            capture_output=True, text=True)
+    if result.returncode != 0:
+        sys.exit("wrangler failed:\n" + result.stdout + result.stderr)
+    out.write_text(result.stdout, encoding="utf-8")
+    return out
+
+
 def main() -> int:
-    path = Path(sys.argv[1] if len(sys.argv) > 1 else "d1/out/remote_snapshot.json")
+    path = Path(sys.argv[1]) if len(sys.argv) > 1 else fetch_remote()
     snapshot = load_snapshot(path)
     print(f"Remote snapshot: published_version {snapshot['published_version']}, "
           + ", ".join(f"{k} {len(v)}" for k, v in snapshot.items() if isinstance(v, list)))
