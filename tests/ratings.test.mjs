@@ -101,3 +101,19 @@ test('old sessions close', async () => {
   assert.equal((await call(e, { query: `?s=${id}` })).status, 404);
   assert.deepEqual((await call(e, { query: '?list=1', staff: true })).data.sessions, []);
 });
+
+test('roster: earlier names keep their place; missing ones are hidden; new ones go at the end', async () => {
+  const e = env();
+  const made = await call(e, { body: { action: 'create', players: [['A', 0], ['B', 0], ['C', 1]] }, owner: true });
+  const id = made.data.id;
+  const bad = await call(e, { body: { action: 'roster', s: id, players: [['B', 0], ['A', 0], ['C', 1]] }, owner: true });
+  assert.equal(bad.status, 400, 'reordering earlier names is refused');
+  const board = await call(e, { body: { action: 'roster', s: id, players: [['A', 0], ['B', 0], ['C', 1], ['D', 1]] }, board: true });
+  assert.equal(board.status, 401);
+  const ok = await call(e, { body: { action: 'roster', s: id, players: [['A', 0], ['B', 0, 1], ['C', 0], ['D', 1]] }, owner: true });
+  assert.equal(ok.status, 200);
+  const got = await call(e, { query: `?s=${id}` });
+  assert.deepEqual(got.data.players, [['A', 0], ['B', 0, 1], ['C', 0], ['D', 1]]);
+  const list = await call(e, { query: '?list=1', owner: true });
+  assert.equal(list.data.sessions[0].players, 3, 'hidden names are not counted');
+});

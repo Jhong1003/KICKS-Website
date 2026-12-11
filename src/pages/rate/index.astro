@@ -85,6 +85,7 @@ import T from "../../components/T.astro";
 
 	type Draft = { who: string; s: Record<string, number>; c: Comparison[]; sentAt: number | null; dirty: boolean };
 	let players: RatePlayer[] = [];
+	let hiddenSet = new Set<number>();
 	let draft: Draft = { who: "", s: {}, c: [], sentAt: null, dirty: false };
 	let cur: [number, number] | null = null;
 	const skipped = new Set<string>();
@@ -123,6 +124,7 @@ import T from "../../components/T.astro";
 	}
 
 	function status() {
+		if (players.length) drawCount();
 		const el = $("rate-status");
 		const n = `${Object.keys(draft.s).length}`;
 		const counts = n !== "0" ? L(`${n} scored · ${draft.c.length} picks`, `점수 ${n}명 · 비교 ${draft.c.length}번`) : L(`${draft.c.length} picks`, `${draft.c.length}문항`);
@@ -181,9 +183,19 @@ import T from "../../components/T.astro";
 		return `${esc(players[i][0])}${players[i][1] ? `<small>${L("New", "신입")}</small>` : ""}`;
 	}
 
+	function drawCount() {
+		const n = draft.c.length;
+		$("pk-bar").style.width = `${Math.min(100, (n / QUESTIONS) * 100)}%`;
+		$("pk-count").innerHTML = n < QUESTIONS
+			? `${n} / ${QUESTIONS}`
+			: draft.sentAt && !draft.dirty
+				? `<b>${L("Sent — thank you! 🙂", "보냈어요, 고마워요! 🙂")}</b> ${L(`More picks make the teams fairer (${n} so far).`, `더 해주시면 팀 밸런스가 더 정확해져요 (지금 ${n}개).`)}`
+				: `<b>${L(`${QUESTIONS} done! Be sure to press “Send” below.`, `${QUESTIONS}문항 완료! 아래 ‘보내기’ 꼭 눌러주세요.`)}</b> ${L(`More picks make the teams fairer (${n} so far).`, `더 해주시면 팀 밸런스가 더 정확해져요 (지금 ${n}개).`)}`;
+	}
+
 	function showPair(again?: [number, number]) {
 		// Undo shows the pair that was just answered again, not a new random one.
-		cur = again ?? nextPair(players.length, draft.c, skipped);
+		cur = again ?? nextPair(players.length, draft.c, skipped, Math.random, hiddenSet);
 		if (!cur) noMorePairs = true;
 		if (!cur) {
 			$("pk-a").innerHTML = L("All pairs done", "다 비교했어요");
@@ -192,11 +204,7 @@ import T from "../../components/T.astro";
 			$("pk-a").innerHTML = label(cur[0]);
 			$("pk-b").innerHTML = label(cur[1]);
 		}
-		const n = draft.c.length;
-		$("pk-bar").style.width = `${Math.min(100, (n / QUESTIONS) * 100)}%`;
-		$("pk-count").innerHTML = n >= QUESTIONS
-			? `<b>${L(`${QUESTIONS} done! Be sure to press “Send” below.`, `${QUESTIONS}문항 완료! 아래 ‘보내기’ 꼭 눌러주세요.`)}</b> ${L(`More picks make the teams fairer (${n} so far).`, `더 해주면 팀 밸런스가 더 정확해져요 (지금 ${n}개).`)}`
-			: `${n} / ${QUESTIONS}`;
+		drawCount();
 	}
 
 	function pick(result: number) {
@@ -235,7 +243,9 @@ import T from "../../components/T.astro";
 			if (!response.ok) throw new Error(String(response.status));
 			const data = await response.json();
 			players = data.players;
-			$("rate-session").innerHTML = (["선수 평가", "팀 밸런스"].includes(data.title) ? "" : esc(data.title) + " · ") + L(`${players.length} players`, `선수 ${players.length}명`);
+			hiddenSet = new Set(players.map((p, i) => (p[2] ? i : -1)).filter((i) => i >= 0));
+			const live = players.length - hiddenSet.size;
+			$("rate-session").innerHTML = (["선수 평가", "팀 밸런스"].includes(data.title) ? "" : esc(data.title) + " · ") + L(`${live} players`, `선수 ${live}명`);
 		} catch {
 			fail("Couldn't load the rating. Try again in a moment.", "평가를 불러오지 못했어요. 잠시 후 다시 열어주세요.");
 			return;

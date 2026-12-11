@@ -130,7 +130,7 @@ export interface RatedPlayer {
 
 /** Combine every rater's scores into one score per player. */
 export function aggregateRatings(
-	players: [string, number][],
+	players: [string, number, number?][],
 	results: RaterResult[],
 	newbieRange: [number, number],
 	usePicks = true,

@@ -1,7 +1,8 @@
 // Shared by /rate (raters) and /rate/admin (staff). See AGENTS.md, "Player ratings".
 
 /** [name, newbie 0|1] */
-export type RatePlayer = [string, number];
+/** [name, newbie 0|1, hidden 0|1 (left the club; kept so earlier answers still line up)] */
+export type RatePlayer = [string, number, number?];
 /** [a, b, result]: 0 = a better, 1 = b better, 2 = about the same. */
 export type Comparison = [number, number, number];
 
@@ -55,14 +56,15 @@ export function parseRoster(text: string): RatePlayer[] {
 const key = (a: number, b: number) => (a < b ? `${a}-${b}` : `${b}-${a}`);
 
 /** Next pair: the least-compared player against a partner they haven't met yet (skipped pairs count as met). */
-export function nextPair(n: number, comps: Comparison[], skipped: Set<string>, rand = Math.random): [number, number] | null {
-	if (n < 2) return null;
+export function nextPair(n: number, comps: Comparison[], skipped: Set<string>, rand = Math.random, hidden: Set<number> = new Set()): [number, number] | null {
+	const live = [...Array(n).keys()].filter((i) => !hidden.has(i));
+	if (live.length < 2) return null;
 	const cnt = new Array(n).fill(0);
 	const seen = new Set(skipped);
 	comps.forEach(([a, b]) => { cnt[a]++; cnt[b]++; seen.add(key(a, b)); });
-	const order = [...Array(n).keys()].sort((x, y) => cnt[x] - cnt[y] || rand() - 0.5);
+	const order = [...live].sort((x, y) => cnt[x] - cnt[y] || rand() - 0.5);
 	for (const a of order) {
-		const opts = [...Array(n).keys()].filter((b) => b !== a && !seen.has(key(a, b)));
+		const opts = live.filter((b) => b !== a && !seen.has(key(a, b)));
 		if (!opts.length) continue;
 		opts.sort((x, y) => cnt[x] - cnt[y] || rand() - 0.5);
 		const b = opts[Math.floor(rand() * Math.min(3, opts.length))];

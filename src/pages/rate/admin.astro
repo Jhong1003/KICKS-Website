@@ -64,7 +64,7 @@ const lastLeague = all.filter((p) => p.leagues.some((l) => l.league === latestLe
 					<button type="button" class="ra-small" id="ra-refresh"><T en="Refresh" ko="새로고침" /></button>
 				</div>
 				<ul id="ra-list" class="ra-list"></ul>
-				<T as="p" class="ra-note" en="Links close after 180 days." ko="링크는 180일 뒤에 닫혀요." />
+				<T as="p" class="ra-note" en="A link closes 180 days after it was made or its names were last edited." ko="링크는 만들거나 명단을 마지막으로 수정한 날부터 180일 뒤에 닫혀요." />
 			</div>
 		</section>
 	</main>
@@ -72,7 +72,7 @@ const lastLeague = all.filter((p) => p.leagues.some((l) => l.league === latestLe
 
 <script>
 	import { bilingualHtml as L } from "../../lib/i18n";
-	import { parseRoster } from "../../lib/rate";
+	import { parseRoster, type RatePlayer } from "../../lib/rate";
 
 	type Session = { id: string; title: string; players: number; raters: number; created_at: number };
 	type Result = { who: string; scored: number; picks: number; updated_at: number };
@@ -88,6 +88,7 @@ const lastLeague = all.filter((p) => p.leagues.some((l) => l.league === latestLe
 	const day = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 	const when = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 	const open = new Map<string, Result[]>();
+	const editing = new Map<string, { players: RatePlayer[]; text: string; hidden: string[] }>();
 	let armed = "";
 
 	function error(en: string, ko: string) {
@@ -123,6 +124,7 @@ const lastLeague = all.filter((p) => p.leagues.some((l) => l.league === latestLe
 	function renderList(sessions: Session[]) {
 		$("ra-list").innerHTML = sessions.length ? sessions.map((s) => {
 			const rows = open.get(s.id);
+			const edit = editing.get(s.id);
 			return `<li class="ra-item" data-id="${s.id}">
 				<div class="ra-item-head">
 					<div><p class="ra-item-title">${esc(s.title)}</p>
@@ -130,9 +132,16 @@ const lastLeague = all.filter((p) => p.leagues.some((l) => l.league === latestLe
 				</div>
 				<div class="ra-row">
 					<button type="button" class="ra-small" data-act="link">${L("Copy link", "링크 복사")}</button>
+					<button type="button" class="ra-small" data-act="edit">${edit ? L("Close", "닫기") : L("Edit names", "명단 수정")}</button>
 					<button type="button" class="ra-small" data-act="show">${rows ? L("Hide", "접기") : L("Who answered", "응답한 사람")}</button>
 					<button type="button" class="ra-small ra-danger" data-act="delete">${armed === s.id ? L("Tap again to delete", "한 번 더 누르면 삭제") : L("Delete", "삭제")}</button>
 				</div>
+				${edit ? `<div class="ra-edit">
+					<p class="ra-note">${L("One name per line. Add new people as “Name (신입)”. Delete a line for anyone who left — their earlier answers stay, and they come back if you add the name again.", "한 줄에 한 명. 신입은 “이름 (신입)”으로 추가하고, 나간 사람은 줄을 지우세요. 지워도 예전 응답은 남고, 이름을 다시 넣으면 돌아와요.")}</p>
+					<textarea rows="10" data-edit-text>${esc(edit.text)}</textarea>
+					${edit.hidden.length ? `<p class="ra-note">${L("Hidden now", "지금 숨긴 선수")}: ${edit.hidden.map(esc).join(", ")}</p>` : ""}
+					<div class="ra-row"><button type="button" class="ra-small ra-main" data-act="save">${L("Save names", "명단 저장")}</button></div>
+				</div>` : ""}
 				${rows ? `<ul class="ra-raters">${rows.length ? rows.map((r) => `<li><b>${esc(r.who)}</b> · ${L(`${r.scored} scored, ${r.picks} picks`, `점수 ${r.scored}명, 비교 ${r.picks}번`)} · ${when.format(new Date(r.updated_at))}</li>`).join("") : `<li>${L("No one yet.", "아직 아무도 안 했어요.")}</li>`}</ul>` : ""}
 			</li>`;
 		}).join("") : `<li class="ra-note">${L("No surveys yet.", "아직 만든 설문이 없어요.")}</li>`;
@@ -213,6 +222,37 @@ const lastLeague = all.filter((p) => p.leagues.some((l) => l.league === latestLe
 		if (act !== "delete") armed = "";
 		try {
 			if (act === "link") return copy(linkFor(id), "Copied ✓", "복사됨 ✓", button);
+			if (act === "edit") {
+				if (editing.has(id)) { editing.delete(id); return refresh(); }
+				const response = await fetch(`/api/ratings?s=${id}`);
+				if (!response.ok) throw new Error(String(response.status));
+				const { players } = await response.json() as { players: RatePlayer[] };
+				editing.set(id, {
+					players,
+					text: players.filter((p) => !p[2]).map(([n, nb]) => (nb ? `${n} (신입)` : n)).join("\n") + "\n",
+					hidden: players.filter((p) => p[2]).map((p) => p[0]),
+				});
+				return refresh();
+			}
+			if (act === "save") {
+				const edit = editing.get(id); if (!edit) return;
+				const text = button.closest(".ra-item")!.querySelector<HTMLTextAreaElement>("[data-edit-text]")!.value;
+				const wanted = parseRoster(text);
+				const want = new Map(wanted.map(([n, nb]) => [n, nb]));
+				// Earlier names keep their place (answers point at it); missing ones are hidden.
+				const next: RatePlayer[] = edit.players.map(([n, nb]) => (want.has(n) ? [n, want.get(n)!] : [n, nb, 1]));
+				for (const [n, nb] of wanted) if (!edit.players.some((p) => p[0] === n)) next.push([n, nb]);
+				if (next.filter((p) => !p[2]).length < 2) return error("Keep at least two names.", "최소 2명은 남겨주세요.");
+				const response = await fetch("/api/ratings", {
+					method: "POST",
+					headers: { ...auth(), "Content-Type": "application/json" },
+					body: JSON.stringify({ action: "roster", s: id, players: next }),
+				});
+				if (response.status === 401) return locked();
+				if (!response.ok) throw new Error(String(response.status));
+				editing.delete(id);
+				return refresh();
+			}
 			if (act === "show") {
 				if (open.has(id)) open.delete(id);
 				else { const data = await results(id); if (!data) return; open.set(id, data.raters); }
@@ -250,7 +290,7 @@ const lastLeague = all.filter((p) => p.leagues.some((l) => l.league === latestLe
 	refresh();
 </script>
 
-<style>
+<style is:global>
 	.ra {
 		max-width: 720px;
 	}
@@ -261,6 +301,8 @@ const lastLeague = all.filter((p) => p.leagues.some((l) => l.league === latestLe
 	.ra-made input { flex: 1; min-width: 0; min-height: 40px; padding: 0 10px; border: 1px solid var(--color-sage, #ddd); font: inherit; }
 	.ra-made { border-color: #2e8b57; }
 	.ra-card,
+	.ra-edit { margin-top: 12px; }
+	.ra-edit textarea { width: 100%; margin-top: 6px; padding: 10px; border: 1px solid var(--color-sage); font: inherit; }
 	.ra-item {
 		margin-top: 20px;
 		padding: 16px;

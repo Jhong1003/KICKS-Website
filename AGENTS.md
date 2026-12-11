@@ -945,6 +945,16 @@ codes.
 One-time setup before deploying: `npx wrangler d1 migrations apply kicks-visits --remote`.
 Tests: `node --test tests/ratings.test.mjs`.
 
+### One survey link, edited over time
+
+A survey is meant to be kept and reused: "명단 수정" on /rate/admin edits its
+names (POST `{action:'roster'}`). Answers point at name positions, so earlier
+names keep their place and are only hidden (`[name, newbie, 1]`); new names go
+at the end. Hidden names are skipped in the survey and left off teams, but their
+picks still count. Editing also restarts the 180-day clock. The survey page
+asks only "who's better?": Send (and auto-save) opens after 40 picks, then
+shows a thank-you; people can keep going.
+
 ### Team balance (/rate/balance)
 
 Owner-only page (owner key, kept as `kicks-ratings-owner-key` in sessionStorage)
@@ -986,9 +996,9 @@ tests `node --test tests/team-balance.test.mjs`.
   leaves that person out of every score; tapping a player in someone's card
   leaves just that person's answers about that player out (scores and picks).
   Both are kept per session in localStorage; the stored answers never change.
-- Staff inputs (GK, locks, weeks, leave-outs) are kept in localStorage per
-  player list (`kicks-balance-r<hash of sorted names>`, falling back to the old
-  `kicks-balance-<session>`), so surveys with the same names share them; the
+- Staff inputs (GK, positions, locks, weeks; per-player ones keyed by name) are
+  kept once in localStorage `kicks-balance-settings` (first load falls back to the
+  older per-roster key), so they carry over when names change; the
   leave-outs ("계산에서 빼기", single players) are kept once for all surveys in
   `kicks-balance-leaveouts`; confirmed records in `kicks-balance-records`
   (last 20). CSV export has team and name only.
