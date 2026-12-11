@@ -141,6 +141,89 @@ the visitor's actual date, then patch classes/text/visibility to match.
 The server-rendered version (as of build time) is still there as the
 no-JS fallback and first paint.
 
+### Moving league data to SQL (D1)
+
+The Sheet is still the source of truth; nothing on the site reads D1 league
+data yet. League records go in their **own D1 database, `kicks-league`**
+(migrations in `migrations-league/`), never in `kicks-visits`: perks,
+reactions, game boards and the private ratings stay apart, so a league
+restore never touches them. Steps, each gated by its checks passing: schema
+and write rules → remote D1 + public read → one match end to end on a phone
+(Access login, owner approval, correction) → publish safety and SP27 setup
+→ a full-week rehearsal and a restore drill → switch the source to D1.
+
+- Schema: [migrations-league/0001_league_core.sql](migrations-league/0001_league_core.sql) —
+  seasons, leagues, teams, players, matches (`status` scheduled / played /
+  cancelled), league_weeks (`draft_version`, `approved_at`), publish_state
+  (`published_version`), goal_events, attendance (games + team per week),
+  weekly_totals (FA26-L1's typed weekly totals), squad_moves (transfers.json),
+  schedule_events, awards + award_winners, issues, accounts, change_log.
+- **Write rules** ([src/lib/league-writes.js](src/lib/league-writes.js),
+  tests [tests/league-writes.test.mjs](tests/league-writes.test.mjs)): each
+  operation is one D1 batch. A goal carries the phone's `client_id` (UNIQUE,
+  same on every resend); every batch run gets a **fresh** server `write_id`,
+  stamped only on rows it really changed, and the week's `draft_version` bump
+  and the change_log row run only where that `write_id` is found — so a
+  resend, a no-op or a refused write leaves no trace. Never reuse a
+  `write_id`. A week is open for managers until the owner approves it at the
+  `draft_version` they reviewed (otherwise 409, "stale"); approval is blocked
+  by a live goal with no scorer, a match still `scheduled`, no attendance at
+  all, or a (non-inactive) player of the previous attended week not yet
+  marked present or absent this week, and it writes played
+  matches' scores from their live goals, keeps cancelled ones scoreless, and
+  bumps `published_version`. Goals are voided, never deleted. A goal stores
+  the team whose score went up (`for_team_id`); the scorer's team that week
+  comes from attendance.
+- **API** [functions/api/league.js](functions/api/league.js) (`/api/league/*`,
+  Worker-first, binding `LEAGUE_DB`): `GET me`, `GET week?league=&week=` (the
+  week for the entry / approval screens, with last week's squad offered before
+  anyone is marked, and `problems`: `block` ones also stop the approval,
+  `check` ones are worth a look), `POST goal`, `goal/void`, `attendance`,
+  `match-status`, and `approve` (owner only). POSTs need same-origin +
+  `X-Kicks-League: 1`. Sign-in is **Cloudflare Access**; the Worker also
+  verifies the Access JWT itself (`ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` vars),
+  since `workers_dev` is on and that address skips Access, and the email must
+  be an enabled row in `accounts` (owner / manager). `LEAGUE_DEV_EMAIL`
+  stands in for it only on localhost (`wrangler dev`). Tests:
+  `node --test tests/league-api.test.mjs`.
+- **Admin page** [src/pages/admin/index.astro](src/pages/admin/index.astro)
+  (`/admin/`, Korean only, behind the same Access app): 경기·골 (status
+  경기 전 / 끝남 / 취소, goals by tapping scorer then assist, ✕ voids with a
+  reason), 출석 (tap a name: present = the team's games that week, absent =
+  0; last week's squad is offered unmarked; 확정 waits until everyone is
+  marked), and 확인·확정 for the owner (the
+  weekly sign-off is called **확정** on screen). Every write is queued in the
+  phone's localStorage until the server answers, so a weak signal never
+  loses a goal; resends are safe through `client_id`. Each match has the old
+  match log's clock (킥오프 / 일시정지 / 재개 / 경기 종료, kept on the phone in
+  localStorage `kicks-admin-clock`; 경기 종료 marks the match played): tapping
+  "+ 팀 골" fixes the goal's time from it, shown and stored to the second —
+  `goal_events.elapsed_s` (migration 0002; 5'20" = 320), with `minute` still
+  the elapsed minute (6) so everything reading minutes is unchanged. No fixed
+  amount is taken off for the tap delay: measure it against the match videos
+  first. Showing seconds on the public site comes with the switch to D1.
+- **Real-D1 check** [d1/remote_write_test.mjs](d1/remote_write_test.mjs):
+  `node d1/remote_write_test.mjs` runs the Worker on your computer
+  ([wrangler.league-test.jsonc](wrangler.league-test.jsonc), never deployed)
+  against the real kicks-league D1 and sends it the write cases, two copies of
+  one goal at once included, in a throwaway league `ZZ99-L1`; it puts back
+  its rows, change_log lines and `published_version` (saved first in
+  `d1/out/`, so an interrupted run is undone by the next). `--local` runs the
+  same on wrangler's local D1.
+- [d1/public_snapshot.sql](d1/public_snapshot.sql): everything the site is
+  built from in **one SELECT** (one consistent point in time), approved weeks
+  only — drafts never reach the site until approval.
+- [d1/sheet_to_d1.py](d1/sheet_to_d1.py) copies the Sheet tabs plus
+  schedule.json, team-info.json, transfers.json and awards.json in
+  (`python d1/sheet_to_d1.py` writes `d1/out/seed.sql`, not committed; every
+  Sheet week is imported as approved), and reads them back.
+- [d1/roundtrip_check.py](d1/roundtrip_check.py) loads everything into a
+  throwaway SQLite with all constraints on, checks the tabs and JSON read
+  back — from the tables and from the public snapshot — are identical to the
+  originals, then runs the whole pipeline on the Sheet, the tables and the
+  snapshot and checks every generated file is byte-for-byte the same. Run it,
+  and `node --test tests/league-writes.test.mjs`, after any change here.
+
 ### Google Sheets → Python → JSON pipeline
 
 The League pages (standings, match results/fixtures, player leaderboard)

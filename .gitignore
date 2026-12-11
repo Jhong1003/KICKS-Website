@@ -30,3 +30,4 @@ pnpm-debug.log*
 # report slides (scripts/make_report.mjs output)
 report/out/
 og/out/
+d1/out/

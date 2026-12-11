@@ -10,7 +10,7 @@ test('existing Worker, assets, URLs and actual D1 binding configuration', () => 
   assert.equal(config.name, 'kicks-website');
   assert.equal(config.main, 'worker/index.js');
   assert.equal(config.assets.directory, './dist');
-  assert.deepEqual(config.assets.run_worker_first, ['/api/visits', '/api/perks/*', '/api/reactions', '/api/keeper', '/api/freekick', '/api/ratings']);
+  assert.deepEqual(config.assets.run_worker_first, ['/api/visits', '/api/perks/*', '/api/reactions', '/api/keeper', '/api/freekick', '/api/ratings', '/api/league', '/api/league/*']);
   assert.equal(config.workers_dev, true);
   assert.equal(config.preview_urls, true);
   assert.equal(config.keep_vars, true);
@@ -19,6 +19,9 @@ test('existing Worker, assets, URLs and actual D1 binding configuration', () => 
   assert.deepEqual(config.d1_databases, [{
     binding: 'VISITS_DB', database_name: 'kicks-visits',
     database_id: 'bc3cc827-6e9c-43b1-a092-f40636eded48', migrations_dir: 'migrations',
+  }, {
+    binding: 'LEAGUE_DB', database_name: 'kicks-league',
+    database_id: 'e957989e-ef3b-4842-b8ef-bf98fa026f12', migrations_dir: 'migrations-league',
   }]);
 });
 

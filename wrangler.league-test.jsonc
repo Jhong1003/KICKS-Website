@@ -1,0 +1,19 @@
+// Only for d1/remote_write_test.mjs: runs this Worker on your computer
+// (`wrangler dev`) against the REAL kicks-league D1, to check the league
+// write rules on real D1 batches. No static assets, no other databases.
+// Never deployed (`wrangler deploy` uses wrangler.jsonc).
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "kicks-website-league-test",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-07-01",
+  "d1_databases": [
+    {
+      "binding": "LEAGUE_DB",
+      "database_name": "kicks-league",
+      "database_id": "e957989e-ef3b-4842-b8ef-bf98fa026f12",
+      "migrations_dir": "migrations-league",
+      "remote": true
+    }
+  ]
+}

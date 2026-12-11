@@ -1,0 +1,725 @@
+---
+// League record entry (managers) and weekly approval (owner).
+// Signed in with Cloudflare Access; everything goes through /api/league
+// (functions/api/league.js). See AGENTS.md "Moving league data to SQL (D1)".
+// Goals are kept on the phone until the server confirms them, so a weak
+// signal at the field never loses one; resending is safe (client_id).
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import leagueConfig from "../../data/league-config.json";
+
+// Match length per league for the clock (league-config: "_default" + overrides).
+const cfg = leagueConfig as Record<string, any>;
+const matchMinutes = {
+	_default: cfg._default.match_minutes,
+	...Object.fromEntries(Object.entries(cfg).filter(([k]) => !k.startsWith("_")).map(([k, v]) => [k, v.match_minutes ?? cfg._default.match_minutes])),
+};
+---
+
+<BaseLayout title="기록 입력 | KICKS" description="KICKS 운영진 기록 입력" noindex defaultLang="ko">
+	<main class="adm" data-match-minutes={JSON.stringify(matchMinutes)}>
+		<div class="adm-top">
+			<h1>기록 입력</h1>
+			<span id="adm-pill"></span>
+		</div>
+
+		<p class="adm-error" id="adm-error" hidden></p>
+
+		<div id="adm-body" hidden>
+			<div class="adm-pick">
+				<select id="adm-league" aria-label="리그"></select>
+				<select id="adm-week" aria-label="주차"></select>
+			</div>
+
+			<div class="adm-state" id="adm-state"></div>
+			<div class="adm-queue" id="adm-queue" hidden></div>
+
+			<div class="adm-tabs" role="tablist">
+				<button type="button" role="tab" data-tab="matches" aria-selected="true">경기·골</button>
+				<button type="button" role="tab" data-tab="attendance" aria-selected="false">출석</button>
+				<button type="button" role="tab" data-tab="approve" aria-selected="false" id="adm-tab-approve" hidden>확인·확정</button>
+			</div>
+
+			<section data-pane="matches" id="adm-matches"></section>
+			<section data-pane="attendance" id="adm-attendance" hidden></section>
+			<section data-pane="approve" id="adm-approve" hidden></section>
+		</div>
+
+		<p class="adm-me" id="adm-me"></p>
+
+		<div class="adm-sheet" id="adm-sheet" hidden>
+			<div class="adm-sheet-box" role="dialog" aria-modal="true" aria-labelledby="adm-sheet-title">
+				<div class="adm-sheet-head">
+					<h2 id="adm-sheet-title"></h2>
+					<button type="button" class="adm-x" id="adm-sheet-close" aria-label="닫기">✕</button>
+				</div>
+				<div id="adm-sheet-body"></div>
+			</div>
+		</div>
+	</main>
+</BaseLayout>
+
+<script>
+	const API = "/api/league";
+	const QKEY = "kicks-admin-queue";
+	const CKEY = "kicks-admin-clock";
+	const $ = (id) => document.getElementById(id);
+	const el = (tag, attrs = {}, ...kids) => {
+		const n = document.createElement(tag);
+		for (const [k, v] of Object.entries(attrs)) {
+			if (v == null || v === false) continue;
+			if (k === "class") n.className = v;
+			else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+			else n.setAttribute(k, v === true ? "" : v);
+		}
+		for (const kid of kids.flat()) if (kid != null && kid !== false) n.append(kid);
+		return n;
+	};
+
+	// replaceChildren would print a left-out (null) piece as the word "null".
+	const fill = (node, ...kids) => node.replaceChildren(...kids.flat().filter((k) => k != null && k !== false));
+
+	let me = null;
+	let W = null; // the open week, as GET /week returns it
+	let tab = "matches";
+
+	// ---------- talking to the server ----------
+
+	async function get(path) {
+		const res = await fetch(`${API}/${path}`, { credentials: "same-origin" });
+		if (res.status === 401) throw new Error("sign_in");
+		const data = await res.json();
+		if (!res.ok) throw new Error(data.error || "server");
+		return data;
+	}
+
+	async function post(path, body) {
+		const res = await fetch(`${API}/${path}`, {
+			method: "POST",
+			credentials: "same-origin",
+			headers: { "Content-Type": "application/json", "X-Kicks-League": "1" },
+			body: JSON.stringify(body),
+		});
+		let data = {};
+		try { data = await res.json(); } catch {}
+		return { ok: res.ok, status: res.status, data };
+	}
+
+	// ---------- the send queue (kept on this phone until the server answers) ----------
+
+	const readQueue = () => { try { return JSON.parse(localStorage.getItem(QKEY) || "[]"); } catch { return []; } };
+	const writeQueue = (q) => { try { localStorage.setItem(QKEY, JSON.stringify(q)); } catch {} };
+	let flushing = false;
+	const notes = [];
+
+	function enqueue(item) {
+		const q = readQueue();
+		// Attendance and match status: only the latest value for the same row matters.
+		const same = (x) => x.kind === item.kind && x.key && x.key === item.key;
+		writeQueue([...q.filter((x) => !same(x)), item]);
+		render();
+		flush();
+	}
+
+	async function flush() {
+		if (flushing) return;
+		flushing = true;
+		let changed = false;
+		try {
+			for (;;) {
+				const [item] = readQueue();
+				if (!item) break;
+				let r;
+				try { r = await post(item.path, item.body); } catch { break; } // offline: try again later
+				if (r.status === 401) { showError("로그인이 풀렸어요. 페이지를 새로고침해 주세요."); break; }
+				if (r.status >= 500) break;
+				writeQueue(readQueue().filter((x) => x.id !== item.id));
+				changed = true;
+				const s = r.data.status;
+				if (s === "conflict") notes.push(`${item.label}: 같은 골이 다른 내용으로 이미 저장돼 있어서, 먼저 저장된 쪽을 남겼어요.`);
+				else if (s === "week_closed") notes.push(`${item.label}: 이미 확정된 주차라 저장하지 않았어요. 회장에게 말해 주세요.`);
+				else if (s === "not_found") notes.push(`${item.label}: 지울 골을 찾지 못했어요.`);
+				else if (!r.ok) notes.push(`${item.label}: 저장하지 못했어요 (${r.data.error || r.status}).`);
+			}
+		} finally {
+			flushing = false;
+		}
+		if (changed) await reloadWeek();
+		else render();
+	}
+
+	setInterval(() => { if (readQueue().length) flush(); }, 5000);
+	window.addEventListener("online", flush);
+
+	const newId = () => {
+		const b = crypto.getRandomValues(new Uint8Array(12));
+		return Array.from(b, (x) => x.toString(36).padStart(2, "0")).join("").slice(0, 20);
+	};
+
+	// ---------- reading ----------
+
+	function showError(text) {
+		$("adm-error").textContent = text;
+		$("adm-error").hidden = false;
+	}
+
+	async function start() {
+		try {
+			me = await get("me");
+		} catch (e) {
+			showError(e.message === "sign_in"
+				? "운영진 계정으로 로그인해야 볼 수 있어요. 계정이 없으면 회장에게 이메일을 알려 주세요."
+				: "서버에 연결하지 못했어요. 잠시 후 새로고침해 주세요.");
+			return;
+		}
+		$("adm-me").textContent = `운영진 전용 · ${me.email} · ${me.role === "owner" ? "오너" : "매니저"}`;
+		$("adm-tab-approve").hidden = me.role !== "owner";
+
+		const { weeks } = await get("weeks");
+		if (!weeks.length) { showError("아직 열린 주차가 없어요."); return; }
+		const leagues = [...new Set(weeks.map((w) => w.league))];
+		const params = new URLSearchParams(location.search);
+		const open = weeks.find((w) => !w.approved) || weeks[0];
+		const league = leagues.includes(params.get("league")) ? params.get("league") : open.league;
+		fill($("adm-league"), ...leagues.map((l) => el("option", { value: l, selected: l === league }, leagueName(l))));
+		const fillWeeks = (l, want) => {
+			const ws = weeks.filter((w) => w.league === l);
+			const pick = ws.find((w) => w.week === want) || ws.find((w) => !w.approved) || ws[ws.length - 1];
+			fill($("adm-week"), ...ws.map((w) => el("option", { value: w.week, selected: w === pick }, `${w.week}주차${w.approved ? " · 확정됨" : ""}`)));
+		};
+		fillWeeks(league, Number(params.get("week")));
+		$("adm-league").addEventListener("change", () => { fillWeeks($("adm-league").value); reloadWeek(); });
+		$("adm-week").addEventListener("change", reloadWeek);
+		$("adm-body").hidden = false;
+		await reloadWeek();
+		flush();
+		setInterval(() => { if (document.visibilityState === "visible" && $("adm-sheet").hidden) reloadWeek(); }, 20000);
+	}
+
+	function leagueName(id) {
+		const [season, l] = id.split("-");
+		return `${season} League ${l.slice(1)}`;
+	}
+
+	async function reloadWeek() {
+		const league = $("adm-league").value, week = Number($("adm-week").value);
+		try {
+			const data = await get(`week?league=${league}&week=${week}`);
+			W = data;
+			const url = new URL(location.href);
+			url.searchParams.set("league", league);
+			url.searchParams.set("week", String(week));
+			history.replaceState(null, "", url);
+		} catch {
+			if (!W) showError("주차를 불러오지 못했어요.");
+		}
+		render();
+	}
+
+	// ---------- helpers on the open week ----------
+
+	const teamOf = (id) => W.teams.find((t) => t.team_id === id);
+	const teamName = (id) => teamOf(id)?.name ?? "미정";
+	const playerName = (id) => W.players.find((p) => p.player_id === id)?.name
+		?? W.squad.find((p) => p.player_id === id)?.name ?? id;
+	const squadRows = () => W.squad;
+	const squadOf = (teamId) => squadRows().filter((p) => p.team_id === teamId);
+
+	/** Live goals for a match: saved ones plus those still waiting on this phone. */
+	function goalsFor(matchId) {
+		const voidPending = new Set(readQueue().filter((x) => x.kind === "void").map((x) => x.body.clientId));
+		const saved = W.goals.filter((g) => g.match_id === matchId && !g.voided_at)
+			.map((g) => ({ ...g, pending: false, voiding: voidPending.has(g.client_id) }));
+		const savedIds = new Set(W.goals.map((g) => g.client_id));
+		const waiting = readQueue().filter((x) => x.kind === "goal" && x.body.matchId === matchId && !savedIds.has(x.body.clientId))
+			.map((x) => ({
+				client_id: x.body.clientId, match_id: matchId, for_team_id: x.body.forTeamId, minute: x.body.minute, elapsed_s: x.body.elapsedS,
+				scorer_player_id: x.body.scorerId, assist_player_id: x.body.assistId, own_goal: x.body.ownGoal ? 1 : 0, pending: true,
+			}));
+		return [...saved, ...waiting];
+	}
+
+	function score(m) {
+		const gs = goalsFor(m.match_id).filter((g) => !g.voiding);
+		return [gs.filter((g) => g.for_team_id === m.home_team_id).length, gs.filter((g) => g.for_team_id === m.away_team_id).length];
+	}
+
+	function statusOf(m) {
+		const q = readQueue().filter((x) => x.kind === "status" && x.body.matchId === m.match_id).pop();
+		return q ? q.body.status : m.status;
+	}
+
+	const matchLabel = (m) => `${m.round ?? "?"}라운드 · ${teamName(m.home_team_id)} vs ${teamName(m.away_team_id)}`;
+
+	// ---------- rendering ----------
+
+	function render() {
+		if (!W) return;
+		const closed = W.approved;
+		const q = readQueue();
+		fill($("adm-pill"), closed
+			? el("span", { class: "adm-pill is-done" }, "확정됨 · 공개")
+			: el("span", { class: "adm-pill" }, "입력 중 · 공개 전"));
+		fill($("adm-state"),
+			closed ? el("p", { class: "adm-note" }, "확정된 주차는 고칠 수 없어요. 틀린 게 있으면 회장에게 말해 주세요.") : null,
+		);
+		const box = $("adm-queue");
+		box.hidden = !q.length && !notes.length;
+		fill(box, 
+			q.length ? el("p", {}, `이 폰에 보내지 못한 기록 ${q.length}개 · 연결되면 자동으로 보내요`) : null,
+			...notes.map((n) => el("p", { class: "is-warn" }, n)),
+			notes.length ? el("button", { type: "button", class: "adm-link", onclick: () => { notes.length = 0; render(); } }, "알림 지우기") : null,
+		);
+		renderMatches(closed);
+		renderAttendance(closed);
+		if (me.role === "owner") renderApprove(closed);
+		for (const b of document.querySelectorAll(".adm-tabs [role=tab]")) b.setAttribute("aria-selected", String(b.dataset.tab === tab));
+		for (const p of document.querySelectorAll("[data-pane]")) p.hidden = p.dataset.pane !== tab;
+	}
+
+	function renderMatches(closed) {
+		const rounds = new Map();
+		for (const m of W.matches) {
+			if (!rounds.has(m.round)) rounds.set(m.round, []);
+			rounds.get(m.round).push(m);
+		}
+		const out = [];
+		for (const [round, ms] of rounds) {
+			out.push(el("h2", { class: "adm-round" }, `${round ?? "?"}라운드`));
+			for (const m of ms) out.push(matchCard(m, closed));
+		}
+		fill($("adm-matches"), ...out);
+	}
+
+	// ---------- match clock (on this phone only, like the old match log) ----------
+	// Kick-off starts it; a goal's minute is the elapsed minute when its button
+	// is tapped (5:30 → 6), still editable before saving.
+
+	const MINUTES = JSON.parse(document.querySelector(".adm").dataset.matchMinutes);
+	const matchMinutes = () => MINUTES[W.league] ?? MINUTES._default;
+	const readClocks = () => { try { return JSON.parse(localStorage.getItem(CKEY) || "{}"); } catch { return {}; } };
+	const clockOf = (id) => readClocks()[id] ?? { state: "idle", startedAt: null, pausedAt: null, pausedMs: 0 };
+	const setClock = (id, c) => { const all = readClocks(); all[id] = c; try { localStorage.setItem(CKEY, JSON.stringify(all)); } catch {} };
+	const elapsedMs = (c) => {
+		if (!c.startedAt) return 0;
+		const end = c.state === "paused" || c.state === "done" ? (c.pausedAt ?? Date.now()) : Date.now();
+		return Math.max(0, end - c.startedAt - c.pausedMs);
+	};
+	/** A goal's time for the screen: 5'20" when timed to the second, else 6' (minute only), else "". */
+	const goalTime = (g) => g.elapsed_s != null ? `${Math.floor(g.elapsed_s / 60)}'${String(g.elapsed_s % 60).padStart(2, "0")}"` : g.minute ? `${g.minute}'` : "";
+	const goalSeconds = (g) => g.elapsed_s ?? (g.minute != null ? g.minute * 60 - 1 : 1e6);
+	const mmss = (ms) => { const t = Math.floor(ms / 1000); return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`; };
+
+	function tickClocks() {
+		for (const node of document.querySelectorAll("[data-clock]")) {
+			const c = clockOf(node.dataset.clock);
+			const ms = elapsedMs(c);
+			node.textContent = mmss(ms);
+			const over = ms >= matchMinutes() * 60000;
+			node.classList.toggle("is-over", over);
+			// Full time: buzz once (Android; iPhones don't allow it from a website).
+			if (c.state === "live" && over && !c.buzzed) {
+				setClock(node.dataset.clock, { ...c, buzzed: true });
+				try { navigator.vibrate?.([400, 200, 400]); } catch {}
+			}
+		}
+	}
+	setInterval(tickClocks, 500);
+
+	function clockRow(m, st, closed) {
+		const c = clockOf(m.match_id);
+		if (closed || st === "cancelled" || (st === "played" && c.state !== "live" && c.state !== "paused")) return null;
+		const go = (next) => { setClock(m.match_id, next); render(); };
+		const btn = (text, onclick, cls = "") => el("button", { type: "button", class: `adm-clock-btn ${cls}`, onclick }, text);
+		const end = () => {
+			const now = Date.now();
+			setClock(m.match_id, { ...c, state: "done", pausedAt: c.state === "live" ? now : c.pausedAt });
+			if (st !== "played") {
+				enqueue({ id: newId(), kind: "status", key: m.match_id, path: "match-status", label: `${matchLabel(m)} 상태`, body: { matchId: m.match_id, status: "played" } });
+			} else render();
+			// On to the next match, ready for its kick-off.
+			const next = W.matches[W.matches.findIndex((x) => x.match_id === m.match_id) + 1];
+			if (next) requestAnimationFrame(() => document.querySelector(`[data-match="${next.match_id}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" }));
+		};
+		return el("div", { class: `adm-clock${c.state === "live" ? " is-live" : ""}` },
+			el("span", { class: "adm-clock-time", "data-clock": m.match_id }, mmss(elapsedMs(c))),
+			c.state === "idle" ? btn("킥오프", () => go({ state: "live", startedAt: Date.now(), pausedAt: null, pausedMs: 0 }), "is-primary") : null,
+			c.state === "live" ? btn("일시정지", () => go({ ...c, state: "paused", pausedAt: Date.now() })) : null,
+			c.state === "paused" ? btn("재개", () => go({ ...c, state: "live", pausedMs: c.pausedMs + (Date.now() - c.pausedAt), pausedAt: null }), "is-primary") : null,
+			c.state === "live" || c.state === "paused" ? btn("경기 종료", end) : null,
+		);
+	}
+
+	function matchCard(m, closed) {
+		const [hs, as] = score(m);
+		const st = statusOf(m);
+		const side = (id, s) => el("div", { class: "adm-side" },
+			el("span", { class: "adm-dot", style: `background:${teamOf(id)?.color ?? "#999"}` }),
+			el("span", { class: "adm-team" }, teamName(id)),
+			el("strong", { class: "adm-num" }, st === "cancelled" ? "–" : String(s)),
+		);
+		const statusBtn = (value, text) => el("button", {
+			type: "button", class: st === value ? "is-on" : "", disabled: closed,
+			onclick: () => {
+				if (st === value) return;
+				enqueue({
+					id: newId(), kind: "status", key: m.match_id, path: "match-status",
+					label: `${matchLabel(m)} 상태`, body: { matchId: m.match_id, status: value },
+				});
+				if (st === "cancelled" || value === "cancelled") syncPresentGames([m.home_team_id, m.away_team_id]);
+			},
+		}, text);
+		const goals = goalsFor(m.match_id).sort((a, b) => goalSeconds(a) - goalSeconds(b));
+		const live = clockOf(m.match_id).state === "live";
+		return el("article", { class: `adm-match${st === "cancelled" ? " is-cancelled" : ""}${live ? " is-live" : ""}`, "data-match": m.match_id },
+			el("div", { class: "adm-score" }, side(m.home_team_id, hs), side(m.away_team_id, as)),
+			clockRow(m, st, closed),
+			// While the clock runs, "경기 종료" ends it; the status buttons come back after.
+			["live", "paused"].includes(clockOf(m.match_id).state) ? null : el("div", { class: "adm-seg", role: "group", "aria-label": "경기 상태" },
+				statusBtn("scheduled", "경기 전"), statusBtn("played", "끝남"), statusBtn("cancelled", "취소")),
+			goals.length ? el("ul", { class: "adm-goals" }, goals.map((g) => goalRow(g, m, closed))) : null,
+			closed || st === "cancelled" ? null : el("div", { class: "adm-add" },
+				el("button", { type: "button", onclick: () => openGoalSheet(m, m.home_team_id) }, `+ ${teamName(m.home_team_id)} 골`),
+				el("button", { type: "button", onclick: () => openGoalSheet(m, m.away_team_id) }, `+ ${teamName(m.away_team_id)} 골`),
+			),
+		);
+	}
+
+	function goalRow(g, m, closed) {
+		const who = g.scorer_player_id ? playerName(g.scorer_player_id) : "득점자 모름";
+		return el("li", { class: `${g.pending ? "is-pending" : ""}${g.voiding ? " is-voiding" : ""}` },
+			el("span", { class: "adm-dot", style: `background:${teamOf(g.for_team_id)?.color ?? "#999"}` }),
+			el("span", { class: "adm-goal-text" },
+				goalTime(g) ? `${goalTime(g)} ` : "",
+				el("b", {}, who),
+				g.own_goal ? " (자책골)" : "",
+				g.assist_player_id ? el("span", { class: "adm-muted" }, ` · 도움 ${playerName(g.assist_player_id)}`) : "",
+				g.pending ? el("span", { class: "adm-tag" }, "보내는 중") : "",
+				g.voiding ? el("span", { class: "adm-tag" }, "지우는 중") : "",
+			),
+			closed || g.pending || g.voiding ? null : el("button", {
+				type: "button", class: "adm-x", "aria-label": "이 골 지우기",
+				onclick: () => openVoidSheet(g, m),
+			}, "✕"),
+		);
+	}
+
+	/** Games a team plays this week: every match of theirs that isn't cancelled (usually 6). */
+	const teamGames = (teamId) => W.matches.filter((m) => statusOf(m) !== "cancelled" && [m.home_team_id, m.away_team_id].includes(teamId)).length;
+
+	/** This week's attendance with this phone's unsent changes on top; games null = not marked yet. */
+	function attendanceRows() {
+		const pending = new Map(readQueue().filter((x) => x.kind === "attendance" && x.body.league === W.league && x.body.week === W.week)
+			.map((x) => [x.body.playerId, x.body]));
+		const rows = squadRows().map((p) => {
+			const q = pending.get(p.player_id);
+			if (q) return { ...p, team_id: q.teamId, games: q.games, pending: true };
+			return { ...p, pending: false };
+		});
+		for (const [pid, q] of pending) {
+			if (!rows.some((r) => r.player_id === pid)) rows.push({ player_id: pid, name: playerName(pid), team_id: q.teamId, games: q.games, pending: true });
+		}
+		return rows;
+	}
+
+	// Present = played every game their team played that week; absent = 0.
+	const saveAttendance = (p, teamId, present) => enqueue({
+		id: newId(), kind: "attendance", key: `${W.league}/${W.week}/${p.player_id}`, path: "attendance",
+		label: `${p.name} ${present ? "출석" : "불참"}`,
+		body: { league: W.league, week: W.week, playerId: p.player_id, teamId, games: present ? teamGames(teamId) : 0 },
+	});
+
+	/** After a match is cancelled or un-cancelled, present players' game counts follow it. */
+	function syncPresentGames(teamIds) {
+		for (const p of attendanceRows()) {
+			if (teamIds.includes(p.team_id) && p.games > 0 && p.games !== teamGames(p.team_id)) saveAttendance(p, p.team_id, true);
+		}
+	}
+
+	function renderAttendance(closed) {
+		const rows = attendanceRows();
+		const fromPrev = rows.some((p) => p.games == null);
+		const out = [
+			el("div", { class: "adm-legend" },
+				el("span", {}, "이름을 누르면 바뀌어요"),
+				el("span", { class: "adm-chip is-in" }, "출석"),
+				el("span", { class: "adm-chip is-out" }, "불참"),
+				fromPrev ? el("span", { class: "adm-chip is-unset" }, "미입력") : null,
+			),
+		];
+		for (const t of W.teams) {
+			const list = rows.filter((r) => r.team_id === t.team_id);
+			const here = list.filter((p) => p.games > 0).length;
+			const unmarked = list.filter((p) => p.games == null).length;
+			out.push(el("div", { class: "adm-team-head" },
+				el("span", { class: "adm-dot", style: `background:${t.color ?? "#999"}` }),
+				el("h2", {}, t.name),
+				el("span", { class: "adm-count" }, unmarked ? `${unmarked}명 미입력` : `출석 ${here}/${list.length}`),
+				closed || !list.length ? null : el("button", {
+					type: "button", class: "adm-link",
+					onclick: () => list.forEach((p) => !(p.games > 0) && saveAttendance(p, t.team_id, true)),
+				}, "전원 출석"),
+			));
+			out.push(el("div", { class: "adm-chips" }, list.map((p) => {
+				const state = p.games == null ? "is-unset" : p.games > 0 ? "is-in" : "is-out";
+				return el("button", {
+					type: "button", class: `adm-chip ${state}${p.pending ? " is-pending" : ""}`, disabled: closed,
+					"aria-pressed": String(p.games > 0),
+					onclick: () => saveAttendance(p, t.team_id, !(p.games > 0)),
+					"aria-label": `${p.name} ${p.games == null ? "미입력" : p.games > 0 ? "출석" : "불참"}`,
+				}, p.name);
+			})));
+		}
+		if (!closed) {
+			const listed = new Set(rows.map((r) => r.player_id));
+			const others = W.players.filter((p) => !listed.has(p.player_id));
+			const who = el("select", { "aria-label": "선수" }, el("option", { value: "" }, "선수 고르기"), others.map((p) => el("option", { value: p.player_id }, p.name)));
+			const team = el("select", { "aria-label": "팀" }, W.teams.map((t) => el("option", { value: t.team_id }, t.name)));
+			out.push(el("div", { class: "adm-addrow" },
+				el("h2", {}, "명단에 없는 선수 추가"),
+				el("div", {}, who, team, el("button", {
+					type: "button", class: "adm-btn",
+					onclick: () => {
+						const p = W.players.find((x) => x.player_id === who.value);
+						if (p) saveAttendance(p, team.value, true);
+					},
+				}, "출석 추가")),
+				el("p", { class: "adm-note" }, "새로 온 선수가 목록에 없으면 회장에게 말해 주세요."),
+			));
+		}
+		fill($("adm-attendance"), out);
+	}
+
+	const PROBLEM = {
+		attendance_missing: () => "출석을 아직 아무도 안 넣었어요. 출석 탭에서 넣어 주세요.",
+		attendance_unmarked: (p) => `${teamName(p.teamId)}: 출석을 안 넣은 선수가 ${p.count}명 있어요.`,
+		match_not_finished: (p) => `${matchLabel(W.matches.find((m) => m.match_id === p.matchId))}: 아직 ‘경기 전’이에요. 끝남이나 취소로 바꿔 주세요.`,
+		unknown_scorer: (p) => `${matchLabel(W.matches.find((m) => m.match_id === p.matchId))}: 득점자를 모르는 골이 있어요.`,
+		goal_team_mismatch: (p) => `${playerName(p.playerId)}의 골이 그 선수 팀이 아닌 쪽 골로 들어가 있어요.`,
+		scorer_marked_absent: (p) => `${playerName(p.playerId)}: 출석이 0경기인데 골이 있어요.`,
+		scorer_not_marked_present: (p) => `${playerName(p.playerId)}: 출석 명단에 없는데 골이 있어요.`,
+		assist_team_mismatch: (p) => `${playerName(p.playerId)}: 도움을 준 선수가 득점자와 같은 팀이 아니에요.`,
+		goal_in_cancelled_match: (p) => `${matchLabel(W.matches.find((m) => m.match_id === p.matchId))}: 취소된 경기에 골이 있어요.`,
+	};
+
+	function renderApprove(closed) {
+		const blocks = W.problems.filter((p) => p.level === "block");
+		const checks = W.problems.filter((p) => p.level === "check");
+		const waiting = readQueue().length;
+		const out = [
+			el("table", { class: "adm-table" },
+				el("thead", {}, el("tr", {}, el("th", {}, "경기"), el("th", {}, "점수"))),
+				el("tbody", {}, W.matches.map((m) => {
+					const st = statusOf(m);
+					const [h, a] = score(m);
+					return el("tr", {}, el("td", {}, matchLabel(m)), el("td", { class: "adm-num" }, st === "cancelled" ? "취소" : st === "scheduled" ? "경기 전" : `${h} : ${a}`));
+				})),
+			),
+		];
+		if (closed) {
+			out.push(el("p", { class: "adm-pill is-done" }, "확정됨 · 사이트에 공개"));
+		} else {
+			out.push(el("h2", {}, "확정 전에 꼭 고칠 것"));
+			out.push(blocks.length ? el("ul", { class: "adm-problems is-block" }, blocks.map((p) => el("li", {}, PROBLEM[p.code]?.(p) ?? p.code))) : el("p", { class: "adm-note" }, "없어요."));
+			out.push(el("h2", {}, "확인해 볼 것 (확정은 돼요)"));
+			out.push(checks.length ? el("ul", { class: "adm-problems" }, checks.map((p) => el("li", {}, PROBLEM[p.code]?.(p) ?? p.code))) : el("p", { class: "adm-note" }, "없어요."));
+			const msg = el("p", { class: "adm-note", "aria-live": "polite" });
+			out.push(el("div", { class: "adm-approve" },
+				el("button", {
+					type: "button", class: "adm-btn is-primary", disabled: blocks.length > 0 || waiting > 0,
+					onclick: async (e) => {
+						e.currentTarget.disabled = true;
+						msg.textContent = "확정하는 중…";
+						const r = await post("approve", { league: W.league, week: W.week, seenVersion: W.draftVersion });
+						if (r.ok) msg.textContent = "확정했어요. 사이트에는 다음 업데이트 때 반영돼요.";
+						else if (r.data.status === "stale") msg.textContent = "보는 사이에 새 기록이 들어왔어요. 다시 불러왔으니 한 번 더 확인하고 확정해 주세요.";
+						else if (r.data.status === "blocked") msg.textContent = "확정 전에 꼭 고칠 게 남아 있어요.";
+						else msg.textContent = "확정하지 못했어요. 다시 시도해 주세요.";
+						await reloadWeek();
+					},
+				}, `${W.week}주차 기록 확정하기`),
+				waiting ? el("p", { class: "adm-note" }, "이 폰에 아직 보내지 못한 기록이 있어서 기다리는 중이에요.") : null,
+				el("p", { class: "adm-note" }, `지금 보고 있는 버전: ${W.draftVersion}. 그 사이에 기록이 바뀌면 확정되지 않고 다시 확인하라고 나와요.`),
+				msg,
+			));
+		}
+		fill($("adm-approve"), ...out);
+	}
+
+	// ---------- bottom sheets ----------
+
+	function openSheet(title, body) {
+		$("adm-sheet-title").textContent = title;
+		fill($("adm-sheet-body"), ...body);
+		$("adm-sheet").hidden = false;
+	}
+	const closeSheet = () => { $("adm-sheet").hidden = true; };
+	$("adm-sheet-close").addEventListener("click", closeSheet);
+	$("adm-sheet").addEventListener("click", (e) => { if (e.target === $("adm-sheet")) closeSheet(); });
+
+	function openGoalSheet(m, forTeamId) {
+		const other = forTeamId === m.home_team_id ? m.away_team_id : m.home_team_id;
+		// The minute is fixed the moment the goal button is tapped (from this match's clock).
+		const c = clockOf(m.match_id);
+		const timed = c.state === "live" || c.state === "paused" || c.state === "done";
+		const at = timed ? Math.floor(elapsedMs(c) / 1000) : null;
+		const minute = el("input", { type: "number", inputmode: "numeric", min: "0", max: "60", placeholder: "분", "aria-label": "분", value: at == null ? null : String(Math.floor(at / 60)) });
+		const second = el("input", { type: "number", inputmode: "numeric", min: "0", max: "59", placeholder: "초", "aria-label": "초", value: at == null ? null : String(at % 60) });
+		const pick = (scorerId, ownGoal) => {
+			if (ownGoal || !scorerId) return send(scorerId, null, ownGoal);
+			const mates = squadOf(forTeamId).filter((p) => p.player_id !== scorerId);
+			openSheet(`${playerName(scorerId)} 골 · 도움은?`, [
+				el("div", { class: "adm-grid" },
+					el("button", { type: "button", class: "is-plain", onclick: () => send(scorerId, null, false) }, "도움 없음"),
+					mates.map((p) => el("button", { type: "button", onclick: () => send(scorerId, p.player_id, false) }, p.name)),
+				),
+			]);
+		};
+		const send = (scorerId, assistId, ownGoal) => {
+			// Minutes and seconds -> seconds since kick-off (the server works out the minute).
+			// Only minutes typed (no clock) -> that minute, as before.
+			const mm = minute.value === "" ? null : Number(minute.value);
+			const ss = second.value === "" ? null : Number(second.value);
+			const okM = Number.isInteger(mm) && mm >= 0 && mm <= 60;
+			const okS = Number.isInteger(ss) && ss >= 0 && ss <= 59;
+			const elapsedS = okM && okS ? mm * 60 + ss : null;
+			enqueue({
+				id: newId(), kind: "goal", path: "goal",
+				label: `${teamName(forTeamId)} 골 (${scorerId ? playerName(scorerId) : "득점자 모름"})`,
+				body: {
+					clientId: newId(), matchId: m.match_id, forTeamId,
+					minute: elapsedS == null && okM && mm >= 1 ? mm : null, elapsedS,
+					scorerId, assistId, ownGoal,
+				},
+			});
+			closeSheet();
+		};
+		openSheet(`${teamName(forTeamId)} 골 · 누가 넣었어요?`, [
+			el("div", { class: "adm-minute" },
+				el("span", {}, timed ? "시간 (시계에서 자동, 고칠 수 있어요)" : "시간 (모르면 비워 두기)"),
+				el("div", { class: "adm-time" }, minute, el("span", {}, "분"), second, el("span", {}, "초")),
+			),
+			el("div", { class: "adm-grid" }, squadOf(forTeamId).map((p) => el("button", { type: "button", onclick: () => pick(p.player_id, false) }, p.name))),
+			el("h3", {}, `자책골 (${teamName(other)} 선수)`),
+			el("div", { class: "adm-grid is-small" }, squadOf(other).map((p) => el("button", { type: "button", onclick: () => pick(p.player_id, true) }, p.name))),
+			el("button", { type: "button", class: "adm-btn", onclick: () => pick(null, false) }, "득점자 모름 (나중에 확인)"),
+		]);
+	}
+
+	function openVoidSheet(g, m) {
+		const reason = el("input", { type: "text", maxlength: "200", placeholder: "예: 득점자 잘못 누름", "aria-label": "지우는 이유" });
+		openSheet("이 골을 지울까요?", [
+			el("p", {}, `${matchLabel(m)} · ${g.scorer_player_id ? playerName(g.scorer_player_id) : "득점자 모름"}${goalTime(g) ? ` ${goalTime(g)}` : ""}`),
+			el("p", { class: "adm-note" }, "지운 골도 기록에는 남아요. 누가 언제 왜 지웠는지 같이 저장돼요."),
+			el("label", { class: "adm-minute" }, "이유 (선택)", reason),
+			el("button", {
+				type: "button", class: "adm-btn is-danger",
+				onclick: () => {
+					enqueue({ id: newId(), kind: "void", path: "goal/void", label: "골 지우기", body: { clientId: g.client_id, reason: reason.value.trim() || null } });
+					closeSheet();
+				},
+			}, "지우기"),
+		]);
+	}
+
+	for (const b of document.querySelectorAll(".adm-tabs [role=tab]")) {
+		b.addEventListener("click", () => { tab = b.dataset.tab; render(); });
+	}
+
+	start();
+</script>
+
+<style is:global>
+	.adm { max-width: 760px; margin: 0 auto; padding: 16px 16px 96px; }
+	.adm-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+	.adm-top h1 { margin: 0; font-size: 1.35rem; }
+	.adm-top .adm-pill { margin: 0; }
+	.adm-me { margin: 28px 0 0; color: var(--k-muted); font-size: 0.8rem; }
+	.adm-error { margin: 20px 0; padding: 14px; border: 1px solid #e0b4b4; background: #fff6f6; color: #8a1f1f; }
+	.adm-pick { display: grid; grid-template-columns: 1.4fr 1fr; gap: 8px; margin: 10px 0 4px; }
+	.adm-pick select { min-height: 40px; padding: 6px 8px; font-size: 0.95rem; }
+	.adm select, .adm input { width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid var(--k-line); border-radius: 0; background: #fff; font: inherit; font-size: 1rem; color: var(--k-ink); }
+	.adm-pill { display: inline-block; margin: 0 0 6px; padding: 4px 10px; border-radius: 999px; background: #f1f3ed; color: var(--k-olive); font-size: 0.82rem; font-weight: 600; }
+	.adm-pill.is-done { background: var(--k-olive); color: #fff; }
+	.adm-note { margin: 6px 0; color: var(--k-muted); font-size: 0.85rem; }
+	.adm-note.is-info { padding: 10px 12px; background: #f6f7f3; color: var(--k-ink); }
+	.adm-queue { margin: 8px 0; padding: 10px 12px; border-left: 3px solid #c08a00; background: #fffaf0; font-size: 0.88rem; }
+	.adm-queue p { margin: 2px 0; }
+	.adm-queue .is-warn { color: #8a1f1f; }
+	.adm-tabs { position: sticky; top: 0; z-index: 5; display: flex; margin: 6px 0 6px; border-bottom: 1px solid var(--k-line); background: #fff; }
+	.adm-tabs button { flex: 1; min-height: 46px; border: 0; border-bottom: 2px solid transparent; background: none; font: inherit; font-weight: 600; color: var(--k-muted); cursor: pointer; }
+	.adm-tabs button[aria-selected="true"] { border-bottom-color: var(--k-olive); color: var(--k-ink); }
+	.adm h2 { margin: 22px 0 8px; font-size: 1.05rem; }
+	.adm-round { color: var(--k-muted); font-size: 0.85rem !important; letter-spacing: 0.04em; }
+	.adm-match { margin: 0 0 10px; padding: 12px; border: 1px solid var(--k-line); }
+	.adm-match.is-cancelled { background: #fafafa; }
+	.adm-score { display: grid; gap: 6px; }
+	.adm-side { display: flex; align-items: center; gap: 8px; }
+	.adm-team { flex: 1; font-weight: 600; }
+	.adm-num { font-family: var(--k-font-display); font-size: 1.35rem; font-variant-numeric: tabular-nums; }
+	.adm-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+	.adm-match.is-live { border-color: var(--k-olive); box-shadow: inset 3px 0 0 var(--k-olive); }
+	.adm-clock { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+	.adm-clock-time { flex: 1; font-family: var(--k-font-display); font-size: 1.6rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--k-muted); }
+	.adm-clock.is-live .adm-clock-time { color: var(--k-ink); }
+	.adm-clock-time.is-over { color: #b42318; }
+	.adm-clock-btn { min-height: 40px; padding: 0 14px; border: 1px solid var(--k-line); background: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+	.adm-clock-btn.is-primary { border-color: var(--k-olive); background: var(--k-olive); color: #fff; }
+	.adm-seg { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 10px; border: 1px solid var(--k-line); }
+	.adm-seg button { min-height: 38px; border: 0; border-right: 1px solid var(--k-line); background: #fff; font: inherit; font-size: 0.88rem; color: var(--k-muted); cursor: pointer; }
+	.adm-seg button:last-child { border-right: 0; }
+	.adm-seg button.is-on { background: var(--k-olive); color: #fff; font-weight: 600; }
+	.adm-goals { margin: 10px 0 0; padding: 0; list-style: none; }
+	.adm-goals li { display: flex; align-items: center; gap: 8px; min-height: 40px; border-top: 1px solid #f0f0f0; font-size: 0.92rem; }
+	.adm-goals li.is-pending { color: #8a6d00; }
+	.adm-goals li.is-voiding { text-decoration: line-through; color: var(--k-muted); }
+	.adm-goal-text { flex: 1; }
+	.adm-muted { color: var(--k-muted); }
+	.adm-tag { margin-left: 6px; padding: 1px 6px; border-radius: 999px; background: #fff1c2; color: #6b5200; font-size: 0.72rem; text-decoration: none; }
+	.adm-x { width: 40px; height: 40px; border: 0; background: none; color: var(--k-muted); font-size: 1rem; cursor: pointer; }
+	.adm-add { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+	.adm-add button, .adm-btn { min-height: 46px; padding: 0 14px; border: 1px solid var(--k-olive); border-radius: 0; background: #fff; color: var(--k-olive); font: inherit; font-weight: 600; cursor: pointer; }
+	.adm-btn.is-primary { width: 100%; background: var(--k-olive); color: #fff; }
+	.adm-btn.is-danger { width: 100%; border-color: #b42318; background: #b42318; color: #fff; }
+	.adm-btn:disabled, .adm-seg button:disabled { opacity: 0.4; cursor: default; }
+	.adm-link { padding: 0; border: 0; background: none; color: var(--k-olive); font: inherit; font-size: 0.85rem; font-weight: 600; text-decoration: underline; cursor: pointer; }
+	.adm-team-head { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
+	.adm-team-head h2 { flex: 1; margin: 0; font-size: 1rem; }
+	.adm-count { color: var(--k-muted); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+	.adm-legend { display: flex; align-items: center; gap: 6px; margin: 4px 0 2px; color: var(--k-muted); font-size: 0.8rem; }
+	.adm-legend span:first-child { margin-right: auto; }
+	.adm-legend .adm-chip { min-height: 0; padding: 2px 8px; font-size: 0.75rem; cursor: default; }
+	.adm-chips { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-top: 6px; }
+	.adm-chip { min-height: 42px; padding: 4px 2px; border: 1px solid var(--k-line); background: #fff; color: var(--k-ink); font: inherit; font-size: 0.92rem; font-weight: 600; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+	.adm-chip.is-in { border-color: var(--k-olive); background: #e8eedd; color: #2c3a1b; }
+	.adm-chip.is-out { color: #a3a3a3; font-weight: 500; text-decoration: line-through; }
+	.adm-chip.is-unset { border-style: dashed; color: var(--k-muted); font-weight: 500; }
+	.adm-chip.is-pending { box-shadow: inset 0 -3px 0 #e0b100; }
+	.adm-chip:disabled { cursor: default; }
+	.adm-addrow > div { display: grid; grid-template-columns: 1.4fr 1fr auto; gap: 8px; }
+	.adm-table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 0.9rem; }
+	.adm-table th, .adm-table td { padding: 9px 6px; border-bottom: 1px solid var(--k-line); text-align: left; }
+	.adm-table th { color: var(--k-muted); font-weight: 600; font-size: 0.8rem; }
+	.adm-table td.adm-num { font-size: 1rem; white-space: nowrap; text-align: right; }
+	.adm-problems { margin: 0; padding-left: 18px; font-size: 0.9rem; }
+	.adm-problems.is-block { color: #8a1f1f; }
+	.adm-problems li { margin: 4px 0; }
+	.adm-approve { margin-top: 22px; }
+	.adm-sheet { position: fixed; inset: 0; z-index: 100; display: flex; align-items: flex-end; justify-content: center; background: rgba(0, 0, 0, 0.35); }
+	.adm-sheet[hidden] { display: none; }
+	.adm-sheet-box { width: 100%; max-width: 560px; max-height: 86vh; overflow-y: auto; padding: 14px 16px 28px; background: #fff; }
+	.adm-sheet-head { display: flex; align-items: center; justify-content: space-between; }
+	.adm-sheet-head h2 { margin: 0; font-size: 1.1rem; }
+	.adm-sheet h3 { margin: 18px 0 8px; color: var(--k-muted); font-size: 0.85rem; }
+	.adm-time { display: flex; align-items: center; gap: 6px; }
+	.adm-time input { width: 5.5em; text-align: center; }
+	.adm-time span { color: var(--k-ink); }
+	.adm-minute { display: grid; gap: 4px; margin: 10px 0 14px; color: var(--k-muted); font-size: 0.82rem; }
+	.adm-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+	.adm-grid button { min-height: 52px; padding: 4px; border: 1px solid var(--k-line); background: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+	.adm-grid button.is-plain { color: var(--k-muted); font-weight: 500; }
+	.adm-grid.is-small button { min-height: 42px; font-size: 0.88rem; font-weight: 500; color: var(--k-muted); }
+	.adm-sheet .adm-btn { width: 100%; }
+	@media (min-width: 720px) {
+		.adm-grid { grid-template-columns: repeat(4, 1fr); }
+	}
+</style>
