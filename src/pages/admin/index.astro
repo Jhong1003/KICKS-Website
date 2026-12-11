@@ -81,6 +81,7 @@ const matchMinutes = {
 	let me = null;
 	let W = null; // the open week, as GET /week returns it
 	let tab = "matches";
+	let openMatch = null; // match_id shown on its own screen, or null for the list
 
 	// ---------- talking to the server ----------
 
@@ -277,6 +278,9 @@ const matchMinutes = {
 	}
 
 	function renderMatches(closed) {
+		const m = openMatch && W.matches.find((x) => x.match_id === openMatch);
+		if (m) return fill($("adm-matches"), matchDetail(m, closed));
+		openMatch = null;
 		const rounds = new Map();
 		for (const m of W.matches) {
 			if (!rounds.has(m.round)) rounds.set(m.round, []);
@@ -285,7 +289,7 @@ const matchMinutes = {
 		const out = [];
 		for (const [round, ms] of rounds) {
 			out.push(el("h2", { class: "adm-round" }, `${round ?? "?"}라운드`));
-			for (const m of ms) out.push(matchCard(m, closed));
+			for (const m of ms) out.push(matchRow(m));
 		}
 		fill($("adm-matches"), ...out);
 	}
@@ -325,42 +329,95 @@ const matchMinutes = {
 	}
 	setInterval(tickClocks, 500);
 
-	function clockRow(m, st, closed) {
+	/**
+	 * The match clock as two pieces for the match screen: the big time, and the
+	 * controls (kick-off / pause / resume / end / reopen), which sit under the goal
+	 * buttons so a hurried tap meant for a goal never ends the match. 경기 종료
+	 * needs a second tap within 3 s.
+	 */
+	function clockParts(m, st, closed) {
 		const c = clockOf(m.match_id);
-		if (closed || st === "cancelled" || (st === "played" && c.state === "idle")) return null;
+		if (closed || st === "cancelled" || (st === "played" && c.state === "idle")) return { time: null, controls: null };
 		const go = (next) => { setClock(m.match_id, next); render(); };
 		const btn = (text, onclick, cls = "") => el("button", { type: "button", class: `adm-clock-btn ${cls}`, onclick }, text);
-		const end = () => {
-			const now = Date.now();
-			setClock(m.match_id, { ...c, state: "done", pausedAt: c.state === "live" ? now : c.pausedAt });
+		const end = (e) => {
+			const b = e.currentTarget;
+			if (b.dataset.armed !== "1") {
+				b.dataset.armed = "1";
+				b.textContent = "한 번 더 누르면 종료";
+				b.classList.add("is-armed");
+				setTimeout(() => { if (b.isConnected) { b.dataset.armed = ""; b.textContent = "경기 종료"; b.classList.remove("is-armed"); } }, 3000);
+				return;
+			}
+			setClock(m.match_id, { ...c, state: "done", pausedAt: c.state === "live" ? Date.now() : c.pausedAt });
 			if (st !== "played") {
 				enqueue({ id: newId(), kind: "status", key: m.match_id, path: "match-status", label: `${matchLabel(m)} 상태`, body: { matchId: m.match_id, status: "played" } });
 			} else render();
-			// The screen stays where it is (the club found the jump to the next match confusing).
 		};
-		return el("div", { class: `adm-clock${c.state === "live" ? " is-live" : ""}` },
-			el("span", { class: "adm-clock-time", "data-clock": m.match_id }, mmss(elapsedMs(c))),
-			c.state === "idle" ? btn("킥오프", () => go({ state: "live", startedAt: Date.now(), pausedAt: null, pausedMs: 0 }), "is-primary") : null,
+		const time = el("div", { class: `adm-clock${c.state === "live" ? " is-live" : ""}` },
+			el("span", { class: "adm-clock-time", "data-clock": m.match_id }, mmss(elapsedMs(c))));
+		const controls = el("div", { class: "adm-clock-controls" },
+			c.state === "idle" ? btn("킥오프", () => go({ state: "live", startedAt: Date.now(), pausedAt: null, pausedMs: 0 }), "is-primary is-big") : null,
 			c.state === "live" ? btn("일시정지", () => go({ ...c, state: "paused", pausedAt: Date.now() })) : null,
 			c.state === "paused" ? btn("재개", () => go({ ...c, state: "live", pausedMs: c.pausedMs + (Date.now() - c.pausedAt), pausedAt: null }), "is-primary") : null,
 			c.state === "live" || c.state === "paused" ? btn("경기 종료", end) : null,
 			// Ended by mistake (or too early): back to paused at the same time, then 재개.
 			c.state === "done" ? btn("다시 열기", () => go({ ...c, state: "paused" })) : null,
 		);
+		return { time, controls };
 	}
 
+	/** Black or white text, whichever reads better on a team colour. */
+	function inkOn(hex) {
+		const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || "");
+		if (!m) return "#fff";
+		const [r, g, b] = m.slice(1).map((x) => parseInt(x, 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+		return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.4 ? "#111" : "#fff";
+	}
+
+	/** One line per match in the list; tapping it opens the match on its own screen. */
+	function matchRow(m) {
+		const [hs, as] = score(m);
+		const st = statusOf(m);
+		const c = clockOf(m.match_id);
+		const running = c.state === "live" || c.state === "paused";
+		const side = (id, n) => el("span", { class: "adm-row-side" },
+			el("span", { class: "adm-dot", style: `background:${teamOf(id)?.color ?? "#999"}` }),
+			el("span", { class: "adm-row-team" }, teamName(id)),
+			el("strong", { class: "adm-row-num" }, st === "cancelled" ? "–" : String(n)),
+		);
+		const state = running
+			? el("span", { class: `adm-row-state is-live` }, c.state === "live" ? "진행 중 " : "멈춤 ", el("span", { "data-clock": m.match_id }, mmss(elapsedMs(c))))
+			: el("span", { class: `adm-row-state${st === "played" ? " is-done" : ""}` }, st === "played" ? "끝남" : st === "cancelled" ? "취소됨" : "경기 전");
+		return el("button", {
+			type: "button", class: `adm-row${running ? " is-live" : ""}`, "data-match": m.match_id,
+			onclick: () => { openMatch = m.match_id; render(); $("adm-matches").scrollIntoView({ block: "start" }); },
+		}, el("span", { class: "adm-row-sides" }, side(m.home_team_id, hs), side(m.away_team_id, as)), state, el("span", { class: "adm-row-go", "aria-hidden": "true" }, "›"));
+	}
+
+	/** One match on its own screen: big clock, goals, then back to the list. */
+	function matchDetail(m, closed) {
+		const back = el("button", { type: "button", class: "adm-back", onclick: () => { openMatch = null; render(); } }, "‹ 경기 목록");
+		const n = W.matches.filter((x) => x.round === m.round).indexOf(m) + 1;
+		return el("div", { class: "adm-detail" },
+			el("div", { class: "adm-detail-top" }, back, el("span", { class: "adm-muted" }, `${m.round ?? "?"}라운드 · ${n}경기`)),
+			matchCard(m, closed),
+		);
+	}
+
+	/**
+	 * One match on its own screen: the score and the big clock on top (white, like
+	 * the rest of the site), the two goal buttons in team colours right under it, then the
+	 * quieter controls, the goals, and (rarely needed) the status by hand.
+	 */
 	function matchCard(m, closed) {
 		const [hs, as] = score(m);
 		const st = statusOf(m);
-		const side = (id, s) => el("div", { class: "adm-side" },
-			el("span", { class: "adm-dot", style: `background:${teamOf(id)?.color ?? "#999"}` }),
-			el("span", { class: "adm-team" }, teamName(id)),
-			el("strong", { class: "adm-num" }, st === "cancelled" ? "–" : String(s)),
-		);
-		const statusBtn = (value, text) => el("button", {
-			type: "button", class: st === value ? "is-on" : "", disabled: closed,
+		const c = clockOf(m.match_id);
+		const color = (id) => teamOf(id)?.color ?? "#999";
+		const statusLink = (value, text) => el("button", {
+			type: "button", class: `adm-status-link${st === value ? " is-on" : ""}`, disabled: closed || st === value,
 			onclick: () => {
-				if (st === value) return;
 				enqueue({
 					id: newId(), kind: "status", key: m.match_id, path: "match-status",
 					label: `${matchLabel(m)} 상태`, body: { matchId: m.match_id, status: value },
@@ -369,21 +426,35 @@ const matchMinutes = {
 			},
 		}, text);
 		const goals = goalsFor(m.match_id).sort((a, b) => goalSeconds(a) - goalSeconds(b));
-		const live = clockOf(m.match_id).state === "live";
-		return el("article", { class: `adm-match${st === "cancelled" ? " is-cancelled" : ""}${live ? " is-live" : ""}`, "data-match": m.match_id },
-			el("div", { class: "adm-score" }, side(m.home_team_id, hs), side(m.away_team_id, as)),
-			clockRow(m, st, closed),
-			// While the clock runs, "경기 종료" ends it; the status buttons come back after.
-			["live", "paused"].includes(clockOf(m.match_id).state) ? null : el("div", { class: "adm-seg", role: "group", "aria-label": "경기 상태" },
-				statusBtn("scheduled", "경기 전"), statusBtn("played", "끝남"),
-				// No cancel button: the club doesn't expect cancelled matches. The server still
-				// accepts "cancelled", so one set some other way keeps showing as 취소됨.
-				st === "cancelled" ? statusBtn("cancelled", "취소됨") : null),
-			goals.length ? el("ul", { class: "adm-goals" }, goals.map((g) => goalRow(g, m, closed))) : null,
-			closed || st === "cancelled" ? null : el("div", { class: "adm-add" },
-				el("button", { type: "button", onclick: () => openGoalSheet(m, m.home_team_id) }, `+ ${teamName(m.home_team_id)} 골`),
-				el("button", { type: "button", onclick: () => openGoalSheet(m, m.away_team_id) }, `+ ${teamName(m.away_team_id)} 골`),
+		const clock = clockParts(m, st, closed);
+		const running = c.state === "live" || c.state === "paused";
+		const stateText = c.state === "live" ? "진행 중" : c.state === "paused" ? "멈춤"
+			: st === "played" ? "끝남" : st === "cancelled" ? "취소됨" : "경기 전";
+		// Each team's button carries its score: the number you watch is the one you tap.
+		const goalBtn = (id, n) => el("button", {
+			type: "button", style: `background:${color(id)};color:${inkOn(color(id))}`,
+			"aria-label": `${teamName(id)} 골 추가 (지금 ${n}골)`,
+			onclick: () => openGoalSheet(m, id),
+		}, el("span", { class: "adm-goal-team" }, teamName(id)), el("span", { class: "adm-goal-score" }, String(n)), el("span", { class: "adm-goal-plus" }, "눌러서 골 추가"));
+		const scoreBox = (id, n) => el("div", { class: "adm-score-box", style: `border-top-color:${color(id)}` },
+			el("span", { class: "adm-goal-team" }, teamName(id)), el("span", { class: "adm-goal-score" }, st === "cancelled" ? "–" : String(n)));
+		return el("article", { class: `adm-mscreen${st === "cancelled" ? " is-cancelled" : ""}`, "data-match": m.match_id },
+			el("div", { class: `adm-sb${c.state === "live" ? " is-live" : ""}` },
+				el("div", { class: "adm-sb-state" }, stateText),
+				clock.time ?? (st === "played" ? null : el("div", { class: "adm-clock" }, el("span", { class: "adm-clock-time" }, "00:00"))),
 			),
+			closed || st === "cancelled"
+				? el("div", { class: "adm-add" }, scoreBox(m.home_team_id, hs), scoreBox(m.away_team_id, as))
+				: el("div", { class: "adm-add" }, goalBtn(m.home_team_id, hs), goalBtn(m.away_team_id, as)),
+			clock.controls,
+			goals.length
+				? el("div", { class: "adm-goal-list" }, el("h3", {}, `골 기록 ${goals.length}`), el("ul", { class: "adm-goals" }, goals.map((g) => goalRow(g, m, closed))))
+				: el("p", { class: "adm-note adm-goal-none" }, "아직 골이 없어요."),
+			// Rarely needed (the clock's 경기 종료 sets 끝남), so it's a quiet line at the bottom.
+			running || closed ? null : el("div", { class: "adm-status-row" },
+				el("span", {}, "경기 상태"),
+				statusLink("scheduled", "경기 전"), statusLink("played", "끝남"),
+				st === "cancelled" ? statusLink("cancelled", "취소됨") : null),
 		);
 	}
 
@@ -669,11 +740,46 @@ const matchMinutes = {
 	.adm-round { color: var(--k-muted); font-size: 0.85rem !important; letter-spacing: 0.04em; }
 	.adm-match { margin: 0 0 10px; padding: 12px; border: 1px solid var(--k-line); }
 	.adm-match.is-cancelled { background: #fafafa; }
-	.adm-score { display: grid; gap: 6px; }
-	.adm-side { display: flex; align-items: center; gap: 8px; }
 	.adm-team { flex: 1; font-weight: 600; }
 	.adm-num { font-family: var(--k-font-display); font-size: 1.35rem; font-variant-numeric: tabular-nums; }
 	.adm-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+	.adm-row { display: flex; align-items: center; gap: 10px; width: 100%; margin: 0 0 8px; padding: 10px 12px; border: 1px solid var(--k-line); background: #fff; font: inherit; color: var(--k-ink); text-align: left; cursor: pointer; }
+	.adm-row.is-live { border-color: var(--k-olive); box-shadow: inset 3px 0 0 var(--k-olive); }
+	.adm-row-sides { flex: 1; display: grid; gap: 4px; }
+	.adm-row-side { display: flex; align-items: center; gap: 8px; }
+	.adm-row-team { flex: 1; font-weight: 600; }
+	.adm-row-num { font-family: var(--k-font-display); font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+	.adm-row-state { min-width: 4.6em; padding-left: 10px; border-left: 1px solid var(--k-line); color: var(--k-muted); font-size: 0.82rem; text-align: center; font-variant-numeric: tabular-nums; }
+	.adm-row-state.is-live { color: var(--k-olive); font-weight: 700; }
+	.adm-row-state.is-done { color: var(--k-ink); }
+	.adm-row-go { color: var(--k-muted); font-size: 1.4rem; }
+	.adm-detail-top { display: flex; align-items: center; justify-content: space-between; margin: 12px 0 8px; }
+	.adm-back { padding: 6px 0; border: 0; background: none; color: var(--k-olive); font: inherit; font-weight: 700; cursor: pointer; }
+	.adm-mscreen.is-cancelled { opacity: 0.7; }
+	.adm-sb { padding: 8px 0 14px; border-bottom: 1px solid var(--k-line); }
+	.adm-sb-state { margin-top: 12px; color: var(--k-muted); font-size: 0.8rem; font-weight: 600; text-align: center; }
+	.adm-sb.is-live .adm-sb-state { color: var(--k-olive); }
+	.adm-sb .adm-clock { justify-content: center; margin-top: 0; }
+	.adm-sb .adm-clock-time, .adm-sb .adm-clock.is-live .adm-clock-time { flex: none; color: var(--k-ink); text-align: center; font-size: 4.6rem; line-height: 1.05; }
+	.adm-sb .adm-clock:not(.is-live) .adm-clock-time { color: #9a9a9a; }
+	.adm-sb .adm-clock-time.is-over { color: #b42318; }
+	.adm-detail .adm-add { gap: 6px; margin-top: 14px; }
+	.adm-detail .adm-add button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 84px; border: 0; font-size: 1.02rem; font-weight: 700; }
+	.adm-goal-team { font-size: 0.95rem; font-weight: 700; }
+	.adm-goal-score { font-family: var(--k-font-display); font-size: 3rem; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+	.adm-goal-plus { font-size: 0.8rem; font-weight: 600; opacity: 0.85; }
+	.adm-detail .adm-add button { min-height: 132px; gap: 6px; }
+	.adm-score-box { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 110px; border: 1px solid var(--k-line); border-top: 6px solid; }
+	.adm-clock-controls { display: flex; gap: 6px; margin-top: 6px; }
+	.adm-clock-controls .adm-clock-btn { flex: 1; min-height: 44px; font-size: 0.92rem; }
+	.adm-clock-controls .adm-clock-btn.is-big { min-height: 56px; font-size: 1.1rem; }
+	.adm-goal-list h3 { margin: 18px 0 2px; color: var(--k-muted); font-size: 0.82rem; }
+	.adm-goal-none { margin-top: 16px; text-align: center; }
+	.adm-status-row { display: flex; align-items: center; gap: 4px; margin-top: 22px; padding-top: 10px; border-top: 1px solid var(--k-line); color: var(--k-muted); font-size: 0.8rem; }
+	.adm-status-row > span { margin-right: auto; }
+	.adm-status-link { padding: 6px 10px; border: 1px solid var(--k-line); background: #fff; color: var(--k-muted); font: inherit; font-size: 0.8rem; cursor: pointer; }
+	.adm-status-link.is-on { border-color: var(--k-olive); background: var(--k-olive); color: #fff; opacity: 1; }
+	.adm-clock-btn.is-armed { border-color: #b42318; background: #b42318; color: #fff; }
 	.adm-match.is-live { border-color: var(--k-olive); box-shadow: inset 3px 0 0 var(--k-olive); }
 	.adm-clock { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
 	.adm-clock-time { flex: 1; font-family: var(--k-font-display); font-size: 1.6rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--k-muted); }
