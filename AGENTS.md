@@ -272,6 +272,27 @@ and write rules → remote D1 + public read → one match end to end on a phone
   snapshot and checks every generated file is byte-for-byte the same. Run it,
   and `node --test tests/league-writes.test.mjs`, after any change here.
 
+### Club money (/admin/finance)
+
+President and treasurer keep one ledger per semester; other staff only send
+their own reimbursement requests. Korean runbook: [docs/finance.md](docs/finance.md).
+Own D1 database **`kicks-finance`** (`FINANCE_DB`, `migrations-finance/`) and a
+private R2 bucket **`kicks-receipts`** (`RECEIPTS`, no public URL), never shared
+with the league or visits databases, the site build or the data workflows.
+API [functions/api/finance.js](functions/api/finance.js) (`/api/finance/*`, same
+Access sign-in via `accessEmail` in league.js, but roles only from the finance
+`people` table: president = treasurer rights, staff = own requests and
+uploads only). Integer cents; every total comes from live `entries`; entries
+are voided, never deleted; amount fixes logged with before/after and reason;
+one live entry per dues payment and per reimbursement payout (partial unique
+indexes); SORF applied/approved never touch the balance; money held in more
+than one account (`money_accounts`), moves between them are `transfer` pairs
+outside income/spending; balance checks store the book `revision`, so any later
+change shows. Same write_id pattern as the league writes. Receipts: JPEG/PNG/
+WebP sniffed on the server, up to 2 MB (the page shrinks photos first), served
+`private, no-store` only to president/treasurer, the uploader or the requester.
+Tests: `node --test tests/finance-api.test.mjs`.
+
 ### Google Sheets → Python → JSON pipeline
 
 The League pages (standings, match results/fixtures, player leaderboard)
