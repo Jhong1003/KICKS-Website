@@ -5,10 +5,18 @@
 // Goals are kept on the phone until the server confirms them, so a weak
 // signal at the field never loses one; resending is safe (client_id).
 import BaseLayout from "../../layouts/BaseLayout.astro";
+import leagueConfig from "../../data/league-config.json";
+
+// Match length per league for the clock (league-config: "_default" + overrides).
+const cfg = leagueConfig as Record<string, any>;
+const matchMinutes = {
+	_default: cfg._default.match_minutes,
+	...Object.fromEntries(Object.entries(cfg).filter(([k]) => !k.startsWith("_")).map(([k, v]) => [k, v.match_minutes ?? cfg._default.match_minutes])),
+};
 ---
 
 <BaseLayout title="기록 입력 | KICKS" description="KICKS 운영진 기록 입력" noindex defaultLang="ko">
-	<main class="adm">
+	<main class="adm" data-match-minutes={JSON.stringify(matchMinutes)}>
 		<div class="adm-top">
 			<h1>기록 입력</h1>
 			<span id="adm-pill"></span>
@@ -53,6 +61,7 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 <script>
 	const API = "/api/league";
 	const QKEY = "kicks-admin-queue";
+	const CKEY = "kicks-admin-clock";
 	const $ = (id) => document.getElementById(id);
 	const el = (tag, attrs = {}, ...kids) => {
 		const n = document.createElement(tag);
@@ -281,6 +290,63 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 		fill($("adm-matches"), ...out);
 	}
 
+	// ---------- match clock (on this phone only, like the old match log) ----------
+	// Kick-off starts it; a goal's minute is the elapsed minute when its button
+	// is tapped (5:30 → 6), still editable before saving.
+
+	const MINUTES = JSON.parse(document.querySelector(".adm").dataset.matchMinutes);
+	const matchMinutes = () => MINUTES[W.league] ?? MINUTES._default;
+	const readClocks = () => { try { return JSON.parse(localStorage.getItem(CKEY) || "{}"); } catch { return {}; } };
+	const clockOf = (id) => readClocks()[id] ?? { state: "idle", startedAt: null, pausedAt: null, pausedMs: 0 };
+	const setClock = (id, c) => { const all = readClocks(); all[id] = c; try { localStorage.setItem(CKEY, JSON.stringify(all)); } catch {} };
+	const elapsedMs = (c) => {
+		if (!c.startedAt) return 0;
+		const end = c.state === "paused" || c.state === "done" ? (c.pausedAt ?? Date.now()) : Date.now();
+		return Math.max(0, end - c.startedAt - c.pausedMs);
+	};
+	const minuteOf = (c) => Math.min(matchMinutes(), Math.max(1, Math.ceil(elapsedMs(c) / 60000)));
+	const mmss = (ms) => { const t = Math.floor(ms / 1000); return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`; };
+
+	function tickClocks() {
+		for (const node of document.querySelectorAll("[data-clock]")) {
+			const c = clockOf(node.dataset.clock);
+			const ms = elapsedMs(c);
+			node.textContent = mmss(ms);
+			const over = ms >= matchMinutes() * 60000;
+			node.classList.toggle("is-over", over);
+			// Full time: buzz once (Android; iPhones don't allow it from a website).
+			if (c.state === "live" && over && !c.buzzed) {
+				setClock(node.dataset.clock, { ...c, buzzed: true });
+				try { navigator.vibrate?.([400, 200, 400]); } catch {}
+			}
+		}
+	}
+	setInterval(tickClocks, 500);
+
+	function clockRow(m, st, closed) {
+		const c = clockOf(m.match_id);
+		if (closed || st === "cancelled" || (st === "played" && c.state !== "live" && c.state !== "paused")) return null;
+		const go = (next) => { setClock(m.match_id, next); render(); };
+		const btn = (text, onclick, cls = "") => el("button", { type: "button", class: `adm-clock-btn ${cls}`, onclick }, text);
+		const end = () => {
+			const now = Date.now();
+			setClock(m.match_id, { ...c, state: "done", pausedAt: c.state === "live" ? now : c.pausedAt });
+			if (st !== "played") {
+				enqueue({ id: newId(), kind: "status", key: m.match_id, path: "match-status", label: `${matchLabel(m)} 상태`, body: { matchId: m.match_id, status: "played" } });
+			} else render();
+			// On to the next match, ready for its kick-off.
+			const next = W.matches[W.matches.findIndex((x) => x.match_id === m.match_id) + 1];
+			if (next) requestAnimationFrame(() => document.querySelector(`[data-match="${next.match_id}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" }));
+		};
+		return el("div", { class: `adm-clock${c.state === "live" ? " is-live" : ""}` },
+			el("span", { class: "adm-clock-time", "data-clock": m.match_id }, mmss(elapsedMs(c))),
+			c.state === "idle" ? btn("킥오프", () => go({ state: "live", startedAt: Date.now(), pausedAt: null, pausedMs: 0 }), "is-primary") : null,
+			c.state === "live" ? btn("일시정지", () => go({ ...c, state: "paused", pausedAt: Date.now() })) : null,
+			c.state === "paused" ? btn("재개", () => go({ ...c, state: "live", pausedMs: c.pausedMs + (Date.now() - c.pausedAt), pausedAt: null }), "is-primary") : null,
+			c.state === "live" || c.state === "paused" ? btn("경기 종료", end) : null,
+		);
+	}
+
 	function matchCard(m, closed) {
 		const [hs, as] = score(m);
 		const st = statusOf(m);
@@ -301,9 +367,12 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 			},
 		}, text);
 		const goals = goalsFor(m.match_id).sort((a, b) => (a.minute ?? 99) - (b.minute ?? 99));
-		return el("article", { class: `adm-match${st === "cancelled" ? " is-cancelled" : ""}` },
+		const live = clockOf(m.match_id).state === "live";
+		return el("article", { class: `adm-match${st === "cancelled" ? " is-cancelled" : ""}${live ? " is-live" : ""}`, "data-match": m.match_id },
 			el("div", { class: "adm-score" }, side(m.home_team_id, hs), side(m.away_team_id, as)),
-			el("div", { class: "adm-seg", role: "group", "aria-label": "경기 상태" },
+			clockRow(m, st, closed),
+			// While the clock runs, "경기 종료" ends it; the status buttons come back after.
+			["live", "paused"].includes(clockOf(m.match_id).state) ? null : el("div", { class: "adm-seg", role: "group", "aria-label": "경기 상태" },
 				statusBtn("scheduled", "경기 전"), statusBtn("played", "끝남"), statusBtn("cancelled", "취소")),
 			goals.length ? el("ul", { class: "adm-goals" }, goals.map((g) => goalRow(g, m, closed))) : null,
 			closed || st === "cancelled" ? null : el("div", { class: "adm-add" },
@@ -487,7 +556,10 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 
 	function openGoalSheet(m, forTeamId) {
 		const other = forTeamId === m.home_team_id ? m.away_team_id : m.home_team_id;
-		const minute = el("input", { type: "number", inputmode: "numeric", min: "1", max: "60", placeholder: "모르면 비워 두기", "aria-label": "몇 분" });
+		// The minute is fixed the moment the goal button is tapped (from this match's clock).
+		const c = clockOf(m.match_id);
+		const timed = c.state === "live" || c.state === "paused" || c.state === "done";
+		const minute = el("input", { type: "number", inputmode: "numeric", min: "1", max: String(matchMinutes()), placeholder: "모르면 비워 두기", "aria-label": "몇 분", value: timed ? String(minuteOf(c)) : null });
 		const pick = (scorerId, ownGoal) => {
 			if (ownGoal || !scorerId) return send(scorerId, null, ownGoal);
 			const mates = squadOf(forTeamId).filter((p) => p.player_id !== scorerId);
@@ -512,7 +584,7 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 			closeSheet();
 		};
 		openSheet(`${teamName(forTeamId)} 골 · 누가 넣었어요?`, [
-			el("label", { class: "adm-minute" }, "몇 분 (선택)", minute),
+			el("label", { class: "adm-minute" }, timed ? "몇 분 (시계에서 자동, 고칠 수 있어요)" : "몇 분 (선택)", minute),
 			el("div", { class: "adm-grid" }, squadOf(forTeamId).map((p) => el("button", { type: "button", onclick: () => pick(p.player_id, false) }, p.name))),
 			el("h3", {}, `자책골 (${teamName(other)} 선수)`),
 			el("div", { class: "adm-grid is-small" }, squadOf(other).map((p) => el("button", { type: "button", onclick: () => pick(p.player_id, true) }, p.name))),
@@ -572,6 +644,13 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 	.adm-team { flex: 1; font-weight: 600; }
 	.adm-num { font-family: var(--k-font-display); font-size: 1.35rem; font-variant-numeric: tabular-nums; }
 	.adm-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+	.adm-match.is-live { border-color: var(--k-olive); box-shadow: inset 3px 0 0 var(--k-olive); }
+	.adm-clock { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+	.adm-clock-time { flex: 1; font-family: var(--k-font-display); font-size: 1.6rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--k-muted); }
+	.adm-clock.is-live .adm-clock-time { color: var(--k-ink); }
+	.adm-clock-time.is-over { color: #b42318; }
+	.adm-clock-btn { min-height: 40px; padding: 0 14px; border: 1px solid var(--k-line); background: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+	.adm-clock-btn.is-primary { border-color: var(--k-olive); background: var(--k-olive); color: #fff; }
 	.adm-seg { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 10px; border: 1px solid var(--k-line); }
 	.adm-seg button { min-height: 38px; border: 0; border-right: 1px solid var(--k-line); background: #fff; font: inherit; font-size: 0.88rem; color: var(--k-muted); cursor: pointer; }
 	.adm-seg button:last-child { border-right: 0; }
