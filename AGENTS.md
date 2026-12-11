@@ -210,6 +210,10 @@ and write rules → remote D1 + public read → one match end to end on a phone
   its rows, change_log lines and `published_version` (saved first in
   `d1/out/`, so an interrupted run is undone by the next). `--local` runs the
   same on wrangler's local D1.
+- **Phone test** [d1/phone_test.mjs](d1/phone_test.mjs): `node d1/phone_test.mjs
+  setup` adds a throwaway league `ZZ98-L1` on the real D1 (3 teams of 3 active
+  players, week 1 already 확정, week 2 open) for trying /admin end to end on a
+  phone; `cleanup` removes it and puts change_log and `published_version` back.
 - [d1/public_snapshot.sql](d1/public_snapshot.sql): everything the site is
   built from in **one SELECT** (one consistent point in time), approved weeks
   only — drafts never reach the site until approval.
