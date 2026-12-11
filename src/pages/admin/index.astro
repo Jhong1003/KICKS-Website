@@ -430,23 +430,22 @@ const matchMinutes = {
 		const running = c.state === "live" || c.state === "paused";
 		const stateText = c.state === "live" ? "진행 중" : c.state === "paused" ? "멈춤"
 			: st === "played" ? "끝남" : st === "cancelled" ? "취소됨" : "경기 전";
-		const team = (id, cls) => el("span", { class: `adm-sb-team ${cls}` },
-			el("span", { class: "adm-sb-bar", style: `background:${color(id)}` }), el("span", {}, teamName(id)));
-		const goalBtn = (id) => el("button", {
+		// Each team's button carries its score: the number you watch is the one you tap.
+		const goalBtn = (id, n) => el("button", {
 			type: "button", style: `background:${color(id)};color:${inkOn(color(id))}`,
+			"aria-label": `${teamName(id)} 골 추가 (지금 ${n}골)`,
 			onclick: () => openGoalSheet(m, id),
-		}, el("span", { class: "adm-goal-plus" }, "+"), `${teamName(id)} 골`);
+		}, el("span", { class: "adm-goal-team" }, teamName(id)), el("span", { class: "adm-goal-score" }, String(n)), el("span", { class: "adm-goal-plus" }, "+ 골"));
+		const scoreBox = (id, n) => el("div", { class: "adm-score-box", style: `border-top-color:${color(id)}` },
+			el("span", { class: "adm-goal-team" }, teamName(id)), el("span", { class: "adm-goal-score" }, st === "cancelled" ? "–" : String(n)));
 		return el("article", { class: `adm-mscreen${st === "cancelled" ? " is-cancelled" : ""}`, "data-match": m.match_id },
 			el("div", { class: `adm-sb${c.state === "live" ? " is-live" : ""}` },
-				el("div", { class: "adm-sb-row" },
-					team(m.home_team_id, "is-left"),
-					el("span", { class: "adm-sb-score" }, st === "cancelled" ? "– : –" : `${hs} : ${as}`),
-					team(m.away_team_id, "is-right"),
-				),
 				el("div", { class: "adm-sb-state" }, stateText),
 				clock.time ?? (st === "played" ? null : el("div", { class: "adm-clock" }, el("span", { class: "adm-clock-time" }, "00:00"))),
 			),
-			closed || st === "cancelled" ? null : el("div", { class: "adm-add" }, goalBtn(m.home_team_id), goalBtn(m.away_team_id)),
+			closed || st === "cancelled"
+				? el("div", { class: "adm-add" }, scoreBox(m.home_team_id, hs), scoreBox(m.away_team_id, as))
+				: el("div", { class: "adm-add" }, goalBtn(m.home_team_id, hs), goalBtn(m.away_team_id, as)),
 			clock.controls,
 			goals.length
 				? el("div", { class: "adm-goal-list" }, el("h3", {}, `골 기록 ${goals.length}`), el("ul", { class: "adm-goals" }, goals.map((g) => goalRow(g, m, closed))))
@@ -758,12 +757,6 @@ const matchMinutes = {
 	.adm-back { padding: 6px 0; border: 0; background: none; color: var(--k-olive); font: inherit; font-weight: 700; cursor: pointer; }
 	.adm-mscreen.is-cancelled { opacity: 0.7; }
 	.adm-sb { padding: 8px 0 14px; border-bottom: 1px solid var(--k-line); }
-	.adm-sb-row { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; }
-	.adm-sb-team { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 700; font-size: 0.98rem; }
-	.adm-sb-team span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.adm-sb-team.is-right { flex-direction: row-reverse; text-align: right; }
-	.adm-sb-bar { flex: none; width: 6px; height: 26px; }
-	.adm-sb-score { font-family: var(--k-font-display); font-size: 2.4rem; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; }
 	.adm-sb-state { margin-top: 12px; color: var(--k-muted); font-size: 0.8rem; font-weight: 600; text-align: center; }
 	.adm-sb.is-live .adm-sb-state { color: var(--k-olive); }
 	.adm-sb .adm-clock { justify-content: center; margin-top: 0; }
@@ -772,7 +765,11 @@ const matchMinutes = {
 	.adm-sb .adm-clock-time.is-over { color: #b42318; }
 	.adm-detail .adm-add { gap: 6px; margin-top: 14px; }
 	.adm-detail .adm-add button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 84px; border: 0; font-size: 1.02rem; font-weight: 700; }
-	.adm-goal-plus { font-size: 1.6rem; line-height: 1; }
+	.adm-goal-team { font-size: 0.95rem; font-weight: 700; }
+	.adm-goal-score { font-family: var(--k-font-display); font-size: 3rem; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+	.adm-goal-plus { padding: 2px 10px; border: 1.5px solid currentColor; font-size: 0.85rem; font-weight: 700; }
+	.adm-detail .adm-add button { min-height: 132px; gap: 6px; }
+	.adm-score-box { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 110px; border: 1px solid var(--k-line); border-top: 6px solid; }
 	.adm-clock-controls { display: flex; gap: 6px; margin-top: 6px; }
 	.adm-clock-controls .adm-clock-btn { flex: 1; min-height: 44px; font-size: 0.92rem; }
 	.adm-clock-controls .adm-clock-btn.is-big { min-height: 56px; font-size: 1.1rem; }
