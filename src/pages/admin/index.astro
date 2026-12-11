@@ -232,7 +232,7 @@ const matchMinutes = {
 		const savedIds = new Set(W.goals.map((g) => g.client_id));
 		const waiting = readQueue().filter((x) => x.kind === "goal" && x.body.matchId === matchId && !savedIds.has(x.body.clientId))
 			.map((x) => ({
-				client_id: x.body.clientId, match_id: matchId, for_team_id: x.body.forTeamId, minute: x.body.minute,
+				client_id: x.body.clientId, match_id: matchId, for_team_id: x.body.forTeamId, minute: x.body.minute, elapsed_s: x.body.elapsedS,
 				scorer_player_id: x.body.scorerId, assist_player_id: x.body.assistId, own_goal: x.body.ownGoal ? 1 : 0, pending: true,
 			}));
 		return [...saved, ...waiting];
@@ -304,7 +304,9 @@ const matchMinutes = {
 		const end = c.state === "paused" || c.state === "done" ? (c.pausedAt ?? Date.now()) : Date.now();
 		return Math.max(0, end - c.startedAt - c.pausedMs);
 	};
-	const minuteOf = (c) => Math.min(matchMinutes(), Math.max(1, Math.ceil(elapsedMs(c) / 60000)));
+	/** A goal's time for the screen: 5'20" when timed to the second, else 6' (minute only), else "". */
+	const goalTime = (g) => g.elapsed_s != null ? `${Math.floor(g.elapsed_s / 60)}'${String(g.elapsed_s % 60).padStart(2, "0")}"` : g.minute ? `${g.minute}'` : "";
+	const goalSeconds = (g) => g.elapsed_s ?? (g.minute != null ? g.minute * 60 - 1 : 1e6);
 	const mmss = (ms) => { const t = Math.floor(ms / 1000); return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`; };
 
 	function tickClocks() {
@@ -366,7 +368,7 @@ const matchMinutes = {
 				if (st === "cancelled" || value === "cancelled") syncPresentGames([m.home_team_id, m.away_team_id]);
 			},
 		}, text);
-		const goals = goalsFor(m.match_id).sort((a, b) => (a.minute ?? 99) - (b.minute ?? 99));
+		const goals = goalsFor(m.match_id).sort((a, b) => goalSeconds(a) - goalSeconds(b));
 		const live = clockOf(m.match_id).state === "live";
 		return el("article", { class: `adm-match${st === "cancelled" ? " is-cancelled" : ""}${live ? " is-live" : ""}`, "data-match": m.match_id },
 			el("div", { class: "adm-score" }, side(m.home_team_id, hs), side(m.away_team_id, as)),
@@ -387,7 +389,7 @@ const matchMinutes = {
 		return el("li", { class: `${g.pending ? "is-pending" : ""}${g.voiding ? " is-voiding" : ""}` },
 			el("span", { class: "adm-dot", style: `background:${teamOf(g.for_team_id)?.color ?? "#999"}` }),
 			el("span", { class: "adm-goal-text" },
-				g.minute ? `${g.minute}′ ` : "",
+				goalTime(g) ? `${goalTime(g)} ` : "",
 				el("b", {}, who),
 				g.own_goal ? " (자책골)" : "",
 				g.assist_player_id ? el("span", { class: "adm-muted" }, ` · 도움 ${playerName(g.assist_player_id)}`) : "",
@@ -559,7 +561,9 @@ const matchMinutes = {
 		// The minute is fixed the moment the goal button is tapped (from this match's clock).
 		const c = clockOf(m.match_id);
 		const timed = c.state === "live" || c.state === "paused" || c.state === "done";
-		const minute = el("input", { type: "number", inputmode: "numeric", min: "1", max: String(matchMinutes()), placeholder: "모르면 비워 두기", "aria-label": "몇 분", value: timed ? String(minuteOf(c)) : null });
+		const at = timed ? Math.floor(elapsedMs(c) / 1000) : null;
+		const minute = el("input", { type: "number", inputmode: "numeric", min: "0", max: "60", placeholder: "분", "aria-label": "분", value: at == null ? null : String(Math.floor(at / 60)) });
+		const second = el("input", { type: "number", inputmode: "numeric", min: "0", max: "59", placeholder: "초", "aria-label": "초", value: at == null ? null : String(at % 60) });
 		const pick = (scorerId, ownGoal) => {
 			if (ownGoal || !scorerId) return send(scorerId, null, ownGoal);
 			const mates = squadOf(forTeamId).filter((p) => p.player_id !== scorerId);
@@ -571,20 +575,29 @@ const matchMinutes = {
 			]);
 		};
 		const send = (scorerId, assistId, ownGoal) => {
-			const n = Number(minute.value);
+			// Minutes and seconds -> seconds since kick-off (the server works out the minute).
+			// Only minutes typed (no clock) -> that minute, as before.
+			const mm = minute.value === "" ? null : Number(minute.value);
+			const ss = second.value === "" ? null : Number(second.value);
+			const okM = Number.isInteger(mm) && mm >= 0 && mm <= 60;
+			const okS = Number.isInteger(ss) && ss >= 0 && ss <= 59;
+			const elapsedS = okM && okS ? mm * 60 + ss : null;
 			enqueue({
 				id: newId(), kind: "goal", path: "goal",
 				label: `${teamName(forTeamId)} 골 (${scorerId ? playerName(scorerId) : "득점자 모름"})`,
 				body: {
 					clientId: newId(), matchId: m.match_id, forTeamId,
-					minute: Number.isInteger(n) && n >= 1 && n <= 60 ? n : null,
+					minute: elapsedS == null && okM && mm >= 1 ? mm : null, elapsedS,
 					scorerId, assistId, ownGoal,
 				},
 			});
 			closeSheet();
 		};
 		openSheet(`${teamName(forTeamId)} 골 · 누가 넣었어요?`, [
-			el("label", { class: "adm-minute" }, timed ? "몇 분 (시계에서 자동, 고칠 수 있어요)" : "몇 분 (선택)", minute),
+			el("div", { class: "adm-minute" },
+				el("span", {}, timed ? "시간 (시계에서 자동, 고칠 수 있어요)" : "시간 (모르면 비워 두기)"),
+				el("div", { class: "adm-time" }, minute, el("span", {}, "분"), second, el("span", {}, "초")),
+			),
 			el("div", { class: "adm-grid" }, squadOf(forTeamId).map((p) => el("button", { type: "button", onclick: () => pick(p.player_id, false) }, p.name))),
 			el("h3", {}, `자책골 (${teamName(other)} 선수)`),
 			el("div", { class: "adm-grid is-small" }, squadOf(other).map((p) => el("button", { type: "button", onclick: () => pick(p.player_id, true) }, p.name))),
@@ -595,7 +608,7 @@ const matchMinutes = {
 	function openVoidSheet(g, m) {
 		const reason = el("input", { type: "text", maxlength: "200", placeholder: "예: 득점자 잘못 누름", "aria-label": "지우는 이유" });
 		openSheet("이 골을 지울까요?", [
-			el("p", {}, `${matchLabel(m)} · ${g.scorer_player_id ? playerName(g.scorer_player_id) : "득점자 모름"}${g.minute ? ` ${g.minute}′` : ""}`),
+			el("p", {}, `${matchLabel(m)} · ${g.scorer_player_id ? playerName(g.scorer_player_id) : "득점자 모름"}${goalTime(g) ? ` ${goalTime(g)}` : ""}`),
 			el("p", { class: "adm-note" }, "지운 골도 기록에는 남아요. 누가 언제 왜 지웠는지 같이 저장돼요."),
 			el("label", { class: "adm-minute" }, "이유 (선택)", reason),
 			el("button", {
@@ -697,6 +710,9 @@ const matchMinutes = {
 	.adm-sheet-head { display: flex; align-items: center; justify-content: space-between; }
 	.adm-sheet-head h2 { margin: 0; font-size: 1.1rem; }
 	.adm-sheet h3 { margin: 18px 0 8px; color: var(--k-muted); font-size: 0.85rem; }
+	.adm-time { display: flex; align-items: center; gap: 6px; }
+	.adm-time input { width: 5.5em; text-align: center; }
+	.adm-time span { color: var(--k-ink); }
 	.adm-minute { display: grid; gap: 4px; margin: 10px 0 14px; color: var(--k-muted); font-size: 0.82rem; }
 	.adm-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
 	.adm-grid button { min-height: 52px; padding: 4px; border: 1px solid var(--k-line); background: #fff; font: inherit; font-weight: 600; cursor: pointer; }

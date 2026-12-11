@@ -28,7 +28,7 @@ SELECT json_object(
 		LEFT JOIN weekly_totals t ON t.league_id = a.league_id AND t.week = a.week AND t.player_id = a.player_id)),
 	'goal_events', json((SELECT json_group_array(json_object(
 			'match_id', match_id, 'scorer_player_id', scorer_player_id, 'assist_player_id', assist_player_id,
-			'own_goal', own_goal, 'minute', minute))
+			'own_goal', own_goal, 'minute', minute, 'elapsed_s', elapsed_s))
 		FROM (SELECT g.* FROM goal_events g JOIN matches m ON m.match_id = g.match_id
 			JOIN league_weeks w ON w.league_id = m.league_id AND w.week = m.week
 			WHERE w.approved_at IS NOT NULL AND g.voided_at IS NULL ORDER BY g.sort_order)))

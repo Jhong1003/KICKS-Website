@@ -3,12 +3,15 @@
 // as D1's is). The write rules themselves are in league-writes.test.mjs.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import worker from "../worker/index.js";
 import { verifyAccessJwt, weekProblems } from "../functions/api/league.js";
 
-const SCHEMA = readFileSync(new URL("../migrations-league/0001_league_core.sql", import.meta.url), "utf8");
+// Every league migration, in order.
+const MIGRATIONS = new URL("../migrations-league/", import.meta.url);
+const SCHEMA = readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql")).sort()
+	.map((f) => readFileSync(new URL(f, MIGRATIONS), "utf8")).join("\n");
 const L = "SP27-L1", M1 = "SP27-L1-W01-M01", M2 = "SP27-L1-W01-M02";
 
 function leagueDb() {
@@ -124,6 +127,17 @@ test("only the owner approves, at the version they saw", async () => {
 	const late = await mgr("goal", goal({ clientId: "phone-goal-0003", minute: 11 }));
 	assert.equal(late.status, 409);
 	assert.equal(late.data.status, "week_closed");
+});
+
+test("a goal timed to the second keeps the seconds and gets its minute from them", async () => {
+	const { env, mgr } = setup();
+	const g = goal({ clientId: "phone-goal-0009", minute: null, elapsedS: 320 });
+	assert.equal((await mgr("goal", g)).data.status, "saved");
+	const row = env.LEAGUE_DB.raw.prepare("SELECT minute, elapsed_s FROM goal_events WHERE client_id = 'phone-goal-0009'").get();
+	assert.deepEqual({ ...row }, { minute: 6, elapsed_s: 320 }, "5'20\" is the 6th minute");
+	assert.equal((await mgr("goal", g)).data.status, "already_saved");
+	assert.equal((await mgr("goal", { ...g, elapsedS: 330 })).data.status, "conflict", "a different time is a different goal record");
+	assert.equal((await mgr("goal", { ...g, clientId: "phone-goal-0010", elapsedS: 3601 })).status, 400);
 });
 
 test("a blocked approval says why", async () => {

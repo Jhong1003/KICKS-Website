@@ -22,7 +22,7 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "src" / "data"
-MIGRATION = ROOT / "migrations-league" / "0001_league_core.sql"
+MIGRATIONS = sorted((ROOT / "migrations-league").glob("*.sql"))  # every league migration, in order
 sys.path.insert(0, str(ROOT / "scripts"))
 from update_data import SHEET_URLS  # noqa: E402
 
@@ -169,7 +169,8 @@ def build_rows(raw: dict[str, pd.DataFrame]) -> list[tuple[str, dict]]:
 
 def load_into(conn: sqlite3.Connection, rows: list[tuple[str, dict]]) -> None:
     conn.execute("PRAGMA foreign_keys = ON")
-    conn.executescript(MIGRATION.read_text())
+    for migration in MIGRATIONS:
+        conn.executescript(migration.read_text())
     for table, row in rows:
         cols = list(row)
         verb = "INSERT OR REPLACE" if table == "publish_state" else "INSERT"

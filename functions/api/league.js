@@ -101,7 +101,7 @@ export async function readWeek(db, league, week) {
 		all("SELECT team_id, name, color FROM teams WHERE league_id = ?1 ORDER BY sort_order", league),
 		all(`SELECT match_id, round, home_team_id, away_team_id, home_score, away_score, status
 			FROM matches WHERE league_id = ?1 AND week = ?2 ORDER BY sort_order`, league, week),
-		all(`SELECT g.client_id, g.match_id, g.for_team_id, g.minute, g.scorer_player_id, g.assist_player_id,
+		all(`SELECT g.client_id, g.match_id, g.for_team_id, g.minute, g.elapsed_s, g.scorer_player_id, g.assist_player_id,
 				g.own_goal, g.created_by, g.voided_at, g.void_reason
 			FROM goal_events g JOIN matches m ON m.match_id = g.match_id
 			WHERE m.league_id = ?1 AND m.week = ?2 ORDER BY g.sort_order`, league, week),
@@ -210,10 +210,12 @@ export async function onRequest({ request, env }) {
 	if (route === "goal") {
 		const g = {
 			...base, clientId: body.clientId, matchId: body.matchId, forTeamId: body.forTeamId,
-			minute: intOrNull(body.minute, 1, 60), scorerId: idOrNull(body.scorerId), assistId: idOrNull(body.assistId),
-			ownGoal: body.ownGoal === true,
+			minute: intOrNull(body.minute, 1, 60), elapsedS: intOrNull(body.elapsedS, 0, 3600),
+			scorerId: idOrNull(body.scorerId), assistId: idOrNull(body.assistId), ownGoal: body.ownGoal === true,
 		};
-		if (!CLIENT_ID.test(g.clientId ?? "") || !MATCH_ID.test(g.matchId ?? "") || [g.minute, g.scorerId, g.assistId].includes(undefined)) {
+		// With the time to the second, the minute is always the elapsed minute it falls in (5:20 -> 6).
+		if (g.elapsedS != null) g.minute = Math.min(60, Math.max(1, Math.ceil(g.elapsedS / 60)));
+		if (!CLIENT_ID.test(g.clientId ?? "") || !MATCH_ID.test(g.matchId ?? "") || [g.minute, g.elapsedS, g.scorerId, g.assistId].includes(undefined)) {
 			return respond({ error: "bad_goal" }, 400);
 		}
 		const match = await one("SELECT home_team_id, away_team_id FROM matches WHERE match_id = ?1", g.matchId);

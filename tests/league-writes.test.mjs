@@ -4,14 +4,17 @@
 // same, so these cases are what the remote D1 check repeats.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import {
 	addGoal, classifyGoal, voidGoal, classifyVoid, setAttendance, setMatchStatus,
 	approveWeek, classifyApproval,
 } from "../src/lib/league-writes.js";
 
-const SCHEMA = readFileSync(new URL("../migrations-league/0001_league_core.sql", import.meta.url), "utf8");
+// Every league migration, in order.
+const MIGRATIONS = new URL("../migrations-league/", import.meta.url);
+const SCHEMA = readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql")).sort()
+	.map((f) => readFileSync(new URL(f, MIGRATIONS), "utf8")).join("\n");
 const SNAPSHOT = readFileSync(new URL("../d1/public_snapshot.sql", import.meta.url), "utf8");
 const L = "SP27-L1";
 const M1 = "SP27-L1-W01-M01";

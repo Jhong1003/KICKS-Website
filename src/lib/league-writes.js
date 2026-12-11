@@ -52,13 +52,13 @@ export function addGoal(g) {
 	return [
 		[
 			`INSERT INTO goal_events (match_id, client_id, write_id, for_team_id, minute,
-				scorer_player_id, assist_player_id, own_goal, sort_order, created_at, created_by)
+				scorer_player_id, assist_player_id, own_goal, sort_order, created_at, created_by, elapsed_s)
 			SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
-				(SELECT COALESCE(MAX(sort_order), -1) + 1 FROM goal_events), ?9, ?10
+				(SELECT COALESCE(MAX(sort_order), -1) + 1 FROM goal_events), ?9, ?10, ?11
 			WHERE ${MATCH_WEEK_OPEN}
 			ON CONFLICT (client_id) DO NOTHING`,
 			[g.matchId, g.clientId, g.writeId, g.forTeamId, g.minute ?? null, g.scorerId ?? null,
-				g.assistId ?? null, g.ownGoal ? 1 : 0, g.at, g.by],
+				g.assistId ?? null, g.ownGoal ? 1 : 0, g.at, g.by, g.elapsedS ?? null],
 		],
 		[
 			bumpWeekOf(`SELECT league_id, week FROM matches WHERE match_id = ?1`).replace("?W", "?3") + ` AND ${did}`,
@@ -67,16 +67,17 @@ export function addGoal(g) {
 		[
 			`INSERT INTO change_log (changed_at, account_id, table_name, row_key, action, after_json, write_id)
 			SELECT ?4, ?5, 'goal_events', ?2, 'insert', json_object(
-				'match_id', ?1, 'for_team_id', ?6, 'minute', ?7, 'scorer', ?8, 'assist', ?9, 'own_goal', ?10), ?3
+				'match_id', ?1, 'for_team_id', ?6, 'minute', ?7, 'scorer', ?8, 'assist', ?9, 'own_goal', ?10,
+				'elapsed_s', ?11), ?3
 			WHERE ${did}`,
 			[g.matchId, g.clientId, g.writeId, g.at, g.by, g.forTeamId, g.minute ?? null, g.scorerId ?? null,
-				g.assistId ?? null, g.ownGoal ? 1 : 0],
+				g.assistId ?? null, g.ownGoal ? 1 : 0, g.elapsedS ?? null],
 		],
 	];
 }
 
 const GOAL_FIELDS = [
-	["matchId", "match_id"], ["forTeamId", "for_team_id"], ["minute", "minute"],
+	["matchId", "match_id"], ["forTeamId", "for_team_id"], ["minute", "minute"], ["elapsedS", "elapsed_s"],
 	["scorerId", "scorer_player_id"], ["assistId", "assist_player_id"],
 ];
 

@@ -190,10 +190,18 @@ and write rules → remote D1 + public read → one match end to end on a phone
   (`/admin/`, Korean only, behind the same Access app): 경기·골 (status
   경기 전 / 끝남 / 취소, goals by tapping scorer then assist, ✕ voids with a
   reason), 출석 (tap a name: present = the team's games that week, absent =
-  0; last week's squad is offered unmarked), and 확인·확정 for the owner (the
+  0; last week's squad is offered unmarked; 확정 waits until everyone is
+  marked), and 확인·확정 for the owner (the
   weekly sign-off is called **확정** on screen). Every write is queued in the
   phone's localStorage until the server answers, so a weak signal never
-  loses a goal; resends are safe through `client_id`.
+  loses a goal; resends are safe through `client_id`. Each match has the old
+  match log's clock (킥오프 / 일시정지 / 재개 / 경기 종료, kept on the phone in
+  localStorage `kicks-admin-clock`; 경기 종료 marks the match played): tapping
+  "+ 팀 골" fixes the goal's time from it, shown and stored to the second —
+  `goal_events.elapsed_s` (migration 0002; 5'20" = 320), with `minute` still
+  the elapsed minute (6) so everything reading minutes is unchanged. No fixed
+  amount is taken off for the tap delay: measure it against the match videos
+  first. Showing seconds on the public site comes with the switch to D1.
 - **Real-D1 check** [d1/remote_write_test.mjs](d1/remote_write_test.mjs):
   `node d1/remote_write_test.mjs` runs the Worker on your computer
   ([wrangler.league-test.jsonc](wrangler.league-test.jsonc), never deployed)
