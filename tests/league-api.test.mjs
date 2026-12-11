@@ -143,7 +143,7 @@ test("attendance: saved, unchanged on resend, and the week offers last week's sq
 		INSERT INTO attendance (league_id, week, player_id, team_id, games, sort_order) VALUES ('${L}', 1, 'P004', 'T2', 6, 9);`);
 	const w2 = (await mgr(`week?league=${L}&week=2`)).data;
 	assert.equal(w2.squadFromWeek, 1);
-	assert.deepEqual(w2.squad.map((s) => [s.player_id, s.team_id, s.games]), [["P001", "T1", 0]], "inactive players are left out");
+	assert.deepEqual(w2.squad.map((s) => [s.player_id, s.team_id, s.games]), [["P001", "T1", null]], "inactive players are left out");
 });
 
 test("weekProblems flags goals that don't fit the week's attendance", () => {

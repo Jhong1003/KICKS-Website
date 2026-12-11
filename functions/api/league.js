@@ -108,15 +108,16 @@ export async function readWeek(db, league, week) {
 		all(`SELECT a.player_id, p.name, a.team_id, a.games FROM attendance a JOIN players p ON p.player_id = a.player_id
 			WHERE a.league_id = ?1 AND a.week = ?2 ORDER BY a.sort_order`, league, week),
 	]);
-	// Before anyone is marked for this week, offer the latest earlier week's squads.
-	let squad = attendance, squadFromWeek = week;
-	if (!attendance.length) {
-		const prev = await db.prepare("SELECT MAX(week) AS w FROM attendance WHERE league_id = ?1 AND week < ?2").bind(league, week).first();
-		if (prev?.w != null) {
-			squadFromWeek = prev.w;
-			squad = (await all(`SELECT a.player_id, p.name, a.team_id, 0 AS games FROM attendance a JOIN players p ON p.player_id = a.player_id
-				WHERE a.league_id = ?1 AND a.week = ?2 AND p.status <> 'inactive' ORDER BY a.sort_order`, league, prev.w));
-		}
+	// The week's squad: everyone marked so far, then last week's players who
+	// aren't marked yet (games null), so nobody drops off the list half-way.
+	let squad = attendance.map((a) => ({ ...a })), squadFromWeek = week;
+	const prev = await db.prepare("SELECT MAX(week) AS w FROM attendance WHERE league_id = ?1 AND week < ?2").bind(league, week).first();
+	if (prev?.w != null) {
+		squadFromWeek = prev.w;
+		const marked = new Set(attendance.map((a) => a.player_id));
+		const last = await all(`SELECT a.player_id, p.name, a.team_id, NULL AS games FROM attendance a JOIN players p ON p.player_id = a.player_id
+			WHERE a.league_id = ?1 AND a.week = ?2 AND p.status <> 'inactive' ORDER BY a.sort_order`, league, prev.w);
+		squad = [...squad, ...last.filter((r) => !marked.has(r.player_id))];
 	}
 	const players = await all("SELECT player_id, name FROM players WHERE status <> 'inactive' ORDER BY name");
 	return {

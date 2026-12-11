@@ -210,7 +210,7 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 	const teamName = (id) => teamOf(id)?.name ?? "미정";
 	const playerName = (id) => W.players.find((p) => p.player_id === id)?.name
 		?? W.squad.find((p) => p.player_id === id)?.name ?? id;
-	const squadRows = () => (W.attendance.length ? W.attendance : W.squad);
+	const squadRows = () => W.squad;
 	const squadOf = (teamId) => squadRows().filter((p) => p.team_id === teamId);
 
 	/** Live goals for a match: saved ones plus those still waiting on this phone. */
@@ -289,10 +289,14 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 		);
 		const statusBtn = (value, text) => el("button", {
 			type: "button", class: st === value ? "is-on" : "", disabled: closed,
-			onclick: () => st !== value && enqueue({
-				id: newId(), kind: "status", key: m.match_id, path: "match-status",
-				label: `${matchLabel(m)} 상태`, body: { matchId: m.match_id, status: value },
-			}),
+			onclick: () => {
+				if (st === value) return;
+				enqueue({
+					id: newId(), kind: "status", key: m.match_id, path: "match-status",
+					label: `${matchLabel(m)} 상태`, body: { matchId: m.match_id, status: value },
+				});
+				if (st === "cancelled" || value === "cancelled") syncPresentGames([m.home_team_id, m.away_team_id]);
+			},
 		}, text);
 		const goals = goalsFor(m.match_id).sort((a, b) => (a.minute ?? 99) - (b.minute ?? 99));
 		return el("article", { class: `adm-match${st === "cancelled" ? " is-cancelled" : ""}` },
@@ -326,45 +330,66 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 		);
 	}
 
-	function renderAttendance(closed) {
-		const fromPrev = !W.attendance.length && W.squadFromWeek !== W.week;
-		const pendingGames = new Map(readQueue().filter((x) => x.kind === "attendance" && x.body.league === W.league && x.body.week === W.week)
+	/** Games a team plays this week: every match of theirs that isn't cancelled (usually 6). */
+	const teamGames = (teamId) => W.matches.filter((m) => statusOf(m) !== "cancelled" && [m.home_team_id, m.away_team_id].includes(teamId)).length;
+
+	/** This week's attendance with this phone's unsent changes on top; games null = not marked yet. */
+	function attendanceRows() {
+		const pending = new Map(readQueue().filter((x) => x.kind === "attendance" && x.body.league === W.league && x.body.week === W.week)
 			.map((x) => [x.body.playerId, x.body]));
 		const rows = squadRows().map((p) => {
-			const q = pendingGames.get(p.player_id);
-			return q ? { ...p, team_id: q.teamId, games: q.games, pending: true } : { ...p, pending: false };
+			const q = pending.get(p.player_id);
+			if (q) return { ...p, team_id: q.teamId, games: q.games, pending: true };
+			return { ...p, pending: false };
 		});
-		for (const [pid, q] of pendingGames) {
+		for (const [pid, q] of pending) {
 			if (!rows.some((r) => r.player_id === pid)) rows.push({ player_id: pid, name: playerName(pid), team_id: q.teamId, games: q.games, pending: true });
 		}
-		const played = (teamId) => W.matches.filter((m) => statusOf(m) !== "cancelled" && [m.home_team_id, m.away_team_id].includes(teamId)).length;
-		const save = (p, teamId, games) => enqueue({
-			id: newId(), kind: "attendance", key: `${W.league}/${W.week}/${p.player_id}`, path: "attendance",
-			label: `${p.name} 출석`, body: { league: W.league, week: W.week, playerId: p.player_id, teamId, games },
-		});
+		return rows;
+	}
+
+	// Present = played every game their team played that week; absent = 0.
+	const saveAttendance = (p, teamId, present) => enqueue({
+		id: newId(), kind: "attendance", key: `${W.league}/${W.week}/${p.player_id}`, path: "attendance",
+		label: `${p.name} ${present ? "출석" : "불참"}`,
+		body: { league: W.league, week: W.week, playerId: p.player_id, teamId, games: present ? teamGames(teamId) : 0 },
+	});
+
+	/** After a match is cancelled or un-cancelled, present players' game counts follow it. */
+	function syncPresentGames(teamIds) {
+		for (const p of attendanceRows()) {
+			if (teamIds.includes(p.team_id) && p.games > 0 && p.games !== teamGames(p.team_id)) saveAttendance(p, p.team_id, true);
+		}
+	}
+
+	function renderAttendance(closed) {
+		const rows = attendanceRows();
+		const fromPrev = rows.some((p) => p.games == null);
 		const out = [
-			el("p", { class: "adm-note" }, "선수마다 이번 주에 뛴 경기 수를 넣어요. 안 왔으면 0이에요."),
-			fromPrev ? el("p", { class: "adm-note is-info" }, `아직 이번 주 출석이 없어서 ${W.squadFromWeek}주차 명단을 불러왔어요. 숫자를 넣은 선수부터 저장돼요.`) : null,
+			el("p", { class: "adm-note" }, "이름을 누르면 출석과 불참이 바뀌어요. 출석하면 그 팀 경기 수가, 불참하면 0이 들어가요."),
+			fromPrev ? el("p", { class: "adm-note is-info" }, `${W.squadFromWeek}주차 팀 명단을 불러왔어요. 팀마다 ‘전원 출석’을 누르고, 안 온 사람만 한 번 더 누르세요.`) : null,
 		];
 		for (const t of W.teams) {
 			const list = rows.filter((r) => r.team_id === t.team_id);
-			const n = played(t.team_id);
+			const here = list.filter((p) => p.games > 0).length;
+			const unmarked = list.filter((p) => p.games == null).length;
 			out.push(el("div", { class: "adm-team-head" },
 				el("span", { class: "adm-dot", style: `background:${t.color ?? "#999"}` }),
 				el("h2", {}, t.name),
+				el("span", { class: "adm-count" }, unmarked ? `${unmarked}명 미입력` : `출석 ${here}/${list.length}`),
 				closed || !list.length ? null : el("button", {
 					type: "button", class: "adm-link",
-					onclick: () => list.forEach((p) => p.games !== n && save(p, t.team_id, n)),
-				}, `전원 ${n}경기로`),
+					onclick: () => list.forEach((p) => !(p.games > 0) && saveAttendance(p, t.team_id, true)),
+				}, "전원 출석"),
 			));
-			out.push(el("ul", { class: "adm-roster" }, list.map((p) => el("li", { class: p.pending ? "is-pending" : "" },
-				el("span", { class: "adm-name" }, p.name),
-				el("div", { class: "adm-step" },
-					el("button", { type: "button", "aria-label": `${p.name} 한 경기 빼기`, disabled: closed || p.games <= 0, onclick: () => save(p, t.team_id, p.games - 1) }, "−"),
-					el("output", {}, String(p.games)),
-					el("button", { type: "button", "aria-label": `${p.name} 한 경기 더하기`, disabled: closed || p.games >= 12, onclick: () => save(p, t.team_id, p.games + 1) }, "+"),
-				),
-			))));
+			out.push(el("div", { class: "adm-chips" }, list.map((p) => {
+				const state = p.games == null ? "is-unset" : p.games > 0 ? "is-in" : "is-out";
+				return el("button", {
+					type: "button", class: `adm-chip ${state}${p.pending ? " is-pending" : ""}`, disabled: closed,
+					"aria-pressed": String(p.games > 0),
+					onclick: () => saveAttendance(p, t.team_id, !(p.games > 0)),
+				}, el("span", {}, p.name), el("small", {}, p.games == null ? "미입력" : p.games > 0 ? "출석" : "불참"));
+			})));
 		}
 		if (!closed) {
 			const listed = new Set(rows.map((r) => r.player_id));
@@ -377,13 +402,13 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 					type: "button", class: "adm-btn",
 					onclick: () => {
 						const p = W.players.find((x) => x.player_id === who.value);
-						if (p) save({ ...p, games: 0 }, team.value, played(team.value));
+						if (p) saveAttendance(p, team.value, true);
 					},
-				}, "추가")),
+				}, "출석 추가")),
 				el("p", { class: "adm-note" }, "새로 온 선수가 목록에 없으면 회장에게 말해 주세요."),
 			));
 		}
-		fill($("adm-attendance"), ...out);
+		fill($("adm-attendance"), out);
 	}
 
 	const PROBLEM = {
@@ -542,7 +567,7 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 	.adm-seg button.is-on { background: var(--k-olive); color: #fff; font-weight: 600; }
 	.adm-goals { margin: 10px 0 0; padding: 0; list-style: none; }
 	.adm-goals li { display: flex; align-items: center; gap: 8px; min-height: 40px; border-top: 1px solid #f0f0f0; font-size: 0.92rem; }
-	.adm-goals li.is-pending, .adm-roster li.is-pending { color: #8a6d00; }
+	.adm-goals li.is-pending { color: #8a6d00; }
 	.adm-goals li.is-voiding { text-decoration: line-through; color: var(--k-muted); }
 	.adm-goal-text { flex: 1; }
 	.adm-muted { color: var(--k-muted); }
@@ -552,16 +577,22 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 	.adm-add button, .adm-btn { min-height: 46px; padding: 0 14px; border: 1px solid var(--k-olive); border-radius: 0; background: #fff; color: var(--k-olive); font: inherit; font-weight: 600; cursor: pointer; }
 	.adm-btn.is-primary { width: 100%; background: var(--k-olive); color: #fff; }
 	.adm-btn.is-danger { width: 100%; border-color: #b42318; background: #b42318; color: #fff; }
-	.adm-btn:disabled, .adm-seg button:disabled, .adm-step button:disabled { opacity: 0.4; cursor: default; }
+	.adm-btn:disabled, .adm-seg button:disabled { opacity: 0.4; cursor: default; }
 	.adm-link { padding: 0; border: 0; background: none; color: var(--k-olive); font: inherit; font-size: 0.85rem; font-weight: 600; text-decoration: underline; cursor: pointer; }
 	.adm-team-head { display: flex; align-items: center; gap: 8px; margin-top: 18px; }
 	.adm-team-head h2 { flex: 1; margin: 0; }
-	.adm-roster { margin: 8px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--k-line); }
-	.adm-roster li { display: flex; align-items: center; min-height: 50px; border-bottom: 1px solid var(--k-line); }
-	.adm-name { flex: 1; font-weight: 500; }
-	.adm-step { display: flex; align-items: center; }
-	.adm-step button { width: 44px; height: 40px; border: 1px solid var(--k-line); background: #fff; font-size: 1.15rem; cursor: pointer; }
-	.adm-step output { width: 40px; text-align: center; font-family: var(--k-font-display); font-size: 1.1rem; font-weight: 600; }
+	.adm-count { color: var(--k-muted); font-size: 0.82rem; margin-right: 6px; }
+	.adm-chips { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px; }
+	.adm-chip { display: grid; gap: 1px; min-height: 54px; padding: 6px 4px; border: 1px solid var(--k-line); background: #fff; font: inherit; text-align: center; cursor: pointer; }
+	.adm-chip span { font-weight: 600; font-size: 0.95rem; }
+	.adm-chip small { font-size: 0.72rem; color: var(--k-muted); }
+	.adm-chip.is-in { border-color: var(--k-olive); background: var(--k-olive); color: #fff; }
+	.adm-chip.is-in small { color: #dfe6d4; }
+	.adm-chip.is-out { background: #f4f4f4; color: #9a9a9a; }
+	.adm-chip.is-out span { text-decoration: line-through; }
+	.adm-chip.is-unset { border-style: dashed; }
+	.adm-chip.is-pending { box-shadow: inset 0 -3px 0 #e0b100; }
+	.adm-chip:disabled { cursor: default; }
 	.adm-addrow > div { display: grid; grid-template-columns: 1.4fr 1fr auto; gap: 8px; }
 	.adm-table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 0.9rem; }
 	.adm-table th, .adm-table td { padding: 9px 6px; border-bottom: 1px solid var(--k-line); text-align: left; }
