@@ -327,7 +327,7 @@ const matchMinutes = {
 
 	function clockRow(m, st, closed) {
 		const c = clockOf(m.match_id);
-		if (closed || st === "cancelled" || (st === "played" && c.state !== "live" && c.state !== "paused")) return null;
+		if (closed || st === "cancelled" || (st === "played" && c.state === "idle")) return null;
 		const go = (next) => { setClock(m.match_id, next); render(); };
 		const btn = (text, onclick, cls = "") => el("button", { type: "button", class: `adm-clock-btn ${cls}`, onclick }, text);
 		const end = () => {
@@ -346,6 +346,8 @@ const matchMinutes = {
 			c.state === "live" ? btn("일시정지", () => go({ ...c, state: "paused", pausedAt: Date.now() })) : null,
 			c.state === "paused" ? btn("재개", () => go({ ...c, state: "live", pausedMs: c.pausedMs + (Date.now() - c.pausedAt), pausedAt: null }), "is-primary") : null,
 			c.state === "live" || c.state === "paused" ? btn("경기 종료", end) : null,
+			// Ended by mistake (or too early): back to paused at the same time, then 재개.
+			c.state === "done" ? btn("다시 열기", () => go({ ...c, state: "paused" })) : null,
 		);
 	}
 
@@ -375,7 +377,10 @@ const matchMinutes = {
 			clockRow(m, st, closed),
 			// While the clock runs, "경기 종료" ends it; the status buttons come back after.
 			["live", "paused"].includes(clockOf(m.match_id).state) ? null : el("div", { class: "adm-seg", role: "group", "aria-label": "경기 상태" },
-				statusBtn("scheduled", "경기 전"), statusBtn("played", "끝남"), statusBtn("cancelled", "취소")),
+				statusBtn("scheduled", "경기 전"), statusBtn("played", "끝남"),
+				// No cancel button: the club doesn't expect cancelled matches. The server still
+				// accepts "cancelled", so one set some other way keeps showing as 취소됨.
+				st === "cancelled" ? statusBtn("cancelled", "취소됨") : null),
 			goals.length ? el("ul", { class: "adm-goals" }, goals.map((g) => goalRow(g, m, closed))) : null,
 			closed || st === "cancelled" ? null : el("div", { class: "adm-add" },
 				el("button", { type: "button", onclick: () => openGoalSheet(m, m.home_team_id) }, `+ ${teamName(m.home_team_id)} 골`),
@@ -396,6 +401,10 @@ const matchMinutes = {
 				g.pending ? el("span", { class: "adm-tag" }, "보내는 중") : "",
 				g.voiding ? el("span", { class: "adm-tag" }, "지우는 중") : "",
 			),
+			closed || g.pending || g.voiding ? null : el("button", {
+				type: "button", class: "adm-edit", "aria-label": "이 골 고치기",
+				onclick: () => openGoalSheet(m, g.for_team_id, g),
+			}, "고치기"),
 			closed || g.pending || g.voiding ? null : el("button", {
 				type: "button", class: "adm-x", "aria-label": "이 골 지우기",
 				onclick: () => openVoidSheet(g, m),
@@ -556,12 +565,17 @@ const matchMinutes = {
 	$("adm-sheet-close").addEventListener("click", closeSheet);
 	$("adm-sheet").addEventListener("click", (e) => { if (e.target === $("adm-sheet")) closeSheet(); });
 
-	function openGoalSheet(m, forTeamId) {
+	/**
+	 * Add a goal, or (with `old`) fix one: a fix saves the corrected goal and
+	 * voids the old one, so the record keeps both and says why.
+	 */
+	function openGoalSheet(m, forTeamId, old = null) {
 		const other = forTeamId === m.home_team_id ? m.away_team_id : m.home_team_id;
-		// The minute is fixed the moment the goal button is tapped (from this match's clock).
+		// The time is fixed the moment the goal button is tapped (from this match's running clock).
+		// After 경기 종료 it's left blank rather than filled with the final whistle's time.
 		const c = clockOf(m.match_id);
-		const timed = c.state === "live" || c.state === "paused" || c.state === "done";
-		const at = timed ? Math.floor(elapsedMs(c) / 1000) : null;
+		const timed = !old && (c.state === "live" || c.state === "paused");
+		const at = old ? (old.elapsed_s ?? (old.minute != null ? old.minute * 60 : null)) : timed ? Math.floor(elapsedMs(c) / 1000) : null;
 		const minute = el("input", { type: "number", inputmode: "numeric", min: "0", max: "60", placeholder: "분", "aria-label": "분", value: at == null ? null : String(Math.floor(at / 60)) });
 		const second = el("input", { type: "number", inputmode: "numeric", min: "0", max: "59", placeholder: "초", "aria-label": "초", value: at == null ? null : String(at % 60) });
 		const pick = (scorerId, ownGoal) => {
@@ -582,6 +596,7 @@ const matchMinutes = {
 			const okM = Number.isInteger(mm) && mm >= 0 && mm <= 60;
 			const okS = Number.isInteger(ss) && ss >= 0 && ss <= 59;
 			const elapsedS = okM && okS ? mm * 60 + ss : null;
+			if (old) enqueue({ id: newId(), kind: "void", path: "goal/void", label: "골 고치기", body: { clientId: old.client_id, reason: "고침 (새로 저장)" } });
 			enqueue({
 				id: newId(), kind: "goal", path: "goal",
 				label: `${teamName(forTeamId)} 골 (${scorerId ? playerName(scorerId) : "득점자 모름"})`,
@@ -593,9 +608,13 @@ const matchMinutes = {
 			});
 			closeSheet();
 		};
-		openSheet(`${teamName(forTeamId)} 골 · 누가 넣었어요?`, [
+		openSheet(old ? `골 고치기 · ${teamName(forTeamId)} 골` : `${teamName(forTeamId)} 골 · 누가 넣었어요?`, [
+			old ? el("p", { class: "adm-note" },
+				`지금: ${goalTime(old) || "시간 없음"} ${old.scorer_player_id ? playerName(old.scorer_player_id) : "득점자 모름"}${old.assist_player_id ? ` · 도움 ${playerName(old.assist_player_id)}` : ""}. 시간을 고친 다음 득점자(와 도움)를 다시 눌러 주세요. 그대로 바뀌고, 고치기 전 기록도 남아요. `,
+				el("button", { type: "button", class: "adm-link", onclick: () => openGoalSheet(m, other, old) }, `${teamName(other)} 골이었어요`),
+			) : null,
 			el("div", { class: "adm-minute" },
-				el("span", {}, timed ? "시간 (시계에서 자동, 고칠 수 있어요)" : "시간 (모르면 비워 두기)"),
+				el("span", {}, old ? "시간 (고칠 수 있어요)" : timed ? "시간 (시계에서 자동, 고칠 수 있어요)" : "시간 (모르면 비워 두기)"),
 				el("div", { class: "adm-time" }, minute, el("span", {}, "분"), second, el("span", {}, "초")),
 			),
 			el("div", { class: "adm-grid" }, squadOf(forTeamId).map((p) => el("button", { type: "button", onclick: () => pick(p.player_id, false) }, p.name))),
@@ -664,7 +683,7 @@ const matchMinutes = {
 	.adm-clock-time.is-over { color: #b42318; }
 	.adm-clock-btn { min-height: 40px; padding: 0 14px; border: 1px solid var(--k-line); background: #fff; font: inherit; font-weight: 600; cursor: pointer; }
 	.adm-clock-btn.is-primary { border-color: var(--k-olive); background: var(--k-olive); color: #fff; }
-	.adm-seg { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 10px; border: 1px solid var(--k-line); }
+	.adm-seg { display: grid; grid-auto-columns: 1fr; grid-auto-flow: column; margin-top: 10px; border: 1px solid var(--k-line); }
 	.adm-seg button { min-height: 38px; border: 0; border-right: 1px solid var(--k-line); background: #fff; font: inherit; font-size: 0.88rem; color: var(--k-muted); cursor: pointer; }
 	.adm-seg button:last-child { border-right: 0; }
 	.adm-seg button.is-on { background: var(--k-olive); color: #fff; font-weight: 600; }
@@ -675,6 +694,7 @@ const matchMinutes = {
 	.adm-goal-text { flex: 1; }
 	.adm-muted { color: var(--k-muted); }
 	.adm-tag { margin-left: 6px; padding: 1px 6px; border-radius: 999px; background: #fff1c2; color: #6b5200; font-size: 0.72rem; text-decoration: none; }
+	.adm-edit { padding: 0 6px; height: 40px; border: 0; background: none; color: var(--k-olive); font: inherit; font-size: 0.82rem; font-weight: 600; cursor: pointer; }
 	.adm-x { width: 40px; height: 40px; border: 0; background: none; color: var(--k-muted); font-size: 1rem; cursor: pointer; }
 	.adm-add { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
 	.adm-add button, .adm-btn { min-height: 46px; padding: 0 14px; border: 1px solid var(--k-olive); border-radius: 0; background: #fff; color: var(--k-olive); font: inherit; font-weight: 600; cursor: pointer; }
