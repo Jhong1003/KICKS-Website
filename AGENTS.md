@@ -144,26 +144,47 @@ no-JS fallback and first paint.
 ### Moving league data to SQL (D1)
 
 The Sheet is still the source of truth; nothing on the site reads D1 league
-data yet. Plan: 1) schema → 2) copy the Sheet in and prove nothing changes →
-3) manager match entry → 4) players / teams / schedule admin → 5) photo
-upload → the Sheet becomes a backup.
+data yet. League records go in their **own D1 database, `kicks-league`**
+(migrations in `migrations-league/`), never in `kicks-visits`: perks,
+reactions, game boards and the private ratings stay apart, so a league
+restore never touches them. Steps, each gated by its checks passing: schema
+and write rules → remote D1 + public read → one match end to end on a phone
+(Access login, owner approval, correction) → publish safety and SP27 setup
+→ a full-week rehearsal and a restore drill → switch the source to D1.
 
-- Schema: [migrations/0007_league_core.sql](migrations/0007_league_core.sql) —
-  seasons, leagues, teams, players, matches, goal_events, attendance
-  (games + team per week), weekly_totals (FA26-L1's typed weekly totals),
-  squad_moves (transfers.json), schedule_events, awards + award_winners,
-  issues, accounts, change_log. Corrections never overwrite: a goal is voided
-  (`voided_at`, `void_reason`, `replaced_by`) and re-added, and every admin
-  change goes to `change_log`. `sort_order` keeps the Sheet's row order.
+- Schema: [migrations-league/0001_league_core.sql](migrations-league/0001_league_core.sql) —
+  seasons, leagues, teams, players, matches (`status` scheduled / played /
+  cancelled), league_weeks (`draft_version`, `approved_at`), publish_state
+  (`published_version`), goal_events, attendance (games + team per week),
+  weekly_totals (FA26-L1's typed weekly totals), squad_moves (transfers.json),
+  schedule_events, awards + award_winners, issues, accounts, change_log.
+- **Write rules** ([src/lib/league-writes.js](src/lib/league-writes.js),
+  tests [tests/league-writes.test.mjs](tests/league-writes.test.mjs)): each
+  operation is one D1 batch. A goal carries the phone's `client_id` (UNIQUE,
+  same on every resend); every batch run gets a **fresh** server `write_id`,
+  stamped only on rows it really changed, and the week's `draft_version` bump
+  and the change_log row run only where that `write_id` is found — so a
+  resend, a no-op or a refused write leaves no trace. Never reuse a
+  `write_id`. A week is open for managers until the owner approves it at the
+  `draft_version` they reviewed (otherwise 409, "stale"); approval is blocked
+  by a live goal with no scorer or a match still `scheduled`, writes played
+  matches' scores from their live goals, keeps cancelled ones scoreless, and
+  bumps `published_version`. Goals are voided, never deleted. A goal stores
+  the team whose score went up (`for_team_id`); the scorer's team that week
+  comes from attendance.
+- [d1/public_snapshot.sql](d1/public_snapshot.sql): everything the site is
+  built from in **one SELECT** (one consistent point in time), approved weeks
+  only — drafts never reach the site until approval.
 - [d1/sheet_to_d1.py](d1/sheet_to_d1.py) copies the Sheet tabs plus
-  schedule.json, team-info.json, transfers.json and awards.json into those
-  tables (`python d1/sheet_to_d1.py` writes `d1/out/seed.sql`, not committed),
-  and reads them back into the same tabs and JSON.
+  schedule.json, team-info.json, transfers.json and awards.json in
+  (`python d1/sheet_to_d1.py` writes `d1/out/seed.sql`, not committed; every
+  Sheet week is imported as approved), and reads them back.
 - [d1/roundtrip_check.py](d1/roundtrip_check.py) loads everything into a
-  throwaway SQLite with all constraints on, checks the read-back tabs and JSON
-  are identical to the originals, then runs the whole pipeline on the Sheet and
-  on the D1 copy and checks every generated file is byte-for-byte the same.
-  Run it after any change to the schema or the copy code.
+  throwaway SQLite with all constraints on, checks the tabs and JSON read
+  back — from the tables and from the public snapshot — are identical to the
+  originals, then runs the whole pipeline on the Sheet, the tables and the
+  snapshot and checks every generated file is byte-for-byte the same. Run it,
+  and `node --test tests/league-writes.test.mjs`, after any change here.
 
 ### Google Sheets → Python → JSON pipeline
 
