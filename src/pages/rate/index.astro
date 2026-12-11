@@ -158,8 +158,9 @@ import T from "../../components/T.astro";
 		return `${esc(players[i][0])}${players[i][1] ? `<small>${L("New", "신입")}</small>` : ""}`;
 	}
 
-	function showPair() {
-		cur = nextPair(players.length, draft.c, skipped);
+	function showPair(again?: [number, number]) {
+		// Undo shows the pair that was just answered again, not a new random one.
+		cur = again ?? nextPair(players.length, draft.c, skipped);
 		if (!cur) {
 			$("pk-a").innerHTML = L("All pairs done", "다 비교했어요");
 			$("pk-b").textContent = "🎉";
@@ -229,7 +230,12 @@ import T from "../../components/T.astro";
 	$("pk-b").addEventListener("click", () => pick(1));
 	$("pk-tie").addEventListener("click", () => pick(2));
 	$("pk-skip").addEventListener("click", () => { if (cur) skipped.add(pairKey(cur[0], cur[1])); showPair(); });
-	$("pk-undo").addEventListener("click", () => { if (draft.c.length) { draft.c.pop(); changed(); showPair(); } });
+	$("pk-undo").addEventListener("click", () => {
+		const last = draft.c.pop();
+		if (!last) return;
+		changed();
+		showPair([last[0], last[1]]);
+	});
 	$("tab-pair").addEventListener("click", () => setTab(true));
 	$("tab-score").addEventListener("click", () => setTab(false));
 	$("sc-list").addEventListener("click", (event) => {
