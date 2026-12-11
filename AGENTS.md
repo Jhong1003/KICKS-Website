@@ -190,7 +190,8 @@ and write rules → remote D1 + public read → one match end to end on a phone
   (`/admin/`, Korean only, behind the same Access app): 경기·골 is a list of
   the week's matches; tapping one opens its own screen — big clock, each
   team's score inside its team-coloured goal button (tap anywhere on it:
-  scorer, then assist), 일시정지 / 경기 종료 (two taps) under them, 리셋 (two
+  scorer, then assist), 일시정지 / 경기 종료 (two taps; then back to the
+  list) under them, 리셋 (two
   taps: clock to 00:00, the match's goals voided as "경기 다시 시작", back to
   경기 전), goals with 고치기 (saves the corrected goal, voids the old one) and
   ✕, and a small 경기 상태 line (경기 전 / 끝남; no cancel button — the server
