@@ -159,11 +159,14 @@ export async function readBook(db, book) {
 		all(db, "SELECT gap_id, account_id, occurred_on, cents, memo, created_by, created_at, resolved_entry, removed_at, remove_reason FROM check_gaps WHERE book_id = ? ORDER BY occurred_on, gap_id", book),
 	]);
 	const lines = { marks, gaps };
+	const drafts = await all(db, `SELECT draft_id, batch, source_file, receipt_key, occurred_on, direction, cents, account_id, merchant, purpose, category, pay_method, note, flags,
+		status, entry_id, drop_reason, created_by, created_at, decided_by, decided_at FROM drafts WHERE book_id = ? ORDER BY status = 'pending' DESC, occurred_on, draft_id`, book);
 	const data = summarize(b, accounts, entries, members, grants, requests, checks, events, budgets, items, refundItems, lines);
 	// Every month with an entry, this one, and any closed month: what still stands in the way of closing it.
 	const months = [...new Set([...entries.map((e) => e.occurred_on.slice(0, 7)), new Date().toISOString().slice(0, 7), ...locks.map((l) => l.month)])].sort().reverse();
 	const close = months.map((month) => ({ month, locked: locks.find((l) => l.month === month) ?? null, problems: closeProblems(accounts, entries, checks, month, lines) }));
-	return { ...data, changes, locks, close, marks: marks.map((m) => ({ ...m, valid: markValid(m, entries) })), gaps };
+	return { ...data, changes, locks, close, marks: marks.map((m) => ({ ...m, valid: markValid(m, entries) })), gaps, drafts,
+		todo: { ...data.todo, drafts_pending: drafts.filter((d) => d.status === "pending").length } };
 }
 
 // --- month-end checks -------------------------------------------------------------
@@ -515,7 +518,84 @@ const ACTIONS = {
 	},
 
 	// --- direct entries and moves between accounts -------------------------------
-	async entry(db, me, body, w) {
+	async entry(db, me, body, w) { return directEntry(db, me, body, w); },
+	async "draft/add"(db, me, body, w) {
+		// Drafts from one upload: what was read from each photo, nothing booked yet. Fields may be missing or
+		// rough (they are fixed on review); only their shape is checked here.
+		const list = Array.isArray(body.drafts) && body.drafts.length >= 1 && body.drafts.length <= 200 ? body.drafts : undefined;
+		const batch = text(body.batch, 60);
+		if (bad(list, batch)) return { error: "bad_draft" };
+		const rows = [];
+		for (const d of list) {
+			const r = {
+				client_id: CLIENT_ID.test(d?.clientId ?? "") ? d.clientId : undefined,
+				source_file: d.file == null ? null : text(d.file, 120),
+				receipt_key: d.receiptKey ?? null,
+				occurred_on: d.occurredOn == null || isDate(d.occurredOn) ? d.occurredOn ?? null : undefined,
+				direction: d.direction == null || ["income", "expense"].includes(d.direction) ? d.direction ?? null : undefined,
+				cents: d.cents == null ? null : cents(d.cents),
+				account_id: d.accountId == null ? null : id(d.accountId),
+				merchant: d.merchant == null ? null : text(d.merchant, 80, false),
+				purpose: d.purpose == null ? null : text(d.purpose, 120, false),
+				category: d.category == null ? null : text(d.category, 20, false),
+				pay_method: d.payMethod == null ? null : method(d.payMethod) ?? null,
+				note: d.note == null ? null : text(d.note, 200, false),
+				flags: d.flags == null ? null : text(Array.isArray(d.flags) ? d.flags.join(" · ") : d.flags, 300, false),
+			};
+			if (Object.values(r).some((v) => v === undefined) || !(await receiptOk(db, me, r.receipt_key))) return { error: "bad_draft" };
+			rows.push(r);
+		}
+		const cols = Object.keys(rows[0]);
+		return {
+			statements: rows.map((r) => S(`INSERT INTO drafts (book_id, batch, created_by, created_at, ${cols.join(", ")})
+				SELECT ?, ?, ?, ?, ${cols.map(() => "?").join(", ")}
+				WHERE ? IS NULL OR EXISTS (SELECT 1 FROM money_accounts WHERE account_id = ? AND book_id = ?)
+				ON CONFLICT (client_id) DO NOTHING`, w.book, batch, w.by, w.at, ...cols.map((c) => r[c]), r.account_id, r.account_id, w.book)),
+			result: { status: "saved" },
+		};
+	},
+	async "draft/book"(db, me, body, w) {
+		// The treasurer checked a draft against its photo: it becomes a direct entry (with what they fixed),
+		// once — only while the draft is still pending.
+		const draft = id(body.draftId);
+		const d = draft && await one(db, "SELECT receipt_key, status FROM drafts WHERE draft_id = ? AND book_id = ?", draft, w.book);
+		if (!d) return { error: "no_draft", code: 404 };
+		if (d.status !== "pending") return { status: "already_done", code: 409 };
+		const receiptKey = body.receiptKey ?? d.receipt_key;
+		const plan = await directEntry(db, me, { ...body, receiptKey }, w, "EXISTS (SELECT 1 FROM drafts WHERE draft_id = ? AND status = 'pending')", [draft]);
+		if (plan.error) return plan;
+		return {
+			...plan,
+			statements: [...plan.statements,
+				S(`UPDATE drafts SET status = 'booked', receipt_key = ?, entry_id = (SELECT entry_id FROM entries WHERE client_id = ? AND write_id = ?), decided_by = ?, decided_at = ?
+					WHERE draft_id = ? AND status = 'pending' AND EXISTS (SELECT 1 FROM entries WHERE client_id = ? AND write_id = ?)`,
+					receiptKey, body.clientId, w.id, w.by, w.at, draft, body.clientId, w.id)],
+		};
+	},
+	async "draft/drop"(db, me, body, w) {
+		// Not a club transaction, a duplicate, or unreadable. Kept with the reason; nothing is deleted.
+		const draft = id(body.draftId), reason = text(body.reason, 200, false);
+		if (bad(draft, reason)) return { error: "bad_draft" };
+		return {
+			statements: [S(`UPDATE drafts SET status = 'dropped', drop_reason = ?, decided_by = ?, decided_at = ? WHERE draft_id = ? AND book_id = ? AND status = 'pending'`,
+				reason, w.by, w.at, draft, w.book)],
+			check: async () => ((await one(db, "SELECT decided_at FROM drafts WHERE draft_id = ?", draft))?.decided_at === w.at ? "saved" : "already_done"),
+		};
+	},
+	async "draft/edit"(db, me, body, w) {
+		// Attach or replace a draft's photo before booking (a draft whose photo didn't come with the upload).
+		const draft = id(body.draftId);
+		if (bad(draft) || typeof body.receiptKey !== "string" || !(await receiptOk(db, me, body.receiptKey))) return { error: "bad_draft" };
+		return {
+			statements: [S("UPDATE drafts SET receipt_key = ? WHERE draft_id = ? AND book_id = ? AND status = 'pending'", body.receiptKey, draft, w.book)],
+			result: { status: "saved" },
+		};
+	},
+};
+
+/** A direct income or expense with its receipt; `extra` is one more condition the insert needs (a draft still pending). */
+async function directEntry(db, me, body, w, extra = "1", extraParams = []) {
+	{
 		const income = body.direction === "income";
 		const amount = cents(body.cents), account = id(body.accountId), grant = optId(body.linkedGrantId), event = optId(body.eventId);
 		const category = (income ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).includes(body.category) ? body.category : undefined;
@@ -527,10 +607,14 @@ const ACTIONS = {
 		const [cond, condParams] = links(w, grant, event);
 		return {
 			statements: addEntry(w, { client_id: body.clientId, account_id: account, source: "direct", occurred_on: body.occurredOn, category,
-				merchant, purpose, cents: income ? amount : -amount, receipt_key: body.receiptKey ?? null, linked_grant_id: grant, event_id: event, pay_method: how, note }, cond, condParams),
+				merchant, purpose, cents: income ? amount : -amount, receipt_key: body.receiptKey ?? null, linked_grant_id: grant, event_id: event, pay_method: how, note },
+			`${cond} AND ${extra}`, [...condParams, ...extraParams]),
 			clientId: body.clientId,
 		};
-	},
+	}
+}
+
+const ACTIONS_MORE = {
 	async transfer(db, me, body, w) {
 		const from = id(body.fromAccountId), to = id(body.toAccountId), amount = cents(body.cents), memo = text(body.memo, 120, false);
 		if (bad(from, to, amount, memo) || from === to || !isDate(body.occurredOn) || !CLIENT_ID.test(body.clientId ?? "")) return { error: "bad_transfer" };
@@ -1078,6 +1162,7 @@ const ACTIONS = {
 		};
 	},
 };
+Object.assign(ACTIONS, ACTIONS_MORE);
 
 // Who may use this page. Changing the list is the president's alone; it needs no book.
 const PEOPLE_ACTIONS = {
@@ -1143,6 +1228,7 @@ function sniff(bytes) {
 
 // Receipts nothing points at, uploaded before the cutoff (a day ago). Params: cutoff.
 const UNLINKED = `NOT EXISTS (SELECT 1 FROM entries WHERE receipt_key = r.receipt_key)
+	AND NOT EXISTS (SELECT 1 FROM drafts WHERE receipt_key = r.receipt_key AND status = 'pending')
 	AND NOT EXISTS (SELECT 1 FROM reimbursements WHERE receipt_key = r.receipt_key) AND r.created_at < ?`;
 const oldEnough = () => new Date(Date.now() - 24 * 3600 * 1000).toISOString();
 

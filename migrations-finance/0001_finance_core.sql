@@ -260,6 +260,36 @@ CREATE TABLE IF NOT EXISTS check_gaps (
 	remove_reason  TEXT
 );
 
+-- Drafts read from receipt photos and bank captures (a draft file made outside
+-- the site, uploaded with its photos). A draft never touches the balance: the
+-- treasurer checks it against its photo and books it as a direct entry
+-- (status booked, entry_id) or drops it.
+CREATE TABLE IF NOT EXISTS drafts (
+	draft_id     INTEGER PRIMARY KEY AUTOINCREMENT,
+	book_id      TEXT NOT NULL REFERENCES books(book_id),
+	client_id    TEXT NOT NULL UNIQUE,
+	batch        TEXT NOT NULL,                     -- one upload
+	source_file  TEXT,                              -- the photo's file name in the upload
+	receipt_key  TEXT,                              -- a photo of a dropped draft can be cleaned up later
+	occurred_on  TEXT,
+	direction    TEXT CHECK (direction IN ('income', 'expense')),
+	cents        INTEGER CHECK (cents > 0),
+	account_id   INTEGER REFERENCES money_accounts(account_id),
+	merchant     TEXT,
+	purpose      TEXT,
+	category     TEXT,
+	pay_method   TEXT,
+	note         TEXT,
+	flags        TEXT,                              -- what to look at (blurry amount, maybe the same as another draft)
+	status       TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'booked', 'dropped')),
+	entry_id     INTEGER REFERENCES entries(entry_id),
+	drop_reason  TEXT,
+	created_by   TEXT NOT NULL,
+	created_at   TEXT NOT NULL,
+	decided_by   TEXT,
+	decided_at   TEXT
+);
+
 CREATE TABLE IF NOT EXISTS checks (
 	check_id       INTEGER PRIMARY KEY AUTOINCREMENT,
 	book_id        TEXT NOT NULL REFERENCES books(book_id),

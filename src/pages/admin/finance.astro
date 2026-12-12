@@ -293,7 +293,7 @@ const players = (profiles as any[])
 	function render() {
 		const tabs = FULL() ? TABS : [["requests", "정산 요청"]];
 		// A small number on a tab = things waiting there.
-		const waiting = B?.todo ? { dues: B.todo.dues_unpaid, requests: B.todo.requests_to_review + B.todo.requests_to_pay, grants: B.todo.grants_waiting } : {};
+		const waiting = B?.todo ? { ledger: B.todo.drafts_pending ?? 0, dues: B.todo.dues_unpaid, requests: B.todo.requests_to_review + B.todo.requests_to_pay, grants: B.todo.grants_waiting } : {};
 		fill($("fin-tabs"), tabs.map(([k, t]) => el("button", { type: "button", role: "tab", "aria-selected": String(k === tab), onclick: () => { tab = k; render(); } },
 			t, waiting[k] ? el("span", { class: "fin-badge" }, String(waiting[k])) : null)));
 		const pane = !B && tab !== "settings"
@@ -676,9 +676,121 @@ const players = (profiles as any[])
 				"매주 같은 거래(예: 코트비)는 그 줄의 '고치기' → '같은 내용으로 새로 적기'를 누르면 입력칸이 채워집니다. 날짜·금액·영수증만 확인하고 기록하세요.",
 				"같은 날·같은 금액·같은 거래처가 이미 있으면 중복이 아닌지 한 번 더 묻습니다.",
 				"회비·정산으로 생긴 줄은 그 화면에서 고칩니다. 그래야 회비 명단과 정산 상태가 장부와 어긋나지 않습니다."),
+			drafts(),
 			el("h2", {}, "수입·지출 기록"), add, move,
 			el("h2", {}, "거래 장부"), filterBar, list,
 		];
+	}
+
+	// ---------- 사진으로 한 번에 넣기: 초안 파일 + 사진 → 검토 → 기록 ----------
+
+	/** A receipt photo shown small (loaded through the API, which only the right people can read). */
+	function thumb(key) {
+		const box = el("div", { class: "fin-thumb" }, key ? "불러오는 중…" : "사진 없음");
+		if (key) fetch(`${API}/receipt?key=${encodeURIComponent(key)}`, { credentials: "same-origin" })
+			.then((r) => (r.ok ? r.blob() : Promise.reject())).then((b) => {
+				const url = URL.createObjectURL(b);
+				fill(box, el("a", { href: url, target: "_blank", rel: "noopener", title: "크게 보기" }, el("img", { src: url, alt: "영수증" })));
+			}).catch(() => fill(box, "사진을 불러오지 못했습니다"));
+		return box;
+	}
+	const DRAFT_KEYS = { date: "occurredOn", type: "direction", amount: "cents", merchant: "merchant", purpose: "purpose", category: "category", method: "payMethod", note: "note", flags: "flags", file: "file" };
+
+	function drafts() {
+		const pending = (B.drafts ?? []).filter((d) => d.status === "pending");
+		const done = (B.drafts ?? []).filter((d) => d.status !== "pending");
+		const held = B.accounts.find((a) => a.kind !== "bank")?.account_id ?? B.accounts[0]?.account_id;
+		const status = el("p", { class: "fin-say is-wide" }, "초안 파일과 사진을 고르고 '올리기'를 누르세요.");
+		const up = form(async (fd, f, b) => {
+			const file = fd.get("json"), photos = [...f.elements.photos.files];
+			if (!file?.size) return flash("초안 파일(.json)을 골라 주세요.", true);
+			let data;
+			try { data = JSON.parse(await file.text()); } catch { return flash("초안 파일을 읽지 못했습니다. Claude가 만든 .json 파일인지 확인해 주세요.", true); }
+			const list = Array.isArray(data) ? data : data.drafts;
+			if (!Array.isArray(list) || !list.length) return flash("초안 파일에 항목이 없습니다.", true);
+			const byName = new Map(photos.map((p) => [p.name, p]));
+			const accountOf = (v) => (v === "bank" ? B.accounts.find((a) => a.kind === "bank")?.account_id : v === "held" || v == null ? held : B.accounts.find((a) => a.name === v)?.account_id ?? held);
+			b.disabled = true;
+			const out = [];
+			for (const [i, d] of list.entries()) {
+				status.textContent = `사진 올리는 중… ${i + 1} / ${list.length}`;
+				const photo = d.file ? byName.get(d.file) : null;
+				let receiptKey = null;
+				if (photo) { try { receiptKey = await uploadReceipt(photo); } catch { receiptKey = null; } }
+				const x = Object.fromEntries(Object.entries(DRAFT_KEYS).map(([k, v]) => [v, d[k] ?? null]));
+				out.push({ ...x, clientId: newId(), receiptKey, accountId: accountOf(d.account), cents: x.cents == null ? null : toCents(String(x.cents)),
+					flags: [...(Array.isArray(x.flags) ? x.flags : x.flags ? [x.flags] : []), ...(d.file && !photo ? [`사진 ${d.file}을(를) 같이 올리지 않음`] : [])] });
+			}
+			const batch = String(data.batch ?? file.name).slice(0, 60);
+			for (let i = 0; i < out.length; i += 50) {
+				status.textContent = `초안 저장 중… ${Math.min(i + 50, out.length)} / ${out.length}`;
+				const r = await post("draft/add", { book, batch, drafts: out.slice(i, i + 50) });
+				if (r.data.status !== "saved") { b.disabled = false; status.textContent = "저장하지 못했습니다. 초안 파일 형식을 확인해 주세요."; return flash("초안을 저장하지 못했습니다.", true); }
+			}
+			status.textContent = `초안 ${out.length}건을 올렸습니다. 아래에서 하나씩 확인하세요.`;
+			await load();
+		},
+		field("초안 파일 (Claude가 만든 .json)", input({ type: "file", name: "json", accept: ".json,application/json", required: true })),
+		field("사진들 (여러 장 한 번에 선택)", input({ type: "file", name: "photos", accept: "image/*", multiple: true })),
+		status, el("button", { class: "fin-btn is-primary" }, "올리기"));
+
+		const card = (d) => {
+			const incomeDefault = d.direction === "income";
+			const dir = select("direction", [["expense", "지출 (나간 돈)"], ["income", "수입 (들어온 돈)"]], incomeDefault ? "income" : "expense");
+			const cat = select("category", []);
+			const setCats = () => { const list = dir.value === "income" ? INCOME : EXPENSE; fill(cat, list.map((c) => el("option", { value: c, selected: c === d.category || null }, c))); };
+			dir.addEventListener("change", setCats); setCats();
+			let photoKey = d.receipt_key;
+			const attach = input({ type: "file", accept: "image/*" });
+			attach.addEventListener("change", async () => {
+				const f = attach.files[0]; if (!f) return;
+				try { photoKey = await uploadReceipt(f); await act("draft/edit", { draftId: d.draft_id, receiptKey: photoKey }); } catch (err) { flash(err.message, true); }
+			});
+			const twinNote = el("p", { class: "fin-warn is-wide" });
+			const f = form(async (fd, f, b) => {
+				const cents = toCents(fd.get("cents"));
+				if (!cents) return flash("금액을 확인해 주세요.", true);
+				if (!photoKey) return flash("사진을 먼저 붙여 주세요.", true);
+				const r = await act("draft/book", { draftId: d.draft_id, clientId: f.dataset.cid ||= newId(), direction: fd.get("direction"), accountId: Number(fd.get("accountId")),
+					occurredOn: fd.get("occurredOn"), category: fd.get("category"), merchant: fd.get("merchant"), purpose: fd.get("purpose"), cents,
+					payMethod: fd.get("payMethod") || null, note: String(fd.get("note") ?? "").trim() || null }, b);
+				if (r.ok) delete f.dataset.cid;
+			},
+			field("날짜", dateInput("occurredOn", d.occurred_on ?? "")), field("수입 / 지출", dir), field("금액 ($)", moneyInput("cents", d.cents ? (d.cents / 100).toFixed(2) : "")),
+			field("계좌", accountSelect("accountId", d.account_id ?? held)),
+			field("거래처", input({ name: "merchant", maxlength: "80", required: true, value: d.merchant ?? "", list: "fin-merchants" })),
+			field("내용", input({ name: "purpose", maxlength: "120", required: true, value: d.purpose ?? "" })), field("분류", cat),
+			field("결제 방법", select("payMethod", payOptions(), d.pay_method)),
+			field("메모", input({ name: "note", maxlength: "200", value: d.note ?? "" }), true),
+			twinNote,
+			el("div", { class: "fin-acts is-wide" }, el("button", { class: "fin-btn is-primary" }, "확인하고 기록"),
+				btn("버리기", () => askReason("초안 버리기", `${d.source_file ?? ""} · ${d.merchant ?? ""} ${d.cents ? money(d.cents) : ""}`, "이유 (예: 같은 결제의 다른 사진, 개인 거래)",
+					(reason, b2) => act("draft/drop", { draftId: d.draft_id, reason }, b2)), "is-quiet")));
+			// Already in the ledger? (same day, amount and place)
+			const twin = () => {
+				const c = toCents(f.elements.cents.value), signed = f.elements.direction.value === "income" ? c : -c;
+				const t = B.entries.find((e) => !e.voided_at && e.occurred_on === f.elements.occurredOn.value && e.cents === signed && (e.merchant ?? "").trim().toLowerCase() === f.elements.merchant.value.trim().toLowerCase());
+				twinNote.textContent = t ? `장부에 같은 날·같은 금액·같은 거래처가 이미 있습니다: ${t.purpose ?? ""}. 같은 결제라면 '버리기'를 누르세요.` : "";
+				twinNote.hidden = !t;
+			};
+			f.addEventListener("input", twin); twin();
+			return el("div", { class: "fin-box fin-draft" },
+				el("div", {}, thumb(d.receipt_key), d.receipt_key ? null : el("label", { class: "fin-note" }, "사진 붙이기 ", attach), el("p", { class: "fin-muted" }, d.source_file ?? "")),
+				el("div", {}, d.flags ? el("p", { class: "fin-warn" }, `확인할 것: ${d.flags}`) : null, f));
+		};
+		return el("section", { class: "fin-drafts" },
+			pending.length ? [el("div", { class: "fin-h2row" }, el("h2", {}, `검토할 초안 ${pending.length}건`)),
+				el("p", { class: "fin-muted" }, "사진과 칸을 비교해서 맞으면 '확인하고 기록', 틀리면 고친 뒤 기록하세요. 기록하기 전에는 잔액에 들어가지 않습니다."),
+				pending.map(card)] : null,
+			el("details", { class: "fin-more", open: !pending.length && !done.length && !B.entries.length || null }, el("summary", {}, "+ 사진으로 한 번에 넣기 (영수증·송금 캡처 여러 장)"),
+				el("ol", { class: "fin-steps" },
+					el("li", {}, "영수증 사진과 은행·Zelle·Venmo 송금 캡처를 Claude 채팅에 한 번에 올리고 \"KICKS 회계 초안 파일 만들어 줘\"라고 하면, 초안 파일(.json)을 받습니다."),
+					el("li", {}, "여기서 그 초안 파일과 같은 사진들을 함께 고르고 '올리기'를 누릅니다."),
+					el("li", {}, "위에 '검토할 초안'이 생깁니다. 사진을 보며 하나씩 확인하고 기록하세요. 같은 결제의 사진이 두 장이면 하나는 '버리기'.")),
+				up),
+			done.length ? el("details", { class: "fin-more" }, el("summary", {}, `처리한 초안 ${done.length}건`),
+				table(["파일", "상태", "처리한 사람", "이유"], done.map((d) => el("tr", {}, td(d.source_file ?? ""), td(d.status === "booked" ? "기록함" : "버림"), td(`${d.decided_by ?? ""} ${d.decided_at?.slice(0, 10) ?? ""}`), td(d.drop_reason ?? ""))))) : null,
+		);
 	}
 
 	// ---------- 회비 ----------
@@ -1266,6 +1378,11 @@ const players = (profiles as any[])
 	.fin-filters.is-main { grid-template-columns: 2fr 1fr; max-width: 640px; }
 	.fin-copy { width: 100%; font: inherit; }
 	.fin-date { white-space: nowrap; }
+	.fin-draft { display: grid; grid-template-columns: 220px 1fr; gap: 16px; align-items: start; }
+	.fin-draft .fin-form { grid-template-columns: repeat(4, minmax(0, 1fr)); max-width: none; margin: 0; padding: 0; }
+	.fin-thumb { display: flex; align-items: center; justify-content: center; min-height: 160px; background: #f4f4f1; color: var(--k-muted); font-size: 0.85rem; text-align: center; }
+	.fin-thumb img { display: block; max-width: 100%; max-height: 320px; object-fit: contain; }
+	@media (max-width: 900px) { .fin-draft { grid-template-columns: 1fr; } .fin-draft .fin-form { grid-template-columns: 1fr 1fr; } }
 	.fin-first { margin-top: 4px; }
 	.fin-say { color: var(--k-ink, #111); }
 	.fin-say.is-warn { background: #fbf0ee; color: #a3362a; }

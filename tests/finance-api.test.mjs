@@ -704,3 +704,41 @@ test("unlinked receipt photos: a resend makes one request; the president sees an
 	assert.equal(env.RECEIPTS.files.has(k2), false);
 	assert.equal(env.RECEIPTS.files.has(k1), true);
 });
+
+test("drafts from photos: nothing is booked until the treasurer checks each one; booked once, or dropped with a reason", async () => {
+	const { treas, staff1, book, personal, rso } = await setup();
+	const k1 = (await treas("receipt", null, JPEG)).data.key, k2 = (await treas("receipt", null, JPEG)).data.key;
+	const drafts = [
+		{ clientId: cid(), file: "IMG_1.jpg", receiptKey: k1, occurredOn: "2027-02-03", direction: "expense", cents: 9000, accountId: personal, merchant: "CRCE", purpose: "코트", category: "코트" },
+		{ clientId: cid(), file: "IMG_2.jpg", receiptKey: k2, occurredOn: "2027-02-03", direction: "expense", cents: 9000, merchant: "CRCE", flags: ["IMG_1과 같은 거래일 수 있음"] },
+		{ clientId: cid(), file: "IMG_3.jpg", occurredOn: "2027-02-05", direction: "income", cents: 3000, merchant: "Zelle", category: "기타 수입", flags: "금액 흐림" },
+	];
+	assert.equal((await staff1("draft/add", { book: B, batch: "2월 사진", drafts })).status, 403, "staff can't");
+	assert.equal((await treas("draft/add", { book: B, batch: "2월 사진", drafts })).data.status, "saved");
+	assert.equal((await treas("draft/add", { book: B, batch: "2월 사진", drafts })).data.status, "saved", "a resend adds nothing");
+	let b = await book();
+	assert.equal(b.drafts.length, 3);
+	assert.equal(b.todo.drafts_pending, 3);
+	assert.equal(b.totals.balance_cents, 120000, "drafts never touch the balance");
+	// Booked as checked (the treasurer fixed the purpose), once.
+	const [d1, d2, d3] = b.drafts;
+	const bookIt = (d, more = {}) => treas("draft/book", { book: B, draftId: d.draft_id, clientId: cid(), direction: "expense", accountId: personal, occurredOn: d.occurred_on,
+		category: "코트", merchant: "CRCE", purpose: "2월 코트 예약", cents: d.cents, ...more });
+	assert.equal((await bookIt(d1)).data.status, "saved");
+	assert.equal((await bookIt(d1)).data.status, "already_done");
+	b = await book();
+	assert.equal(b.totals.balance_cents, 120000 - 9000);
+	const e = b.entries.find((x) => x.purpose === "2월 코트 예약");
+	assert.equal(e.receipt_key, k1, "the draft's photo is the receipt");
+	assert.deepEqual([b.drafts.find((d) => d.draft_id === d1.draft_id).status, b.drafts.find((d) => d.draft_id === d1.draft_id).entry_id], ["booked", e.entry_id]);
+	// The second photo was the same payment: dropped with why.
+	assert.equal((await treas("draft/drop", { book: B, draftId: d2.draft_id, reason: "IMG_1과 같은 결제" })).data.status, "saved");
+	assert.equal((await bookIt(d2)).data.status, "already_done");
+	// A draft without its photo can't be booked until one is attached.
+	assert.equal((await bookIt(d3, { direction: "income", category: "기타 수입", merchant: "가", purpose: "회비 외 입금" })).status, 400);
+	await treas("draft/edit", { book: B, draftId: d3.draft_id, receiptKey: (await treas("receipt", null, JPEG)).data.key });
+	assert.equal((await bookIt(d3, { direction: "income", category: "기타 수입", merchant: "가", purpose: "회비 외 입금", accountId: rso })).data.status, "saved");
+	b = await book();
+	assert.equal(b.todo.drafts_pending, 0);
+	assert.equal(b.totals.balance_cents, 120000 - 9000 + 3000);
+});
