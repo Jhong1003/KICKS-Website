@@ -602,7 +602,7 @@ const players = (profiles as any[])
 		field("실제 거래일 (돈이 움직인 날)", dateInput("occurredOn")), field("수입 / 지출", dir), field("금액 ($)", moneyInput("cents")), field("계좌", acctSel),
 		field("거래처 (누구에게·누구에게서)", input({ name: "merchant", maxlength: "80", placeholder: "예: CRCE", required: true, list: "fin-merchants", autocomplete: "off" })),
 		field("내용", input({ name: "purpose", maxlength: "120", placeholder: "예: 2월 코트 예약", required: true })), field("분류", cat),
-		field("영수증 사진", input({ type: "file", name: "receipt", accept: "image/*", required: true })),
+		field("영수증 사진 (없으면 은행·Zelle 송금 화면 캡처)", input({ type: "file", name: "receipt", accept: "image/*", required: true })),
 		sayLine,
 		el("button", { class: "fin-btn is-primary is-big" }, "기록"),
 		moreBox,
