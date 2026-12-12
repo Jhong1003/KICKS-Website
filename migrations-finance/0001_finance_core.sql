@@ -29,6 +29,9 @@ CREATE TABLE IF NOT EXISTS people (
 CREATE TABLE IF NOT EXISTS books (
 	book_id            TEXT PRIMARY KEY,        -- 'SP27'
 	default_dues_cents INTEGER NOT NULL CHECK (default_dues_cents > 0),
+	-- set when the next semester carries on from this book: nothing dated on or after it goes in here
+	ends_on            TEXT,
+	carried_from       TEXT,                    -- the book this one carried on from (opening balances, open items)
 	revision           INTEGER NOT NULL DEFAULT 0,  -- +1 on every change to the ledger (entries, opening balances)
 	created_at         TEXT NOT NULL,
 	created_by         TEXT NOT NULL
@@ -84,6 +87,7 @@ CREATE TABLE IF NOT EXISTS grants (
 	book_id      TEXT NOT NULL REFERENCES books(book_id),
 	client_id    TEXT NOT NULL UNIQUE,
 	label        TEXT NOT NULL,
+	carried_from INTEGER,                       -- the application in the previous book this one carries on
 	cancelled_at TEXT,
 	write_id     TEXT
 );
@@ -101,6 +105,10 @@ CREATE TABLE IF NOT EXISTS grant_items (
 	-- No more refund money is coming for this item (less than it cost was paid): closed with why.
 	refund_closed_at    TEXT,
 	refund_close_reason TEXT,
+	-- carried on from the previous book: what was bought there and not refunded yet (counts as bought here)
+	carried_from        INTEGER,
+	carried_bought_cents INTEGER NOT NULL DEFAULT 0,
+	carried_to          TEXT,                   -- moved to the next book: nothing more happens to it here
 	sort_order          INTEGER NOT NULL,
 	write_id            TEXT
 );
@@ -143,7 +151,10 @@ CREATE TABLE IF NOT EXISTS reimbursements (
 	grant_id        INTEGER REFERENCES grants(grant_id),
 	grant_item_id   INTEGER REFERENCES grant_items(item_id),
 	event_id        INTEGER REFERENCES events(event_id),
-	status          TEXT NOT NULL DEFAULT 'review' CHECK (status IN ('review', 'approved', 'rejected', 'withdrawn')),
+	-- carried: approved and unpaid when the semester ended; it goes on in the next book (carried_to)
+	status          TEXT NOT NULL DEFAULT 'review' CHECK (status IN ('review', 'approved', 'rejected', 'withdrawn', 'carried')),
+	carried_from    INTEGER,
+	carried_to      TEXT,
 	decided_by      TEXT,
 	decided_at      TEXT,
 	decision_note   TEXT,
@@ -171,6 +182,8 @@ CREATE TABLE IF NOT EXISTS entries (
 	transfer_id      TEXT,                      -- both halves of a move between accounts
 	event_id         INTEGER REFERENCES events(event_id),
 	pay_method       TEXT,                      -- Zelle / Venmo / 현금 / ... (helps matching the bank statement)
+	-- receipt: an itemised receipt; payment: only proof of payment (bank or Zelle screenshot)
+	proof            TEXT NOT NULL DEFAULT 'receipt' CHECK (proof IN ('receipt', 'payment')),
 	note             TEXT,
 	recorded_at      TEXT NOT NULL,             -- server time
 	recorded_by      TEXT NOT NULL,
@@ -242,6 +255,10 @@ CREATE TABLE IF NOT EXISTS check_marks (
 	account_id  INTEGER NOT NULL,
 	occurred_on TEXT NOT NULL,
 	cents       INTEGER NOT NULL,
+	-- found: on this month's statement; deferred: not on it yet (timing), with why and when to look again
+	state       TEXT NOT NULL DEFAULT 'found' CHECK (state IN ('found', 'deferred')),
+	reason      TEXT,
+	next_check  TEXT,
 	marked_by   TEXT NOT NULL,
 	marked_at   TEXT NOT NULL
 );
@@ -281,6 +298,8 @@ CREATE TABLE IF NOT EXISTS drafts (
 	pay_method   TEXT,
 	note         TEXT,
 	flags        TEXT,                              -- what to look at (blurry amount, maybe the same as another draft)
+	sources      TEXT,                              -- which fields came from the photo ("photo") or the last choice ("last"), JSON
+	proof        TEXT,
 	status       TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'booked', 'dropped')),
 	entry_id     INTEGER REFERENCES entries(entry_id),
 	drop_reason  TEXT,
@@ -315,6 +334,10 @@ CREATE TABLE IF NOT EXISTS checks (
 	difference_cents INTEGER NOT NULL,
 	-- a difference only counts as explained with an amount that covers it and a note saying why
 	explained_cents  INTEGER,
+	next_check     TEXT,                        -- a timing difference: when to look for it again
+	resolved_at    TEXT,                        -- that difference later cleared (the note stays)
+	resolved_by    TEXT,
+	resolve_note   TEXT,
 	note           TEXT,
 	statement_kept INTEGER NOT NULL CHECK (statement_kept IN (0, 1)),
 	by             TEXT NOT NULL,

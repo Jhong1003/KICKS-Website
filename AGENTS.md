@@ -297,10 +297,13 @@ change shows. Same write_id pattern as the league writes. Also: events (a tag on
 entries and requests, per-event in/out/net), budgets per category (plan vs
 actual, never in a balance), full-field entry fixes (`entry/edit` with `seen`
 and `next`, refused if the row moved on), month-end checks per account as of a statement date (`checks`: entries up to `as_of` only;
-`held` accounts = club money in a personal account, checked line by line — `check_marks` on ledger
-entries found on the statement, void once the entry's amount/date/account changes, and `check_gaps`
-for statement lines missing from the ledger — the statement side computed from those; closing needs
-the check dated the month's last day and any difference covered by `explained_cents` with a note; `bank` = balance; stale once anything on or before `as_of` changes), month close
+`held` accounts = club money in a personal account, closed line by line, never by a total — each ledger
+line is `check_marks` state `found` or `deferred` (reason + `next_check`, carried into the month it falls
+due), void once the entry's amount/date/account changes, and `check_gaps` for statement lines missing
+from the ledger, linked to one ledger entry each (an entry backs at most one gap) or closed with a reason;
+`bank` = balance, a difference needs `explained_cents` equal to it (sign = direction), a note and
+`next_check`, and the next month can't close until that check is marked resolved (`check/check-resolve`,
+the original note kept); closing needs the check dated the month's last day; stale once anything on or before `as_of` changes), month close
 (`month_locks`, only when every account has an up-to-date check with its statement kept and any
 difference explained — checked in the INSERT itself; nothing dated in a closed month is added,
 fixed or voided, the opening balance stays while any month is closed, only the president reopens
@@ -314,10 +317,15 @@ printable semester report, and a short how-to on every tab plus the bank
 statement rule (statements kept outside the site). Receipts: JPEG/PNG/
 WebP sniffed on the server, up to 2 MB (the page shrinks photos first), served
 `private, no-store` only to president/treasurer, the uploader or the requester.
-Drafts from photos (`drafts`, `draft/add|book|drop|edit`): receipt photos uploaded together make one draft
+Entries carry `proof` ('receipt' or 'payment' — a transfer/bank capture). A semester carries on with
+`book/create` + `carryFrom`: closing balances become the new openings, unpaid requests and unfinished SORF
+items move (old rows marked carried, bought amounts kept), and the old book takes nothing on or after
+`ends_on`. A receipt is deleted only while still unlinked, and a request or entry is filed only while its
+receipt row exists (both in SQL), so the two can't cross. Drafts from photos (`drafts`, `draft/add|book|drop|edit`): receipt photos uploaded together make one draft
 each; each draft is reviewed next to its photo and booked as a direct entry (once, only while pending) or dropped
 with a reason; drafts never touch the balance. `draft/read` fills a draft's empty fields from its
-photo with Workers AI (`AI` binding, `@cf/meta/llama-3.2-11b-vision-instruct`, licence accepted on first use), at most
+photo with Workers AI (`AI` binding, `@cf/meta/llama-3.2-11b-vision-instruct`, licence accepted once by the president with `ai/agree`; `sources` marks fields read from the photo or
+taken from the last pick, and the page keeps unsaved edits across reloads), at most
 `FINANCE_AI_DAILY` (30) reads a UTC day (`ai_reads`) to stay inside the free allowance; without the binding it says so.
 Tests: `node --test tests/finance-api.test.mjs`.
 
