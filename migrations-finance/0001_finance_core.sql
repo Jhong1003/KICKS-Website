@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS people (
 	-- president / treasurer: the whole ledger (same rights); staff: only their own reimbursements
 	role        TEXT NOT NULL CHECK (role IN ('president', 'treasurer', 'staff')),
 	added_at    TEXT NOT NULL,
-	disabled_at TEXT                            -- set when someone leaves the board: access ends at once
+	disabled_at TEXT,                           -- set when someone leaves the board: access ends at once
+	write_id    TEXT
 );
 
 CREATE TABLE IF NOT EXISTS books (
@@ -39,6 +40,10 @@ CREATE TABLE IF NOT EXISTS money_accounts (
 	account_id    INTEGER PRIMARY KEY AUTOINCREMENT,
 	book_id       TEXT NOT NULL REFERENCES books(book_id),
 	name          TEXT NOT NULL,
+	-- held: club money kept in someone's personal account, checked by the club's own deposits and
+	--       withdrawals on the statement (the account's whole balance includes personal money);
+	-- bank: an account holding only club money (the RSO account), checked by its balance.
+	kind          TEXT NOT NULL DEFAULT 'held' CHECK (kind IN ('held', 'bank')),
 	opening_cents INTEGER NOT NULL,
 	sort_order    INTEGER NOT NULL,
 	write_id      TEXT,
@@ -90,6 +95,9 @@ CREATE TABLE IF NOT EXISTS grant_items (
 	decision            TEXT NOT NULL DEFAULT 'pending' CHECK (decision IN ('pending', 'approved', 'denied')),
 	approved_cents      INTEGER CHECK (approved_cents >= 0),
 	refund_requested_on TEXT,                   -- the day the refund paperwork went in
+	-- No more refund money is coming for this item (less than it cost was paid): closed with why.
+	refund_closed_at    TEXT,
+	refund_close_reason TEXT,
 	sort_order          INTEGER NOT NULL,
 	write_id            TEXT
 );
@@ -176,10 +184,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_live_payout ON entries (reimbursement_id)
 CREATE INDEX IF NOT EXISTS entries_by_book ON entries (book_id, occurred_on);
 CREATE INDEX IF NOT EXISTS entries_by_write ON entries (write_id);
 
--- Which SORF items a refund received covers (one item, or several at once).
+-- Which SORF items a refund received covers, and how much of it went to each
+-- (one item, or several at once; the parts add up to the refund).
 CREATE TABLE IF NOT EXISTS refund_items (
 	entry_id INTEGER NOT NULL REFERENCES entries(entry_id),
 	item_id  INTEGER NOT NULL REFERENCES grant_items(item_id),
+	cents    INTEGER NOT NULL CHECK (cents > 0),
 	PRIMARY KEY (entry_id, item_id)
 );
 
@@ -209,17 +219,31 @@ CREATE TABLE IF NOT EXISTS month_locks (
 	PRIMARY KEY (book_id, month)
 );
 
--- Balance checks: the real balance seen on the bank app against the ledger,
--- with the revision at that moment, so a later change shows even if the
--- total happens to come out the same.
+-- Month-end checks, one account against its statement as of a date (as_of: the
+-- statement's end date, checked_on: the day it was done). The ledger side is
+-- stored as it stood, all from entries dated up to as_of, and read again later:
+-- if it no longer matches, an older entry changed and the check is due again.
+--   bank: actual_cents = the statement's balance, against ledger_cents.
+--   held: actual_in / actual_out = the club's deposits and withdrawals on this
+--         month's statement (month start .. as_of), against ledger_in / ledger_out.
+-- A difference is allowed only with a note (money in transit, a cheque not yet
+-- cleared). statement_kept: the statement PDF was saved in the club folder.
 CREATE TABLE IF NOT EXISTS checks (
-	check_id     INTEGER PRIMARY KEY AUTOINCREMENT,
-	book_id      TEXT NOT NULL REFERENCES books(book_id),
-	account_id   INTEGER NOT NULL REFERENCES money_accounts(account_id),
-	checked_on   TEXT NOT NULL,
-	actual_cents INTEGER NOT NULL,
-	ledger_cents INTEGER NOT NULL,
-	revision     INTEGER NOT NULL,
-	by           TEXT NOT NULL,
-	at           TEXT NOT NULL
+	check_id       INTEGER PRIMARY KEY AUTOINCREMENT,
+	book_id        TEXT NOT NULL REFERENCES books(book_id),
+	account_id     INTEGER NOT NULL REFERENCES money_accounts(account_id),
+	as_of          TEXT NOT NULL,
+	checked_on     TEXT NOT NULL,
+	kind           TEXT NOT NULL CHECK (kind IN ('held', 'bank')),
+	actual_cents   INTEGER,
+	actual_in      INTEGER,
+	actual_out     INTEGER,
+	ledger_cents   INTEGER NOT NULL,
+	ledger_in      INTEGER NOT NULL,
+	ledger_out     INTEGER NOT NULL,
+	matched        INTEGER NOT NULL CHECK (matched IN (0, 1)),
+	note           TEXT,
+	statement_kept INTEGER NOT NULL CHECK (statement_kept IN (0, 1)),
+	by             TEXT NOT NULL,
+	at             TEXT NOT NULL
 );

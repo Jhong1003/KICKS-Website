@@ -78,7 +78,7 @@ const cid = () => `client-${String(++n).padStart(6, "0")}`;
 async function setup() {
 	const env = { FINANCE_DB: financeDb(), RECEIPTS: bucket(), ASSETS: { fetch() { throw Error("no assets"); } } };
 	const treas = as(env, "treas@x.com"), pres = as(env, "Pres@X.com");
-	const r = await treas("book/create", { book: B, defaultDues: 3000, accounts: [{ name: "개인 계좌", opening: 100000 }, { name: "RSO 계좌", opening: 20000 }] });
+	const r = await treas("book/create", { book: B, defaultDues: 3000, accounts: [{ name: "개인 계좌", opening: 100000 }, { name: "RSO 계좌", opening: 20000, kind: "bank" }] });
 	assert.equal(r.data.status, "saved");
 	const book = async () => (await treas(`book?book=${B}`)).data;
 	const acct = (await book()).accounts;
@@ -134,7 +134,7 @@ test("reimbursement: review → approve → paid once; undo puts it back to wait
 	assert.equal((await staff1(`mine?book=${B}`)).data.requests.length, 1);
 	assert.equal((await staff2(`mine?book=${B}`)).data.requests.length, 0);
 	// Paying before approval is refused.
-	const pay = { book: B, reqId, accountId: personal, occurredOn: "2027-02-08", clientId: cid() };
+	const pay = { book: B, reqId, accountId: personal, occurredOn: "2027-02-08", clientId: cid(), seenCents: 2599 };
 	assert.equal((await treas("reimb/pay", pay)).data.status, "not_payable");
 	assert.equal((await treas("reimb/approve", { book: B, reqId })).data.status, "saved");
 	b = await book();
@@ -199,7 +199,7 @@ test("SORF items: ask, approve or deny, buy with club money, ask for the refund,
 	await treas("reimb/approve", { book: B, reqId, itemId: item("콘 세트").item_id });
 	b = await book();
 	assert.equal(item("콘 세트").stage, "buying", "approved request, not paid yet");
-	await treas("reimb/pay", { book: B, reqId, accountId: personal, occurredOn: "2027-02-11", clientId: cid() });
+	await treas("reimb/pay", { book: B, reqId, accountId: personal, occurredOn: "2027-02-11", clientId: cid(), seenCents: 3900 });
 	b = await book();
 	assert.deepEqual([item("풋살공 10개").stage, item("콘 세트").stage, item("콘 세트").bought_cents], ["bought", "bought", 3900]);
 	assert.equal(b.grants[0].bought_cents, 19800 + 60000 + 3900);
@@ -213,10 +213,10 @@ test("SORF items: ask, approve or deny, buy with club money, ask for the refund,
 	await treas("item/edit", { book: B, itemId: ball.item_id, name: ball.name, requested: ball.requested_cents, decision: "approved", approved: 20000, refundRequestedOn: "2027-02-12" });
 	b = await book();
 	assert.equal(item("풋살공 10개").stage, "refund_requested");
-	const both = { book: B, grantId, cents: 23700, accountId: rso, occurredOn: "2027-03-01", itemIds: [item("풋살공 10개").item_id, item("콘 세트").item_id], clientId: cid() };
+	const both = { book: B, grantId, cents: 23700, accountId: rso, occurredOn: "2027-03-01", parts: [{ itemId: item("풋살공 10개").item_id, cents: 19800 }, { itemId: item("콘 세트").item_id, cents: 3900 }], clientId: cid() };
 	assert.equal((await treas("grant/receipt", both)).data.status, "saved");
 	assert.equal((await treas("grant/receipt", both)).data.status, "already_saved");
-	await treas("grant/receipt", { book: B, grantId, cents: 60000, accountId: rso, occurredOn: "2027-03-05", itemIds: [item("코트 대여").item_id], clientId: cid() });
+	await treas("grant/receipt", { book: B, grantId, cents: 60000, accountId: rso, occurredOn: "2027-03-05", parts: [{ itemId: item("코트 대여").item_id, cents: 60000 }], clientId: cid() });
 	b = await book();
 	assert.deepEqual(b.grants[0].items.map((it) => it.stage), ["refunded", "denied", "refunded", "refunded"]);
 	assert.deepEqual([b.grants[0].received_cents, b.grants[0].refund_waiting_cents, b.grants[0].stage], [83700, 0, "done"]);
@@ -236,16 +236,57 @@ test("SORF items: ask, approve or deny, buy with club money, ask for the refund,
 	assert.equal((await treas("grant/cancel", { book: B, grantId: g2 })).data.status, "cancelled");
 });
 
-test("a balance check is flagged as out of date after any change, even when the total comes out the same", async () => {
-	const { treas, pres, book, personal } = await setup();
-	assert.equal((await pres("check", { book: B, accountId: personal, checkedOn: "2027-02-15", actual: 100000 })).data.status, "saved");
-	let a = (await book()).accounts.find((x) => x.account_id === personal);
-	assert.deepEqual([a.last_check.changed_since, a.last_check.difference_cents], [false, 0]);
-	await entry(treas, { book: B, direction: "income", accountId: personal, occurredOn: "2027-02-16", category: "스폰서", merchant: "Masijta", purpose: "후원", cents: 5000, clientId: cid() });
-	await entry(treas, { book: B, direction: "expense", accountId: personal, occurredOn: "2027-02-16", category: "장비", merchant: "Amazon", purpose: "공", cents: 5000, clientId: cid() });
+test("month-end checks: a later month's money stays out; a fix dated on or before the check makes it due again", async () => {
+	const { treas, book, personal, rso } = await setup();
+	const put = (date, cents, acct = rso, direction = "income") => entry(treas, { book: B, direction, accountId: acct, occurredOn: date,
+		category: direction === "income" ? "스폰서" : "장비", merchant: "x", purpose: "x", cents, clientId: cid() });
+	await put("2027-01-20", 8000);
+	await put("2027-02-03", 5000); // February money, already in the book when January is checked
+	assert.equal((await treas("check", { book: B, accountId: rso, asOf: "2027-01-31", actual: 28000, statementKept: true })).data.status, "saved");
+	let a = (await book()).accounts.find((x) => x.account_id === rso);
+	assert.deepEqual([a.last_check.ledger_cents, a.last_check.matched, a.last_check.stale], [28000, true, false], "as of Jan 31: opening + January only");
+	// A personal account holding club money: the club's own deposits and withdrawals that month, not the whole balance.
+	await put("2027-01-10", 3000, personal); await put("2027-01-12", 1200, personal, "expense");
+	assert.equal((await treas("check", { book: B, accountId: personal, asOf: "2027-01-31", actualIn: 3000, actualOut: 1200, statementKept: true })).data.status, "saved");
+	assert.equal((await treas("check", { book: B, accountId: personal, asOf: "2027-01-31", actual: 999, statementKept: true })).status, 400, "no balance for a held account");
 	a = (await book()).accounts.find((x) => x.account_id === personal);
-	assert.equal(a.balance_cents, 100000, "same balance as at the check");
-	assert.equal(a.last_check.changed_since, true);
+	assert.deepEqual([a.last_check.ledger_in, a.last_check.ledger_out, a.last_check.matched], [3000, 1200, true]);
+	// More February money: January's checks still stand.
+	await put("2027-02-10", 700); await put("2027-02-11", 700, personal);
+	let b = await book();
+	assert.deepEqual(b.accounts.map((x) => x.last_check.stale), [false, false]);
+	// A January entry added late: both January checks are due again, even if the balance were to come out the same.
+	await put("2027-01-25", 500);
+	await put("2027-01-26", 400, personal, "expense");
+	b = await book();
+	assert.deepEqual(b.accounts.map((x) => x.last_check.stale), [true, true]);
+	assert.deepEqual(b.close.find((c) => c.month === "2027-01").problems.map((p) => p.problem), ["stale", "stale"]);
+});
+
+test("closing a month needs every account checked as of it, differences explained and statements kept; the opening balance waits", async () => {
+	const { treas, pres, book, personal, rso } = await setup();
+	await entry(treas, { book: B, direction: "expense", accountId: personal, occurredOn: "2027-03-04", category: "코트", merchant: "CRCE", purpose: "코트", cents: 2500, clientId: cid() });
+	const lock = () => treas("month/lock", { book: B, month: "2027-03" });
+	assert.equal((await lock()).data.status, "not_ready", "no checks at all");
+	await treas("check", { book: B, accountId: personal, asOf: "2027-03-31", actualIn: 0, actualOut: 2500, statementKept: true });
+	assert.equal((await lock()).data.status, "not_ready", "the RSO account isn't checked");
+	await treas("check", { book: B, accountId: rso, asOf: "2027-03-31", actual: 19000, statementKept: true });
+	let b = await book();
+	assert.deepEqual(b.close.find((c) => c.month === "2027-03").problems, [{ account_id: rso, problem: "difference" }]);
+	assert.equal((await lock()).data.status, "not_ready", "a $10 difference with no note");
+	await treas("check", { book: B, accountId: rso, asOf: "2027-03-31", actual: 19000, statementKept: false, note: "SOFC 처리 중인 지급 $10 (3/30 요청)" });
+	assert.equal((await lock()).data.status, "not_ready", "statement not kept yet");
+	await treas("check", { book: B, accountId: rso, asOf: "2027-03-31", actual: 19000, statementKept: true, note: "SOFC 처리 중인 지급 $10 (3/30 요청)" });
+	assert.deepEqual((await book()).close.find((c) => c.month === "2027-03").problems, []);
+	assert.equal((await lock()).data.status, "saved");
+	// While a month is closed the opening balance stays; the president opens the month first.
+	const opening = { book: B, accountId: personal, opening: 90000, seen: 100000, reason: "시작 잔액 정정" };
+	assert.equal((await treas("account/opening", opening)).data.status, "month_locked");
+	await pres("month/unlock", { book: B, month: "2027-03", reason: "시작 잔액 정정" });
+	assert.equal((await treas("account/opening", opening)).data.status, "saved");
+	b = await book();
+	assert.equal(b.accounts[0].last_check.stale, true, "March is checked again after the fix");
+	assert.equal((await lock()).data.status, "not_ready");
 });
 
 test("a move between accounts changes both balances, not income or spending, and is voided whole", async () => {
@@ -386,7 +427,7 @@ test("events: entries and requests point at one; its money in, out and net; a us
 	await treas("reimb/approve", { book: B, reqId, eventId });
 	b = await book();
 	assert.deepEqual([b.events[0].income_cents, b.events[0].expense_cents, b.events[0].net_cents, b.events[0].waiting_cents], [30000, 45000, -15000, 5000]);
-	await treas("reimb/pay", { book: B, reqId, accountId: personal, occurredOn: "2027-05-02", clientId: cid() });
+	await treas("reimb/pay", { book: B, reqId, accountId: personal, occurredOn: "2027-05-02", clientId: cid(), seenCents: 5000 });
 	b = await book();
 	assert.deepEqual([b.events[0].expense_cents, b.events[0].waiting_cents], [50000, 0], "the payout counts for the event");
 	assert.equal((await treas("event/cancel", { book: B, eventId })).data.status, "has_history");
@@ -436,7 +477,7 @@ test("requests can be fixed by president/treasurer before payout, with the reaso
 	const log = b.changes.find((c) => c.table_name === "reimbursements" && c.action === "update");
 	assert.deepEqual([JSON.parse(log.before_json).cents, JSON.parse(log.after_json).cents, log.reason], [25990, 2599, "영수증 금액으로 고침"]);
 	await treas("reimb/approve", { book: B, reqId });
-	await treas("reimb/pay", { book: B, reqId, accountId: personal, occurredOn: "2027-02-05", clientId: cid() });
+	await treas("reimb/pay", { book: B, reqId, accountId: personal, occurredOn: "2027-02-05", clientId: cid(), seenCents: 2599 });
 	assert.equal((await treas("reimb/edit", { ...fix, cents: 100 })).data.status, "not_payable", "paid requests are fixed by undoing the payout first");
 });
 
@@ -473,15 +514,66 @@ test("SORF: a purchase stays with its item's application; each refund shows what
 	const buy = b.entries.find((e) => e.grant_item_id === it.item_id);
 	assert.equal((await treas("entry/edit", edit(buy, { linked_grant_id: gb }, "x"))).status, 400, "moving the purchase to another application");
 	assert.equal((await treas("entry/edit", edit(buy, { cents: 19500, note: "할인" }, "영수증 다시 확인"))).data.status, "saved", "other fixes still work");
-	await treas("grant/receipt", { book: B, grantId: ga, cents: 15000, accountId: rso, occurredOn: "2027-03-01", itemIds: [it.item_id], clientId: cid() });
+	await treas("grant/receipt", { book: B, grantId: ga, cents: 15000, accountId: rso, occurredOn: "2027-03-01", parts: [{ itemId: it.item_id, cents: 15000 }], clientId: cid() });
 	b = await book();
-	assert.deepEqual(b.grants[0].refunds.map((r) => [r.items, r.bought_cents, r.difference_cents]), [[["공"], 19500, -4500]]);
+	assert.deepEqual(b.grants[0].refunds.map((r) => r.parts.map((p) => [p.name, p.cents, p.bought_cents])), [[["공", 15000, 19500]]]);
+	let item = b.grants[0].items[0];
+	assert.deepEqual([item.stage, item.received_cents, b.grants[0].refund_waiting_cents], ["refund_partial", 15000, 4500], "part of it back: the rest is still waited for");
+	assert.equal((await treas("item/refund-close", { book: B, itemId: it.item_id })).status, 400, "closing needs a reason");
+	assert.equal((await treas("item/refund-close", { book: B, itemId: it.item_id, reason: "SOFC가 영수증 금액 일부만 인정" })).data.status, "saved");
+	b = await book(); item = b.grants[0].items[0];
+	assert.deepEqual([item.stage, item.shortfall_cents, b.grants[0].refund_waiting_cents], ["refunded", 4500, 0]);
+});
+
+test("SORF refunds: only approved and bought items of the application, with parts that add up", async () => {
+	const { treas, book, personal, rso } = await setup();
+	await treas("grant/create", { book: B, clientId: cid(), label: "A" });
+	const g = (await book()).grants[0].grant_id;
+	for (const name of ["콘", "조끼", "공"]) await treas("item/add", { book: B, grantId: g, clientId: cid(), name, requested: 5000 });
+	let items = (await book()).grants[0].items;
+	const [cone, vest, ball] = items;
+	for (const it of [cone, ball]) await treas("item/edit", { book: B, itemId: it.item_id, name: it.name, requested: 5000, decision: "approved", approved: 5000 });
+	await treas("item/buy", { book: B, itemId: cone.item_id, cents: 4000, accountId: personal, occurredOn: "2027-02-10", category: "장비", merchant: "Target", receiptKey: (await treas("receipt", null, JPEG)).data.key, clientId: cid() });
+	const refund = (parts, cents) => treas("grant/receipt", { book: B, grantId: g, cents, accountId: rso, occurredOn: "2027-03-01", parts, clientId: cid() });
+	assert.equal((await refund([{ itemId: vest.item_id, cents: 1000 }], 1000)).data.status, "item_not_ready", "not approved");
+	assert.equal((await refund([{ itemId: ball.item_id, cents: 1000 }], 1000)).data.status, "item_not_ready", "approved but not bought");
+	assert.equal((await refund([{ itemId: cone.item_id, cents: 1000 }], 1500)).status, 400, "parts don't add up");
+	assert.equal((await refund([{ itemId: cone.item_id, cents: 4000 }], 4000)).data.status, "saved");
+	assert.equal((await book()).totals.balance_cents, 120000, "refused refunds booked nothing");
+});
+
+test("the last active president: two presidents removing each other at the same moment leaves one", async () => {
+	const { pres, env } = await setup();
+	assert.equal((await pres("people/add", { email: "pres2@x.com", name: "회장2", role: "president" })).data.status, "saved");
+	const pres2 = as(env, "pres2@x.com");
+	const [a, b] = await Promise.all([
+		pres("people/update", { email: "pres2@x.com", disabled: true }),
+		pres2("people/update", { email: "pres@x.com", disabled: true }),
+	]);
+	const people = (await pres("people")).data.people ?? (await pres2("people")).data.people;
+	assert.equal(people.filter((p) => p.role === "president" && !p.disabled_at).length, 1);
+	assert.deepEqual([a.data.status, b.data.status].sort(), ["last_president", "saved"]);
+});
+
+test("payout: the amount the treasurer saw is the amount booked", async () => {
+	const { treas, staff1, book, personal } = await setup();
+	await staff1("reimb", { book: B, clientId: cid(), purchaseDate: "2027-02-01", merchant: "Target", purpose: "물", category: "행사·모임", cents: 2599, receiptKey: (await staff1("receipt", null, JPEG)).data.key });
+	const reqId = (await book()).requests[0].req_id;
+	await treas("reimb/approve", { book: B, reqId });
+	// Someone fixes the amount while the treasurer's screen still shows $25.99.
+	await treas("reimb/edit", { book: B, reqId, purchaseDate: "2027-02-01", merchant: "Target", purpose: "물", category: "행사·모임", cents: 2499, reason: "영수증 금액" });
+	const r = await treas("reimb/pay", { book: B, reqId, accountId: personal, occurredOn: "2027-02-05", clientId: cid(), seenCents: 2599 });
+	assert.deepEqual([r.status, r.data.status], [409, "changed_elsewhere"]);
+	assert.equal((await book()).entries.length, 0);
+	assert.equal((await treas("reimb/pay", { book: B, reqId, accountId: personal, occurredOn: "2027-02-05", clientId: cid(), seenCents: 2499 })).data.status, "saved");
 });
 
 test("closing a month: nothing dated in it is added, fixed or voided until the president opens it with a reason", async () => {
 	const { treas, pres, book, personal } = await setup();
 	const e = { book: B, direction: "expense", accountId: personal, occurredOn: "2027-02-12", category: "코트", merchant: "CRCE", purpose: "코트", cents: 1000, clientId: cid() };
 	await entry(treas, e);
+	await treas("check", { book: B, accountId: personal, asOf: "2027-02-28", actualIn: 0, actualOut: 1000, statementKept: true });
+	await treas("check", { book: B, accountId: (await book()).accounts[1].account_id, asOf: "2027-02-28", actual: 20000, statementKept: true });
 	assert.equal((await treas("month/lock", { book: B, month: "2027-02" })).data.status, "saved");
 	let b = await book();
 	assert.deepEqual(b.locks.map((l) => l.month), ["2027-02"]);
