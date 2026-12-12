@@ -159,6 +159,8 @@ CREATE TABLE IF NOT EXISTS entries (
 	grant_item_id    INTEGER REFERENCES grant_items(item_id),  -- a SORF item bought with this money
 	transfer_id      TEXT,                      -- both halves of a move between accounts
 	event_id         INTEGER REFERENCES events(event_id),
+	pay_method       TEXT,                      -- Zelle / Venmo / 현금 / ... (helps matching the bank statement)
+	note             TEXT,
 	recorded_at      TEXT NOT NULL,             -- server time
 	recorded_by      TEXT NOT NULL,
 	voided_at        TEXT,
@@ -195,6 +197,17 @@ CREATE TABLE IF NOT EXISTS changes (
 	write_id    TEXT
 );
 CREATE INDEX IF NOT EXISTS changes_by_row ON changes (table_name, row_key);
+
+-- Closed months: once a month is checked against the bank, it is locked.
+-- Nothing dated in it can be added, fixed or voided until the president
+-- opens it again (logged with a reason).
+CREATE TABLE IF NOT EXISTS month_locks (
+	book_id   TEXT NOT NULL REFERENCES books(book_id),
+	month     TEXT NOT NULL,                    -- 'YYYY-MM'
+	locked_at TEXT NOT NULL,
+	locked_by TEXT NOT NULL,
+	PRIMARY KEY (book_id, month)
+);
 
 -- Balance checks: the real balance seen on the bank app against the ledger,
 -- with the revision at that moment, so a later change shows even if the

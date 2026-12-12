@@ -295,7 +295,9 @@ outside income/spending; balance checks store the book `revision`, so any later
 change shows. Same write_id pattern as the league writes. Also: events (a tag on
 entries and requests, per-event in/out/net), budgets per category (plan vs
 actual, never in a balance), full-field entry fixes (`entry/edit` with `seen`
-and `next`, refused if the row moved on), the people list managed on the page
+and `next`, refused if the row moved on), month close (`month_locks`: nothing dated in a closed month
+is added, fixed or voided; only the president reopens one, with a reason), payment method and
+note on entries, bulk dues (`dues/pay-many`), request fixes before payout (`reimb/edit`), the people list managed on the page
 by the president (`people/*`, never without one active president), a
 printable semester report, and a short how-to on every tab plus the bank
 statement rule (statements kept outside the site). Receipts: JPEG/PNG/

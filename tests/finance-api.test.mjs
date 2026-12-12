@@ -417,3 +417,79 @@ test("people: only the president changes the list; the last president can't be r
 	assert.ok(list.some((p) => p.email === "new@x.com" && p.disabled_at), "a removed person stays listed as removed");
 	assert.equal((await as(env, "staff1@x.com")("people")).status, 403);
 });
+
+test("requests can be fixed by president/treasurer before payout, with the reason logged", async () => {
+	const { treas, staff1, book, personal } = await setup();
+	const key = (await staff1("receipt", null, JPEG)).data.key;
+	await staff1("reimb", { book: B, clientId: cid(), purchaseDate: "2027-02-01", merchant: "Targt", purpose: "물", category: "행사·모임", cents: 25990, receiptKey: key });
+	const reqId = (await book()).requests[0].req_id;
+	const fix = { book: B, reqId, purchaseDate: "2027-02-01", merchant: "Target", purpose: "물 2박스", category: "행사·모임", cents: 2599, reason: "영수증 금액으로 고침" };
+	assert.equal((await staff1("reimb/edit", fix)).status, 403, "the requester can't change it after sending");
+	assert.equal((await treas("reimb/edit", fix)).data.status, "saved");
+	let b = await book();
+	assert.deepEqual([b.requests[0].cents, b.requests[0].merchant], [2599, "Target"]);
+	const log = b.changes.find((c) => c.table_name === "reimbursements" && c.action === "update");
+	assert.deepEqual([JSON.parse(log.before_json).cents, JSON.parse(log.after_json).cents, log.reason], [25990, 2599, "영수증 금액으로 고침"]);
+	await treas("reimb/approve", { book: B, reqId });
+	await treas("reimb/pay", { book: B, reqId, accountId: personal, occurredOn: "2027-02-05", clientId: cid() });
+	assert.equal((await treas("reimb/edit", { ...fix, cents: 100 })).data.status, "not_payable", "paid requests are fixed by undoing the payout first");
+});
+
+test("dues: several confirmed at once with method and note; someone already paid is skipped", async () => {
+	const { treas, book, personal } = await setup();
+	await treas("dues/add", { book: B, members: ["가", "나", "다"].map((name) => ({ name })) });
+	let b = await book();
+	const [ga, na, da] = b.dues.map((d) => d.member_id);
+	await treas("dues/pay", { book: B, memberId: ga, accountId: personal, occurredOn: "2027-01-30", clientId: cid(), payMethod: "현금" });
+	const many = { book: B, accountId: personal, occurredOn: "2027-01-31", payMethod: "Zelle", note: "1차 확인", members: [ga, na, da].map((memberId) => ({ memberId, clientId: cid() })) };
+	const r = await treas("dues/pay-many", many);
+	assert.deepEqual([r.data.status, r.data.count], ["saved", 2]);
+	assert.equal((await treas("dues/pay-many", many)).data.status, "already_paid", "a resend books nothing");
+	b = await book();
+	const dues = b.entries.filter((e) => e.source === "dues");
+	assert.equal(dues.length, 3);
+	assert.deepEqual(dues.map((e) => e.pay_method), ["현금", "Zelle", "Zelle"]);
+	assert.equal(dues[1].note, "1차 확인");
+	assert.equal((await treas("dues/pay-many", { ...many, payMethod: "Bitcoin" })).status, 400);
+});
+
+test("SORF: a purchase stays with its item's application; each refund shows what its items cost", async () => {
+	const { treas, book, personal, rso } = await setup();
+	await treas("grant/create", { book: B, clientId: cid(), label: "A" });
+	await treas("grant/create", { book: B, clientId: cid(), label: "B" });
+	let b = await book();
+	const [ga, gb] = b.grants.map((g) => g.grant_id);
+	await treas("item/add", { book: B, grantId: ga, clientId: cid(), name: "공", requested: 20000 });
+	b = await book();
+	const it = b.grants[0].items[0];
+	await treas("item/edit", { book: B, itemId: it.item_id, name: it.name, requested: it.requested_cents, decision: "approved", approved: 20000 });
+	await treas("item/buy", { book: B, itemId: it.item_id, cents: 19800, accountId: personal, occurredOn: "2027-02-10", category: "장비", merchant: "Amazon", receiptKey: (await treas("receipt", null, JPEG)).data.key, clientId: cid() });
+	b = await book();
+	const buy = b.entries.find((e) => e.grant_item_id === it.item_id);
+	assert.equal((await treas("entry/edit", edit(buy, { linked_grant_id: gb }, "x"))).status, 400, "moving the purchase to another application");
+	assert.equal((await treas("entry/edit", edit(buy, { cents: 19500, note: "할인" }, "영수증 다시 확인"))).data.status, "saved", "other fixes still work");
+	await treas("grant/receipt", { book: B, grantId: ga, cents: 15000, accountId: rso, occurredOn: "2027-03-01", itemIds: [it.item_id], clientId: cid() });
+	b = await book();
+	assert.deepEqual(b.grants[0].refunds.map((r) => [r.items, r.bought_cents, r.difference_cents]), [[["공"], 19500, -4500]]);
+});
+
+test("closing a month: nothing dated in it is added, fixed or voided until the president opens it with a reason", async () => {
+	const { treas, pres, book, personal } = await setup();
+	const e = { book: B, direction: "expense", accountId: personal, occurredOn: "2027-02-12", category: "코트", merchant: "CRCE", purpose: "코트", cents: 1000, clientId: cid() };
+	await entry(treas, e);
+	assert.equal((await treas("month/lock", { book: B, month: "2027-02" })).data.status, "saved");
+	let b = await book();
+	assert.deepEqual(b.locks.map((l) => l.month), ["2027-02"]);
+	const row = b.entries[0];
+	assert.equal((await entry(treas, { ...e, clientId: cid() })).data.status, "month_locked");
+	assert.equal((await treas("entry/edit", edit(row, { cents: 900 }, "x"))).data.status, "month_locked");
+	assert.equal((await treas("entry/edit", edit(row, { occurred_on: "2027-03-01" }, "x"))).data.status, "month_locked", "can't move it out either");
+	assert.equal((await treas("entry/void", { book: B, entryId: row.entry_id, reason: "x" })).data.status, "month_locked");
+	assert.equal((await entry(treas, { ...e, occurredOn: "2027-03-02", clientId: cid() })).data.status, "saved", "other months are open");
+	assert.equal((await treas("month/unlock", { book: B, month: "2027-02", reason: "누락 거래" })).status, 403, "only the president opens it");
+	assert.equal((await pres("month/unlock", { book: B, month: "2027-02" })).status, 400, "a reason is needed");
+	assert.equal((await pres("month/unlock", { book: B, month: "2027-02", reason: "누락 거래 추가" })).data.status, "saved");
+	assert.equal((await entry(treas, { ...e, clientId: cid() })).data.status, "saved");
+	b = await book();
+	assert.ok(b.changes.some((c) => c.table_name === "month_locks" && c.action === "delete" && c.reason === "누락 거래 추가"));
+});

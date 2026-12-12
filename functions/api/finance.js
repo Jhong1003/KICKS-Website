@@ -31,6 +31,8 @@ const respond = (body, status = 200) => Response.json(body, { status, headers: N
 
 export const INCOME_CATEGORIES = ["스폰서", "행사 수입", "기타 수입"];
 export const EXPENSE_CATEGORIES = ["코트", "장비", "행사·모임", "기타 지출"];
+export const PAY_METHODS = ["Zelle", "Venmo", "현금", "카드", "수표", "계좌이체", "기타"];
+const method = (v) => (v == null || v === "" ? null : PAY_METHODS.includes(v) ? v : undefined);
 const MAX_RECEIPT = 2_000_000;
 const MAX_CENTS = 10_000_000; // $100,000: a typo guard, not a business rule
 const BOOK_ID = /^[A-Z]{2}\d{2}$/; // SP27
@@ -78,18 +80,21 @@ function logged(w, did, didParams, { table, key, action, before = null, after = 
 }
 
 const ENTRY_COLS = ["book_id", "client_id", "account_id", "source", "occurred_on", "category", "merchant", "purpose", "cents",
-	"receipt_key", "linked_grant_id", "grant_item_id", "dues_member_id", "reimbursement_id", "grant_id", "transfer_id", "event_id", "recorded_at", "recorded_by", "write_id"];
+	"receipt_key", "linked_grant_id", "grant_item_id", "dues_member_id", "reimbursement_id", "grant_id", "transfer_id", "event_id", "pay_method", "note", "recorded_at", "recorded_by", "write_id"];
+
+/** Nothing dated in a closed month (month_locks) is added, fixed or voided. Params: book, date. */
+const UNLOCKED = "NOT EXISTS (SELECT 1 FROM month_locks WHERE book_id = ? AND month = substr(?, 1, 7))";
 
 /** Adds an entry if `cond` holds (and the clientId is new); logs it and bumps the revision. */
 function addEntry(w, e, cond = "1", condParams = []) {
 	const row = { book_id: w.book, recorded_at: w.at, recorded_by: w.by, write_id: w.id, merchant: null, purpose: null, receipt_key: null,
-		linked_grant_id: null, grant_item_id: null, dues_member_id: null, reimbursement_id: null, grant_id: null, transfer_id: null, event_id: null, ...e };
+		linked_grant_id: null, grant_item_id: null, dues_member_id: null, reimbursement_id: null, grant_id: null, transfer_id: null, event_id: null, pay_method: null, note: null, ...e };
 	const did = "EXISTS (SELECT 1 FROM entries WHERE client_id = ? AND write_id = ?)";
 	return [
 		S(`INSERT INTO entries (${ENTRY_COLS.join(", ")}) SELECT ${ENTRY_COLS.map(() => "?").join(", ")}
-			WHERE EXISTS (SELECT 1 FROM money_accounts WHERE account_id = ? AND book_id = ?) AND ${cond}
+			WHERE EXISTS (SELECT 1 FROM money_accounts WHERE account_id = ? AND book_id = ?) AND ${cond} AND ${UNLOCKED}
 			ON CONFLICT (client_id) DO NOTHING`,
-		...ENTRY_COLS.map((c) => row[c]), row.account_id, w.book, ...condParams),
+		...ENTRY_COLS.map((c) => row[c]), row.account_id, w.book, ...condParams, w.book, row.occurred_on),
 		...logged(w, did, [row.client_id, w.id], {
 			table: "entries", key: row.client_id, action: "insert", bump: true,
 			after: { account_id: row.account_id, source: row.source, occurred_on: row.occurred_on, category: row.category,
@@ -103,7 +108,9 @@ function voidEntries(w, where, whereParams, reason, key) {
 	const did = "EXISTS (SELECT 1 FROM entries WHERE void_write_id = ?)";
 	return [
 		S(`UPDATE entries SET voided_at = ?, voided_by = ?, void_reason = ?, void_write_id = ?
-			WHERE book_id = ? AND voided_at IS NULL AND (${where})`, w.at, w.by, reason, w.id, w.book, ...whereParams),
+			WHERE book_id = ? AND voided_at IS NULL AND (${where})
+				AND NOT EXISTS (SELECT 1 FROM month_locks l WHERE l.book_id = entries.book_id AND l.month = substr(entries.occurred_on, 1, 7))`,
+			w.at, w.by, reason, w.id, w.book, ...whereParams),
 		...logged(w, did, [w.id], { table: "entries", key, action: "void", reason, bump: true }),
 	];
 }
@@ -123,10 +130,10 @@ async function one(db, sql, ...args) {
 export async function readBook(db, book) {
 	const b = await one(db, "SELECT * FROM books WHERE book_id = ?", book);
 	if (!b) return null;
-	const [accounts, entries, members, grants, requests, checks, changes, events, budgets, items, refundItems] = await Promise.all([
+	const [accounts, entries, members, grants, requests, checks, changes, events, budgets, items, refundItems, locks] = await Promise.all([
 		all(db, "SELECT account_id, name, opening_cents FROM money_accounts WHERE book_id = ? ORDER BY sort_order, account_id", book),
 		all(db, `SELECT entry_id, client_id, account_id, source, occurred_on, category, merchant, purpose, cents, receipt_key,
-			linked_grant_id, grant_item_id, dues_member_id, reimbursement_id, grant_id, transfer_id, event_id, recorded_at, recorded_by, voided_at, voided_by, void_reason
+			linked_grant_id, grant_item_id, dues_member_id, reimbursement_id, grant_id, transfer_id, event_id, pay_method, note, recorded_at, recorded_by, voided_at, voided_by, void_reason
 			FROM entries WHERE book_id = ? ORDER BY occurred_on, entry_id`, book),
 		all(db, "SELECT member_id, name, player_id, cents, waived FROM dues_members WHERE book_id = ? ORDER BY sort_order, member_id", book),
 		all(db, "SELECT grant_id, label, cancelled_at FROM grants WHERE book_id = ? ORDER BY grant_id", book),
@@ -139,8 +146,9 @@ export async function readBook(db, book) {
 		all(db, `SELECT item_id, grant_id, name, requested_cents, decision, approved_cents, refund_requested_on
 			FROM grant_items WHERE book_id = ? ORDER BY grant_id, sort_order, item_id`, book),
 		all(db, "SELECT r.entry_id, r.item_id FROM refund_items r JOIN entries e ON e.entry_id = r.entry_id WHERE e.book_id = ?", book),
+		all(db, "SELECT month, locked_at, locked_by FROM month_locks WHERE book_id = ? ORDER BY month", book),
 	]);
-	return { ...summarize(b, accounts, entries, members, grants, requests, checks, events, budgets, items, refundItems), changes };
+	return { ...summarize(b, accounts, entries, members, grants, requests, checks, events, budgets, items, refundItems), changes, locks };
 }
 
 /** Every number on the screens, from the live entries only. Exported for tests. */
@@ -191,7 +199,13 @@ export function summarize(b, accounts, entries, members, grants, requests, check
 		const approvedItems = mine.filter((it) => it.decision === "approved");
 		const history = entries.some((e) => e.grant_id === g.grant_id || e.linked_grant_id === g.grant_id)
 			|| requests.some((r) => r.grant_id === g.grant_id) || mine.some((it) => it.has_history);
-		return { ...g, items: mine, received_cents: received, linked_spending_cents: spent, has_history: history,
+		// Each refund received, with what the items it covers cost us; a difference is worth a look.
+		const refunds = entries.filter((e) => e.grant_id === g.grant_id).map((e) => {
+			const covered = refundItems.filter((r) => r.entry_id === e.entry_id).map((r) => mine.find((it) => it.item_id === r.item_id)).filter(Boolean);
+			const cost = covered.reduce((s, it) => s + it.bought_cents, 0);
+			return { entry_id: e.entry_id, items: covered.map((it) => it.name), bought_cents: cost, difference_cents: covered.length ? e.cents - cost : null };
+		});
+		return { ...g, items: mine, refunds, received_cents: received, linked_spending_cents: spent, has_history: history,
 			requested_cents: mine.reduce((s, it) => s + it.requested_cents, 0),
 			approved_cents: approvedItems.reduce((s, it) => s + (it.approved_cents ?? 0), 0),
 			bought_cents: mine.reduce((s, it) => s + it.bought_cents, 0),
@@ -341,15 +355,15 @@ const ACTIONS = {
 		const income = body.direction === "income";
 		const amount = cents(body.cents), account = id(body.accountId), grant = optId(body.linkedGrantId), event = optId(body.eventId);
 		const category = (income ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).includes(body.category) ? body.category : undefined;
-		const merchant = text(body.merchant, 80), purpose = text(body.purpose, 120);
-		if (!["income", "expense"].includes(body.direction) || bad(amount, account, grant, event, category, merchant, purpose) || !isDate(body.occurredOn)
+		const merchant = text(body.merchant, 80), purpose = text(body.purpose, 120), how = method(body.payMethod), note = text(body.note, 200, false);
+		if (!["income", "expense"].includes(body.direction) || bad(amount, account, grant, event, category, merchant, purpose, how, note) || !isDate(body.occurredOn)
 			|| !CLIENT_ID.test(body.clientId ?? "") || (income && grant != null)
 			// Every entry typed in here needs its receipt (proof) photo.
 			|| typeof body.receiptKey !== "string" || !(await receiptOk(db, me, body.receiptKey))) return { error: "bad_entry" };
 		const [cond, condParams] = links(w, grant, event);
 		return {
 			statements: addEntry(w, { client_id: body.clientId, account_id: account, source: "direct", occurred_on: body.occurredOn, category,
-				merchant, purpose, cents: income ? amount : -amount, receipt_key: body.receiptKey ?? null, linked_grant_id: grant, event_id: event }, cond, condParams),
+				merchant, purpose, cents: income ? amount : -amount, receipt_key: body.receiptKey ?? null, linked_grant_id: grant, event_id: event, pay_method: how, note }, cond, condParams),
 			clientId: body.clientId,
 		};
 	},
@@ -374,7 +388,7 @@ const ACTIONS = {
 		const row = entry && await one(db, "SELECT * FROM entries WHERE entry_id = ? AND book_id = ?", entry, w.book);
 		if (bad(entry, reason) || !row) return { error: "bad_edit" };
 		if (row.voided_at || !["direct", "grant"].includes(row.source)) return { status: "changed_elsewhere", code: 409 };
-		const FIELDS = ["occurred_on", "account_id", "cents", "category", "merchant", "purpose", "linked_grant_id", "event_id", "receipt_key"];
+		const FIELDS = ["occurred_on", "account_id", "cents", "category", "merchant", "purpose", "linked_grant_id", "event_id", "receipt_key", "pay_method", "note"];
 		const seen = body.seen ?? {};
 		if (FIELDS.some((f) => (seen[f] ?? null) !== (row[f] ?? null))) return { status: "changed_elsewhere", code: 409 };
 		const n = body.next ?? {};
@@ -389,10 +403,13 @@ const ACTIONS = {
 		if (row.source === "direct") {
 			const category = (incoming ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).includes(n.category) ? n.category : undefined;
 			const merchant = text(n.merchant, 80), purpose = text(n.purpose, 120), grant = optId(n.linked_grant_id), event = optId(n.event_id);
-			if (bad(category, merchant, purpose, grant, event) || (incoming && grant != null)) return { error: "bad_edit" };
+			const how = method(n.pay_method), note = text(n.note, 200, false);
+			if (bad(category, merchant, purpose, grant, event, how, note) || (incoming && grant != null)) return { error: "bad_edit" };
+			// A purchase of a SORF item stays with that item's application.
+			if (row.grant_item_id != null && grant !== row.linked_grant_id) return { error: "bad_edit" };
 			const key = n.receipt_key ?? null;
 			if (key == null || (key !== row.receipt_key && !(await receiptOk(db, me, key)))) return { error: "bad_edit" };
-			Object.assign(next, { category, merchant, purpose, linked_grant_id: grant, event_id: event, receipt_key: key });
+			Object.assign(next, { category, merchant, purpose, linked_grant_id: grant, event_id: event, receipt_key: key, pay_method: how, note });
 		}
 		const changed = FIELDS.filter((f) => (next[f] ?? null) !== (row[f] ?? null));
 		if (!changed.length) return { status: "unchanged" };
@@ -403,8 +420,9 @@ const ACTIONS = {
 			statements: [
 				S(`UPDATE entries SET ${FIELDS.map((f) => `${f} = ?`).join(", ")}, write_id = ?
 					WHERE entry_id = ? AND voided_at IS NULL AND ${FIELDS.map((f) => `${f} IS ?`).join(" AND ")}
-					AND EXISTS (SELECT 1 FROM money_accounts WHERE account_id = ? AND book_id = ?) AND ${cond}`,
-				...FIELDS.map((f) => next[f] ?? null), w.id, entry, ...FIELDS.map((f) => row[f] ?? null), next.account_id, w.book, ...condParams),
+					AND EXISTS (SELECT 1 FROM money_accounts WHERE account_id = ? AND book_id = ?) AND ${cond} AND ${UNLOCKED} AND ${UNLOCKED}`,
+				...FIELDS.map((f) => next[f] ?? null), w.id, entry, ...FIELDS.map((f) => row[f] ?? null), next.account_id, w.book, ...condParams,
+				w.book, row.occurred_on, w.book, next.occurred_on),
 				...logged(w, did, [entry, w.id], { table: "entries", key: entry, action: "update", before: pick(row), after: pick(next), reason, bump: true }),
 			],
 			check: async () => ((await one(db, "SELECT write_id FROM entries WHERE entry_id = ?", entry))?.write_id === w.id ? "saved" : "changed_elsewhere"),
@@ -485,17 +503,29 @@ const ACTIONS = {
 		};
 	},
 	async "dues/pay"(db, me, body, w) {
-		const member = id(body.memberId), account = id(body.accountId);
-		if (bad(member, account) || !isDate(body.occurredOn) || !CLIENT_ID.test(body.clientId ?? "")) return { error: "bad_dues" };
-		const m = await one(db, "SELECT name, cents FROM dues_members WHERE member_id = ? AND book_id = ?", member, w.book);
-		if (!m) return { error: "no_member", code: 404 };
+		return ACTIONS["dues/pay-many"](db, me, { ...body, members: [{ memberId: body.memberId, clientId: body.clientId }] }, w);
+	},
+	async "dues/pay-many"(db, me, body, w) {
+		// Several members confirmed at once, each its own entry; one live payment per member,
+		// so someone already confirmed (or a resend) is simply skipped.
+		const account = id(body.accountId), how = method(body.payMethod), note = text(body.note, 200, false);
+		const list = Array.isArray(body.members) && body.members.length >= 1 && body.members.length <= 120 ? body.members : undefined;
+		if (bad(account, how, note, list) || !isDate(body.occurredOn) || list.some((m) => !id(m?.memberId) || !CLIENT_ID.test(m?.clientId ?? ""))) return { error: "bad_dues" };
+		const rows = await all(db, `SELECT member_id, name, cents FROM dues_members WHERE book_id = ? AND member_id IN (${list.map(() => "?").join(", ")})`, w.book, ...list.map((m) => m.memberId));
+		if (rows.length !== new Set(list.map((m) => m.memberId)).size) return { error: "no_member", code: 404 };
+		const by = new Map(rows.map((r) => [r.member_id, r]));
 		return {
-			// One live payment per member: a second tap or a resend adds nothing.
-			statements: addEntry(w, { client_id: body.clientId, account_id: account, source: "dues", occurred_on: body.occurredOn, category: "회비",
-				purpose: `회비 · ${m.name}`, cents: m.cents, dues_member_id: member },
+			statements: list.flatMap((m) => { const r = by.get(m.memberId); return addEntry(w, { client_id: m.clientId, account_id: account, source: "dues", occurred_on: body.occurredOn,
+				category: "회비", purpose: `회비 · ${r.name}`, cents: r.cents, dues_member_id: m.memberId, pay_method: how, note },
 			"NOT EXISTS (SELECT 1 FROM entries WHERE dues_member_id = ? AND voided_at IS NULL) AND EXISTS (SELECT 1 FROM dues_members WHERE member_id = ? AND waived = 0)",
-			[member, member]),
-			clientId: body.clientId, refused: "already_paid",
+			[m.memberId, m.memberId]); }),
+			...(list.length === 1 ? { clientId: list[0].clientId, refused: "already_paid" } : {
+				check: async () => {
+					const done = await all(db, `SELECT client_id FROM entries WHERE write_id = ? AND client_id IN (${list.map(() => "?").join(", ")})`, w.id, ...list.map((m) => m.clientId));
+					return done.length ? "saved" : "already_paid";
+				},
+				count: async () => (await all(db, "SELECT COUNT(*) AS n FROM entries WHERE write_id = ? AND source = 'dues'", w.id))[0].n,
+			}),
 		};
 	},
 	async "dues/unpay"(db, me, body, w) {
@@ -664,6 +694,26 @@ const ACTIONS = {
 			result: { status: "saved" },
 		};
 	},
+	async "reimb/edit"(db, me, body, w) {
+		// President / treasurer fix a request before it is paid (wrong amount, typo). Logged with the old values.
+		const req = id(body.reqId), amount = cents(body.cents), merchant = text(body.merchant, 80), purpose = text(body.purpose, 120), reason = text(body.reason, 200);
+		const category = EXPENSE_CATEGORIES.includes(body.category) ? body.category : undefined;
+		if (bad(req, amount, merchant, purpose, category, reason) || !isDate(body.purchaseDate)) return { error: "bad_request" };
+		const before = await one(db, "SELECT purchase_date, merchant, purpose, category, cents FROM reimbursements WHERE req_id = ? AND book_id = ?", req, w.book);
+		if (!before) return { error: "no_request", code: 404 };
+		const after = { purchase_date: body.purchaseDate, merchant, purpose, category, cents: amount };
+		if (JSON.stringify(before) === JSON.stringify(after)) return { status: "unchanged" };
+		const did = "EXISTS (SELECT 1 FROM reimbursements WHERE req_id = ? AND write_id = ?)";
+		return {
+			statements: [
+				S(`UPDATE reimbursements SET purchase_date = ?, merchant = ?, purpose = ?, category = ?, cents = ?, write_id = ?
+					WHERE req_id = ? AND status IN ('review', 'approved') AND NOT EXISTS (SELECT 1 FROM entries WHERE reimbursement_id = ? AND voided_at IS NULL)`,
+					after.purchase_date, merchant, purpose, category, amount, w.id, req, req),
+				...logged(w, did, [req, w.id], { table: "reimbursements", key: req, action: "update", before, after, reason }),
+			],
+			check: async () => ((await one(db, "SELECT write_id FROM reimbursements WHERE req_id = ?", req))?.write_id === w.id ? "saved" : "not_payable"),
+		};
+	},
 	async "reimb/withdraw"(db, me, body, w) {
 		const req = id(body.reqId);
 		if (bad(req)) return { error: "bad_request" };
@@ -737,6 +787,36 @@ const ACTIONS = {
 			check: async () => ((await one(db, "SELECT 1 AS x FROM entries WHERE void_write_id = ?", w.id)) ? "voided" : "unchanged"),
 		};
 	},
+	// --- closing a month --------------------------------------------------------------
+	async "month/lock"(db, me, body, w) {
+		const month = typeof body.month === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(body.month) ? body.month : undefined;
+		if (bad(month)) return { error: "bad_month" };
+		return {
+			statements: [
+				S("INSERT INTO month_locks (book_id, month, locked_at, locked_by) VALUES (?, ?, ?, ?) ON CONFLICT (book_id, month) DO NOTHING", w.book, month, w.at, w.by),
+				S(`INSERT INTO changes (book_id, at, by, table_name, row_key, action, write_id) SELECT ?, ?, ?, 'month_locks', ?, 'insert', ?
+					WHERE EXISTS (SELECT 1 FROM month_locks WHERE book_id = ? AND month = ? AND locked_at = ? AND locked_by = ?)`, w.book, w.at, w.by, month, w.id, w.book, month, w.at, w.by),
+			],
+			result: { status: "saved" },
+		};
+	},
+	async "month/unlock"(db, me, body, w) {
+		// Only the president opens a closed month again, with a reason.
+		if (me.role !== "president") return { error: "president_only", code: 403 };
+		const month = typeof body.month === "string" && /^\d{4}-\d{2}$/.test(body.month) ? body.month : undefined, reason = text(body.reason, 200);
+		if (bad(month, reason)) return { error: "bad_month" };
+		const row = await one(db, "SELECT locked_at, locked_by FROM month_locks WHERE book_id = ? AND month = ?", w.book, month);
+		if (!row) return { status: "unchanged" };
+		return {
+			statements: [
+				S(`INSERT INTO changes (book_id, at, by, table_name, row_key, action, before_json, reason, write_id) VALUES (?, ?, ?, 'month_locks', ?, 'delete', ?, ?, ?)`,
+					w.book, w.at, w.by, month, json(row), reason, w.id),
+				S("DELETE FROM month_locks WHERE book_id = ? AND month = ?", w.book, month),
+			],
+			result: { status: "saved" },
+		};
+	},
+
 	// --- events and budget -----------------------------------------------------------
 	async "event/create"(db, me, body, w) {
 		const name = text(body.name, 60);
@@ -880,8 +960,8 @@ export function ledgerCsv(data) {
 	const account = new Map(data.accounts.map((a) => [a.account_id, a.name]));
 	const grant = new Map(data.grants.map((g) => [g.grant_id, g.label]));
 	return csv([
-		["거래일", "계좌", "종류", "분류", "거래처", "내용", "금액 USD", "상태", "SORF", "기록자", "기록 시각", "취소자", "취소 시각", "취소 이유"],
-		...data.entries.map((e) => [e.occurred_on, account.get(e.account_id), e.source, e.category, e.merchant, e.purpose, dollars(e.cents),
+		["거래일", "계좌", "종류", "분류", "거래처", "내용", "결제 방법", "메모", "금액 USD", "상태", "SORF", "기록자", "기록 시각", "취소자", "취소 시각", "취소 이유"],
+		...data.entries.map((e) => [e.occurred_on, account.get(e.account_id), e.source, e.category, e.merchant, e.purpose, e.pay_method ?? "", e.note ?? "", dollars(e.cents),
 			e.voided_at ? "취소" : "유효", grant.get(e.grant_id ?? e.linked_grant_id) ?? "", e.recorded_by, e.recorded_at, e.voided_by ?? "", e.voided_at ?? "", e.void_reason ?? ""]),
 	]);
 }
@@ -1001,15 +1081,27 @@ export async function onRequest({ request, env }) {
 	if (plan.error) return respond({ error: plan.error }, plan.code ?? 400);
 	if (plan.status) return respond({ status: plan.status }, plan.code ?? 200);
 	await run(db, plan.statements);
+	// A write that touched nothing because its month is closed says so.
+	const lockedFor = async (...dates) => {
+		for (const d of dates.filter((x) => typeof x === "string")) {
+			if (await one(db, "SELECT 1 AS x FROM month_locks WHERE book_id = ? AND month = substr(?, 1, 7)", w.book, d)) return true;
+		}
+		return false;
+	};
+	const entryDate = async () => (await one(db, `SELECT occurred_on FROM entries WHERE entry_id = ?
+		OR (dues_member_id = ? AND voided_at IS NULL) OR (reimbursement_id = ? AND voided_at IS NULL) LIMIT 1`, body.entryId ?? -1, body.memberId ?? -1, body.reqId ?? -1))?.occurred_on ?? null;
 	if (plan.clientId) {
 		const row = await one(db, "SELECT write_id FROM entries WHERE client_id = ?", plan.clientId);
 		if (row?.write_id === w.id) return respond({ status: "saved" });
 		if (row) return respond({ status: "already_saved" });
+		if (await lockedFor(body.occurredOn)) return respond({ status: "month_locked" }, 409);
 		return respond({ status: plan.refused ?? "refused" }, 409);
 	}
 	if (plan.check) {
 		const status = await plan.check();
-		return respond({ status }, ["saved", "voided", "cancelled"].includes(status) ? 200 : 409);
+		if (!["saved", "voided", "cancelled"].includes(status) && await lockedFor(body.occurredOn, body.next?.occurred_on, await entryDate())) return respond({ status: "month_locked" }, 409);
+		const extra = plan.count ? { count: await plan.count() } : {};
+		return respond({ status, ...extra }, ["saved", "voided", "cancelled"].includes(status) ? 200 : 409);
 	}
 	return respond(plan.result ?? { status: "saved" });
 }
