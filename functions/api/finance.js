@@ -992,7 +992,10 @@ export async function onRequest({ request, env }) {
 	if (!db) return respond({ unavailable: true }, 503);
 	const url = new URL(request.url);
 	const route = url.pathname.replace(/^\/api\/finance\/?/, "");
-	const email = await accessEmail(request, env, env.FINANCE_DEV_EMAIL);
+	// Its own Access app ("KICKS finance", anyone with a verified email may sign in), so its own
+	// audience tag: a sign-in for the league app never opens this one, nor the other way round.
+	// Who may see anything is decided only by the people table below.
+	const email = await accessEmail(request, { ...env, ACCESS_AUD: env.FINANCE_ACCESS_AUD }, env.FINANCE_DEV_EMAIL);
 	if (!email) return respond({ error: "sign_in" }, 401);
 	const person = await one(db, "SELECT name, role FROM people WHERE email = ? AND disabled_at IS NULL", email);
 	if (!person) return respond({ error: "not_finance" }, 403);

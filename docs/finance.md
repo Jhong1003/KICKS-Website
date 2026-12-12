@@ -56,7 +56,10 @@
 1. D1 데이터베이스 만들기: `npx wrangler d1 create kicks-finance` → 나온 `database_id`를 `wrangler.jsonc`의 `FINANCE_DB`에 넣습니다.
 2. R2 버킷 만들기: `npx wrangler r2 bucket create kicks-receipts` (공개 접근은 켜지 않습니다).
 3. 마이그레이션: `npx wrangler d1 migrations apply kicks-finance --remote`
-4. Cloudflare Access 앱 "KICKS league records"에 경로 `kicksuiuc.com/api/finance`를 추가하고, 회계를 쓸 사람의 이메일을 정책에 넣습니다.
+4. Cloudflare Access에 회계 전용 앱을 새로 만듭니다 (리그 앱과 따로).
+   - 이름 "KICKS finance", 경로 두 개: `kicksuiuc.com/admin/finance`, `kicksuiuc.com/api/finance`
+   - 정책: Allow, Include **Everyone** (로그인 방법은 이메일 인증 코드). 누구든 자기 이메일을 인증해야 들어오고, 무엇을 볼 수 있는지는 아래 명단(`people`)이 정합니다. 명단에 없는 사람은 돈 정보·영수증을 하나도 받지 못합니다.
+   - 앱의 Application Audience (AUD) Tag를 `wrangler.jsonc`의 `vars`에 `FINANCE_ACCESS_AUD`로 넣습니다. 리그 앱의 `ACCESS_AUD`와 다른 값이라, 한쪽 로그인으로 다른 쪽이 열리지 않습니다.
 5. 명단 등록 (아래).
 
 ## 사람 추가·변경·권한 회수

@@ -279,9 +279,10 @@ their own reimbursement requests. Korean runbook: [docs/finance.md](docs/finance
 Own D1 database **`kicks-finance`** (`FINANCE_DB`, `migrations-finance/`) and a
 private R2 bucket **`kicks-receipts`** (`RECEIPTS`, no public URL), never shared
 with the league or visits databases, the site build or the data workflows.
-API [functions/api/finance.js](functions/api/finance.js) (`/api/finance/*`, same
-Access sign-in via `accessEmail` in league.js, but roles only from the finance
-`people` table: president = treasurer rights, staff = own requests and
+API [functions/api/finance.js](functions/api/finance.js) (`/api/finance/*`, its own
+Access app "KICKS finance" over /admin/finance and /api/finance, policy Everyone with a
+verified email, checked with `accessEmail` from league.js against `FINANCE_ACCESS_AUD`; roles
+only from the finance `people` table: president = treasurer rights, staff = own requests and
 uploads only). Integer cents; every total comes from live `entries`; entries
 are voided, never deleted; amount fixes logged with before/after and reason;
 one live entry per dues payment and per reimbursement payout (partial unique

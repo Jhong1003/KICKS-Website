@@ -330,6 +330,11 @@ test("who can see what: signed out, league-only, a disabled treasurer, staff, pr
 	// A cross-site POST is refused.
 	const forged = await worker.fetch(new Request(`${LOCAL}/api/finance/entry`, { method: "POST", body: "{}", headers: { Origin: "https://evil.example", "X-Kicks-Finance": "1" } }), { ...env, FINANCE_DEV_EMAIL: "treas@x.com" });
 	assert.equal(forged.status, 403);
+	// On the real site the dev email does nothing, and the league app's sign-in doesn't open this one:
+	// without its own FINANCE_ACCESS_AUD set, nobody gets in.
+	const live = await worker.fetch(new Request("https://kicksuiuc.com/api/finance/me"),
+		{ ...env, FINANCE_DEV_EMAIL: "treas@x.com", ACCESS_AUD: "league-app", ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com" });
+	assert.ok([401, 403].includes(live.status), String(live.status));
 });
 
 test("receipts: only real images up to 2 MB", async () => {
