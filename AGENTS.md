@@ -297,14 +297,17 @@ change shows. Same write_id pattern as the league writes. Also: events (a tag on
 entries and requests, per-event in/out/net), budgets per category (plan vs
 actual, never in a balance), full-field entry fixes (`entry/edit` with `seen`
 and `next`, refused if the row moved on), month-end checks per account as of a statement date (`checks`: entries up to `as_of` only;
-`held` accounts = club money in a personal account, checked by the month's club deposits and
-withdrawals; `bank` = balance; stale once anything on or before `as_of` changes), month close
+`held` accounts = club money in a personal account, checked line by line — `check_marks` on ledger
+entries found on the statement, void once the entry's amount/date/account changes, and `check_gaps`
+for statement lines missing from the ledger — the statement side computed from those; closing needs
+the check dated the month's last day and any difference covered by `explained_cents` with a note; `bank` = balance; stale once anything on or before `as_of` changes), month close
 (`month_locks`, only when every account has an up-to-date check with its statement kept and any
 difference explained — checked in the INSERT itself; nothing dated in a closed month is added,
 fixed or voided, the opening balance stays while any month is closed, only the president reopens
 one, with a reason), SORF refunds split into per-item parts (`refund_items.cents`, approved and
-bought items only; partial until covered or closed with a reason), payouts booked only at the
-amount the treasurer saw (`seenCents`), the last active president kept in the UPDATE itself, payment method and
+bought items only; partial until covered or closed with a reason), payouts booked only for the
+request as the treasurer saw it (`seenCents` + `seenVersion`), self-approvals flagged in the log,
+per-account `opening_on` (nothing earlier goes in), unlinked receipt photos listed and deleted by the president, the last active president kept in the UPDATE itself, payment method and
 note on entries, bulk dues (`dues/pay-many`), request fixes before payout (`reimb/edit`), the people list managed on the page
 by the president (`people/*`, never without one active president), a
 printable semester report, and a short how-to on every tab plus the bank

@@ -45,6 +45,9 @@ CREATE TABLE IF NOT EXISTS money_accounts (
 	-- bank: an account holding only club money (the RSO account), checked by its balance.
 	kind          TEXT NOT NULL DEFAULT 'held' CHECK (kind IN ('held', 'bank')),
 	opening_cents INTEGER NOT NULL,
+	-- the day the opening balance is as of: nothing dated before it goes in this book
+	-- (that money is already in the opening balance)
+	opening_on    TEXT NOT NULL,
 	sort_order    INTEGER NOT NULL,
 	write_id      TEXT,
 	UNIQUE (book_id, name)
@@ -228,6 +231,35 @@ CREATE TABLE IF NOT EXISTS month_locks (
 --         month's statement (month start .. as_of), against ledger_in / ledger_out.
 -- A difference is allowed only with a note (money in transit, a cheque not yet
 -- cleared). statement_kept: the statement PDF was saved in the club folder.
+-- Held accounts are checked line by line: each ledger entry found on the
+-- statement is marked (as it stood: a later change to its amount, date or
+-- account undoes the mark), and each statement line missing from the ledger is
+-- noted as a gap until it is entered (resolved) or removed with a reason.
+-- The statement side of a held check is worked out from these.
+CREATE TABLE IF NOT EXISTS check_marks (
+	entry_id    INTEGER PRIMARY KEY REFERENCES entries(entry_id),
+	book_id     TEXT NOT NULL REFERENCES books(book_id),
+	account_id  INTEGER NOT NULL,
+	occurred_on TEXT NOT NULL,
+	cents       INTEGER NOT NULL,
+	marked_by   TEXT NOT NULL,
+	marked_at   TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS check_gaps (
+	gap_id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	book_id        TEXT NOT NULL REFERENCES books(book_id),
+	account_id     INTEGER NOT NULL REFERENCES money_accounts(account_id),
+	client_id      TEXT NOT NULL UNIQUE,
+	occurred_on    TEXT NOT NULL,
+	cents          INTEGER NOT NULL CHECK (cents <> 0),   -- + deposit, − withdrawal, as on the statement
+	memo           TEXT NOT NULL,
+	created_by     TEXT NOT NULL,
+	created_at     TEXT NOT NULL,
+	resolved_entry INTEGER REFERENCES entries(entry_id),  -- entered in the ledger afterwards
+	removed_at     TEXT,
+	remove_reason  TEXT
+);
+
 CREATE TABLE IF NOT EXISTS checks (
 	check_id       INTEGER PRIMARY KEY AUTOINCREMENT,
 	book_id        TEXT NOT NULL REFERENCES books(book_id),
@@ -242,6 +274,10 @@ CREATE TABLE IF NOT EXISTS checks (
 	ledger_in      INTEGER NOT NULL,
 	ledger_out     INTEGER NOT NULL,
 	matched        INTEGER NOT NULL CHECK (matched IN (0, 1)),
+	-- bank: statement − ledger; held: |deposits off| + |withdrawals off| (the amount not matched)
+	difference_cents INTEGER NOT NULL,
+	-- a difference only counts as explained with an amount that covers it and a note saying why
+	explained_cents  INTEGER,
 	note           TEXT,
 	statement_kept INTEGER NOT NULL CHECK (statement_kept IN (0, 1)),
 	by             TEXT NOT NULL,
