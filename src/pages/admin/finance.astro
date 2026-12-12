@@ -819,11 +819,11 @@ const players = (profiles as any[])
 				if (parts.length && parts.reduce((t, p) => t + p.cents, 0) !== cents) return flash("물품별 몫의 합계가 들어온 금액과 같아야 합니다.", true);
 				const r = await act("grant/receipt", { grantId: g.grant_id, cents, accountId: Number(fd.get("accountId")), occurredOn: fd.get("occurredOn"), parts, clientId: f.dataset.cid ||= newId() }, b);
 				if (r.ok) delete f.dataset.cid;
-			}, field("KICKS 계좌에 돈이 들어온 날", dateInput("occurredOn")), field("들어온 계좌", accountSelect()), field("들어온 금액 ($)", total),
+			}, field("KICKS 계좌에 돈이 들어온 날", dateInput("occurredOn")), field("들어온 계좌", accountSelect("accountId", B.accounts.find((a) => a.kind !== "bank")?.account_id)), field("들어온 금액 ($)", total),
 			el("fieldset", { class: "fin-pickitems is-wide" }, el("legend", {}, "어느 물품의 환급인가요? 물품마다 받은 몫을 적으세요 (덜 받았으면 받은 만큼만)"),
 				rows.length ? rows.map((r) => r.node) : el("p", { class: "fin-muted" }, "환급 받을 물품이 없습니다. 승인되고 구매 기록이 있는 물품만 고를 수 있습니다.")),
 			sumLine,
-			el("p", { class: "fin-note is-wide" }, "학교가 돈을 먼저 낸 사람 개인에게 바로 보낸 돈이나, RSO 계정에만 반영되고 KICKS 계좌로 들어오지 않은 돈은 여기 적지 마세요. 실제로 KICKS 돈이 있는 계좌에 들어온 돈만 기록합니다."),
+			el("p", { class: "fin-note is-wide" }, "SORF 환급은 KICKS 돈을 보관하는 개인 계좌로 들어옵니다. 은행에서 실제로 들어온 것을 확인한 날, 그 계좌로 기록하세요."),
 			actions(el("button", { class: "fin-btn is-primary" }, "KICKS 계좌 입금 기록")));
 			f.addEventListener("input", update); f.addEventListener("change", update); update();
 			openDialog(`${g.label} · 환급 입금`, f);
@@ -902,7 +902,7 @@ const players = (profiles as any[])
 				"4) 환급 서류를 내면 '환급 신청함'에 날짜를 적습니다.",
 				"5) KICKS 돈이 있는 계좌에 환급금이 실제로 들어오면 'KICKS 계좌 입금 기록'. 여러 물품이 한 번에 들어왔으면 물품마다 받은 몫을 적습니다. 장부에 수입으로 들어갑니다.",
 				"6) 덜 받았으면 그 물품은 '일부 환급'으로 남습니다. 나머지가 안 나오기로 확인되면 '나머지 안 나옴 확정'에 이유를 적습니다.",
-				"학교가 돈을 낸 사람 개인에게 바로 보낸 돈은 KICKS 계좌 입금이 아니므로 기록하지 않습니다. 돈이 어떤 경로로 오는지는 SOFC 안내를 따르세요.",
+				"SORF 환급은 KICKS 돈을 보관하는 개인 계좌로 들어옵니다. 월말 대조 때 그 계좌 명세서의 동아리 입금에 포함해서 세면 됩니다.",
 				"'환급 기다리는 돈'은 우리 돈으로 먼저 냈는데 아직 돌려받지 못한 금액입니다."),
 			el("div", { class: "fin-cards" },
 				card("신청한 금액", money(sum("requested_cents"))), card("승인된 금액", money(sum("approved_cents"))),
