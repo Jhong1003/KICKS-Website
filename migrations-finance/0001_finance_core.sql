@@ -290,6 +290,13 @@ CREATE TABLE IF NOT EXISTS drafts (
 	decided_at   TEXT
 );
 
+-- How many photos were read automatically each day (UTC), to stay inside the
+-- free daily allowance of the AI service the site uses.
+CREATE TABLE IF NOT EXISTS ai_reads (
+	day   TEXT PRIMARY KEY,                         -- 'YYYY-MM-DD' (UTC)
+	count INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS checks (
 	check_id       INTEGER PRIMARY KEY AUTOINCREMENT,
 	book_id        TEXT NOT NULL REFERENCES books(book_id),

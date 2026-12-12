@@ -742,3 +742,33 @@ test("drafts from photos: nothing is booked until the treasurer checks each one;
 	assert.equal(b.todo.drafts_pending, 0);
 	assert.equal(b.totals.balance_cents, 120000 - 9000 + 3000);
 });
+
+test("reading a draft's photo: fills only empty fields, says so, and stops at the daily cap; no AI set up just says so", async () => {
+	const { env, treas, book } = await setup();
+	const k = (await treas("receipt", null, JPEG)).data.key;
+	await treas("draft/add", { book: B, batch: "사진만", drafts: [{ clientId: cid(), file: "a.jpg", receiptKey: k }, { clientId: cid(), file: "b.jpg", receiptKey: k, merchant: "직접 쓴 거래처" }] });
+	const [a, b2] = (await book()).drafts;
+	assert.equal((await treas("draft/read", { book: B, draftId: a.draft_id })).data.status, "ai_unavailable");
+	const seen = [];
+	env.AI = { async run(model, input) {
+		seen.push(input);
+		if (seen.length === 1) throw new Error("5016: Prior to using this model, you must submit the prompt 'agree'");
+		if (input.prompt === "agree") return { response: "ok" };
+		return { response: 'Sure! {"date":"2027-02-03","type":"expense","amount":90,"merchant":"CRCE","purpose":"court","category":"코트","method":"카드","unsure":"카드 끝자리 흐림"}' };
+	} };
+	env.FINANCE_AI_DAILY = "2";
+	const reader = as(env, "treas@x.com"); // a caller made after the AI binding is there
+	const r = await reader("draft/read", { book: B, draftId: a.draft_id });
+	assert.equal(r.data.status, "saved");
+	assert.equal(seen[1].prompt, "agree", "the model's licence is accepted once, then the read runs again");
+	assert.ok(Array.isArray(seen[2].image) && seen[2].image.length === JPEG.length);
+	let d = (await book()).drafts.find((x) => x.draft_id === a.draft_id);
+	assert.deepEqual([d.occurred_on, d.direction, d.cents, d.merchant, d.category, d.pay_method], ["2027-02-03", "expense", 9000, "CRCE", "코트", "카드"]);
+	assert.match(d.flags, /자동으로 읽음/);
+	assert.match(d.flags, /카드 끝자리 흐림/);
+	await reader("draft/read", { book: B, draftId: b2.draft_id });
+	d = (await book()).drafts.find((x) => x.draft_id === b2.draft_id);
+	assert.equal(d.merchant, "직접 쓴 거래처", "what was typed stays");
+	assert.equal((await reader("draft/read", { book: B, draftId: a.draft_id })).data.status, "ai_limit", "two reads a day here");
+	assert.equal((await book()).totals.balance_cents, 120000, "still nothing booked");
+});

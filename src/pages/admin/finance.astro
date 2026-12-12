@@ -105,6 +105,10 @@ const players = (profiles as any[])
 		changed_elsewhere: "그사이 다른 화면에서 바뀌었습니다. 기록하지 않았고, 다시 불러왔으니 금액을 확인해 주세요.", has_history: "연결된 기록이 있어 지우거나 취소할 수 없습니다.",
 		not_ready: "아직 마감할 수 없습니다. 계좌마다 월말 기준 대조와 명세서 보관을 마치고, 차이가 있으면 금액과 근거를 적어 주세요.",
 		before_start: "이 계좌의 시작 잔액 기준일보다 앞선 날짜입니다. 그 돈은 이미 시작 잔액에 들어 있습니다.",
+		ai_limit: "오늘 자동으로 읽기 한도를 다 썼습니다. 칸을 직접 채우거나 내일(시카고 저녁 6시 이후) 다시 눌러 주세요.",
+		ai_unavailable: "자동으로 읽기가 아직 설정되지 않았습니다. 칸을 직접 채워 주세요.",
+		ai_failed: "사진을 읽지 못했습니다. 칸을 직접 채워 주세요.",
+		no_photo: "사진이 없는 초안이라 읽을 수 없습니다.",
 		in_use: "이 사진은 이미 장부나 정산 요청에 연결되어 있어 지울 수 없습니다.",
 		item_not_ready: "승인되고 구매 기록이 있는 물품만 환급과 연결할 수 있습니다.",
 		month_locked: "마감한 달에 영향을 주는 변경이라 저장하지 않았습니다. 회장이 그 달 마감을 먼저 풀어야 합니다.",
@@ -694,22 +698,40 @@ const players = (profiles as any[])
 			}).catch(() => fill(box, "사진을 불러오지 못했습니다"));
 		return box;
 	}
+	// The account and payment method last used on a draft, offered again on the next one.
+	const LAST_KEY = "kicks-finance-last-pick";
+	const last = () => { try { return JSON.parse(localStorage.getItem(LAST_KEY) ?? "{}") ?? {}; } catch { return {}; } };
+	const remember = (v) => { try { localStorage.setItem(LAST_KEY, JSON.stringify(v)); } catch {} };
 	const DRAFT_KEYS = { date: "occurredOn", type: "direction", amount: "cents", merchant: "merchant", purpose: "purpose", category: "category", method: "payMethod", note: "note", flags: "flags", file: "file" };
 
 	function drafts() {
 		const pending = (B.drafts ?? []).filter((d) => d.status === "pending");
 		const done = (B.drafts ?? []).filter((d) => d.status !== "pending");
 		const held = B.accounts.find((a) => a.kind !== "bank")?.account_id ?? B.accounts[0]?.account_id;
-		const status = el("p", { class: "fin-say is-wide" }, "초안 파일과 사진을 고르고 '올리기'를 누르세요.");
+		const status = el("p", { class: "fin-say is-wide" }, "영수증·송금 캡처 사진을 여러 장 고르고 '올리기'를 누르세요.");
+		// Reads a batch's photos one by one with the site's AI, until done or today's allowance runs out.
+		async function readAll(ids) {
+			for (const [i, draftId] of ids.entries()) {
+				status.textContent = `사진 읽는 중… ${i + 1} / ${ids.length}`;
+				const r = await post("draft/read", { book, draftId });
+				if (r.data.status !== "saved") { flash(`${i ? `${i}장을 읽고 멈췄습니다. ` : ""}${SAY[r.data.status] ?? "자동으로 읽기를 멈췄습니다."}`, true); return; }
+			}
+			status.textContent = `사진 ${ids.length}장을 읽었습니다. 아래에서 사진과 비교하며 확인하세요.`;
+		}
 		const up = form(async (fd, f, b) => {
 			const file = fd.get("json"), photos = [...f.elements.photos.files];
-			if (!file?.size) return flash("초안 파일(.json)을 골라 주세요.", true);
-			let data;
-			try { data = JSON.parse(await file.text()); } catch { return flash("초안 파일을 읽지 못했습니다. Claude가 만든 .json 파일인지 확인해 주세요.", true); }
-			const list = Array.isArray(data) ? data : data.drafts;
-			if (!Array.isArray(list) || !list.length) return flash("초안 파일에 항목이 없습니다.", true);
+			let list;
+			let data = {};
+			if (file?.size) {
+				try { data = JSON.parse(await file.text()); } catch { return flash("초안 파일을 읽지 못했습니다. .json 파일인지 확인해 주세요.", true); }
+				list = Array.isArray(data) ? data : data.drafts;
+				if (!Array.isArray(list) || !list.length) return flash("초안 파일에 항목이 없습니다.", true);
+			} else {
+				if (!photos.length) return flash("사진을 골라 주세요.", true);
+				list = photos.map((p) => ({ file: p.name }));
+			}
 			const byName = new Map(photos.map((p) => [p.name, p]));
-			const accountOf = (v) => (v === "bank" ? B.accounts.find((a) => a.kind === "bank")?.account_id : v === "held" || v == null ? held : B.accounts.find((a) => a.name === v)?.account_id ?? held);
+			const accountOf = (v) => (v === "bank" ? B.accounts.find((a) => a.kind === "bank")?.account_id : v === "held" ? held : v == null ? last().accountId ?? held : B.accounts.find((a) => a.name === v)?.account_id ?? held);
 			b.disabled = true;
 			const out = [];
 			for (const [i, d] of list.entries()) {
@@ -718,20 +740,27 @@ const players = (profiles as any[])
 				let receiptKey = null;
 				if (photo) { try { receiptKey = await uploadReceipt(photo); } catch { receiptKey = null; } }
 				const x = Object.fromEntries(Object.entries(DRAFT_KEYS).map(([k, v]) => [v, d[k] ?? null]));
-				out.push({ ...x, clientId: newId(), receiptKey, accountId: accountOf(d.account), cents: x.cents == null ? null : toCents(String(x.cents)),
+				out.push({ ...x, clientId: newId(), receiptKey, accountId: accountOf(d.account), payMethod: x.payMethod ?? last().payMethod ?? null,
+					cents: x.cents == null ? null : toCents(String(x.cents)),
 					flags: [...(Array.isArray(x.flags) ? x.flags : x.flags ? [x.flags] : []), ...(d.file && !photo ? [`사진 ${d.file}을(를) 같이 올리지 않음`] : [])] });
 			}
-			const batch = String(data.batch ?? file.name).slice(0, 60);
+			const batch = `${String(data.batch ?? "사진").slice(0, 40)} · ${new Date().toISOString().slice(0, 16).replace("T", " ")}`;
 			for (let i = 0; i < out.length; i += 50) {
 				status.textContent = `초안 저장 중… ${Math.min(i + 50, out.length)} / ${out.length}`;
 				const r = await post("draft/add", { book, batch, drafts: out.slice(i, i + 50) });
-				if (r.data.status !== "saved") { b.disabled = false; status.textContent = "저장하지 못했습니다. 초안 파일 형식을 확인해 주세요."; return flash("초안을 저장하지 못했습니다.", true); }
+				if (r.data.status !== "saved") { b.disabled = false; status.textContent = "저장하지 못했습니다."; return flash("초안을 저장하지 못했습니다.", true); }
 			}
-			status.textContent = `초안 ${out.length}건을 올렸습니다. 아래에서 하나씩 확인하세요.`;
+			status.textContent = `초안 ${out.length}건을 만들었습니다.`;
 			await load();
+			if (fd.get("auto") === "on") {
+				const ids = (B.drafts ?? []).filter((d) => d.batch === batch && d.status === "pending" && d.receipt_key).map((d) => d.draft_id);
+				if (ids.length) { await readAll(ids); await load(); }
+			}
 		},
-		field("초안 파일 (Claude가 만든 .json)", input({ type: "file", name: "json", accept: ".json,application/json", required: true })),
-		field("사진들 (여러 장 한 번에 선택)", input({ type: "file", name: "photos", accept: "image/*", multiple: true })),
+		field("영수증·송금 캡처 사진 (여러 장 한 번에)", input({ type: "file", name: "photos", accept: "image/*", multiple: true })),
+		el("label", { class: "fin-check is-wide" }, el("input", { type: "checkbox", name: "auto", checked: true }), "사진에서 날짜·금액·거래처를 자동으로 읽기 (하루 무료 한도 안에서)"),
+		el("details", { class: "fin-more is-wide" }, el("summary", {}, "초안 파일(.json)이 있으면"),
+			field("초안 파일 (선택)", input({ type: "file", name: "json", accept: ".json,application/json" }))),
 		status, el("button", { class: "fin-btn is-primary" }, "올리기"));
 
 		const card = (d) => {
@@ -754,16 +783,17 @@ const players = (profiles as any[])
 				const r = await act("draft/book", { draftId: d.draft_id, clientId: f.dataset.cid ||= newId(), direction: fd.get("direction"), accountId: Number(fd.get("accountId")),
 					occurredOn: fd.get("occurredOn"), category: fd.get("category"), merchant: fd.get("merchant"), purpose: fd.get("purpose"), cents,
 					payMethod: fd.get("payMethod") || null, note: String(fd.get("note") ?? "").trim() || null }, b);
-				if (r.ok) delete f.dataset.cid;
+				if (r.ok) { delete f.dataset.cid; remember({ accountId: Number(fd.get("accountId")), payMethod: fd.get("payMethod") || null }); }
 			},
 			field("날짜", dateInput("occurredOn", d.occurred_on ?? "")), field("수입 / 지출", dir), field("금액 ($)", moneyInput("cents", d.cents ? (d.cents / 100).toFixed(2) : "")),
-			field("계좌", accountSelect("accountId", d.account_id ?? held)),
+			field("계좌", accountSelect("accountId", d.account_id ?? last().accountId ?? held)),
 			field("거래처", input({ name: "merchant", maxlength: "80", required: true, value: d.merchant ?? "", list: "fin-merchants" })),
 			field("내용", input({ name: "purpose", maxlength: "120", required: true, value: d.purpose ?? "" })), field("분류", cat),
-			field("결제 방법", select("payMethod", payOptions(), d.pay_method)),
+			field("결제 방법", select("payMethod", payOptions(), d.pay_method ?? last().payMethod ?? "")),
 			field("메모", input({ name: "note", maxlength: "200", value: d.note ?? "" }), true),
 			twinNote,
 			el("div", { class: "fin-acts is-wide" }, el("button", { class: "fin-btn is-primary" }, "확인하고 기록"),
+				d.receipt_key && !(d.flags ?? "").includes("자동으로 읽음") ? btn("자동으로 읽기", (ev) => act("draft/read", { draftId: d.draft_id }, ev.currentTarget), "is-quiet") : null,
 				btn("버리기", () => askReason("초안 버리기", `${d.source_file ?? ""} · ${d.merchant ?? ""} ${d.cents ? money(d.cents) : ""}`, "이유 (예: 같은 결제의 다른 사진, 개인 거래)",
 					(reason, b2) => act("draft/drop", { draftId: d.draft_id, reason }, b2)), "is-quiet")));
 			// Already in the ledger? (same day, amount and place)
@@ -784,9 +814,10 @@ const players = (profiles as any[])
 				pending.map(card)] : null,
 			el("details", { class: "fin-more", open: !pending.length && !done.length && !B.entries.length || null }, el("summary", {}, "+ 사진으로 한 번에 넣기 (영수증·송금 캡처 여러 장)"),
 				el("ol", { class: "fin-steps" },
-					el("li", {}, "영수증 사진과 은행·Zelle·Venmo 송금 캡처를 Claude 채팅에 한 번에 올리고 \"KICKS 회계 초안 파일 만들어 줘\"라고 하면, 초안 파일(.json)을 받습니다."),
-					el("li", {}, "여기서 그 초안 파일과 같은 사진들을 함께 고르고 '올리기'를 누릅니다."),
-					el("li", {}, "위에 '검토할 초안'이 생깁니다. 사진을 보며 하나씩 확인하고 기록하세요. 같은 결제의 사진이 두 장이면 하나는 '버리기'.")),
+					el("li", {}, "영수증 사진과 은행·Zelle·Venmo 송금 캡처를 여러 장 고르고 '올리기'를 누릅니다. 사진마다 초안이 하나씩 생깁니다."),
+					el("li", {}, "'자동으로 읽기'를 켜 두면 날짜·금액·거래처를 미리 채워 둡니다. 하루 한도를 넘으면 칸이 빈 채로 남으니 직접 채우면 됩니다."),
+					el("li", {}, "위의 '검토할 초안'에서 사진과 칸을 비교하고 '확인하고 기록'. 같은 결제의 사진이 두 장이면 하나는 '버리기'."),
+					el("li", {}, "회비·정산 송금·SORF 환급 사진은 여기 말고 각자 화면(회비·정산·SORF)에서 처리하고, 초안은 '버리기'로 정리합니다.")),
 				up),
 			done.length ? el("details", { class: "fin-more" }, el("summary", {}, `처리한 초안 ${done.length}건`),
 				table(["파일", "상태", "처리한 사람", "이유"], done.map((d) => el("tr", {}, td(d.source_file ?? ""), td(d.status === "booked" ? "기록함" : "버림"), td(`${d.decided_by ?? ""} ${d.decided_at?.slice(0, 10) ?? ""}`), td(d.drop_reason ?? ""))))) : null,

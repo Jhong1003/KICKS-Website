@@ -1226,6 +1226,30 @@ function sniff(bytes) {
 	return null;
 }
 
+// --- reading a receipt photo (Workers AI) ----------------------------------------
+const READ_MODEL = "@cf/meta/llama-3.2-11b-vision-instruct";
+const READ_PROMPT = `This is a photo of a receipt or a payment screenshot (bank app, Zelle, Venmo) for a university student club.
+Reply with one JSON object only, no other text:
+{"date":"YYYY-MM-DD or null","type":"expense or income","amount":number in US dollars (the total paid or received) or null,
+"merchant":"store or person name or null","purpose":"what it was for, a few words, or null",
+"category":"one of 코트, 장비, 행사·모임, 기타 지출, 스폰서, 행사 수입, 기타 수입, or null",
+"method":"one of Zelle, Venmo, 현금, 카드, 수표, 계좌이체, 기타, or null","unsure":"in Korean, anything hard to read, or empty"}
+Use null for anything you cannot read clearly. Never guess an amount.`;
+/** One read of a photo. The model's licence is accepted once on first use, as Workers AI asks. */
+export async function readReceipt(ai, bytes) {
+	const run = () => ai.run(READ_MODEL, { messages: [{ role: "user", content: READ_PROMPT }], image: [...bytes], max_tokens: 300 });
+	let out;
+	try { out = await run(); }
+	catch (e) {
+		if (!/agree|licen[cs]e/i.test(String(e?.message ?? e))) throw e;
+		await ai.run(READ_MODEL, { prompt: "agree" });
+		out = await run();
+	}
+	const text = typeof out?.response === "string" ? out.response : typeof out === "string" ? out : JSON.stringify(out?.response ?? "");
+	const m = text.match(/\{[\s\S]*\}/);
+	return m ? JSON.parse(m[0]) : null;
+}
+
 // Receipts nothing points at, uploaded before the cutoff (a day ago). Params: cutoff.
 const UNLINKED = `NOT EXISTS (SELECT 1 FROM entries WHERE receipt_key = r.receipt_key)
 	AND NOT EXISTS (SELECT 1 FROM drafts WHERE receipt_key = r.receipt_key AND status = 'pending')
@@ -1364,6 +1388,44 @@ export async function onRequest({ request, env }) {
 		await db.prepare("INSERT INTO receipts (receipt_key, uploaded_by, content_type, bytes, created_at) VALUES (?, ?, ?, ?, ?)")
 			.bind(key, email, type, bytes.byteLength, at).run();
 		return respond({ status: "saved", key });
+	}
+
+	if (route === "draft/read") {
+		// Reads a draft's photo with Cloudflare's AI (Workers AI) and fills only the draft's empty fields;
+		// the treasurer still checks every one. At most FINANCE_AI_DAILY reads a day (default 30), so it
+		// stays inside the free daily allowance; past that it says so and the fields are typed by hand.
+		if (!full) return respond({ error: "forbidden" }, 403);
+		let body; try { body = JSON.parse(await request.text()); } catch { return respond({ error: "body" }, 400); }
+		const draftId = id(body?.draftId);
+		if (!draftId || !BOOK_ID.test(body?.book ?? "")) return respond({ error: "bad_draft" }, 400);
+		if (!env.AI) return respond({ status: "ai_unavailable" });
+		const d = await one(db, "SELECT * FROM drafts WHERE draft_id = ? AND book_id = ? AND status = 'pending'", draftId, body.book);
+		if (!d?.receipt_key) return respond({ status: "no_photo" }, 409);
+		const obj = await env.RECEIPTS?.get(d.receipt_key);
+		if (!obj) return respond({ status: "no_photo" }, 409);
+		const day = at.slice(0, 10), cap = Number(env.FINANCE_AI_DAILY ?? 30);
+		const took = await db.prepare(`INSERT INTO ai_reads (day, count) VALUES (?, 1)
+			ON CONFLICT (day) DO UPDATE SET count = count + 1 WHERE count < ?`).bind(day, cap).run();
+		if (!took.meta?.changes) return respond({ status: "ai_limit" });
+		const bytes = new Uint8Array(await new Response(obj.body).arrayBuffer());
+		let read;
+		try { read = await readReceipt(env.AI, bytes); } catch { return respond({ status: "ai_failed" }); }
+		const fill = {
+			occurred_on: isDate(read?.date) ? read.date : null,
+			direction: ["income", "expense"].includes(read?.type) ? read.type : null,
+			cents: typeof read?.amount === "number" && read.amount > 0 && read.amount < 1_000_000 ? Math.round(read.amount * 100) : null,
+			merchant: typeof read?.merchant === "string" ? read.merchant.trim().slice(0, 80) || null : null,
+			purpose: typeof read?.purpose === "string" ? read.purpose.trim().slice(0, 120) || null : null,
+			category: [...INCOME_CATEGORIES, ...EXPENSE_CATEGORIES].includes(read?.category) ? read.category : null,
+			pay_method: PAY_METHODS.includes(read?.method) ? read.method : null,
+		};
+		const cols = Object.keys(fill);
+		const note = ["자동으로 읽음: 사진과 꼭 비교하세요", typeof read?.unsure === "string" && read.unsure.trim() ? read.unsure.trim().slice(0, 120) : null].filter(Boolean).join(" · ");
+		// Only empty fields are filled, so nothing typed by hand is ever replaced.
+		await db.prepare(`UPDATE drafts SET ${cols.map((c) => `${c} = COALESCE(${c}, ?)`).join(", ")},
+			flags = CASE WHEN flags IS NULL OR flags = '' THEN ? ELSE flags || ' · ' || ? END
+			WHERE draft_id = ? AND status = 'pending'`).bind(...cols.map((c) => fill[c]), note, note, draftId).run();
+		return respond({ status: "saved", filled: cols.filter((c) => fill[c] != null) });
 	}
 
 	if (route === "receipt/delete") {
