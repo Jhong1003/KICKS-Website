@@ -314,10 +314,9 @@ printable semester report, and a short how-to on every tab plus the bank
 statement rule (statements kept outside the site). Receipts: JPEG/PNG/
 WebP sniffed on the server, up to 2 MB (the page shrinks photos first), served
 `private, no-store` only to president/treasurer, the uploader or the requester.
-Drafts from photos (`drafts`, `draft/add|book|drop|edit`): a draft file read from receipt photos outside the
-site (format: [docs/finance-drafts.md](docs/finance-drafts.md)) is uploaded with its photos; each draft is
-reviewed next to its photo and booked as a direct entry (once, only while pending) or dropped with a reason;
-drafts never touch the balance. Photos alone also make drafts; `draft/read` fills a draft's empty fields from its
+Drafts from photos (`drafts`, `draft/add|book|drop|edit`): receipt photos uploaded together make one draft
+each; each draft is reviewed next to its photo and booked as a direct entry (once, only while pending) or dropped
+with a reason; drafts never touch the balance. `draft/read` fills a draft's empty fields from its
 photo with Workers AI (`AI` binding, `@cf/meta/llama-3.2-11b-vision-instruct`, licence accepted on first use), at most
 `FINANCE_AI_DAILY` (30) reads a UTC day (`ai_reads`) to stay inside the free allowance; without the binding it says so.
 Tests: `node --test tests/finance-api.test.mjs`.

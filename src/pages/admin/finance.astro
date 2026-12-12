@@ -686,7 +686,7 @@ const players = (profiles as any[])
 		];
 	}
 
-	// ---------- 사진으로 한 번에 넣기: 초안 파일 + 사진 → 검토 → 기록 ----------
+	// ---------- 사진으로 한 번에 넣기: 사진마다 초안 → 검토 → 기록 ----------
 
 	/** A receipt photo shown small (loaded through the API, which only the right people can read). */
 	function thumb(key) {
@@ -702,7 +702,6 @@ const players = (profiles as any[])
 	const LAST_KEY = "kicks-finance-last-pick";
 	const last = () => { try { return JSON.parse(localStorage.getItem(LAST_KEY) ?? "{}") ?? {}; } catch { return {}; } };
 	const remember = (v) => { try { localStorage.setItem(LAST_KEY, JSON.stringify(v)); } catch {} };
-	const DRAFT_KEYS = { date: "occurredOn", type: "direction", amount: "cents", merchant: "merchant", purpose: "purpose", category: "category", method: "payMethod", note: "note", flags: "flags", file: "file" };
 
 	function drafts() {
 		const pending = (B.drafts ?? []).filter((d) => d.status === "pending");
@@ -719,32 +718,19 @@ const players = (profiles as any[])
 			status.textContent = `사진 ${ids.length}장을 읽었습니다. 아래에서 사진과 비교하며 확인하세요.`;
 		}
 		const up = form(async (fd, f, b) => {
-			const file = fd.get("json"), photos = [...f.elements.photos.files];
-			let list;
-			let data = {};
-			if (file?.size) {
-				try { data = JSON.parse(await file.text()); } catch { return flash("초안 파일을 읽지 못했습니다. .json 파일인지 확인해 주세요.", true); }
-				list = Array.isArray(data) ? data : data.drafts;
-				if (!Array.isArray(list) || !list.length) return flash("초안 파일에 항목이 없습니다.", true);
-			} else {
-				if (!photos.length) return flash("사진을 골라 주세요.", true);
-				list = photos.map((p) => ({ file: p.name }));
-			}
-			const byName = new Map(photos.map((p) => [p.name, p]));
-			const accountOf = (v) => (v === "bank" ? B.accounts.find((a) => a.kind === "bank")?.account_id : v === "held" ? held : v == null ? last().accountId ?? held : B.accounts.find((a) => a.name === v)?.account_id ?? held);
+			const photos = [...f.elements.photos.files];
+			if (!photos.length) return flash("사진을 골라 주세요.", true);
 			b.disabled = true;
+			// One draft per photo; the account and payment method last used are offered again.
 			const out = [];
-			for (const [i, d] of list.entries()) {
-				status.textContent = `사진 올리는 중… ${i + 1} / ${list.length}`;
-				const photo = d.file ? byName.get(d.file) : null;
+			for (const [i, photo] of photos.entries()) {
+				status.textContent = `사진 올리는 중… ${i + 1} / ${photos.length}`;
 				let receiptKey = null;
-				if (photo) { try { receiptKey = await uploadReceipt(photo); } catch { receiptKey = null; } }
-				const x = Object.fromEntries(Object.entries(DRAFT_KEYS).map(([k, v]) => [v, d[k] ?? null]));
-				out.push({ ...x, clientId: newId(), receiptKey, accountId: accountOf(d.account), payMethod: x.payMethod ?? last().payMethod ?? null,
-					cents: x.cents == null ? null : toCents(String(x.cents)),
-					flags: [...(Array.isArray(x.flags) ? x.flags : x.flags ? [x.flags] : []), ...(d.file && !photo ? [`사진 ${d.file}을(를) 같이 올리지 않음`] : [])] });
+				try { receiptKey = await uploadReceipt(photo); } catch { receiptKey = null; }
+				out.push({ clientId: newId(), file: photo.name, receiptKey, accountId: last().accountId ?? held, payMethod: last().payMethod ?? null,
+					flags: receiptKey ? null : ["사진을 올리지 못함: 다시 붙여 주세요"] });
 			}
-			const batch = `${String(data.batch ?? "사진").slice(0, 40)} · ${new Date().toISOString().slice(0, 16).replace("T", " ")}`;
+			const batch = `사진 · ${new Date().toISOString().slice(0, 16).replace("T", " ")}`;
 			for (let i = 0; i < out.length; i += 50) {
 				status.textContent = `초안 저장 중… ${Math.min(i + 50, out.length)} / ${out.length}`;
 				const r = await post("draft/add", { book, batch, drafts: out.slice(i, i + 50) });
@@ -757,10 +743,8 @@ const players = (profiles as any[])
 				if (ids.length) { await readAll(ids); await load(); }
 			}
 		},
-		field("영수증·송금 캡처 사진 (여러 장 한 번에)", input({ type: "file", name: "photos", accept: "image/*", multiple: true })),
+		field("영수증·송금 캡처 사진 (여러 장 한 번에)", input({ type: "file", name: "photos", accept: "image/*", multiple: true }), true),
 		el("label", { class: "fin-check is-wide" }, el("input", { type: "checkbox", name: "auto", checked: true }), "사진에서 날짜·금액·거래처를 자동으로 읽기 (하루 무료 한도 안에서)"),
-		el("details", { class: "fin-more is-wide" }, el("summary", {}, "초안 파일(.json)이 있으면"),
-			field("초안 파일 (선택)", input({ type: "file", name: "json", accept: ".json,application/json" }))),
 		status, el("button", { class: "fin-btn is-primary" }, "올리기"));
 
 		const card = (d) => {
