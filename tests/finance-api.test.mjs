@@ -945,6 +945,36 @@ test("typed in for someone else: the president or treasurer files a request as a
 	assert.equal((await treas("reimb", { ...req, clientId: cid(), forEmail: "nobody@example.com" })).data.status, "not_in_people");
 });
 
+test("no receipt: only the president can record or keep an entry without one", async () => {
+	const { treas, pres, book, personal } = await setup();
+	const e = { book: B, direction: "income", accountId: personal, occurredOn: "2027-02-01", category: "기타 수입", merchant: "홍지환", purpose: "동아리 초기 자금 (나중에 돌려줌)", cents: 12000 };
+	assert.equal((await treas("entry", { ...e, clientId: cid() })).data.error, "bad_entry", "the treasurer still needs a photo");
+	assert.equal((await pres("entry", { ...e, clientId: cid() })).data.status, "saved");
+	const row = (await book()).entries.find((x) => x.purpose.startsWith("동아리 초기"));
+	assert.equal(row.receipt_key, null);
+	assert.equal((await book()).totals.balance_cents, 120000 + 12000);
+	const seen = Object.fromEntries(["occurred_on", "account_id", "cents", "category", "merchant", "purpose", "linked_grant_id", "event_id", "receipt_key", "pay_method", "note", "proof"].map((f) => [f, row[f] ?? null]));
+	assert.equal((await treas("entry/edit", { book: B, entryId: row.entry_id, seen, next: { ...seen, note: "돌려줄 돈" }, reason: "메모" })).data.error, "bad_edit", "the treasurer can't keep it without a photo");
+	assert.equal((await pres("entry/edit", { book: B, entryId: row.entry_id, seen, next: { ...seen, note: "돌려줄 돈" }, reason: "메모" })).data.status, "saved");
+});
+
+test("requests without a photo: only the president files one; the payout and carry-over still work", async () => {
+	const { treas, pres, staff1, book, personal } = await setup();
+	const req = { book: B, clientId: cid(), purchaseDate: "2027-02-01", merchant: "Zelle", purpose: "초기 자금 반환", category: "기타 지출", cents: 12000 };
+	assert.equal((await staff1("reimb", req)).data.error, "bad_request", "staff still need a photo");
+	assert.equal((await treas("reimb", { ...req, clientId: cid() })).data.error, "bad_request", "the treasurer still needs a photo");
+	assert.equal((await pres("reimb", req)).data.status, "saved");
+	assert.equal((await pres("reimb", { ...req, clientId: cid(), forEmail: "staff1@x.com" })).data.status, "saved");
+	const b = await book();
+	assert.equal(b.requests.length, 2);
+	assert.ok(b.requests.every((r) => r.receipt_key == null));
+	const mine = b.requests.find((r) => r.requester_email === "staff1@x.com");
+	assert.equal((await treas("reimb/approve", { book: B, reqId: mine.req_id })).data.status, "saved");
+	const pay = { book: B, reqId: mine.req_id, accountId: personal, occurredOn: "2027-02-08", clientId: cid(), seenCents: 12000 };
+	assert.equal((await payOut(treas, book, pay)).data.status, "saved");
+	assert.equal((await book()).totals.balance_cents, 120000 - 12000);
+});
+
 test("people list: only the president sees emails; the treasurer types a request in by picking a person", async () => {
 	const { treas, pres, staff1, book } = await setup();
 	const forPres = (await pres("people")).data.people;
