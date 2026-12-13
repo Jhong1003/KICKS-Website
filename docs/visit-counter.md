@@ -34,6 +34,10 @@ visits merely because time passed. Old totals expire within 60 seconds or at
 Chicago midnight, whichever is earlier. Zero, invalid data, timeout, and API/D1
 failure hide the counter. No-JS pages simply omit it.
 
+Only `kicksuiuc.com` and `www.kicksuiuc.com` count. On any other host (preview
+deployments, local dev) POST passes the same checks but only reads the total,
+so testing previews never inflates the public number.
+
 POST requires an exact same-origin Origin and `X-Kicks-Visit: 1`; cross-site
 requests are rejected. Client guards prevent ordinary repeat increments. A caller
 who deliberately forges headers or clears storage can still inflate this public
