@@ -524,7 +524,7 @@ test("people: only the president changes the list; the last president can't be r
 	assert.equal((await as(env, "new@x.com")("me")).status, 403);
 	assert.equal((await pres("people/update", { email: "pres@x.com", disabled: true })).data.status, "last_president");
 	assert.equal((await pres("people/update", { email: "pres@x.com", role: "staff" })).data.status, "last_president");
-	const list = (await treas("people")).data.people;
+	const list = (await pres("people")).data.people;
 	assert.ok(list.some((p) => p.email === "new@x.com" && p.disabled_at), "a removed person stays listed as removed");
 	assert.equal((await as(env, "staff1@x.com")("people")).status, 403);
 });
@@ -973,4 +973,21 @@ test("requests without a photo: only the president files one; the payout and car
 	const pay = { book: B, reqId: mine.req_id, accountId: personal, occurredOn: "2027-02-08", clientId: cid(), seenCents: 12000 };
 	assert.equal((await payOut(treas, book, pay)).data.status, "saved");
 	assert.equal((await book()).totals.balance_cents, 120000 - 12000);
+});
+
+test("people list: only the president sees emails; the treasurer types a request in by picking a person", async () => {
+	const { treas, pres, staff1, book } = await setup();
+	const forPres = (await pres("people")).data.people;
+	assert.ok(forPres.every((p) => p.email), "the president sees every email");
+	const forTreas = (await treas("people")).data.people;
+	assert.ok(forTreas.every((p) => !("email" in p)), "the treasurer sees no email");
+	assert.equal(forTreas.filter((p) => p.is_me).length, 1);
+	const s1 = forTreas.find((p) => p.name === "임원1");
+	const key = (await treas("receipt", null, JPEG)).data.key;
+	const req = { book: B, clientId: cid(), purchaseDate: "2027-02-01", merchant: "Zelle", purpose: "시작 자금 반환", category: "기타 지출", cents: 5000, receiptKey: key, forPerson: s1.person_id };
+	assert.equal((await treas("reimb", req)).data.status, "saved");
+	assert.equal((await book()).requests[0].requester_email, "staff1@x.com");
+	assert.equal((await staff1(`mine?book=${B}`)).data.requests.length, 1);
+	const gone = forTreas.find((p) => p.disabled_at);
+	assert.equal((await treas("reimb", { ...req, clientId: cid(), forPerson: gone.person_id })).data.status, "not_in_people", "someone taken off the list can't be picked");
 });
