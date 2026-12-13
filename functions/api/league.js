@@ -74,16 +74,22 @@ function cookie(request, name) {
 	return match ? match[1] : null;
 }
 
+/**
+ * The email Cloudflare Access signed in, checked against the team's keys, or
+ * null. `devEmail` stands in for it only on localhost (wrangler dev, tests).
+ * Shared with /api/finance, which has its own list of who may do what.
+ */
+export async function accessEmail(request, env, devEmail) {
+	const { hostname } = new URL(request.url);
+	if (devEmail && (hostname === "localhost" || hostname === "127.0.0.1")) return devEmail.toLowerCase();
+	if (!env.ACCESS_AUD || !env.ACCESS_TEAM_DOMAIN) return null;
+	const token = request.headers.get("Cf-Access-Jwt-Assertion") ?? cookie(request, "CF_Authorization");
+	try { return await verifyAccessJwt(token, env); } catch { return null; }
+}
+
 /** { email, role } of the signed-in staff member, or null. */
 export async function signedIn(request, env) {
-	const { hostname } = new URL(request.url);
-	let email = null;
-	if (env.LEAGUE_DEV_EMAIL && (hostname === "localhost" || hostname === "127.0.0.1")) {
-		email = env.LEAGUE_DEV_EMAIL.toLowerCase();
-	} else if (env.ACCESS_AUD && env.ACCESS_TEAM_DOMAIN) {
-		const token = request.headers.get("Cf-Access-Jwt-Assertion") ?? cookie(request, "CF_Authorization");
-		try { email = await verifyAccessJwt(token, env); } catch { email = null; }
-	}
+	const email = await accessEmail(request, env, env.LEAGUE_DEV_EMAIL);
 	if (!email) return null;
 	const row = await env.LEAGUE_DB.prepare(
 		"SELECT role, name FROM accounts WHERE lower(account_id) = ?1 AND disabled_at IS NULL",

@@ -272,6 +272,63 @@ and write rules → remote D1 + public read → one match end to end on a phone
   snapshot and checks every generated file is byte-for-byte the same. Run it,
   and `node --test tests/league-writes.test.mjs`, after any change here.
 
+### Club money (/admin/finance)
+
+President and treasurer keep one ledger per semester; other staff only send
+their own reimbursement requests. Korean runbook: [docs/finance.md](docs/finance.md).
+Own D1 database **`kicks-finance`** (`FINANCE_DB`, `migrations-finance/`) and a
+private R2 bucket **`kicks-receipts`** (`RECEIPTS`, no public URL), never shared
+with the league or visits databases, the site build or the data workflows.
+API [functions/api/finance.js](functions/api/finance.js) (`/api/finance/*`, its own
+Access app "KICKS finance" over /admin/finance and /api/finance, policy Everyone with a
+verified email, checked with `accessEmail` from league.js against `FINANCE_ACCESS_AUD`; roles
+only from the finance `people` table: president = treasurer rights, staff = own requests and
+uploads only). Integer cents; every total comes from live `entries`; entries
+are voided, never deleted; amount fixes logged with before/after and reason;
+one live entry per dues payment and per reimbursement payout (partial unique
+indexes); SORF is a checklist per application (`grants` → `grant_items`): each
+item requested → approved/denied → bought with club money (`item/buy`, a direct
+entry with its receipt, or a reimbursement approved for the item) → refund asked
+(`refund_requested_on`) → refund received (a `grant` entry linked to one or
+several items through `refund_items`); asking and approval never touch the balance; money held in more
+than one account (`money_accounts`), moves between them are `transfer` pairs
+outside income/spending; balance checks store the book `revision`, so any later
+change shows. Same write_id pattern as the league writes. Also: events (a tag on
+entries and requests, per-event in/out/net), budgets per category (plan vs
+actual, never in a balance), full-field entry fixes (`entry/edit` with `seen`
+and `next`, refused if the row moved on), month-end checks per account as of a statement date (`checks`: entries up to `as_of` only;
+`held` accounts = club money in a personal account, closed line by line, never by a total — each ledger
+line is `check_marks` state `found` or `deferred` (reason + `next_check`, carried into the month it falls
+due), void once the entry's amount/date/account changes, and `check_gaps` for statement lines missing
+from the ledger, linked to one ledger entry each (an entry backs at most one gap) or closed with a reason;
+`bank` = balance, a difference needs `explained_cents` equal to it (sign = direction), a note and
+`next_check`, and the next month can't close until that check is marked resolved (`check/check-resolve`,
+the original note kept); closing needs the check dated the month's last day; stale once anything on or before `as_of` changes), month close
+(`month_locks`, only when every account has an up-to-date check with its statement kept and any
+difference explained — checked in the INSERT itself; nothing dated in a closed month is added,
+fixed or voided, the opening balance stays while any month is closed, only the president reopens
+one, with a reason), SORF refunds split into per-item parts (`refund_items.cents`, approved and
+bought items only; partial until covered or closed with a reason), payouts booked only for the
+request as the treasurer saw it (`seenCents` + `seenVersion`), self-approvals flagged in the log,
+per-account `opening_on` (nothing earlier goes in), unlinked receipt photos listed and deleted by the president, the last active president kept in the UPDATE itself, payment method and
+note on entries, bulk dues (`dues/pay-many`), request fixes before payout (`reimb/edit`), the people list managed on the page
+by the president (`people/*`, never without one active president), a
+printable semester report, and a short how-to on every tab plus the bank
+statement rule (statements kept outside the site). Receipts: JPEG/PNG/
+WebP sniffed on the server, up to 2 MB (the page shrinks photos first), served
+`private, no-store` only to president/treasurer, the uploader or the requester.
+Entries carry `proof` ('receipt' or 'payment' — a transfer/bank capture). A semester carries on with
+`book/create` + `carryFrom`: closing balances become the new openings, unpaid requests and unfinished SORF
+items move (old rows marked carried, bought amounts kept), and the old book takes nothing on or after
+`ends_on`. A receipt is deleted only while still unlinked, and a request or entry is filed only while its
+receipt row exists (both in SQL), so the two can't cross. Drafts from photos (`drafts`, `draft/add|book|drop|edit`): receipt photos uploaded together make one draft
+each; each draft is reviewed next to its photo and booked as a direct entry (once, only while pending) or dropped
+with a reason; drafts never touch the balance. `draft/read` fills a draft's empty fields from its
+photo with Workers AI (`AI` binding, `@cf/meta/llama-3.2-11b-vision-instruct`, licence accepted once by the president with `ai/agree`; `sources` marks fields read from the photo or
+taken from the last pick, and the page keeps unsaved edits across reloads), at most
+`FINANCE_AI_DAILY` (30) reads a UTC day (`ai_reads`) to stay inside the free allowance; without the binding it says so.
+Tests: `node --test tests/finance-api.test.mjs`.
+
 ### Google Sheets → Python → JSON pipeline
 
 The League pages (standings, match results/fixtures, player leaderboard)

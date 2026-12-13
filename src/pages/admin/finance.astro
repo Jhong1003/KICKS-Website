@@ -1,0 +1,1548 @@
+---
+// Club money (회계): president and treasurer keep one ledger per semester;
+// every other listed staff member only sends their own reimbursement requests.
+// Behind the same Cloudflare Access sign-in as /admin, but who may do what is
+// the finance database's own `people` list (functions/api/finance.js).
+// Nothing here is stored in the browser: every number comes from the server.
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import profiles from "../../data/player_profiles.json";
+
+// For adding dues members by name. Names are already public on /players.
+const players = (profiles as any[])
+	.filter((p) => p.status !== "inactive")
+	.map((p) => ({ id: p.player_id, name: p.name }))
+	.sort((a, b) => a.name.localeCompare(b.name, "ko"));
+---
+
+<BaseLayout title="회계 | KICKS" description="KICKS 운영진 회계" noindex defaultLang="ko">
+	<main class="fin" data-players={JSON.stringify(players)}>
+		<div class="fin-top">
+			<h1>회계</h1>
+			<select id="fin-book" aria-label="학기 장부" hidden></select>
+		</div>
+		<p class="fin-error" id="fin-error" hidden></p>
+		<p class="fin-flash" id="fin-flash" role="status" hidden></p>
+
+		<div id="fin-body" hidden>
+			<div class="fin-tabs" id="fin-tabs" role="tablist"></div>
+			<section id="fin-pane"></section>
+		</div>
+		<p class="fin-me" id="fin-me"></p>
+
+		<dialog class="fin-dialog" id="fin-dialog" aria-labelledby="fin-dialog-title">
+			<div class="fin-dialog-head">
+				<h2 id="fin-dialog-title"></h2>
+				<button type="button" class="fin-x" id="fin-dialog-close" aria-label="닫기">✕</button>
+			</div>
+			<div id="fin-dialog-body"></div>
+		</dialog>
+	</main>
+</BaseLayout>
+
+<script>
+	const API = "/api/finance";
+	const BKEY = "kicks-finance-book"; // only which semester was open last; no money data is kept here
+	const $ = (id) => document.getElementById(id);
+	const el = (tag, attrs = {}, ...kids) => {
+		const n = document.createElement(tag);
+		for (const [k, v] of Object.entries(attrs)) {
+			if (v == null || v === false) continue;
+			if (k === "class") n.className = v;
+			else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+			else if (k === "value") n.value = v;
+			else n.setAttribute(k, v === true ? "" : v);
+		}
+		for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) n.append(kid);
+		return n;
+	};
+	const fill = (node, ...kids) => node.replaceChildren(...kids.flat(Infinity).filter((k) => k != null && k !== false));
+	const PLAYERS = JSON.parse(document.querySelector(".fin").dataset.players);
+	const INCOME = ["스폰서", "행사 수입", "기타 수입"];
+	const EXPENSE = ["코트", "장비", "행사·모임", "기타 지출"];
+
+	const money = (c) => (c == null ? "—" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(c / 100));
+	const toCents = (s) => {
+		const t = String(s ?? "").trim().replace(/[$,]/g, "");
+		return /^\d+(\.\d{1,2})?$/.test(t) ? Math.round(Number(t) * 100) : null;
+	};
+	const today = () => {
+		const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", year: "numeric", month: "2-digit", day: "2-digit" })
+			.formatToParts().map((x) => [x.type, x.value]));
+		return `${p.year}-${p.month}-${p.day}`;
+	};
+	const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (x) => x.toString(36).padStart(2, "0")).join("").slice(0, 20);
+
+	let me = null, book = null, B = null, tab = "summary", people = null;
+	const FULL = () => me && (me.role === "president" || me.role === "treasurer");
+	const ROLE = { president: "회장", treasurer: "회계", staff: "운영진" };
+
+	// ---------- server ----------
+
+	async function get(path) {
+		const res = await fetch(`${API}/${path}`, { credentials: "same-origin" });
+		const data = (res.headers.get("Content-Type") ?? "").includes("json") ? await res.json() : {};
+		if (!res.ok) throw Object.assign(new Error(data.error || "server"), { status: res.status });
+		return data;
+	}
+	async function post(path, body) {
+		try {
+			const res = await fetch(`${API}/${path}`, {
+				method: "POST", credentials: "same-origin",
+				headers: { "Content-Type": "application/json", "X-Kicks-Finance": "1" },
+				body: JSON.stringify({ book, ...body }),
+			});
+			const data = (res.headers.get("Content-Type") ?? "").includes("json") ? await res.json() : null;
+			if (!data) return { ok: false, status: res.status, data: { error: "sign_in" } };
+			return { ok: res.ok, status: res.status, data };
+		} catch {
+			return { ok: false, status: 0, data: { error: "offline" } };
+		}
+	}
+
+	const SAY = {
+		saved: "저장했습니다.", already_saved: "이미 저장된 기록입니다. 한 번만 반영했습니다.", voided: "취소했습니다. 기록은 남아 있습니다.",
+		already_paid: "이미 납부 확인된 회원입니다.", not_payable: "승인된 요청만 송금 완료할 수 있습니다. 이미 송금 완료된 요청일 수 있습니다.",
+		changed_elsewhere: "그사이 다른 화면에서 바뀌었습니다. 기록하지 않았고, 다시 불러왔으니 금액을 확인해 주세요.", has_history: "연결된 기록이 있어 지우거나 취소할 수 없습니다.",
+		not_ready: "아직 마감할 수 없습니다. 계좌마다 월말 기준 대조와 명세서 보관을 마치고, 차이가 있으면 금액과 근거를 적어 주세요.",
+		before_start: "이 계좌의 시작 잔액 기준일보다 앞선 날짜입니다. 그 돈은 이미 시작 잔액에 들어 있습니다.",
+		ai_licence: "사진 자동 읽기를 쓰려면 회장이 설정에서 모델 라이선스에 한 번 동의해야 합니다. 칸은 직접 채워도 됩니다.",
+		after_end: "이 장부는 다음 학기로 이어졌습니다. 그 날짜의 거래는 다음 학기 장부에 넣어 주세요.",
+		old_has_later: "지난 장부에 새 학기 시작일 이후 날짜의 거래가 있습니다. 그 거래를 먼저 정리해 주세요.",
+		already_carried: "이 장부는 이미 다음 학기로 이어졌습니다.",
+		no_receipt: "영수증 사진이 정리되어 없어졌습니다. 사진을 다시 올려 주세요.",
+		ai_limit: "오늘 자동으로 읽기 한도를 다 썼습니다. 칸을 직접 채우거나 내일(시카고 저녁 6시 이후) 다시 눌러 주세요.",
+		ai_unavailable: "자동으로 읽기가 아직 설정되지 않았습니다. 칸을 직접 채워 주세요.",
+		ai_failed: "사진을 읽지 못했습니다. 칸을 직접 채워 주세요.",
+		no_photo: "사진이 없는 초안이라 읽을 수 없습니다.",
+		in_use: "이 사진은 이미 장부나 정산 요청에 연결되어 있어 지울 수 없습니다.",
+		item_not_ready: "승인되고 구매 기록이 있는 물품만 환급과 연결할 수 있습니다.",
+		month_locked: "마감한 달에 영향을 주는 변경이라 저장하지 않았습니다. 회장이 그 달 마감을 먼저 풀어야 합니다.",
+		unchanged: "바뀐 내용이 없습니다.", cancelled: "취소했습니다.", removed: "명단에서 뺐습니다.", exists: "이미 있습니다.",
+		last_president: "회장이 한 명은 있어야 합니다. 새 회장을 먼저 추가해 주세요.", president_only: "회장만 바꿀 수 있습니다.",
+		refused: "저장하지 못했습니다. 선택한 행사·SORF 항목이 취소됐는지 확인해 주세요.",
+		offline: "인터넷 연결을 확인해 주세요. 저장되지 않았습니다.", sign_in: "로그인이 풀렸습니다. 새로고침해 주세요.",
+	};
+	function flash(text, bad = false) {
+		const f = $("fin-flash");
+		f.textContent = text;
+		f.classList.toggle("is-bad", bad);
+		f.hidden = false;
+		clearTimeout(flash.t);
+		flash.t = setTimeout(() => { f.hidden = true; }, 5000);
+	}
+
+	/** Send, say what happened, reload. Buttons are disabled while it runs. */
+	async function act(path, body, button) {
+		if (button) button.disabled = true;
+		const r = await post(path, body);
+		const s = r.data.status ?? r.data.error;
+		flash(SAY[s] ?? `저장하지 못했습니다 (${s}).`, !r.ok);
+		if (button) button.disabled = false;
+		if (r.ok) closeDialog();
+		await load();
+		return r;
+	}
+
+	/** Shrinks a photo to a JPEG of at most 1600 px, then stores it privately; returns its key. */
+	async function uploadReceipt(file) {
+		let blob = file;
+		try {
+			const bmp = await createImageBitmap(file);
+			const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+			const c = document.createElement("canvas");
+			c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+			c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+			blob = await new Promise((ok) => c.toBlob(ok, "image/jpeg", 0.82));
+		} catch { /* the server checks type and size either way */ }
+		if (!blob || blob.size > 2_000_000) throw new Error("사진이 너무 큽니다. 다시 찍어 주세요.");
+		const res = await fetch(`${API}/receipt`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": blob.type || "image/jpeg", "X-Kicks-Finance": "1" }, body: blob });
+		const data = (res.headers.get("Content-Type") ?? "").includes("json") ? await res.json() : {};
+		if (!res.ok || !data.key) throw new Error(data.error === "not_image" ? "사진 파일만 올릴 수 있습니다." : "영수증을 올리지 못했습니다.");
+		return data.key;
+	}
+	const receiptLink = (key) => (key ? el("a", { class: "fin-link", href: `${API}/receipt?key=${encodeURIComponent(key)}`, target: "_blank", rel: "noopener" }, "영수증") : "—");
+
+	// ---------- small building blocks ----------
+
+	const field = (label, input, wide) => el("label", { class: `fin-field${wide ? " is-wide" : ""}` }, el("span", {}, label), input);
+	const input = (attrs) => el("input", { ...attrs });
+	const dateInput = (name, value = today()) => input({ type: "date", name, value, required: true });
+	const moneyInput = (name, value = null, placeholder = "0.00") => input({ type: "text", inputmode: "decimal", name, value, placeholder, required: true, autocomplete: "off" });
+	const select = (name, options, value) => el("select", { name }, options.map(([v, t]) => el("option", { value: String(v), selected: String(v) === String(value ?? "") || null }, t)));
+	const accountSelect = (name = "accountId", value) => select(name, B.accounts.map((a) => [a.account_id, a.name]), value ?? B.accounts[0]?.account_id);
+	const grantOptions = () => [["", "연결 없음"], ...B.grants.filter((g) => !g.cancelled_at).map((g) => [g.grant_id, g.label])];
+	const eventOptions = () => [["", "행사 없음"], ...B.events.filter((e) => !e.cancelled_at).map((e) => [e.event_id, e.name])];
+	const btn = (text, onclick, cls = "") => el("button", { type: "button", class: `fin-btn ${cls}`, onclick }, text);
+	const card = (label, value, sub) => el("div", { class: "fin-card" }, el("span", {}, label), el("strong", {}, value), sub ? el("small", {}, sub) : null);
+	const table = (head, rows, empty = "없습니다.") => rows.length
+		? el("div", { class: "fin-scroll" }, el("table", { class: "fin-table" }, el("thead", {}, el("tr", {}, head.map((h) => el("th", { class: h.startsWith("$") ? "num" : null }, h.replace(/^\$/, ""))))),
+			el("tbody", {}, rows)))
+		: el("p", { class: "fin-muted" }, empty);
+	const td = (v, cls) => el("td", { class: cls }, v);
+	const numOrNull = (v) => (v ? Number(v) : null);
+
+	function form(onsubmit, ...fields) {
+		const f = el("form", { class: "fin-form", onsubmit: async (e) => { e.preventDefault(); await onsubmit(new FormData(f), f, e.submitter); } }, fields);
+		return f;
+	}
+	/** How to use this screen: one line always shown, the rest one click away. */
+	const guide = (line, ...more) => el("div", { class: "fin-guide" }, el("p", {}, line),
+		more.length ? el("details", {}, el("summary", {}, "사용법 자세히"), el("ul", {}, more.map((m) => el("li", {}, m)))) : null);
+
+	// A window over the page for anything that needs more than one tap (fixes, reasons).
+	function openDialog(title, ...body) {
+		const d = $("fin-dialog");
+		fill($("fin-dialog-title"), title);
+		fill($("fin-dialog-body"), body);
+		if (!d.open) d.showModal();
+		d.querySelector("input, select, textarea")?.focus();
+	}
+	function closeDialog() { const d = $("fin-dialog"); if (d.open) d.close(); }
+	$("fin-dialog-close").addEventListener("click", closeDialog);
+
+	/** Asks for a reason in the window, then runs `then(reason, button)`. */
+	function askReason(title, what, label, then, danger = true) {
+		const f = form(async (fd, _f, b) => { await then(String(fd.get("reason")).trim(), b); },
+			what ? el("p", { class: "fin-note is-wide" }, what) : null,
+			field(label, el("textarea", { name: "reason", rows: "2", maxlength: "200", required: true }), true),
+			el("div", { class: "fin-acts is-wide" }, el("button", { class: `fin-btn ${danger ? "is-danger" : "is-primary"}` }, "확인"), btn("닫기", closeDialog, "is-quiet")));
+		openDialog(title, f);
+	}
+
+	/** Copies text, or shows it ready to copy if the browser refuses. */
+	async function copyText(text, what) {
+		try { await navigator.clipboard.writeText(text); flash(`${what}을(를) 복사했습니다. 단톡방에 붙여 넣으면 됩니다.`); }
+		catch { openDialog(what, el("p", { class: "fin-note" }, "아래 내용을 길게 눌러 복사하세요."), el("textarea", { class: "fin-copy", rows: "6", readonly: true }, text)); }
+	}
+	/** A yes/no question in the page's own window (browser pop-ups are not used). */
+	function confirmDialog(title, text, yes, onYes, danger = false) {
+		openDialog(title, el("p", { class: "fin-note is-pre" }, text),
+			el("div", { class: "fin-acts" }, btn(yes, (ev) => onYes(ev.currentTarget), danger ? "is-danger" : "is-primary"), btn("닫기", closeDialog, "is-quiet")));
+	}
+	const KIND_LABEL = { held: "개인 계좌에 보관 중인 KICKS 돈", bank: "KICKS 돈만 있는 계좌 (RSO 등)" };
+	const kindSelect = (name = "kind", value = "held") => select(name, [["held", KIND_LABEL.held], ["bank", KIND_LABEL.bank]], value);
+	const PAY = ["Zelle", "Venmo", "현금", "카드", "수표", "계좌이체", "기타"];
+	const payOptions = () => [["", "결제 방법 (선택)"], ...PAY.map((m) => [m, m])];
+	const isLocked = (date) => !!date && (B?.locks ?? []).some((l) => l.month === date.slice(0, 7));
+
+	// Change log in words: "금액 $250.00 → $240.00" instead of raw JSON.
+	const FIELD = { cents: "금액", occurred_on: "날짜", account_id: "계좌", category: "분류", merchant: "거래처", purpose: "내용", linked_grant_id: "SORF", event_id: "행사",
+		receipt_key: "영수증", pay_method: "결제 방법", note: "메모", requested_cents: "신청 금액", approved_cents: "승인 금액", decision: "결과", refund_requested_on: "환급 신청일",
+		name: "이름", label: "이름", opening_cents: "시작 잔액", default_dues_cents: "기본 회비", status: "상태", waived: "면제", role: "역할", disabled: "빠짐",
+		purchase_date: "결제일", self_approved: "본인 승인", opening_on: "시작 기준일", grant_id: "SORF 신청", grant_item_id: "SORF 물품", event_date: "날짜", source: "종류", requester: "신청자", accounts: "계좌" };
+	const TABLE_NAME = { entries: "거래", dues_members: "회비 명단", reimbursements: "정산 요청", grants: "SORF 신청", grant_items: "SORF 물품", events: "행사", budgets: "예산",
+		money_accounts: "계좌", books: "장부", people: "회계 화면 사용자", month_locks: "월 마감" };
+	const ACTION_NAME = { insert: "추가", update: "수정", void: "취소", delete: "삭제" };
+	const WORD = { pending: "대기", approved: "승인", denied: "거절", review: "검토 대기", rejected: "반려", withdrawn: "철회", president: "회장", treasurer: "회계", staff: "운영진",
+		direct: "직접 입력", dues: "회비", reimbursement: "정산", grant: "SORF", transfer: "계좌 이동", true: "예", false: "아니오" };
+	function shown(k, v) {
+		if (v == null || v === "") return "없음";
+		if (k === "cents" || k.endsWith("_cents")) return money(v);
+		if (k === "account_id") return B.accounts.find((a) => a.account_id === v)?.name ?? `#${v}`;
+		if (k === "event_id") return B.events.find((x) => x.event_id === v)?.name ?? `#${v}`;
+		if (k === "grant_id" || k === "linked_grant_id") return B.grants.find((x) => x.grant_id === v)?.label ?? `#${v}`;
+		if (k === "receipt_key") return "사진";
+		if (Array.isArray(v)) return v.map((x) => (x && typeof x === "object" ? [x.name, x.opening != null ? money(x.opening) : x.opening_cents != null ? money(x.opening_cents) : null].filter(Boolean).join(" ") : x)).join(", ");
+		return WORD[String(v)] ?? String(v);
+	}
+	function describeChange(c) {
+		const parse = (j) => { try { return j ? JSON.parse(j) : null; } catch { return null; } };
+		const before = parse(c.before_json), after = parse(c.after_json);
+		const head = c.table_name === "month_locks" ? `${c.row_key} ${c.action === "delete" ? "마감 풀기" : "마감"}` : `${TABLE_NAME[c.table_name] ?? c.table_name} ${ACTION_NAME[c.action] ?? c.action}`;
+		if (Array.isArray(after)) return `${head}: ${after.join(", ")}`;
+		if (before && after && typeof before === "object" && typeof after === "object") {
+			const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((k) => JSON.stringify(before[k] ?? null) !== JSON.stringify(after[k] ?? null));
+			return `${head}: ${keys.map((k) => `${FIELD[k] ?? k} ${shown(k, before[k])} → ${shown(k, after[k])}`).join(" · ")}`;
+		}
+		const one = after ?? before;
+		if (one && typeof one === "object") {
+			// The amount first, then what it was; ids and bookkeeping fields left out.
+			const first = ["cents", "requested_cents", "approved_cents", "default_dues_cents", "occurred_on", "purchase_date", "merchant", "purpose", "name", "label"];
+			const rest = Object.keys(one).filter((k) => FIELD[k] && !first.includes(k) && !["source", "receipt_key"].includes(k));
+			const keys = [...first.filter((k) => k in one), ...rest].filter((k) => one[k] != null && one[k] !== "").slice(0, 6);
+			return `${head}: ${keys.map((k) => `${FIELD[k]} ${shown(k, one[k])}`).join(" · ")}`;
+		}
+		return head;
+	}
+
+	// ---------- start ----------
+
+	async function start() {
+		try {
+			me = await get("me");
+		} catch (e) {
+			fill($("fin-error"), e.status === 403 ? "회계 화면을 쓸 수 있는 운영진 명단에 없습니다. 회장에게 말해 주세요." : "불러오지 못했습니다. 로그인한 뒤 새로고침해 주세요.");
+			$("fin-error").hidden = false;
+			return;
+		}
+		$("fin-me").textContent = `운영진 전용 · ${me.name} (${ROLE[me.role]})`;
+		const saved = (() => { try { return localStorage.getItem(BKEY); } catch { return null; } })();
+		book = me.books.includes(saved) ? saved : me.books[0] ?? null;
+		const pick = $("fin-book");
+		fill(pick, me.books.map((b) => el("option", { value: b, selected: b === book || null }, `${b} 장부`)));
+		pick.hidden = !me.books.length;
+		pick.addEventListener("change", async () => { book = pick.value; try { localStorage.setItem(BKEY, book); } catch {} await load(); });
+		if (!FULL()) tab = "requests";
+		$("fin-body").hidden = false;
+		await load();
+	}
+
+	async function load() {
+		try {
+			if (FULL()) people = (await get("people")).people;
+			if (!book) { B = null; if (FULL()) tab = "settings"; return render(); }
+			B = FULL() ? await get(`book?book=${book}`) : { mine: (await get(`mine?book=${book}`)).requests };
+		} catch {
+			flash("불러오지 못했습니다. 새로고침해 주세요.", true);
+		}
+		render();
+	}
+
+	const TABS = [["summary", "요약"], ["ledger", "장부"], ["dues", "회비"], ["requests", "정산"], ["grants", "SORF"], ["monthly", "월말 정리"], ["semester", "학기 정리"], ["settings", "설정"]];
+	function render() {
+		const tabs = FULL() ? TABS : [["requests", "정산 요청"]];
+		// A small number on a tab = things waiting there.
+		const waiting = B?.todo ? { ledger: B.todo.drafts_pending ?? 0, dues: B.todo.dues_unpaid, requests: B.todo.requests_to_review + B.todo.requests_to_pay, grants: B.todo.grants_waiting } : {};
+		fill($("fin-tabs"), tabs.map(([k, t]) => el("button", { type: "button", role: "tab", "aria-selected": String(k === tab), onclick: () => { tab = k; render(); } },
+			t, waiting[k] ? el("span", { class: "fin-badge" }, String(waiting[k])) : null)));
+		const pane = !B && tab !== "settings"
+			? [el("p", { class: "fin-muted" }, FULL() ? "아직 장부가 없습니다. 설정에서 학기 장부를 만들어 주세요." : "아직 장부가 없습니다.")]
+			: { summary, ledger, dues, requests, grants, monthly, semester, settings }[tab]();
+		fill($("fin-pane"), pane);
+	}
+	const goTo = (k) => { tab = k; render(); scrollTo(0, 0); };
+
+	// ---------- 요약 ----------
+
+	function summary() {
+		const t = B.totals, d = B.todo;
+		const go = (k, text, n) => btn(text, () => goTo(k), n ? "is-todo" : "is-quiet");
+		const open = (B.close ?? []).filter((c) => !c.locked && c.month < today().slice(0, 7) && B.entries.some((e) => e.occurred_on.startsWith(c.month))).length;
+		return [
+			el("h2", { class: "fin-first" }, "처리할 일"),
+			el("div", { class: "fin-todo" },
+				go("dues", `아직 확인 안 된 회비 ${d.dues_unpaid}명`, d.dues_unpaid), go("requests", `검토할 정산 ${d.requests_to_review}건`, d.requests_to_review),
+				go("requests", `송금할 정산 ${d.requests_to_pay}건`, d.requests_to_pay), go("grants", `SORF 진행 중인 물품 ${d.grants_waiting}개`, d.grants_waiting),
+				go("monthly", `마감 안 된 지난달 ${open}개`, open)),
+			el("h2", {}, "계좌별 잔액"),
+			el("div", { class: "fin-cards" },
+				B.accounts.map((a) => card(a.name, money(a.balance_cents), a.kind === "bank" ? "KICKS 돈만 있는 계좌" : "개인 계좌에 보관 중")),
+				card("전체", money(t.balance_cents), `학기 시작 ${money(t.opening_cents)}`),
+			),
+			t.to_pay_cents ? el("p", { class: "fin-muted" }, `승인했지만 아직 안 보낸 정산 ${money(t.to_pay_cents)}이 있습니다. 보내는 계좌의 잔액에서 빠질 돈이라, 그만큼은 이미 쓸 곳이 정해진 돈입니다.`) : null,
+			el("div", { class: "fin-two" },
+				el("div", {}, el("h2", {}, "수입 ", el("span", { class: "fin-in" }, money(t.income_cents))),
+					table(["분류", "$금액"], t.income_by_category.map((r) => el("tr", {}, td(r.category), td(money(r.cents), "num"))), "아직 수입이 없습니다.")),
+				el("div", {}, el("h2", {}, "지출 ", el("span", { class: "fin-out" }, money(t.expense_cents))),
+					table(["분류", "$금액"], t.expense_by_category.map((r) => el("tr", {}, td(r.category), td(money(r.cents), "num"))), "아직 지출이 없습니다.")),
+			),
+			el("p", { class: "fin-muted" }, `학기 시작 잔액 ${money(t.opening_cents)} + 수입 ${money(t.income_cents)} − 지출 ${money(t.expense_cents)} = ${money(t.balance_cents)} (계좌 사이 이동은 수입·지출에 넣지 않습니다)`),
+			el("details", { class: "fin-history", open: B.entries.length < 5 || null }, el("summary", {}, "처음 쓰는 분께: 회계 담당이 하는 일"),
+				el("ol", { class: "fin-steps" },
+					el("li", {}, el("b", {}, "학기 시작: "), "설정에서 학기 장부를 만들고(계좌별 시작 잔액), 회비 탭에서 회비 낼 사람을 추가하고, 학기 정리 → 예산에서 계획을 적습니다."),
+					el("li", {}, el("b", {}, "회비를 받으면: "), "회비 탭에서 받은 날과 계좌를 고르고 그 사람 옆 '납부 확인'을 누릅니다."),
+					el("li", {}, el("b", {}, "동아리 돈으로 결제하거나 돈이 들어오면: "), "장부 탭에서 수입·지출을 적고 영수증을 붙입니다. 행사 비용이면 행사를 고릅니다."),
+					el("li", {}, el("b", {}, "운영진이 자기 돈으로 결제했으면: "), "그 사람이 정산 요청을 올립니다. 정산 탭에서 확인 후 승인하고, 실제로 돈을 보낸 날 '송금 완료'를 누릅니다."),
+					el("li", {}, el("b", {}, "SORF 지원금: "), "SORF 탭에서 신청·승인 금액을 적고, 실제로 돈이 들어온 날 입금을 기록합니다."),
+					el("li", {}, el("b", {}, "한 달에 한 번: "), "월말 정리 탭에서 잔액 대조를 하고, 은행 거래내역을 저장한 뒤, 그 달을 마감합니다."),
+					el("li", {}, el("b", {}, "학기말: "), "학기 정리 → 보고서를 PDF로 저장하고 설정에서 CSV를 내려받아 보관합니다."),
+					el("li", {}, el("b", {}, "잘못 적었으면: "), "지우지 말고 '고치기' 또는 '취소'를 누르고 이유를 적습니다. 원래 기록은 남습니다."),
+				)),
+			(() => {
+				// "본인 승인만" picks out requests approved by the person who sent them (allowed, worth a look at month end).
+				const own = (c) => c.table_name === "reimbursements" && (c.after_json ?? "").includes('"self_approved":true');
+				const box = el("input", { type: "checkbox" });
+				const body = el("div", {});
+				const show = () => fill(body, table(["시각", "누가", "무엇", "이유"], B.changes.filter((c) => !box.checked || own(c)).slice(0, 150).map((c) => el("tr", {},
+					td(c.at.slice(0, 16).replace("T", " ")), td(c.by), td([describeChange(c), own(c) ? el("b", { class: "fin-warn" }, " · 본인 승인") : null]), td(c.reason ?? ""))), "해당하는 기록이 없습니다."));
+				box.addEventListener("change", show); show();
+				return el("details", { class: "fin-history" }, el("summary", {}, "변경 기록 보기 (누가 언제 무엇을 바꿨는지)"),
+					el("label", { class: "fin-check" }, box, "본인이 승인한 정산만 보기"), body);
+			})(),
+		];
+	}
+
+	// ---------- 월말 정리: 잔액 대조 → 은행 명세서 보관 → 마감 ----------
+
+	const PROBLEM = { no_check: "대조 필요", not_month_end: "월말 기준 대조 필요", stale: "다시 확인 필요 (그 뒤 지난 거래가 바뀜)",
+		difference: "차이 설명 필요 (금액·방향·근거·다음 확인일)", statement: "명세서 보관 확인 필요", lines: "처리 안 된 줄 있음",
+		carried: "지난달 시차 해결 표시 필요" };
+	let closeMonth = null;
+	const monthEnd = (m) => { const [y, mo] = m.split("-").map(Number); return `${m}-${String(new Date(Date.UTC(y, mo, 0)).getUTCDate()).padStart(2, "0")}`; };
+
+	function monthly() {
+		const list = B.close ?? [];
+		const now = today().slice(0, 7);
+		// Opens on the oldest month with entries not closed yet (the one to do next), else this month.
+		if (!closeMonth || !list.some((c) => c.month === closeMonth)) {
+			closeMonth = [...list].reverse().find((c) => !c.locked && B.entries.some((e) => e.occurred_on.startsWith(c.month)))?.month ?? now;
+		}
+		const m = list.find((c) => c.month === closeMonth) ?? { month: closeMonth, locked: null, problems: B.accounts.map((a) => ({ account_id: a.account_id, problem: "no_check" })) };
+		const picker = select("month", list.map((c) => [c.month, `${c.month} · ${c.locked ? "마감됨" : c.problems.length ? "열림" : "마감 가능"}`]), closeMonth);
+		picker.addEventListener("change", () => { closeMonth = picker.value; render(); });
+
+		const end = monthEnd(closeMonth), start = `${closeMonth}-01`;
+		const ledgerAt = (a, d) => a.opening_cents + B.entries.filter((e) => !e.voided_at && e.account_id === a.account_id && e.occurred_on <= d).reduce((t, e) => t + e.cents, 0);
+		const prevEnd = (() => { const [y, mo] = closeMonth.split("-").map(Number); const d = new Date(Date.UTC(y, mo - 1, 0)); return d.toISOString().slice(0, 10); })();
+		const cards = B.accounts.map((a) => {
+			const problem = m.problems.find((p) => p.account_id === a.account_id)?.problem ?? null;
+			const c = [...a.checks].reverse().find((x) => x.as_of.startsWith(closeMonth));
+			const held = a.kind !== "bank";
+			const locked = !!m.locked;
+			// Last month's difference carried over, to look at again now.
+			const carried = [...a.checks].reverse().find((x) => x.as_of === prevEnd && !x.matched);
+			const diffField = () => [
+				field("설명한 금액 ($, 명세서 − 장부, 방향 포함)", input({ name: "explained", inputmode: "decimal", value: c?.explained_cents != null ? (c.explained_cents / 100).toFixed(2) : "" })),
+				field("다음 확인일", dateInput("next", c?.next_check ?? "")),
+				field("근거 (예: $40 지급 SOFC 처리 중, 3/30 요청)", input({ name: "note", maxlength: "200", value: c?.note ?? "" }), true)];
+			const keep = el("label", { class: "fin-check is-wide" }, el("input", { type: "checkbox", name: "kept", checked: c?.statement_kept || null }), "이 달 명세서 PDF를 동아리 폴더에 보관했습니다");
+			const submit = async (fd, b, extra) => {
+				const raw = String(fd.get("explained") ?? "").trim();
+				const ex = raw === "" ? null : (raw.startsWith("-") ? -1 : 1) * (toCents(raw.replace(/^-/, "")) ?? NaN);
+				if (Number.isNaN(ex)) return flash("설명한 금액을 확인해 주세요.", true);
+				const asOf = fd.get("asOf");
+				if (!asOf.startsWith(closeMonth)) return flash(`명세서 기준일은 ${closeMonth} 안의 날짜여야 합니다.`, true);
+				await act("check", { accountId: a.account_id, asOf, statementKept: fd.get("kept") === "on", note: String(fd.get("note") ?? "").trim() || null, explained: ex,
+					nextCheck: fd.get("next") || null, ...extra }, b);
+			};
+			let body;
+			if (held) {
+				// Line by line: every ledger line this month is found on the statement or deferred (timing, with why and
+				// when to look again); statement lines missing from the ledger are entered or closed. Nothing is
+				// explained by a total, so differences in opposite directions can't hide each other.
+				const rows = B.entries.filter((e) => !e.voided_at && e.account_id === a.account_id && e.occurred_on >= start && e.occurred_on <= end);
+				const markOf = new Map((B.marks ?? []).map((x) => [x.entry_id, x]));
+				const carriedLines = B.entries.filter((e) => !e.voided_at && e.account_id === a.account_id && e.occurred_on < start
+					&& markOf.get(e.entry_id)?.state === "deferred" && markOf.get(e.entry_id)?.valid);
+				const gaps = (B.gaps ?? []).filter((g) => g.account_id === a.account_id && g.occurred_on >= start && g.occurred_on <= end && !g.removed_at);
+				const sum = (xs, f) => xs.reduce((t, x) => t + f(x), 0);
+				const openGaps = gaps.filter((g) => !g.resolved_entry);
+				const found = rows.filter((e) => markOf.get(e.entry_id)?.valid && markOf.get(e.entry_id).state === "found");
+				const deferred = rows.filter((e) => markOf.get(e.entry_id)?.valid && markOf.get(e.entry_id).state === "deferred");
+				const open = rows.length - found.length - deferred.length;
+				const defer = (e) => openDialog("시차로 넘기기", el("p", { class: "fin-note" }, `${e.occurred_on} · ${e.merchant ?? ""} ${e.purpose ?? ""} · ${money(e.cents)}\n이 달 명세서에는 아직 안 나온 거래입니다 (예: 월말에 쓴 수표, 처리 중인 송금). 다음 달 명세서에서 찾으면 '명세서에서 찾음'을 누릅니다.`),
+					form(async (fd, _f, b2) => act("check/mark", { entryId: e.entry_id, state: "deferred", reason: String(fd.get("reason")).trim(), nextCheck: fd.get("next") }, b2),
+						field("이유", input({ name: "reason", maxlength: "200", required: true, placeholder: "예: 3/30 수표, 아직 안 빠짐" }), true),
+						field("다음 확인일", dateInput("next", "")), el("div", { class: "fin-acts is-wide" }, el("button", { class: "fin-btn is-primary" }, "넘기기"), btn("닫기", closeDialog, "is-quiet"))));
+				const stateCell = (e) => {
+					const mk = markOf.get(e.entry_id);
+					if (locked) return mk?.valid ? (mk.state === "found" ? "확인" : `시차 · ${mk.reason}`) : "—";
+					if (mk && !mk.valid) return el("div", { class: "fin-acts" }, el("span", { class: "fin-warn" }, "다시 확인"),
+						btn("명세서와 확인", (ev) => act("check/mark", { entryId: e.entry_id, state: "found" }, ev.currentTarget), "is-quiet"));
+					if (mk?.state === "found") return el("div", { class: "fin-acts" }, el("span", { class: "fin-ok" }, "✓ 명세서와 확인"),
+						btn("취소", (ev) => act("check/mark", { entryId: e.entry_id, on: false }, ev.currentTarget), "is-quiet"));
+					if (mk?.state === "deferred") return el("div", { class: "fin-acts" }, el("span", { class: "fin-warn" }, `시차 · ${mk.reason} · ${mk.next_check} 확인`),
+						btn("명세서에서 찾음", (ev) => act("check/mark", { entryId: e.entry_id, state: "found" }, ev.currentTarget), "is-quiet"));
+					return el("div", { class: "fin-acts" }, btn("명세서와 확인", (ev) => act("check/mark", { entryId: e.entry_id, state: "found" }, ev.currentTarget), "is-primary"),
+						btn("시차로 넘김", () => defer(e), "is-quiet"));
+				};
+				const line = (e) => el("tr", { class: markOf.get(e.entry_id) && !markOf.get(e.entry_id).valid ? "is-warn-row" : null },
+					td(e.occurred_on, "fin-date"), td(`${e.merchant ? `${e.merchant} · ` : ""}${e.purpose ?? e.category}`), td(e.cents > 0 ? money(e.cents) : "", "num"), td(e.cents < 0 ? money(e.cents) : "", "num"), td(stateCell(e)));
+				const list = table(["날짜", "내용", "$입금", "$출금", "명세서"], rows.map(line), "이 달 장부에 이 계좌 거래가 없습니다.");
+				const carriedTable = carriedLines.length ? [el("h3", { class: "fin-h2-in" }, "지난달에서 넘어온 시차"),
+					table(["날짜", "내용", "$입금", "$출금", "명세서"], carriedLines.map(line))] : null;
+				const gapRows = gaps.length ? table(["명세서에만 있는 거래", "날짜", "$금액", "처리"], gaps.map((g) => {
+					const used = new Set((B.gaps ?? []).map((x) => x.resolved_entry).filter(Boolean));
+					const same = B.entries.filter((e) => !e.voided_at && e.account_id === a.account_id && e.cents === g.cents && !used.has(e.entry_id));
+					return el("tr", { class: g.resolved_entry ? "is-void" : null }, td(g.memo), td(g.occurred_on, "fin-date"), td(money(g.cents), "num"),
+						td(g.resolved_entry ? "장부에 입력됨" : locked ? "" : el("div", { class: "fin-acts" },
+							btn("장부에 입력하러 가기", () => { ledgerPrefill = { cents: g.cents, account_id: a.account_id, occurred_on: g.occurred_on, keepDate: true, merchant: "", purpose: g.memo, category: g.cents > 0 ? "기타 수입" : "기타 지출" }; goTo("ledger"); }, "is-primary"),
+							same.length ? (() => { const sel = select("e", same.map((e) => [e.entry_id, `${e.cents > 0 ? "입금" : "출금"} ${money(Math.abs(e.cents))} · ${e.occurred_on} · ${e.merchant ?? ""} ${e.purpose ?? ""}`])); return el("span", { class: "fin-acts" }, sel,
+								btn("이 거래로 입력됨", (ev) => act("check/gap-close", { gapId: g.gap_id, entryId: Number(sel.value) }, ev.currentTarget), "is-quiet")); })() : null,
+							btn("대조 대상 아님으로 닫기", () => askReason("대조 대상 아님으로 닫기", g.memo, "이유 (예: 개인 거래였음, 잘못 적음)", (reason, b2) => act("check/gap-close", { gapId: g.gap_id, reason }, b2)), "is-quiet"))));
+				})) : null;
+				const gapForm = locked ? null : el("details", { class: "fin-more" }, el("summary", {}, "+ 명세서에는 있는데 장부에 없는 KICKS 거래"),
+					form(async (fd, f, b2) => {
+						const v = toCents(fd.get("cents")); if (!v) return flash("금액을 확인해 주세요.", true);
+						const r = await act("check/gap", { accountId: a.account_id, occurredOn: fd.get("on"), cents: fd.get("dir") === "in" ? v : -v, memo: fd.get("memo"), clientId: f.dataset.cid ||= newId() }, b2);
+						if (r.ok) delete f.dataset.cid;
+					}, field("명세서 날짜", dateInput("on", end)), field("입금 / 출금", select("dir", [["out", "출금"], ["in", "입금"]])), field("금액 ($)", moneyInput("cents")),
+					field("내용", input({ name: "memo", maxlength: "120", required: true, placeholder: "예: CRCE 코트비" })), el("button", { class: "fin-btn" }, "추가")));
+				const prev = ledgerAt(a, prevEnd < a.opening_on ? "0000" : prevEnd);
+				const stIn = sum(found, (e) => Math.max(e.cents, 0)) + sum(openGaps, (g) => Math.max(g.cents, 0));
+				const stOut = sum(found, (e) => Math.max(-e.cents, 0)) + sum(openGaps, (g) => Math.max(-g.cents, 0));
+				const due = carriedLines.filter((e) => (markOf.get(e.entry_id).next_check ?? "") <= end).length;
+				const todo = open + openGaps.length + due;
+				body = [
+					el("p", { class: "fin-muted" }, "개인 돈이 섞인 계좌라 총잔액은 비교하지 않습니다. 명세서를 보며 장부의 줄마다 '명세서와 확인' 또는 '시차로 넘김'을 고르고, 명세서에만 있는 KICKS 거래는 아래에 적으세요."),
+					el("p", { class: todo ? "fin-say is-warn" : "fin-say" },
+						`장부 ${rows.length}줄 · 확인 ${found.length} · 시차 ${deferred.length} · 남은 줄 ${open}` + (openGaps.length ? ` · 장부 누락 ${openGaps.length}` : "") + (due ? ` · 지난달 시차 확인할 것 ${due}` : "") + (todo ? "" : "  ·  모두 처리됨")),
+					list, carriedTable, gapRows, gapForm,
+					el("p", { class: "fin-muted" }, `참고: 지난달 말 ${money(prev)} + 확인 입금 ${money(stIn)} − 확인 출금 ${money(stOut)} = ${money(prev + stIn - stOut)} · 장부 이달 말 ${money(ledgerAt(a, end))}`),
+					locked ? null : form((fd, _f, b2) => submit(fd, b2, {}), field("명세서 기준일 (마감은 월말 기준)", dateInput("asOf", c?.as_of ?? end)), keep,
+						el("button", { class: "fin-btn is-primary" }, c ? "다시 대조 기록" : "대조 기록")),
+				];
+			} else {
+				const bal = moneyInput("bal", c ? (c.actual_cents / 100).toFixed(2) : "");
+				const live = el("p", { class: "fin-say is-wide" });
+				const f = locked ? null : form((fd, _f, b) => {
+					const raw = String(fd.get("bal")).trim(); const v = toCents(raw.replace(/^-/, ""));
+					if (v == null) return flash("잔액을 확인해 주세요.", true);
+					return submit(fd, b, { actual: raw.startsWith("-") ? -v : v });
+				}, field("명세서 기준일 (마감은 월말 기준)", dateInput("asOf", c?.as_of ?? end)), field(a.name.includes("RSO") ? "SOFC에 보이는 잔액 ($)" : "명세서 잔액 ($)", bal), live,
+				diffField(), keep, el("button", { class: "fin-btn is-primary" }, c ? "다시 대조 기록" : "대조 기록"));
+				if (f) {
+					const upd = () => {
+						const v = toCents(bal.value), d = f.elements.asOf.value;
+						if (v == null || !d) { live.textContent = "잔액을 적으면 장부와의 차이가 여기에 보입니다."; return; }
+						const diff = v - ledgerAt(a, d);
+						live.textContent = `장부 ${d} 잔액 ${money(ledgerAt(a, d))}  ·  ${diff ? `차이 ${money(diff)} (${diff > 0 ? "명세서가 더 많음" : "명세서가 더 적음"}) → 실제 시차라면 설명한 금액 ${(diff / 100).toFixed(2)}, 근거, 다음 확인일을 적으세요. 장부에 빠진 거래라면 먼저 장부에 기록하세요` : "일치"}`;
+						live.className = `fin-say is-wide${diff ? " is-warn" : ""}`;
+					};
+					f.addEventListener("input", upd); upd();
+				}
+				body = [el("p", { class: "fin-muted" }, "명세서(RSO는 SOFC 화면) 기준일의 잔액을 그대로 적으세요. 잔액을 맞추려고 가짜 수입·지출을 만들지 마세요."), f];
+			}
+			const result = !c ? null : held
+				? `${c.as_of} 대조 · 확인 입금 ${money(c.actual_in)} / 장부 ${money(c.ledger_in)} · 확인 출금 ${money(c.actual_out)} / 장부 ${money(c.ledger_out)}`
+				: `${c.as_of} 대조 · 명세서 ${money(c.actual_cents)} / 장부 ${money(c.ledger_cents)}`;
+			return el("div", { class: `fin-box fin-check-card${problem ? "" : " is-done"}` },
+				el("div", { class: "fin-box-head" }, el("b", {}, a.name), el("span", { class: problem ? "fin-pill is-warn" : "fin-pill is-ok" }, problem ? PROBLEM[problem] : "완료")),
+				carried && !held ? el("div", { class: carried.resolved_at ? "fin-ok" : "fin-warn" },
+					`지난달에서 넘어온 차이 ${money(carried.difference_cents)} · ${carried.note ?? "근거 없음"}${carried.next_check ? ` · ${carried.next_check} 확인` : ""}`,
+					carried.resolved_at ? ` · 해결됨 (${carried.resolve_note ?? ""})` : !locked ? btn("해결됨으로 표시", () => askReason("지난달 시차 해결", "이번 달 명세서에서 확인한 내용을 적어 주세요. 지난달 근거는 그대로 남습니다.", "확인한 내용 (예: 4/3 SOFC 반영)",
+						(note, b2) => act("check/check-resolve", { checkId: carried.check_id, note }, b2), false), "is-quiet") : null) : null,
+				result && !held ? el("p", { class: c.matched ? "fin-ok" : "fin-warn" }, `${result} · ${c.matched ? "일치" : `차이 ${money(c.difference_cents)}${c.explained ? ` · 설명됨: ${c.note}` : " · 설명 필요"}`}${c.stale ? " · 그 뒤 바뀜" : ""}`) : null,
+				result && held ? el("p", { class: "fin-muted" }, `${c.as_of} 대조 기록${c.statement_kept ? " · 명세서 보관함" : ""}${c.stale ? " · 그 뒤 장부가 바뀜" : ""}`) : null,
+				problem || !c ? body : el("details", { class: "fin-more" }, el("summary", {}, "다시 대조하기"), body),
+			);
+		});
+		const lockArea = m.locked
+			? el("div", { class: "fin-lockbar is-locked" }, el("b", {}, `${closeMonth} 마감됨`), ` · ${m.locked.locked_at.slice(0, 10)} · ${m.locked.locked_by}`,
+				me.role === "president" ? btn("마감 풀기", () => askReason(`${closeMonth} 마감 풀기`, "고친 뒤에는 다시 대조하고 마감해 주세요.", "푸는 이유", (reason, b) => act("month/unlock", { month: closeMonth, reason }, b), false), "is-quiet") : null)
+			: el("div", { class: "fin-lockbar" },
+				btn(`${closeMonth} 마감`, (ev) => m.problems.length ? null : confirmDialog(`${closeMonth} 마감`, "마감하면 이 달 날짜의 거래는 추가·고치기·취소가 막힙니다. 빠진 거래가 있으면 회장이 마감을 풀고 이유를 적어야 합니다.", "마감", (b) => act("month/lock", { month: closeMonth }, b)),
+					m.problems.length ? "is-disabled" : "is-primary"),
+				m.problems.length ? el("span", { class: "fin-warn" }, "아직 안 된 것: " + m.problems.map((p) => `${B.accounts.find((a) => a.account_id === p.account_id)?.name} ${PROBLEM[p.problem].replace(/ \(.*\)/, "")}`).join(" · "))
+					: el("span", { class: "fin-ok" }, closeMonth === now ? "모든 계좌 대조 완료 · 이번 달이 끝난 뒤에 마감하세요" : "모든 계좌 대조 완료 · 마감할 수 있습니다"));
+		return [
+			el("div", { class: "fin-h2row" }, el("h2", {}, "월말 정리"), el("label", { class: "fin-inline" }, "달 ", picker)),
+			lockArea,
+			cards,
+			el("details", { class: "fin-history" }, el("summary", {}, "명세서 보관 방법과 대조 요령"),
+				el("ul", { class: "fin-steps" },
+					el("li", {}, "장부가 맞는지 증명하는 원본은 은행 거래내역입니다. 매달 명세서 PDF를 회장과 회계만 볼 수 있는 동아리 폴더에 '2027-02 회계보관.pdf'처럼 저장하세요."),
+					el("li", {}, "개인 계좌는 동아리와 관계없는 거래를 가린 사본이면 됩니다. 계좌번호 전체가 보이지 않게 해 주세요."),
+					el("li", {}, "개인 보관 계좌는 명세서를 위에서부터 보며 장부 거래를 하나씩 체크합니다. 명세서에는 있는데 장부에 없는 KICKS 거래는 '+ 명세서에는 있는데 장부에 없는 KICKS 거래'로 적고, 장부에 입력한 뒤 '이 거래로 입력됨'을 누릅니다."),
+					el("li", {}, "체크한 거래의 금액·날짜·계좌가 나중에 바뀌면 그 줄은 '다시 확인'으로 바뀝니다."),
+					el("li", {}, "차이가 남으면 차이 전체 금액과 근거(예: 처리 중인 지급, 요청 날짜)를 적어야 마감됩니다. '이유 모름'만으로는 마감되지 않습니다. 넘긴 차이는 다음 달 화면에 다시 보입니다."),
+					el("li", {}, "RSO는 같은 기준일의 SOFC 잔액·거래내역으로 대조합니다. 처리 중인 지급처럼 시차가 있으면 금액과 근거를 '이유'에 적습니다. 잔액을 맞추려고 가짜 수입·지출을 만들지 마세요."),
+					el("li", {}, "현금으로 받은 돈은 받은 날 장부에 적고, 가능하면 계좌에 넣어 은행 기록이 남게 하세요."),
+					el("li", {}, "SORF에 낼 수 있는 품목별 영수증 원본도 같은 폴더에 보관하세요. 사이트의 영수증 사진은 보기용으로 줄인 것입니다."),
+					el("li", {}, "대조한 뒤 그 날짜 이전 거래가 바뀌면 '다시 확인 필요'로 바뀝니다. 다음 달 거래는 영향을 주지 않습니다. 중간에 대조해 봐도 되지만, 마감은 월말 날짜 기준 대조가 있어야 합니다."),
+					el("li", {}, "학기말에는 보고서 PDF와 CSV 두 개를 같은 폴더에 보관하세요. 다음 회계 담당에게 넘길 자료입니다."))),
+		];
+	}
+
+	// ---------- 장부 ----------
+
+	const SOURCE = { direct: "직접 입력", dues: "회비", reimbursement: "정산", grant: "SORF", transfer: "계좌 이동" };
+	const SOURCE_TAB = { dues: "dues", reimbursement: "requests" };
+	let filters = { q: "", account: "", category: "", event: "", month: "", voided: true };
+	let ledgerPrefill = null; // an entry to copy into the form ("복사")
+
+	function editEntry(e) {
+		const direct = e.source === "direct";
+		const incoming = e.cents > 0;
+		const seen = Object.fromEntries(["occurred_on", "account_id", "cents", "category", "merchant", "purpose", "linked_grant_id", "event_id", "receipt_key", "pay_method", "note", "proof"].map((f) => [f, e[f] ?? null]));
+		const f = form(async (fd, _f, b) => {
+			const amount = toCents(fd.get("cents"));
+			if (!amount) return flash("금액을 확인해 주세요.", true);
+			let receiptKey = e.receipt_key ?? null;
+			const file = fd.get("receipt");
+			if (direct && file?.size) { b.disabled = true; try { receiptKey = await uploadReceipt(file); } catch (err) { b.disabled = false; return flash(err.message, true); } }
+			const next = { ...seen, occurred_on: fd.get("occurred_on"), account_id: Number(fd.get("account_id")), cents: amount };
+			if (direct) Object.assign(next, { category: fd.get("category"), merchant: fd.get("merchant"), purpose: fd.get("purpose"),
+				linked_grant_id: incoming || e.grant_item_id ? e.linked_grant_id ?? null : numOrNull(fd.get("linked_grant_id")), event_id: numOrNull(fd.get("event_id")), receipt_key: receiptKey,
+				pay_method: fd.get("pay_method") || null, note: String(fd.get("note") ?? "").trim() || null, proof: fd.get("proof") || "receipt" });
+			await act("entry/edit", { entryId: e.entry_id, seen, next, reason: String(fd.get("reason")).trim() }, b);
+		},
+		field("실제 거래일", dateInput("occurred_on", e.occurred_on)), field("계좌", accountSelect("account_id", e.account_id)),
+		field(`금액 ($) · ${incoming ? "수입" : "지출"}`, moneyInput("cents", (Math.abs(e.cents) / 100).toFixed(2))),
+		direct ? [
+			field("분류", select("category", (incoming ? INCOME : EXPENSE).map((c) => [c, c]), e.category)),
+			field("거래처", input({ name: "merchant", value: e.merchant, maxlength: "80", required: true })),
+			field("내용", input({ name: "purpose", value: e.purpose, maxlength: "120", required: true })),
+			incoming ? null : e.grant_item_id ? el("p", { class: "fin-note" }, "SORF 물품 구매라 SORF 연결은 바꿀 수 없습니다.") : field("SORF 연결", select("linked_grant_id", grantOptions(), e.linked_grant_id)),
+			field("행사", select("event_id", eventOptions(), e.event_id)),
+			field("결제 방법", select("pay_method", payOptions(), e.pay_method)), field("메모", input({ name: "note", value: e.note, maxlength: "200" })),
+			direct ? field("증빙 종류", select("proof", PROOF_OPTIONS, e.proof ?? "receipt")) : null,
+			field(e.receipt_key ? "영수증 바꾸기 (바꿀 때만)" : "영수증 사진 (필수)", input({ type: "file", name: "receipt", accept: "image/*", required: !e.receipt_key })),
+		] : el("p", { class: "fin-note is-wide" }, "SORF 입금은 날짜·계좌·금액만 고칠 수 있습니다."),
+		field("고치는 이유 (기록에 남습니다)", el("textarea", { name: "reason", rows: "2", maxlength: "200", required: true }), true),
+		el("div", { class: "fin-acts is-wide" }, el("button", { class: "fin-btn is-primary" }, "고친 내용 저장"), btn("닫기", closeDialog, "is-quiet")));
+		openDialog("거래 고치기", el("p", { class: "fin-note" }, "원래 내용과 고친 내용, 이유가 변경 기록에 남습니다."), f,
+			el("div", { class: "fin-dialog-more" },
+				direct ? btn("같은 내용으로 새로 적기 (복사)", () => copyEntry(e), "is-quiet") : null,
+				btn("이 거래 취소", () => voidEntry(e), "is-danger-quiet")));
+	}
+	// One button per row: "열기" shows the entry with what can be done to it (fix, copy, cancel).
+	function copyEntry(e) { closeDialog(); ledgerPrefill = e; goTo("ledger"); flash("같은 내용을 위 입력칸에 채웠습니다. 날짜·금액·영수증을 확인하고 기록하세요."); }
+	function voidEntry(e) {
+		askReason("거래 취소", `${e.occurred_on} · ${e.merchant ? `${e.merchant} · ` : ""}${e.purpose ?? ""} · ${money(e.cents)}${e.source === "transfer" ? " (계좌 이동은 양쪽 다 취소됩니다)" : ""}`,
+			"취소하는 이유", (reason, b) => act("entry/void", { entryId: e.entry_id, reason }, b));
+	}
+	function entryActions(e) {
+		if (e.voided_at) return el("span", { class: "fin-muted" }, `취소됨 · ${e.void_reason ?? ""}`);
+		if (isLocked(e.occurred_on)) return e.source === "direct" ? btn("복사", () => copyEntry(e), "is-quiet") : el("span", { class: "fin-muted" }, "마감됨");
+		if (SOURCE_TAB[e.source]) return btn(`${SOURCE[e.source]} 화면에서`, () => goTo(SOURCE_TAB[e.source]), "is-quiet");
+		if (e.source === "transfer") return btn("취소", () => voidEntry(e), "is-quiet");
+		return btn("고치기", () => editEntry(e));
+	}
+	function ledger() {
+		const acct = new Map(B.accounts.map((a) => [a.account_id, a.name]));
+		const evName = new Map(B.events.map((x) => [x.event_id, x.name]));
+		let income = false;
+		const cat = select("category", EXPENSE.map((c) => [c, c]));
+		const grant = field("SORF 연결 (지출만)", select("linkedGrantId", grantOptions()));
+		const dir = select("direction", [["expense", "지출 (나간 돈)"], ["income", "수입 (들어온 돈)"]], "expense");
+		dir.addEventListener("change", () => {
+			income = dir.value === "income";
+			fill(cat, (income ? INCOME : EXPENSE).map((c) => el("option", { value: c }, c)));
+			grant.hidden = income;
+		});
+		// Only what every entry needs is on show; the rest waits under "더 적기".
+		const acctSel = accountSelect();
+		const moreBox = el("details", { class: "fin-more is-wide fin-extra" }, el("summary", {}, "더 적기 · SORF·행사·결제 방법·메모 (선택)"),
+			el("div", { class: "fin-form is-nested" }, grant, field("행사", select("eventId", eventOptions())),
+				field("결제 방법", select("payMethod", payOptions())), field("메모", input({ name: "note", maxlength: "200" }))));
+		// One line that says what will be booked, before the button.
+		const sayLine = el("p", { class: "fin-say is-wide" });
+		const setMoreLabel = () => {
+			const f = sayLine.closest("form"); if (!f) return;
+			const c = toCents(f.elements.cents.value), inc = f.elements.direction.value === "income";
+			sayLine.textContent = c ? `${acctSel.selectedOptions[0]?.textContent ?? ""}${inc ? "에 " : "에서 "}${money(c)} ${inc ? "수입" : "지출"} · ${f.elements.category.value}${f.elements.merchant.value ? ` · ${f.elements.merchant.value}` : ""} · ${f.elements.occurredOn.value}`
+				: "금액을 적으면 기록될 내용이 여기에 한 줄로 보입니다.";
+		};
+		const save = async (fd, f, b) => {
+			const cents = toCents(fd.get("cents"));
+			let receiptKey = null;
+			b.disabled = true;
+			try { receiptKey = await uploadReceipt(fd.get("receipt")); }
+			catch (err) { b.disabled = false; return flash(err.message, true); }
+			const r = await act("entry", { clientId: f.dataset.cid ||= newId(), direction: fd.get("direction"), accountId: Number(fd.get("accountId")),
+				occurredOn: fd.get("occurredOn"), category: fd.get("category"), merchant: fd.get("merchant"), purpose: fd.get("purpose"), cents,
+				linkedGrantId: income ? null : numOrNull(fd.get("linkedGrantId")), eventId: numOrNull(fd.get("eventId")), receiptKey,
+				payMethod: fd.get("payMethod") || null, note: String(fd.get("note") ?? "").trim() || null, proof: fd.get("proof") || "receipt" }, b);
+			if (r.ok) { delete f.dataset.cid; f.reset(); }
+		};
+		const add = form(async (fd, f, b) => {
+			const cents = toCents(fd.get("cents"));
+			if (!cents) return flash("금액을 확인해 주세요.", true);
+			if (!fd.get("receipt")?.size) return flash("영수증 사진을 붙여 주세요.", true);
+			// Same day, same amount, same place already in the book: ask before adding a likely double.
+			const signed = fd.get("direction") === "income" ? cents : -cents;
+			const twin = B.entries.find((e) => !e.voided_at && e.occurred_on === fd.get("occurredOn") && e.cents === signed
+				&& (e.merchant ?? "").trim().toLowerCase() === String(fd.get("merchant")).trim().toLowerCase());
+			if (twin) return confirmDialog("같은 거래가 이미 있어요", `${twin.occurred_on} · ${twin.merchant} · ${twin.purpose ?? ""} · ${money(twin.cents)} 이(가) 이미 장부에 있습니다. 같은 거래를 두 번 적는 건 아닌지 확인해 주세요.`,
+				"그래도 기록", (yb) => { closeDialog(); save(fd, f, yb); });
+			await save(fd, f, b);
+		},
+		field("실제 거래일 (돈이 움직인 날)", dateInput("occurredOn")), field("수입 / 지출", dir), field("금액 ($)", moneyInput("cents")), field("계좌", acctSel),
+		field("거래처 (누구에게·누구에게서)", input({ name: "merchant", maxlength: "80", placeholder: "예: CRCE", required: true, list: "fin-merchants", autocomplete: "off" })),
+		field("내용", input({ name: "purpose", maxlength: "120", placeholder: "예: 2월 코트 예약", required: true })), field("분류", cat),
+		field("영수증 사진 (없으면 은행·Zelle 송금 화면 캡처)", input({ type: "file", name: "receipt", accept: "image/*", required: true })),
+		field("증빙 종류", select("proof", PROOF_OPTIONS, "receipt")),
+		sayLine,
+		el("button", { class: "fin-btn is-primary is-big" }, "기록"),
+		moreBox,
+		el("datalist", { id: "fin-merchants" }, [...new Set(B.entries.map((e) => e.merchant).filter(Boolean))].sort().map((m) => el("option", { value: m }))));
+		add.classList.add("is-entry");
+		add.addEventListener("input", setMoreLabel); add.addEventListener("change", setMoreLabel);
+		queueMicrotask(setMoreLabel);
+		if (ledgerPrefill) {
+			const e = ledgerPrefill; ledgerPrefill = null;
+			dir.value = e.cents > 0 ? "income" : "expense"; dir.dispatchEvent(new Event("change"));
+			if (e.keepDate && add.elements.occurredOn) add.elements.occurredOn.value = e.occurred_on;
+			for (const [k, v] of Object.entries({ accountId: e.account_id, category: e.category, merchant: e.merchant, purpose: e.purpose, cents: (Math.abs(e.cents) / 100).toFixed(2),
+				linkedGrantId: e.grant_item_id ? "" : e.linked_grant_id ?? "", eventId: e.event_id ?? "", payMethod: e.pay_method ?? "", note: e.note ?? "" })) {
+				if (add.elements[k]) add.elements[k].value = v ?? "";
+			}
+			queueMicrotask(setMoreLabel);
+			if (e.event_id || e.pay_method || e.note || (e.linked_grant_id && !e.grant_item_id)) moreBox.open = true;
+			queueMicrotask(() => add.scrollIntoView({ block: "center" }));
+		}
+		const move = B.accounts.length > 1 ? el("details", { class: "fin-more" }, el("summary", {}, "+ 계좌 사이에 돈 옮기기"),
+			el("p", { class: "fin-muted" }, "예: 개인 계좌에 있던 동아리 돈을 RSO 계좌로 보냈을 때. 수입·지출이 아니라 두 계좌 잔액만 바뀝니다."),
+			form(async (fd, f, b) => {
+				const cents = toCents(fd.get("cents"));
+				if (!cents) return flash("금액을 확인해 주세요.", true);
+				if (fd.get("from") === fd.get("to")) return flash("보내는 계좌와 받는 계좌가 같습니다.", true);
+				const r = await act("transfer", { clientId: f.dataset.cid ||= newId(), fromAccountId: Number(fd.get("from")), toAccountId: Number(fd.get("to")),
+					occurredOn: fd.get("occurredOn"), cents, memo: fd.get("memo") || null }, b);
+				if (r.ok) { delete f.dataset.cid; f.reset(); }
+			}, field("날짜", dateInput("occurredOn")), field("보내는 계좌", accountSelect("from")), field("받는 계좌", accountSelect("to", B.accounts[1]?.account_id)),
+			field("금액 ($)", moneyInput("cents")), field("메모", input({ name: "memo", maxlength: "120" })), el("button", { class: "fin-btn is-primary" }, "이동 기록"))) : null;
+
+		// Filters: search, account, category, event, month, cancelled on/off. The totals follow them.
+		const months = [...new Set(B.entries.map((e) => e.occurred_on.slice(0, 7)))].sort().reverse();
+		const cats = [...new Set(B.entries.map((e) => e.category))].sort();
+		const list = el("div", {});
+		const show = () => {
+			const q = filters.q.trim().toLowerCase();
+			const rows = [...B.entries].reverse().filter((e) => (filters.voided || !e.voided_at)
+				&& (!filters.account || String(e.account_id) === filters.account) && (!filters.category || e.category === filters.category)
+				&& (!filters.event || String(e.event_id) === filters.event) && (!filters.month || e.occurred_on.startsWith(filters.month))
+				&& (!q || `${e.merchant ?? ""} ${e.purpose ?? ""} ${e.category} ${e.note ?? ""}`.toLowerCase().includes(q)));
+			const liveRows = rows.filter((e) => !e.voided_at && e.source !== "transfer");
+			const inn = liveRows.filter((e) => e.cents > 0).reduce((s, e) => s + e.cents, 0), out = -liveRows.filter((e) => e.cents < 0).reduce((s, e) => s + e.cents, 0);
+			fill(list,
+				el("p", { class: "fin-muted" }, `${rows.length}건 · 수입 ${money(inn)} · 지출 ${money(out)} (취소·계좌 이동 제외)`),
+				table(["거래일", "내용", "분류", "계좌", "행사", "$금액", "영수증", "처리"], rows.map((e) => el("tr", { class: e.voided_at ? "is-void" : null },
+					td(e.occurred_on, "fin-date"), td([e.merchant ? `${e.merchant} · ` : "", e.purpose ?? "", el("small", { class: "fin-src" }, [SOURCE[e.source], e.pay_method, e.note].filter(Boolean).join(" · "))]), td(e.category), td(acct.get(e.account_id)),
+					td(evName.get(e.event_id) ?? ""), td(money(e.cents), `num ${e.cents > 0 ? "fin-in" : "fin-out"}`), td([receiptLink(e.receipt_key), e.receipt_key && e.proof === "payment" ? el("small", { class: "fin-src" }, "지급 증빙") : null]), td(entryActions(e)))),
+				"조건에 맞는 거래가 없습니다."));
+		};
+		const f = (k, node) => { node.addEventListener("input", () => { filters[k] = node.type === "checkbox" ? node.checked : node.value; show(); }); return node; };
+		const more = filters.category || filters.event || filters.month || !filters.voided;
+		const filterBar = el("div", {},
+			el("div", { class: "fin-filters is-main" },
+				f("q", input({ type: "search", placeholder: "검색 (거래처·내용·메모)", value: filters.q })),
+				f("account", select("fa", [["", "모든 계좌"], ...B.accounts.map((a) => [a.account_id, a.name])], filters.account))),
+			el("details", { class: "fin-more", open: more || null }, el("summary", {}, "필터 더 보기"),
+				el("div", { class: "fin-filters" },
+					f("category", select("fc", [["", "모든 분류"], ...cats.map((c) => [c, c])], filters.category)),
+					f("event", select("fe", [["", "모든 행사"], ...B.events.map((x) => [x.event_id, x.name])], filters.event)),
+					f("month", select("fm", [["", "모든 달"], ...months.map((m) => [m, m])], filters.month)),
+					el("label", { class: "fin-check" }, f("voided", el("input", { type: "checkbox", checked: filters.voided || null })), "취소한 거래도 보기"))));
+		show();
+		return [
+			guide("동아리 돈이 들어오거나 나갈 때마다 한 줄씩 적습니다. 회비와 정산 송금은 각 화면에서 처리하면 여기에 자동으로 들어옵니다.",
+				"실제 거래일은 적는 날이 아니라 돈이 실제로 움직인 날입니다(은행 기록의 날짜).",
+				"영수증 사진은 꼭 붙여야 저장됩니다. 수입이라 영수증이 없으면 입금 확인 화면(은행 앱 캡처)이나 후원 확인서 사진을 붙이세요. 사진은 비공개로 저장되고 회장·회계만 볼 수 있습니다.",
+				"잘못 적었으면 그 줄의 '고치기'를 누릅니다. 고치기 창 아래에 '이 거래 취소'도 있습니다. 어느 쪽이든 원래 기록과 이유가 남습니다.",
+				"돈이 실제로 들어오거나 나간 계좌를 꼭 고르세요. 기록 버튼 위 한 줄에 무엇이 기록될지 보입니다.",
+				"SORF, 행사, 결제 방법, 메모는 '더 적기'를 눌러야 보입니다. 필요할 때만 적으세요.",
+				"매주 같은 거래(예: 코트비)는 그 줄의 '고치기' → '같은 내용으로 새로 적기'를 누르면 입력칸이 채워집니다. 날짜·금액·영수증만 확인하고 기록하세요.",
+				"같은 날·같은 금액·같은 거래처가 이미 있으면 중복이 아닌지 한 번 더 묻습니다.",
+				"회비·정산으로 생긴 줄은 그 화면에서 고칩니다. 그래야 회비 명단과 정산 상태가 장부와 어긋나지 않습니다."),
+			drafts(),
+			el("h2", {}, "수입·지출 기록"), add, move,
+			el("h2", {}, "거래 장부"), filterBar, list,
+		];
+	}
+
+	// ---------- 사진으로 한 번에 넣기: 사진마다 초안 → 검토 → 기록 ----------
+
+	/** A receipt photo shown small (loaded through the API, which only the right people can read). */
+	function thumb(key) {
+		const box = el("div", { class: "fin-thumb" }, key ? "불러오는 중…" : "사진 없음");
+		if (key) fetch(`${API}/receipt?key=${encodeURIComponent(key)}`, { credentials: "same-origin" })
+			.then((r) => (r.ok ? r.blob() : Promise.reject())).then((b) => {
+				const url = URL.createObjectURL(b);
+				fill(box, el("a", { href: url, target: "_blank", rel: "noopener", title: "크게 보기" }, el("img", { src: url, alt: "영수증" })));
+			}).catch(() => fill(box, "사진을 불러오지 못했습니다"));
+		return box;
+	}
+	const draftEdits = new Map(); // draft id → fields typed on its card, not booked yet
+	const PROOF_OPTIONS = [["receipt", "영수증"], ["payment", "지급 증빙 (송금 캡처)"]];
+	// The account and payment method last used on a draft, offered again on the next one.
+	const LAST_KEY = "kicks-finance-last-pick";
+	const last = () => { try { return JSON.parse(localStorage.getItem(LAST_KEY) ?? "{}") ?? {}; } catch { return {}; } };
+	const remember = (v) => { try { localStorage.setItem(LAST_KEY, JSON.stringify(v)); } catch {} };
+
+	function drafts() {
+		const pending = (B.drafts ?? []).filter((d) => d.status === "pending");
+		const done = (B.drafts ?? []).filter((d) => d.status !== "pending");
+		const held = B.accounts.find((a) => a.kind !== "bank")?.account_id ?? B.accounts[0]?.account_id;
+		const status = el("p", { class: "fin-say is-wide" }, "영수증·송금 캡처 사진을 여러 장 고르고 '올리기'를 누르세요.");
+		// Reads a batch's photos one by one with the site's AI, until done or today's allowance runs out.
+		async function readAll(ids) {
+			for (const [i, draftId] of ids.entries()) {
+				status.textContent = `사진 읽는 중… ${i + 1} / ${ids.length}`;
+				const r = await post("draft/read", { book, draftId });
+				if (r.data.status !== "saved") { flash(`${i ? `${i}장을 읽고 멈췄습니다. ` : ""}${SAY[r.data.status] ?? "자동으로 읽기를 멈췄습니다."}`, true); return; }
+			}
+			status.textContent = `사진 ${ids.length}장을 읽었습니다. 아래에서 사진과 비교하며 확인하세요.`;
+		}
+		const up = form(async (fd, f, b) => {
+			const photos = [...f.elements.photos.files];
+			if (!photos.length) return flash("사진을 골라 주세요.", true);
+			b.disabled = true;
+			// One draft per photo; the account and payment method last used are offered again.
+			const out = [];
+			for (const [i, photo] of photos.entries()) {
+				status.textContent = `사진 올리는 중… ${i + 1} / ${photos.length}`;
+				let receiptKey = null;
+				try { receiptKey = await uploadReceipt(photo); } catch { receiptKey = null; }
+				out.push({ clientId: newId(), file: photo.name, receiptKey, accountId: last().accountId ?? held, payMethod: last().payMethod ?? null,
+					sources: { account_id: "last", ...(last().payMethod ? { pay_method: "last" } : {}) },
+					flags: receiptKey ? null : ["사진을 올리지 못함: 다시 붙여 주세요"] });
+			}
+			const batch = `사진 · ${new Date().toISOString().slice(0, 16).replace("T", " ")}`;
+			for (let i = 0; i < out.length; i += 50) {
+				status.textContent = `초안 저장 중… ${Math.min(i + 50, out.length)} / ${out.length}`;
+				const r = await post("draft/add", { book, batch, drafts: out.slice(i, i + 50) });
+				if (r.data.status !== "saved") { b.disabled = false; status.textContent = "저장하지 못했습니다."; return flash("초안을 저장하지 못했습니다.", true); }
+			}
+			status.textContent = `초안 ${out.length}건을 만들었습니다.`;
+			await load();
+			if (fd.get("auto") === "on") {
+				const ids = (B.drafts ?? []).filter((d) => d.batch === batch && d.status === "pending" && d.receipt_key).map((d) => d.draft_id);
+				if (ids.length) { await readAll(ids); await load(); }
+			}
+		},
+		field("영수증·송금 캡처 사진 (여러 장 한 번에)", input({ type: "file", name: "photos", accept: "image/*", multiple: true }), true),
+		el("label", { class: "fin-check is-wide" }, el("input", { type: "checkbox", name: "auto", checked: true }), "사진에서 날짜·금액·거래처를 자동으로 읽기 (하루 무료 한도 안에서)"),
+		status, el("button", { class: "fin-btn is-primary" }, "올리기"));
+
+		const card = (d) => {
+			// What the treasurer has typed on this card survives a reload (e.g. another photo read meanwhile).
+			const typed = draftEdits.get(d.draft_id) ?? {};
+			d = { ...d, ...typed };
+			let src = {}; try { src = JSON.parse(d.sources ?? "{}") ?? {}; } catch {}
+			const tagOf = (col, label) => [label, typed[col] !== undefined ? null : src[col] === "photo" ? el("span", { class: "fin-src-tag" }, "사진에서 읽음")
+				: src[col] === "last" ? el("span", { class: "fin-src-tag is-last" }, "이전 선택 · 확인") : null];
+			const incomeDefault = d.direction === "income";
+			const dir = select("direction", [["expense", "지출 (나간 돈)"], ["income", "수입 (들어온 돈)"]], incomeDefault ? "income" : "expense");
+			const cat = select("category", []);
+			const setCats = () => { const list = dir.value === "income" ? INCOME : EXPENSE; fill(cat, list.map((c) => el("option", { value: c, selected: c === d.category || null }, c))); };
+			dir.addEventListener("change", setCats); setCats();
+			let photoKey = d.receipt_key;
+			const attach = input({ type: "file", accept: "image/*" });
+			attach.addEventListener("change", async () => {
+				const f = attach.files[0]; if (!f) return;
+				try { photoKey = await uploadReceipt(f); await act("draft/edit", { draftId: d.draft_id, receiptKey: photoKey }); } catch (err) { flash(err.message, true); }
+			});
+			const twinNote = el("p", { class: "fin-warn is-wide" });
+			const f = form(async (fd, f, b) => {
+				const cents = toCents(fd.get("cents"));
+				if (!cents) return flash("금액을 확인해 주세요.", true);
+				if (!photoKey) return flash("사진을 먼저 붙여 주세요.", true);
+				const r = await act("draft/book", { draftId: d.draft_id, clientId: f.dataset.cid ||= newId(), direction: fd.get("direction"), accountId: Number(fd.get("accountId")),
+					occurredOn: fd.get("occurredOn"), category: fd.get("category"), merchant: fd.get("merchant"), purpose: fd.get("purpose"), cents,
+					payMethod: fd.get("payMethod") || null, note: String(fd.get("note") ?? "").trim() || null, proof: fd.get("proof") }, b);
+				if (r.ok) { delete f.dataset.cid; draftEdits.delete(d.draft_id); remember({ accountId: Number(fd.get("accountId")), payMethod: fd.get("payMethod") || null }); }
+			},
+			field(tagOf("cents", "최종 결제액 ($)"), moneyInput("cents", d.cents ? (d.cents / 100).toFixed(2) : "")),
+			field(tagOf("occurred_on", "실제 거래일"), dateInput("occurredOn", d.occurred_on ?? "")), field(tagOf("direction", "수입 / 지출"), dir),
+			field(tagOf("account_id", "계좌"), accountSelect("accountId", d.account_id ?? last().accountId ?? held)),
+			field(tagOf("merchant", "거래처"), input({ name: "merchant", maxlength: "80", required: true, value: d.merchant ?? "", list: "fin-merchants" })),
+			field(tagOf("purpose", "내용"), input({ name: "purpose", maxlength: "120", required: true, value: d.purpose ?? "" })), field(tagOf("category", "분류"), cat),
+			field(tagOf("pay_method", "결제 방법"), select("payMethod", payOptions(), d.pay_method ?? last().payMethod ?? "")),
+			field("증빙", select("proof", PROOF_OPTIONS, d.proof ?? "receipt")),
+			field("메모", input({ name: "note", maxlength: "200", value: d.note ?? "" }), true),
+			twinNote,
+			el("div", { class: "fin-acts is-wide" }, el("button", { class: "fin-btn is-primary" }, "확인하고 기록"),
+				d.receipt_key && !(d.flags ?? "").includes("자동으로 읽음") ? btn("자동으로 읽기", (ev) => act("draft/read", { draftId: d.draft_id }, ev.currentTarget), "is-quiet") : null,
+				btn("버리기", () => askReason("초안 버리기", `${d.source_file ?? ""} · ${d.merchant ?? ""} ${d.cents ? money(d.cents) : ""}`, "이유 (예: 같은 결제의 다른 사진, 개인 거래)",
+					(reason, b2) => { draftEdits.delete(d.draft_id); return act("draft/drop", { draftId: d.draft_id, reason }, b2); }), "is-quiet")));
+			// Remember each field the treasurer changes (keyed like the draft's columns).
+			const COL = { cents: "cents", occurredOn: "occurred_on", direction: "direction", accountId: "account_id", merchant: "merchant", purpose: "purpose", category: "category", payMethod: "pay_method", note: "note", proof: "proof" };
+			const keep = (ev) => {
+				const n = ev.target.name, col = COL[n]; if (!col) return;
+				const v = ev.target.value;
+				const t = draftEdits.get(d.draft_id) ?? {};
+				t[col] = col === "cents" ? toCents(v) : col === "account_id" ? Number(v) : v;
+				draftEdits.set(d.draft_id, t);
+			};
+			f.addEventListener("input", keep); f.addEventListener("change", keep);
+			// Already in the ledger? (same day, amount and place)
+			const twin = () => {
+				const c = toCents(f.elements.cents.value), signed = f.elements.direction.value === "income" ? c : -c;
+				const t = B.entries.find((e) => !e.voided_at && e.occurred_on === f.elements.occurredOn.value && e.cents === signed && (e.merchant ?? "").trim().toLowerCase() === f.elements.merchant.value.trim().toLowerCase());
+				twinNote.textContent = t ? `장부에 같은 날·같은 금액·같은 거래처가 이미 있습니다: ${t.purpose ?? ""}. 같은 결제라면 '버리기'를 누르세요.` : "";
+				twinNote.hidden = !t;
+			};
+			f.addEventListener("input", twin); twin();
+			return el("div", { class: "fin-box fin-draft" },
+				el("div", {}, thumb(d.receipt_key), d.receipt_key ? null : el("label", { class: "fin-note" }, "사진 붙이기 ", attach), el("p", { class: "fin-muted" }, d.source_file ?? "")),
+				el("div", {}, d.flags ? el("p", { class: "fin-warn" }, `확인할 것: ${d.flags}`) : null, f));
+		};
+		return el("section", { class: "fin-drafts" },
+			pending.length ? [el("div", { class: "fin-h2row" }, el("h2", {}, `검토할 초안 ${pending.length}건`)),
+				el("p", { class: "fin-muted" }, "사진과 칸을 비교해서 맞으면 '확인하고 기록', 틀리면 고친 뒤 기록하세요. 기록하기 전에는 잔액에 들어가지 않습니다."),
+				pending.map(card)] : null,
+			el("details", { class: "fin-more", open: !pending.length && !done.length && !B.entries.length || null }, el("summary", {}, "+ 사진으로 한 번에 넣기 (영수증·송금 캡처 여러 장)"),
+				el("ol", { class: "fin-steps" },
+					el("li", {}, "영수증 사진과 은행·Zelle·Venmo 송금 캡처를 여러 장 고르고 '올리기'를 누릅니다. 사진마다 초안이 하나씩 생깁니다."),
+					el("li", {}, "'자동으로 읽기'를 켜 두면 날짜·금액·거래처를 미리 채워 둡니다. 하루 한도를 넘으면 칸이 빈 채로 남으니 직접 채우면 됩니다."),
+					el("li", {}, "위의 '검토할 초안'에서 사진과 칸을 비교하고 '확인하고 기록'. '사진에서 읽음'·'이전 선택' 표시가 있는 칸은 특히 꼭 확인하세요. 계좌와 수입/지출은 사람이 정합니다."),
+					el("li", {}, "영수증에 소계·세금·팁이 함께 있으면 최종 결제액(카드에서 실제로 나간 금액)을 적습니다. 같은 결제의 사진이 두 장이면 하나는 '버리기'."),
+					el("li", {}, "회비·정산 송금·SORF 환급 사진은 여기 말고 각자 화면(회비·정산·SORF)에서 처리하고, 초안은 '버리기'로 정리합니다.")),
+				up),
+			done.length ? el("details", { class: "fin-more" }, el("summary", {}, `처리한 초안 ${done.length}건`),
+				table(["파일", "상태", "처리한 사람", "이유"], done.map((d) => el("tr", {}, td(d.source_file ?? ""), td(d.status === "booked" ? "기록함" : "버림"), td(`${d.decided_by ?? ""} ${d.decided_at?.slice(0, 10) ?? ""}`), td(d.drop_reason ?? ""))))) : null,
+		);
+	}
+
+	// ---------- 회비 ----------
+
+	function dues() {
+		const list = B.dues;
+		const by = (s) => list.filter((d) => d.status === s);
+		const sum = (rows) => rows.reduce((s, d) => s + d.cents, 0);
+		const date = dateInput("paidOn"), acct = accountSelect(), how = select("payMethod", payOptions(), "Zelle"), note = input({ name: "note", maxlength: "200", placeholder: "예: 1차 확인" });
+		const common = () => ({ accountId: Number(acct.value), occurredOn: date.value, payMethod: how.value || null, note: note.value.trim() || null });
+		const picked = new Set();
+		const bulkBtn = btn("선택한 0명 납부 확인", async (ev) => {
+			if (!picked.size) return flash("확인할 사람을 체크해 주세요.", true);
+			const who = list.filter((d) => picked.has(d.member_id));
+			const c = common();
+			confirmDialog("한 번에 납부 확인", `${who.length}명 · 총 ${money(sum(who))} · ${c.occurredOn} · ${acct.selectedOptions[0]?.textContent ?? ""}${c.payMethod ? ` · ${c.payMethod}` : ""}\n${who.map((d) => d.name).join(", ")}\n\n같은 날 같은 계좌로 들어온 사람만 함께 확인하세요. 날짜나 계좌가 다르면 따로 확인합니다.`,
+				`${who.length}명 확인`, async (yb) => {
+					const r = await act("dues/pay-many", { ...c, members: [...picked].map((memberId) => ({ memberId, clientId: newId() })) }, yb);
+					if (r.ok) flash(`${r.data.count ?? who.length}명의 회비를 수입으로 기록했습니다.`);
+				});
+		}, "is-primary");
+		const updateBulk = () => { bulkBtn.textContent = `선택한 ${picked.size}명 납부 확인`; };
+		const checkAll = el("input", { type: "checkbox", "aria-label": "전체 선택" });
+		checkAll.addEventListener("change", () => {
+			for (const c of document.querySelectorAll(".fin-due-pick")) { c.checked = checkAll.checked; c.dispatchEvent(new Event("change")); }
+		});
+		const unpaid = by("unpaid").map((d) => el("tr", {},
+			td((() => { const c = el("input", { type: "checkbox", class: "fin-due-pick", "aria-label": `${d.name} 선택` }); c.addEventListener("change", () => { c.checked ? picked.add(d.member_id) : picked.delete(d.member_id); updateBulk(); }); return c; })()),
+			td(d.name), td(money(d.cents), "num"), td(el("div", { class: "fin-acts" },
+			btn("납부 확인", (ev) => act("dues/pay", { memberId: d.member_id, clientId: newId(), ...common() }, ev.currentTarget), "is-primary"),
+			btn("금액 바꾸기", () => openDialog(`${d.name} 회비 금액`, form(async (fd, _f, b) => { const v = toCents(fd.get("cents")); if (!v) return flash("금액을 확인해 주세요.", true); await act("dues/amount", { memberId: d.member_id, cents: v }, b); },
+				field("회비 ($)", moneyInput("cents", (d.cents / 100).toFixed(2))), el("div", { class: "fin-acts is-wide" }, el("button", { class: "fin-btn is-primary" }, "저장"), btn("닫기", closeDialog, "is-quiet")))), "is-quiet"),
+			btn("면제", (ev) => act("dues/waive", { memberId: d.member_id, waived: true }, ev.currentTarget), "is-quiet"),
+			btn("명단에서 빼기", () => openDialog(`${d.name}을(를) 회비 명단에서 뺄까요?`, el("p", { class: "fin-note" }, "잘못 추가한 경우에만 쓰세요. 한 번이라도 납부 확인된 적이 있으면 뺄 수 없습니다."),
+				el("div", { class: "fin-acts" }, btn("빼기", (ev) => act("dues/remove", { memberId: d.member_id }, ev.currentTarget), "is-danger"), btn("닫기", closeDialog, "is-quiet"))), "is-quiet"),
+		))));
+		const payEntry = new Map(B.entries.filter((e) => e.source === "dues" && !e.voided_at).map((e) => [e.dues_member_id, e]));
+		const paid = by("paid").map((d) => el("tr", {}, td(d.name), td(money(d.cents), "num"), td([d.paid_on, payEntry.get(d.member_id)?.pay_method ? ` · ${payEntry.get(d.member_id).pay_method}` : ""].join("")),
+			td(btn("확인 취소", () => askReason("납부 확인 취소", `${d.name} · ${money(d.cents)} · ${d.paid_on}`, "취소하는 이유 (예: 다른 사람으로 잘못 누름)",
+				(reason, b) => act("dues/unpay", { memberId: d.member_id, reason }, b)), "is-quiet"))));
+		const waived = by("waived").map((d) => el("tr", {}, td(d.name), td(btn("면제 해제", (ev) => act("dues/waive", { memberId: d.member_id, waived: false }, ev.currentTarget), "is-quiet"))));
+		const listed = new Set(list.map((d) => d.name));
+		const picks = PLAYERS.filter((p) => !listed.has(p.name));
+		const addForm = form(async (fd, f, b) => {
+			const members = [...f.querySelectorAll("input[name=p]:checked")].map((c) => ({ name: c.dataset.name, playerId: c.value }));
+			const typed = String(fd.get("typed") ?? "").split(/[\n,]/).map((s) => s.trim()).filter(Boolean).map((name) => ({ name }));
+			if (!members.length && !typed.length) return flash("추가할 사람을 골라 주세요.", true);
+			await act("dues/add", { members: [...members, ...typed] }, b);
+		},
+		el("div", { class: "fin-picks" }, picks.map((p) => el("label", {}, el("input", { type: "checkbox", name: "p", value: p.id, "data-name": p.name }), p.name))),
+		field("선수가 아닌 회원 (쉼표로 여러 명)", input({ name: "typed", maxlength: "400", placeholder: "예: 김OO, 이OO" }), true),
+		el("button", { class: "fin-btn is-primary" }, "명단에 추가"));
+		return [
+			guide("돈이 들어온 것을 은행에서 확인한 뒤, 받은 날·계좌·결제 방법을 고르고 그 사람 옆 '납부 확인'을 누르세요. 장부에 수입이 한 번 기록됩니다.",
+				"여러 명을 한 번에 처리하려면 이름 앞 칸을 체크하고 '선택한 N명 납부 확인'을 누르세요. 같은 날, 같은 계좌로 들어온 사람만 묶으세요. 누르기 전에 인원·합계·날짜·계좌를 한 번 더 보여 줍니다.",
+				"두 번 눌러도 한 번만 기록됩니다.",
+				"잘못 눌렀으면 '확인 취소'를 누르고 이유를 적으세요. 미확인으로 돌아가고 장부의 그 수입만 취소됩니다.",
+				"금액이 다른 사람(할인 등)은 '금액 바꾸기', 회비를 받지 않기로 한 사람은 '면제'를 누르세요.",
+				"새 회원은 아래 '+ 회비 명단에 추가'에서 선수 명단으로 고르거나 이름을 직접 적습니다. 기본 회비는 설정에서 바꿉니다."),
+			el("div", { class: "fin-cards" },
+				card(`납부 확인 ${by("paid").length}명`, money(sum(by("paid")))), card(`아직 미확인 ${by("unpaid").length}명`, money(sum(by("unpaid")))),
+				card(`면제 ${by("waived").length}명`, "—"), card("기본 회비", money(B.book.default_dues_cents))),
+			el("div", { class: "fin-form is-dues" }, field("돈을 받은 날", date), field("받은 계좌", acct), field("결제 방법", how), field("메모 (선택)", note)),
+			el("div", { class: "fin-h2row" }, el("h2", {}, `아직 미확인 ${by("unpaid").length}명`),
+				by("unpaid").length ? el("div", { class: "fin-acts" }, bulkBtn) : null),
+			unpaid.length ? el("div", { class: "fin-scroll" }, el("table", { class: "fin-table" },
+				el("thead", {}, el("tr", {}, el("th", {}, checkAll), el("th", {}, "회원"), el("th", { class: "num" }, "회비"), el("th", {}, "처리"))), el("tbody", {}, unpaid)))
+				: el("p", { class: "fin-muted" }, list.length ? "모두 확인했습니다." : "회비 명단이 비어 있습니다. 아래에서 추가해 주세요."),
+			el("h2", {}, "납부 확인 완료"), table(["회원", "$납부액", "받은 날·방법", "처리"], paid),
+			waived.length ? [el("h2", {}, "면제"), table(["회원", "처리"], waived)] : null,
+			el("details", { class: "fin-more", open: !list.length || null }, el("summary", {}, "+ 회비 명단에 추가"), addForm),
+		];
+	}
+
+	// ---------- 정산 ----------
+
+	const STAGE = { review: "검토 대기", to_pay: "송금 대기", paid: "송금 완료", rejected: "반려", withdrawn: "철회", carried: "다음 학기로 이어짐" };
+	function requestForm() {
+		return form(async (fd, f, b) => {
+			const cents = toCents(fd.get("cents"));
+			const file = fd.get("receipt");
+			if (!cents) return flash("금액을 확인해 주세요.", true);
+			if (!file?.size) return flash("영수증 사진을 붙여 주세요.", true);
+			b.disabled = true;
+			let receiptKey;
+			try { receiptKey = await uploadReceipt(file); } catch (err) { b.disabled = false; return flash(err.message, true); }
+			const r = await act("reimb", { clientId: f.dataset.cid ||= newId(), purchaseDate: fd.get("purchaseDate"), merchant: fd.get("merchant"),
+				purpose: fd.get("purpose"), category: fd.get("category"), cents, receiptKey }, b);
+			if (r.ok) { delete f.dataset.cid; f.reset(); }
+		},
+		field("내가 결제한 날", dateInput("purchaseDate")), field("구매처", input({ name: "merchant", maxlength: "80", placeholder: "예: Target", required: true })),
+		field("구매 내용", input({ name: "purpose", maxlength: "120", placeholder: "예: 경기용 물 2박스", required: true })), field("분류", select("category", EXPENSE.map((c) => [c, c]))),
+		field("금액 ($)", moneyInput("cents")), field("영수증 사진", input({ type: "file", name: "receipt", accept: "image/*", required: true })),
+		el("button", { class: "fin-btn is-primary" }, "정산 요청"));
+	}
+	function requests() {
+		const intro = [el("p", { class: "fin-muted" }, "동아리 일로 내 돈으로 결제했으면 영수증 사진과 함께 올려 주세요. 회계 담당이 확인 후 돈을 보내 드립니다. 계좌번호나 카드번호는 적지 마세요."), requestForm()];
+		if (!FULL()) {
+			return [el("h2", {}, "내 돈으로 결제한 것 정산 요청"), ...intro, el("h2", {}, "내 요청"), table(["결제일", "내용", "$금액", "상태", "영수증", ""], (B?.mine ?? []).map((r) => el("tr", {},
+				td(r.purchase_date), td(`${r.merchant} · ${r.purpose}`), td(money(r.cents), "num"),
+				td(`${STAGE[r.stage]}${r.paid_on ? ` · ${r.paid_on}` : ""}${r.decision_note ? ` · ${r.decision_note}` : ""}`), td(receiptLink(r.receipt_key)),
+				td(r.stage === "review" ? btn("철회", (ev) => act("reimb/withdraw", { reqId: r.req_id }, ev.currentTarget), "is-quiet") : ""))), "아직 요청이 없습니다.")];
+		}
+		const payDate = dateInput("paidOn"), acct = accountSelect();
+		const evName = new Map(B.events.map((x) => [x.event_id, x.name]));
+		const grName = new Map(B.grants.map((x) => [x.grant_id, x.label]));
+		const tags = (r) => [r.event_id ? `행사: ${evName.get(r.event_id)}` : null, r.grant_id ? `SORF: ${grName.get(r.grant_id)}` : null].filter(Boolean).join(" · ");
+		const row = (r, actions) => el("tr", {}, td(r.requester_name), td(r.purchase_date), td([`${r.merchant} · ${r.purpose}`, tags(r) ? el("small", { class: "fin-src" }, tags(r)) : null]),
+			td(r.category), td(money(r.cents), "num"), td(receiptLink(r.receipt_key)), td(actions));
+		const by = (s) => B.requests.filter((r) => r.stage === s);
+		const editReq = (r) => btn("고치기", () => openDialog("정산 요청 고치기", el("p", { class: "fin-note" }, `${r.requester_name}의 요청입니다. 영수증과 다르게 적힌 부분만 고치세요. 원래 내용과 이유가 기록에 남고, 요청한 사람 화면에도 고친 내용이 보입니다.`),
+			form(async (fd, _f, b) => {
+				const cents = toCents(fd.get("cents"));
+				if (!cents) return flash("금액을 확인해 주세요.", true);
+				await act("reimb/edit", { reqId: r.req_id, purchaseDate: fd.get("purchaseDate"), merchant: fd.get("merchant"), purpose: fd.get("purpose"), category: fd.get("category"), cents, reason: String(fd.get("reason")).trim() }, b);
+			}, field("결제일", dateInput("purchaseDate", r.purchase_date)), field("구매처", input({ name: "merchant", value: r.merchant, maxlength: "80", required: true })),
+			field("구매 내용", input({ name: "purpose", value: r.purpose, maxlength: "120", required: true })), field("분류", select("category", EXPENSE.map((c) => [c, c]), r.category)),
+			field("금액 ($)", moneyInput("cents", (r.cents / 100).toFixed(2))), field("고치는 이유 (기록에 남습니다)", el("textarea", { name: "reason", rows: "2", maxlength: "200", required: true }), true),
+			el("div", { class: "fin-acts is-wide" }, el("button", { class: "fin-btn is-primary" }, "저장"), receiptLink(r.receipt_key), btn("닫기", closeDialog, "is-quiet")))), "is-quiet");
+		const reject = (r) => btn("반려", () => askReason("정산 반려", `${r.requester_name} · ${r.merchant} · ${money(r.cents)}`, "반려 이유 (요청한 사람에게 보입니다)",
+			(note, b) => act("reimb/reject", { reqId: r.req_id, note }, b)), "is-quiet");
+		const review = by("review").map((r) => row(r, el("div", { class: "fin-acts" },
+			btn("검토 후 승인", () => openDialog("정산 승인", el("p", { class: "fin-note" }, `${r.requester_name} · ${r.purchase_date} · ${r.merchant} · ${r.purpose} · ${money(r.cents)}`),
+				el("p", { class: "fin-note" }, "영수증의 날짜·금액·구매처가 요청과 같은지 확인한 뒤 승인하세요. 승인만으로는 장부가 바뀌지 않습니다."),
+				form(async (fd, _f, b) => act("reimb/approve", { reqId: r.req_id, grantId: numOrNull(fd.get("g")), itemId: numOrNull(fd.get("i")), eventId: numOrNull(fd.get("e")) }, b),
+					field("SORF 물품을 산 거라면 (해당되면)", select("i", [["", "해당 없음"], ...B.grants.filter((g) => !g.cancelled_at).flatMap((g) => g.items.filter((it) => it.stage === "to_buy").map((it) => [it.item_id, `${g.label} · ${it.name}`]))])),
+					field("SORF 신청 (물품이 아니라 신청 전체에 해당하면)", select("g", grantOptions())), field("행사 (해당되면)", select("e", eventOptions())),
+					el("div", { class: "fin-acts is-wide" }, el("button", { class: "fin-btn is-primary" }, "승인"), receiptLink(r.receipt_key), btn("닫기", closeDialog, "is-quiet")))), "is-primary"),
+			editReq(r), reject(r))));
+		const toPay = by("to_pay").map((r) => row(r, el("div", { class: "fin-acts" },
+			btn(`${money(r.cents)} 송금 완료 기록`, (ev) => act("reimb/pay", { reqId: r.req_id, accountId: Number(acct.value), occurredOn: payDate.value, clientId: newId(), seenCents: r.cents, seenVersion: r.version }, ev.currentTarget), "is-primary"),
+			editReq(r), reject(r))));
+		const done = by("paid").map((r) => row(r, el("div", { class: "fin-acts" }, `송금 ${r.paid_on}`,
+			btn("송금 완료 취소", () => askReason("송금 완료 취소", "장부에서 '송금 완료'를 되돌려 송금 대기로 바꿉니다. 실제로 보낸 돈은 되돌리지 않습니다.", "취소하는 이유",
+				(reason, b) => act("reimb/unpay", { reqId: r.req_id, reason }, b)), "is-quiet"))));
+		const closed = B.requests.filter((r) => ["rejected", "withdrawn"].includes(r.stage)).map((r) => row(r, `${STAGE[r.stage]}${r.decision_note ? ` · ${r.decision_note}` : ""}`));
+		const head = ["신청자", "결제일", "내용", "분류", "$금액", "영수증", "처리"];
+		return [
+			guide("운영진이 자기 돈으로 결제한 것을 돌려주는 곳입니다. 검토 대기 → 승인 → 실제로 돈을 보낸 뒤 '송금 완료' 순서입니다.",
+				"승인할 때 영수증을 열어 날짜·금액·구매처가 맞는지 확인하세요. 행사나 SORF 항목에 해당하면 승인할 때 고릅니다.",
+				"'송금 완료'는 Zelle 등으로 실제 돈을 보낸 뒤에 누르세요. 그때 장부에 지출이 한 번 기록됩니다(보낸 날, 보낸 계좌).",
+				"송금 완료를 잘못 눌렀으면 '송금 완료 취소'로 송금 대기로 돌립니다. 장부만 고치는 것이고 실제 송금은 되돌리지 않습니다.",
+				"맞지 않는 요청은 이유를 적어 반려합니다. 요청한 사람은 자기 화면에서 이유를 봅니다."),
+			el("h2", {}, `검토 대기 ${review.length}`), table(head, review),
+			el("h2", {}, `송금 대기 ${toPay.length}`),
+			el("div", { class: "fin-form is-inline" }, field("실제로 돈을 보낸 날", payDate), field("보낸 계좌", acct)),
+			table(head, toPay),
+			el("h2", {}, "송금 완료"), table(head, done),
+			closed.length ? el("details", { class: "fin-more" }, el("summary", {}, `반려·철회 ${closed.length}`), table(head, closed)) : null,
+			el("details", { class: "fin-more" }, el("summary", {}, "+ 내 정산 요청 올리기"), intro),
+		];
+	}
+
+	// ---------- SORF ----------
+
+	const ISTAGE = { requested: "결과 대기", denied: "거절", to_buy: "구매 전", buying: "정산 요청으로 구매 중", bought: "구매함", refund_requested: "환급 신청함", refund_partial: "일부 환급", refunded: "환급 끝", carried: "다음 학기로 이어짐" };
+	function grants() {
+		const live = B.grants.filter((g) => !g.cancelled_at);
+		const sum = (k) => live.reduce((s, g) => s + (g[k] ?? 0), 0);
+		const acct = new Map(B.accounts.map((a) => [a.account_id, a.name]));
+		const close = el("div", { class: "fin-acts is-wide" });
+		const actions = (...b) => el("div", { class: "fin-acts is-wide" }, ...b, btn("닫기", closeDialog, "is-quiet"));
+		const tick = (on, text) => el("span", { class: on ? "fin-tick is-on" : "fin-tick" }, on ? `✓ ${text}` : text);
+
+		function editItem(it, focus) {
+			const dec = select("decision", [["pending", "결과 대기"], ["approved", "승인"], ["denied", "거절"]], focus === "decide" && it.decision === "pending" ? "approved" : it.decision);
+			const appr = field("승인된 금액 ($)", input({ name: "approved", inputmode: "decimal", value: it.approved_cents != null ? (it.approved_cents / 100).toFixed(2) : (it.requested_cents / 100).toFixed(2) }));
+			const asked = field("환급 신청한 날 (아직이면 비움)", input({ type: "date", name: "asked", value: focus === "asked" && !it.refund_requested_on ? today() : it.refund_requested_on }));
+			const sync = () => { appr.hidden = asked.hidden = dec.value !== "approved"; };
+			dec.addEventListener("change", sync); sync();
+			openDialog(focus === "asked" ? `${it.name} · 환급 신청 기록` : focus === "decide" ? `${it.name} · 승인 결과` : `${it.name} 고치기`, form(async (fd, _f, b) => {
+				const requested = toCents(fd.get("requested"));
+				const approved = fd.get("decision") === "approved" ? toCents(fd.get("approved")) : null;
+				if (!requested || (fd.get("decision") === "approved" && approved == null)) return flash("금액을 확인해 주세요.", true);
+				await act("item/edit", { itemId: it.item_id, name: fd.get("name"), requested, decision: fd.get("decision"), approved, refundRequestedOn: fd.get("asked") || null }, b);
+			}, field("물품", input({ name: "name", value: it.name, maxlength: "80", required: true })), field("신청 금액 ($)", moneyInput("requested", (it.requested_cents / 100).toFixed(2))),
+			field("결과", dec), appr, asked,
+			el("p", { class: "fin-note is-wide" }, "이미 구매한 물품은 거절이나 결과 대기로 되돌릴 수 없습니다. 바뀐 내용은 변경 기록에 남습니다."), actions(el("button", { class: "fin-btn is-primary" }, "저장"))));
+		}
+		function buyItem(it) {
+			const f = form(async (fd, f, b) => {
+				const cents = toCents(fd.get("cents")), file = fd.get("receipt");
+				if (!cents) return flash("금액을 확인해 주세요.", true);
+				if (!file?.size) return flash("영수증 사진을 붙여 주세요.", true);
+				b.disabled = true;
+				let receiptKey; try { receiptKey = await uploadReceipt(file); } catch (err) { b.disabled = false; return flash(err.message, true); }
+				const r = await act("item/buy", { itemId: it.item_id, cents, accountId: Number(fd.get("accountId")), occurredOn: fd.get("occurredOn"), category: fd.get("category"),
+					merchant: fd.get("merchant"), receiptKey, clientId: f.dataset.cid ||= newId() }, b);
+				if (r.ok) delete f.dataset.cid;
+			}, field("산 날", dateInput("occurredOn")), field("낸 계좌", accountSelect()), field("분류", select("category", EXPENSE.map((c) => [c, c]), "장비")),
+			field("구매처", input({ name: "merchant", maxlength: "80", placeholder: "예: Amazon", required: true })), field("실제로 낸 금액 ($)", moneyInput("cents", ((it.approved_cents ?? it.requested_cents) / 100).toFixed(2))),
+			field("영수증 사진 (필수, 환급 신청에도 씁니다)", input({ type: "file", name: "receipt", accept: "image/*", required: true })), actions(el("button", { class: "fin-btn is-primary" }, "구매 기록")));
+			openDialog(`${it.name} · 동아리 돈으로 구매`, el("p", { class: "fin-note" }, "장부에 지출로 들어갑니다. 운영진이 자기 돈으로 샀다면 이 버튼 대신 정산 요청을 받고, 승인할 때 이 물품을 고르세요."), f);
+		}
+		function refund(g, preset) {
+			// Only approved, bought items; each gets its share of the deposit (filled with what is still owed).
+			const can = g.items.filter((it) => it.decision === "approved" && it.bought_cents > 0 && !it.refund_closed && it.stage !== "refunded" || preset === it.item_id);
+			const total = moneyInput("cents");
+			const sumLine = el("p", { class: "fin-say is-wide" });
+			const rows = can.map((it) => {
+				const owed = Math.max(it.bought_cents - it.received_cents, 0);
+				const box = el("input", { type: "checkbox", checked: (preset ? preset === it.item_id : it.stage === "refund_requested") || null });
+				const part = el("input", { inputmode: "decimal", value: (owed / 100).toFixed(2), class: "fin-part", "aria-label": `${it.name} 몫` });
+				return { it, box, part, node: el("label", { class: "fin-partrow" }, box, el("span", {}, `${it.name} · 구매 ${money(it.bought_cents)}${it.received_cents ? ` · 이미 받음 ${money(it.received_cents)}` : ""}`), part) };
+			});
+			const update = () => {
+				const on = rows.filter((r) => r.box.checked);
+				const parts = on.reduce((t, r) => t + (toCents(r.part.value) ?? 0), 0), c = toCents(total.value) ?? 0;
+				sumLine.textContent = !on.length ? (c ? `${money(c)} · 물품을 고르지 않은 입금` : "들어온 금액을 적고, 어느 물품의 환급인지 고르세요.")
+					: `물품 몫 합계 ${money(parts)} / 들어온 금액 ${money(c)}${parts === c ? " · 맞음" : " · 같아야 기록됩니다"}`;
+				sumLine.className = `fin-say is-wide${on.length && parts !== c ? " is-warn" : ""}`;
+			};
+			const f = form(async (fd, f, b) => {
+				const cents = toCents(fd.get("cents"));
+				if (!cents) return flash("금액을 확인해 주세요.", true);
+				const parts = rows.filter((r) => r.box.checked).map((r) => ({ itemId: r.it.item_id, cents: toCents(r.part.value) }));
+				if (parts.some((p) => !p.cents)) return flash("물품별 몫을 확인해 주세요.", true);
+				if (parts.length && parts.reduce((t, p) => t + p.cents, 0) !== cents) return flash("물품별 몫의 합계가 들어온 금액과 같아야 합니다.", true);
+				const r = await act("grant/receipt", { grantId: g.grant_id, cents, accountId: Number(fd.get("accountId")), occurredOn: fd.get("occurredOn"), parts, clientId: f.dataset.cid ||= newId() }, b);
+				if (r.ok) delete f.dataset.cid;
+			}, field("KICKS 계좌에 돈이 들어온 날", dateInput("occurredOn")), field("들어온 계좌", accountSelect("accountId", B.accounts.find((a) => a.kind !== "bank")?.account_id)), field("들어온 금액 ($)", total),
+			el("fieldset", { class: "fin-pickitems is-wide" }, el("legend", {}, "어느 물품의 환급인가요? 물품마다 받은 몫을 적으세요 (덜 받았으면 받은 만큼만)"),
+				rows.length ? rows.map((r) => r.node) : el("p", { class: "fin-muted" }, "환급 받을 물품이 없습니다. 승인되고 구매 기록이 있는 물품만 고를 수 있습니다.")),
+			sumLine,
+			el("p", { class: "fin-note is-wide" }, "SORF 환급은 KICKS 돈을 보관하는 개인 계좌로 들어옵니다. 은행에서 실제로 들어온 것을 확인한 날, 그 계좌로 기록하세요."),
+			actions(el("button", { class: "fin-btn is-primary" }, "KICKS 계좌 입금 기록")));
+			f.addEventListener("input", update); f.addEventListener("change", update); update();
+			openDialog(`${g.label} · 환급 입금`, f);
+		}
+		function closeRefund(it) {
+			askReason(`${it.name} · 환급 끝내기`, `구매 ${money(it.bought_cents)} 중 ${money(it.received_cents)}을 받았습니다. 나머지 ${money(Math.max(it.bought_cents - it.received_cents, 0))}은 받지 않는 것으로 확정합니다. 확인된 경우에만 누르세요.`,
+				"이유 (예: SOFC가 영수증 일부만 인정)", (reason, b) => act("item/refund-close", { itemId: it.item_id, reason }, b));
+		}
+		function itemActions(it, g) {
+			const edit = btn("고치기", () => editItem(it), "is-quiet");
+			switch (it.stage) {
+				case "requested": return el("div", { class: "fin-acts" }, btn("결과 기록", () => editItem(it, "decide"), "is-primary"), edit,
+					it.has_history ? null : btn("빼기", (ev) => act("item/remove", { itemId: it.item_id }, ev.currentTarget), "is-quiet"));
+				case "denied": return el("div", { class: "fin-acts" }, edit);
+				case "to_buy": return el("div", { class: "fin-acts" }, btn("구매 기록", () => buyItem(it), "is-primary"), edit);
+				case "buying": return el("div", { class: "fin-acts" }, btn("정산 화면 보기", () => goTo("requests"), "is-quiet"));
+				case "bought": return el("div", { class: "fin-acts" }, btn("환급 신청함", () => editItem(it, "asked"), "is-primary"), btn("KICKS 계좌 입금 기록", () => refund(g, it.item_id), "is-quiet"), edit);
+				case "refund_requested": return el("div", { class: "fin-acts" }, btn("KICKS 계좌 입금 기록", () => refund(g, it.item_id), "is-primary"), edit);
+				case "refund_partial": return el("div", { class: "fin-acts" }, btn("나머지 입금 기록", () => refund(g, it.item_id), "is-primary"), btn("나머지 안 나옴 확정", () => closeRefund(it), "is-quiet"));
+				default: return it.refund_closed
+					? el("div", { class: "fin-acts" }, el("span", { class: "fin-muted" }, `끝 · ${money(it.shortfall_cents)} 덜 받음 · ${it.refund_close_reason ?? ""}`),
+						btn("다시 열기", () => askReason(`${it.name} · 환급 다시 열기`, "나머지가 들어올 예정이면 다시 엽니다.", "이유", (reason, b) => act("item/refund-close", { itemId: it.item_id, reason, open: true }, b)), "is-quiet"))
+					: el("span", { class: "fin-muted" }, `환급 ${it.refunded_on}`);
+			}
+		}
+		const blocks = B.grants.map((g) => {
+			const ins = B.entries.filter((e) => e.grant_id === g.grant_id);
+			const addItem = form(async (fd, f, b) => {
+				const requested = toCents(fd.get("requested"));
+				if (!requested) return flash("금액을 확인해 주세요.", true);
+				const r = await act("item/add", { grantId: g.grant_id, name: fd.get("name"), requested, clientId: f.dataset.cid ||= newId() }, b);
+				if (r.ok) { delete f.dataset.cid; f.reset(); }
+			}, field("물품", input({ name: "name", maxlength: "80", placeholder: "예: 풋살공 10개", required: true })), field("신청 금액 ($)", moneyInput("requested")), el("button", { class: "fin-btn is-primary" }, "물품 추가"));
+			const c = g.counts;
+			return el("div", { class: `fin-box${g.cancelled_at ? " is-void" : ""}` },
+				el("div", { class: "fin-box-head" }, el("b", {}, g.label),
+					el("span", { class: "fin-pill" }, g.cancelled_at ? "취소" : g.stage === "done" ? "모두 끝남" : `물품 ${g.items.length}개`)),
+				el("p", { class: "fin-nums" }, `신청 ${money(g.requested_cents)} · 승인 ${money(g.approved_cents)} · 우리 돈으로 산 것 ${money(g.bought_cents)} · 환급 받음 ${money(g.received_cents)}`
+					+ (g.refund_waiting_cents ? ` · 구매액 기준 환급 대기 ${money(g.refund_waiting_cents)}` : "")),
+				g.items.length ? el("p", { class: "fin-muted" }, [["결과 대기", c.requested], ["구매 전", c.to_buy + c.buying], ["환급 신청 전", c.bought], ["환급 대기", c.refund_requested], ["일부 환급", c.refund_partial], ["끝", c.refunded], ["거절", c.denied]]
+					.filter(([, n]) => n).map(([t, n]) => `${t} ${n}`).join(" · ")) : null,
+				table(["물품", "$신청", "승인", "구매", "환급 신청", "환급", "처리"], g.items.map((it) => el("tr", { class: it.stage === "denied" ? "is-void" : null },
+					td(it.name), td(money(it.requested_cents), "num"),
+					td(it.decision === "pending" ? tick(false, "대기") : it.decision === "denied" ? "✗ 거절" : tick(true, money(it.approved_cents))),
+					td(it.decision !== "approved" ? "—" : it.bought_cents ? tick(true, `${money(it.bought_cents)} · ${it.bought_on}`) : tick(false, it.stage === "buying" ? "정산 중" : "아직")),
+					td(it.decision !== "approved" ? "—" : (it.refund_requested_on ? tick(true, it.refund_requested_on) : it.stage === "refunded" ? "날짜 기록 없음" : tick(false, "아직"))),
+					td(it.decision !== "approved" ? "—" : it.received_cents ? tick(it.stage === "refunded", `${money(it.received_cents)} / ${money(it.bought_cents)}`) : tick(false, "아직")),
+					td(g.cancelled_at ? "" : itemActions(it, g)))), "아직 물품이 없습니다. 아래에서 신청한 물품을 추가하세요."),
+				ins.length ? el("details", { class: "fin-more" }, el("summary", {}, `환급 입금 ${ins.length}건 보기`),
+					table(["들어온 날", "계좌", "$금액", "물품별 몫", "처리"], ins.map((e) => {
+					const r = g.refunds.find((x) => x.entry_id === e.entry_id);
+					return el("tr", { class: e.voided_at ? "is-void" : null }, td(e.occurred_on), td(acct.get(e.account_id)), td(money(e.cents), "num"),
+						td(r?.parts.length ? r.parts.map((p) => `${p.name} ${money(p.cents)}`).join(" · ") : "물품 지정 없음"),
+						td(entryActions(e)));
+				}))) : null,
+				g.items.some((it) => it.stage === "refund_partial") && !g.cancelled_at ? el("p", { class: "fin-warn" }, "일부만 환급된 물품이 있습니다. 나머지가 들어오면 '나머지 입금 기록', 더 나오지 않기로 확인됐으면 '나머지 안 나옴 확정'을 누르세요.") : null,
+				g.cancelled_at ? null : [
+					el("details", { class: "fin-more", open: !g.items.length || null }, el("summary", {}, "+ 물품 추가"), addItem),
+					el("div", { class: "fin-acts" },
+						btn("KICKS 계좌 입금 기록", () => refund(g), "is-primary"),
+						btn("신청 이름 고치기", () => openDialog("신청 이름", form(async (fd, _f, b) => act("grant/edit", { grantId: g.grant_id, label: fd.get("label") }, b),
+							field("신청 이름", input({ name: "label", value: g.label, maxlength: "80", required: true })), actions(el("button", { class: "fin-btn is-primary" }, "저장"))))),
+						g.has_history ? null : btn("신청 취소", () => openDialog(`${g.label}을(를) 취소할까요?`, el("div", { class: "fin-acts" }, btn("취소", (ev) => act("grant/cancel", { grantId: g.grant_id }, ev.currentTarget), "is-danger"), btn("닫기", closeDialog, "is-quiet"))), "is-quiet")),
+				],
+			);
+		});
+		const add = form(async (fd, f, b) => {
+			const r = await act("grant/create", { clientId: f.dataset.cid ||= newId(), label: fd.get("label") }, b);
+			if (r.ok) { delete f.dataset.cid; f.reset(); }
+		}, field("신청 이름", input({ name: "label", maxlength: "80", placeholder: "예: SP27 SORF 1차", required: true })), el("button", { class: "fin-btn is-primary" }, "신청 만들기"));
+		return [
+			guide("SORF에 신청한 물품을 하나씩 체크하는 목록입니다. 물품마다 신청 → 승인 결과 → 우리 돈으로 구매 → 환급 신청 → 환급 받음 순서로 진행합니다.",
+				"1) '+ 새 SORF 신청'으로 신청을 만들고, 신청한 물품과 금액을 하나씩 추가합니다.",
+				"2) 결과가 나오면 물품마다 '결과 기록'에서 승인(승인 금액) 또는 거절을 고릅니다. 승인만으로는 잔액이 바뀌지 않습니다.",
+				"3) 승인된 물품을 동아리 돈으로 사면 '구매 기록'(산 날·금액·영수증). 장부에 지출로 들어갑니다. 운영진이 자기 돈으로 샀다면 정산 요청을 승인할 때 이 물품을 고르면 됩니다.",
+				"4) 환급 서류를 내면 '환급 신청함'에 날짜를 적습니다.",
+				"5) KICKS 돈이 있는 계좌에 환급금이 실제로 들어오면 'KICKS 계좌 입금 기록'. 여러 물품이 한 번에 들어왔으면 물품마다 받은 몫을 적습니다. 장부에 수입으로 들어갑니다.",
+				"6) 덜 받았으면 그 물품은 '일부 환급'으로 남습니다. 나머지가 안 나오기로 확인되면 '나머지 안 나옴 확정'에 이유를 적습니다.",
+				"SORF 환급은 KICKS 돈을 보관하는 개인 계좌로 들어옵니다. 월말 대조 때 그 계좌 명세서의 동아리 입금에 포함해서 세면 됩니다.",
+				"'구매액 기준 환급 대기'는 우리 돈으로 먼저 산 금액 중 아직 돌려받지 못한 금액입니다. 실제 환급이 구매액과 다르면 '일부 환급'으로 남으니 회계가 확인하세요. 금액을 맞추려고 거래를 만들지 마세요."),
+			el("div", { class: "fin-cards" },
+				card("신청한 금액", money(sum("requested_cents"))), card("승인된 금액", money(sum("approved_cents"))),
+				card("우리 돈으로 산 것", money(sum("bought_cents"))), card("환급 받은 돈", money(sum("received_cents"))), card("구매액 기준 환급 대기", money(sum("refund_waiting_cents")))),
+			blocks.length ? blocks : el("p", { class: "fin-muted" }, "아직 SORF 신청이 없습니다."),
+			el("details", { class: "fin-more", open: !blocks.length || null }, el("summary", {}, "+ 새 SORF 신청"), add),
+		];
+	}
+
+	// ---------- 행사 ----------
+
+	function events() {
+		const rows = B.events.map((ev) => {
+			const mine = B.entries.filter((e) => e.event_id === ev.event_id);
+			const edit = () => openDialog(`${ev.name} 고치기`, form(async (fd, _f, b) => act("event/edit", { eventId: ev.event_id, name: fd.get("name"), eventDate: fd.get("eventDate") || null }, b),
+				field("행사 이름", input({ name: "name", value: ev.name, maxlength: "60", required: true })), field("날짜", input({ type: "date", name: "eventDate", value: ev.event_date })),
+				el("div", { class: "fin-acts is-wide" }, el("button", { class: "fin-btn is-primary" }, "저장"), btn("닫기", closeDialog, "is-quiet"))));
+			return el("div", { class: `fin-box${ev.cancelled_at ? " is-void" : ""}` },
+				el("div", { class: "fin-box-head" }, el("b", {}, `${ev.name}${ev.event_date ? ` · ${ev.event_date}` : ""}`),
+					el("span", { class: `fin-pill${ev.net_cents < 0 ? " is-neg" : ""}` }, ev.cancelled_at ? "취소" : `순수익 ${money(ev.net_cents)}`)),
+				el("p", { class: "fin-nums" }, `들어온 돈 ${money(ev.income_cents)} · 나간 돈 ${money(ev.expense_cents)}${ev.waiting_cents ? ` · 아직 안 보낸 정산 ${money(ev.waiting_cents)}` : ""}`),
+				mine.length ? el("details", { class: "fin-more" }, el("summary", {}, `거래 ${mine.length}건 보기`),
+					table(["날짜", "내용", "분류", "$금액"], mine.map((e) => el("tr", { class: e.voided_at ? "is-void" : null }, td(e.occurred_on), td(`${e.merchant ? `${e.merchant} · ` : ""}${e.purpose ?? ""}`), td(e.category), td(money(e.cents), "num"))))) : null,
+				ev.cancelled_at ? null : el("div", { class: "fin-acts" }, btn("이름·날짜 고치기", edit),
+					ev.has_history ? null : btn("행사 취소", (b) => act("event/cancel", { eventId: ev.event_id }, b.currentTarget), "is-quiet")),
+			);
+		});
+		const add = form(async (fd, f, b) => {
+			const r = await act("event/create", { clientId: f.dataset.cid ||= newId(), name: fd.get("name"), eventDate: fd.get("eventDate") || null }, b);
+			if (r.ok) { delete f.dataset.cid; f.reset(); }
+		}, field("행사 이름", input({ name: "name", maxlength: "60", placeholder: "예: 시상식 · 팀 디너", required: true })), field("날짜 (선택)", input({ type: "date", name: "eventDate" })), el("button", { class: "fin-btn is-primary" }, "행사 추가"));
+		return [
+			guide("회식, 시상식, 대회처럼 돈이 따로 오가는 행사별로 들어온 돈과 나간 돈을 모아 봅니다.",
+				"먼저 여기서 행사를 추가하고, 장부에 적을 때 '행사'를 고르세요. 정산 요청은 승인할 때 행사를 고릅니다.",
+				"순수익 = 그 행사로 들어온 돈 − 나간 돈입니다. 회비나 SORF처럼 행사와 상관없는 돈은 들어가지 않습니다."),
+			rows.length ? rows : el("p", { class: "fin-muted" }, "아직 행사가 없습니다."),
+			el("details", { class: "fin-more", open: !rows.length || null }, el("summary", {}, "+ 새 행사"), add),
+		];
+	}
+
+	// ---------- 예산 ----------
+
+	function budget() {
+		const section = (dir, cats, title) => {
+			const rows = B.budgets.filter((x) => x.direction === dir);
+			const all = [...new Set([...cats, ...rows.map((x) => x.category)])];
+			return [el("h2", {}, title), table(["분류", "$계획", "$실제", "$남은 금액", ""], all.map((cat) => {
+				const r = rows.find((x) => x.category === cat) ?? { budget_cents: null, actual_cents: 0, left_cents: null };
+				const inp = input({ type: "text", inputmode: "decimal", value: r.budget_cents == null ? null : (r.budget_cents / 100).toFixed(2), placeholder: "계획 없음", class: "fin-budget-input" });
+				const over = dir === "expense" && r.left_cents != null && r.left_cents < 0;
+				return el("tr", {}, td(cat), td(inp), td(money(r.actual_cents), "num"),
+					td(r.left_cents == null ? "—" : dir === "expense" ? (over ? `${money(-r.left_cents)} 초과` : money(r.left_cents)) : (r.left_cents > 0 ? `${money(r.left_cents)} 덜 들어옴` : "목표 달성"), `num${over ? " fin-out" : ""}`),
+					td(btn("저장", (ev) => {
+						const raw = String(inp.value).trim();
+						const v = raw === "" ? null : toCents(raw);
+						if (raw !== "" && v == null) return flash("금액을 확인해 주세요.", true);
+						act("budget/set", { direction: dir, category: cat, cents: v }, ev.currentTarget);
+					}, "is-quiet")));
+			}))];
+		};
+		const plan = B.budgets.filter((x) => x.direction === "expense" && x.budget_cents != null).reduce((s, x) => s + x.budget_cents, 0);
+		return [
+			guide("학기 초에 분류별로 얼마를 쓸지(지출), 얼마가 들어올지(수입) 계획을 적어 두면, 실제 금액과 나란히 보여 줍니다.",
+				"계획은 잔액에 영향을 주지 않습니다. 비워 두고 저장하면 그 분류의 계획을 지웁니다.",
+				"지출이 계획을 넘으면 빨간색으로 '초과'가 표시됩니다."),
+			el("div", { class: "fin-cards" }, card("지출 계획 합계", money(plan)), card("실제 지출", money(B.totals.expense_cents)), card("학기 시작 잔액", money(B.totals.opening_cents))),
+			section("expense", EXPENSE, "지출 계획"),
+			el("details", { class: "fin-more" }, el("summary", {}, "수입 계획도 적기 (선택)"), section("income", ["회비", "SORF 지원금", ...INCOME], "수입 계획")),
+		];
+	}
+
+	// ---------- 학기 정리: 행사 · 예산 · 보고서 ----------
+
+	let semTab = "events";
+	function semester() {
+		const subs = [["events", "행사"], ["budget", "예산"], ["report", "보고서"]];
+		return [
+			el("div", { class: "fin-sub fin-noprint", role: "tablist" }, subs.map(([k, t]) => el("button", { type: "button", role: "tab", "aria-selected": String(k === semTab),
+				onclick: () => { semTab = k; render(); } }, t))),
+			{ events, budget, report }[semTab](),
+		];
+	}
+
+	// ---------- 보고서 ----------
+
+	function report() {
+		const t = B.totals;
+		const sumBy = (rows, k) => rows.reduce((s, r) => s + (r[k] ?? 0), 0);
+		const paid = B.dues.filter((d) => d.status === "paid"), unpaid = B.dues.filter((d) => d.status === "unpaid");
+		const reqPaid = B.requests.filter((r) => r.stage === "paid");
+		const liveGrants = B.grants.filter((g) => !g.cancelled_at);
+		const now = new Date().toLocaleDateString("ko-KR");
+		return [
+			el("div", { class: "fin-noprint" },
+				guide("학기 회계를 한 장으로 정리한 보고서입니다. 운영진 공유와 다음 회계 담당에게 넘길 때 씁니다.",
+					"'인쇄 / PDF로 저장'을 누른 뒤 대상에서 'PDF로 저장'을 고르면 파일로 남길 수 있습니다.",
+					"회원별 납부 명단과 영수증은 들어가지 않습니다. 필요하면 설정의 CSV를 쓰세요."),
+				el("div", { class: "fin-acts" }, btn("인쇄 / PDF로 저장", () => print(), "is-primary"))),
+			el("article", { class: "fin-report" },
+				el("h2", {}, `KICKS ${book} 회계 보고서`),
+				el("p", { class: "fin-muted" }, `작성일 ${now} · 작성 ${me.name} (${ROLE[me.role]}) · 장부 버전 ${B.book.revision}`),
+				el("h3", {}, "1. 잔액"),
+				table(["계좌", "$학기 시작", "$지금", "마지막 대조"], [
+					...B.accounts.map((a) => el("tr", {}, td(a.name), td(money(a.opening_cents), "num"), td(money(a.balance_cents), "num"),
+						td(a.last_check ? `${a.last_check.as_of}${a.last_check.stale ? " (이후 지난 거래 변경)" : a.last_check.matched ? " (일치)" : ` (차이 · ${a.last_check.note ?? "이유 없음"})`}` : "대조 안 함"))),
+					el("tr", { class: "is-total" }, td("합계"), td(money(t.opening_cents), "num"), td(money(t.balance_cents), "num"), td("")),
+				]),
+				el("h3", {}, "2. 수입과 지출"),
+				el("div", { class: "fin-two" },
+					table(["수입", "$금액"], [...t.income_by_category.map((r) => el("tr", {}, td(r.category), td(money(r.cents), "num"))), el("tr", { class: "is-total" }, td("수입 합계"), td(money(t.income_cents), "num"))]),
+					table(["지출", "$금액"], [...t.expense_by_category.map((r) => el("tr", {}, td(r.category), td(money(r.cents), "num"))), el("tr", { class: "is-total" }, td("지출 합계"), td(money(t.expense_cents), "num"))])),
+				el("p", {}, `학기 시작 ${money(t.opening_cents)} + 수입 ${money(t.income_cents)} − 지출 ${money(t.expense_cents)} = 지금 잔액 ${money(t.balance_cents)}`),
+				el("h3", {}, "3. 예산 대비"),
+				table(["구분", "분류", "$계획", "$실제"], B.budgets.filter((x) => x.budget_cents != null).map((x) => el("tr", {}, td(x.direction === "income" ? "수입" : "지출"), td(x.category), td(money(x.budget_cents), "num"), td(money(x.actual_cents), "num"))), "예산을 적지 않았습니다."),
+				el("h3", {}, "4. 회비"),
+				el("p", {}, `납부 ${paid.length}명 ${money(sumBy(paid, "cents"))} · 미확인 ${unpaid.length}명 ${money(sumBy(unpaid, "cents"))} · 면제 ${B.dues.filter((d) => d.status === "waived").length}명`),
+				el("h3", {}, "5. SORF 지원금"),
+				table(["신청", "$신청", "$승인", "$우리 돈으로 산 것", "$환급 받음", "$환급 대기"], liveGrants.map((g) => el("tr", {}, td(`${g.label} (물품 ${g.items.length}개, 거절 ${g.counts.denied}개)`), td(money(g.requested_cents), "num"), td(money(g.approved_cents), "num"), td(money(g.bought_cents), "num"), td(money(g.received_cents), "num"), td(money(g.refund_waiting_cents), "num"))), "없습니다."),
+				el("h3", {}, "6. 행사별"),
+				table(["행사", "$들어온 돈", "$나간 돈", "$순수익"], B.events.filter((e) => !e.cancelled_at).map((e) => el("tr", {}, td(`${e.name}${e.event_date ? ` (${e.event_date})` : ""}`), td(money(e.income_cents), "num"), td(money(e.expense_cents), "num"), td(money(e.net_cents), "num"))), "없습니다."),
+				el("h3", {}, "7. 정산"),
+				el("p", {}, `송금 완료 ${reqPaid.length}건 ${money(sumBy(reqPaid, "cents"))} · 송금 대기 ${B.todo.requests_to_pay}건 ${money(t.to_pay_cents)} · 검토 대기 ${B.todo.requests_to_review}건`),
+				el("h3", {}, "8. 넘겨받는 사람이 확인할 것"),
+				el("ul", {},
+					el("li", {}, `아직 확인 안 된 회비 ${unpaid.length}명, 보내지 않은 정산 ${B.todo.requests_to_pay}건, 환급을 기다리는 SORF ${money(sumBy(liveGrants, "refund_waiting_cents"))}`),
+					el("li", {}, "은행 거래내역(명세서)은 동아리 폴더에 따로 보관돼 있어야 합니다. 이 보고서의 잔액과 은행 잔액을 함께 확인하세요."),
+					el("li", {}, "취소된 거래와 고친 기록은 거래 장부 CSV와 변경 기록에서 볼 수 있습니다.")),
+			),
+		];
+	}
+
+	// ---------- 설정 ----------
+
+	function peopleSection() {
+		const isPres = me.role === "president";
+		const rows = (people ?? []).map((p) => el("tr", { class: p.disabled_at ? "is-void" : null }, td(p.name), td(p.email), td(p.disabled_at ? `빠짐 (${p.disabled_at.slice(0, 10)})` : ROLE[p.role]),
+			td(!isPres || p.disabled_at ? "" : el("div", { class: "fin-acts" },
+				(() => { const s = select("role", Object.entries(ROLE), p.role); s.addEventListener("change", (ev) => act("people/update", { email: p.email, role: s.value }, ev.currentTarget)); return s; })(),
+				btn("빼기", () => openDialog(`${p.name}을(를) 회계 명단에서 뺄까요?`, el("p", { class: "fin-note" }, "바로 회계 화면을 쓸 수 없게 됩니다. 이 사람이 남긴 기록은 그대로 남습니다."),
+					el("div", { class: "fin-acts" }, btn("빼기", (ev) => act("people/update", { email: p.email, disabled: true }, ev.currentTarget), "is-danger"), btn("닫기", closeDialog, "is-quiet"))), "is-quiet")))));
+		return [
+			el("h2", {}, "회계 화면을 쓰는 사람"),
+			guide("회장·회계는 장부 전체를 보고 처리합니다. 운영진은 자기 정산 요청만 올리고 볼 수 있습니다.",
+				"사람을 추가하거나 빼는 것은 회장만 할 수 있습니다.",
+				"추가한 사람은 그 이메일로 받은 인증 코드로 로그인하면 바로 쓸 수 있습니다.",
+				"운영진이 바뀌면 이전 담당자는 '빼기'로 바로 접근을 막으세요. 그 사람이 남긴 기록은 그대로 남습니다."),
+			table(["이름", "이메일", "역할", isPres ? "바꾸기" : ""], rows, "명단이 비어 있습니다."),
+			isPres ? el("details", { class: "fin-more" }, el("summary", {}, "+ 사람 추가"),
+				form(async (fd, f, b) => { const r = await act("people/add", { email: fd.get("email"), name: fd.get("name"), role: fd.get("role") }, b); if (r.ok) f.reset(); },
+					field("이름", input({ name: "name", maxlength: "40", required: true })), field("로그인 이메일", input({ type: "email", name: "email", maxlength: "120", required: true })),
+					field("역할", select("role", [["staff", "운영진 (자기 정산만)"], ["treasurer", "회계"], ["president", "회장"]], "staff")), el("button", { class: "fin-btn is-primary" }, "추가"))) : null,
+		];
+	}
+	function settings() {
+		const create = form(async (fd, f, b) => {
+			const dues = toCents(fd.get("dues")), o1 = toCents(fd.get("o1")), o2 = String(fd.get("o2") ?? "").trim() === "" ? 0 : toCents(fd.get("o2"));
+			const id = String(fd.get("book")).trim().toUpperCase();
+			if (!/^[A-Z]{2}\d{2}$/.test(id) || !dues || o1 == null || o2 == null) return flash("학기(예: SP27), 기본 회비, 시작 잔액을 확인해 주세요.", true);
+			const r = await act("book/create", { book: id, defaultDues: dues, accounts: [{ name: fd.get("n1"), opening: o1, kind: fd.get("k1"), openingOn: fd.get("on") }, { name: fd.get("n2"), opening: o2, kind: fd.get("k2"), openingOn: fd.get("on") }] }, b);
+			if (r.ok) { me.books.unshift(id); book = id; try { localStorage.setItem(BKEY, id); } catch {} fill($("fin-book"), me.books.map((x) => el("option", { value: x, selected: x === id || null }, `${x} 장부`))); $("fin-book").hidden = false; tab = "summary"; await load(); }
+		}, field("학기", input({ name: "book", maxlength: "4", placeholder: "예: SP27", required: true })), field("기본 회비 ($)", moneyInput("dues", null, "30.00")),
+		field("계좌 1 이름 (누가 보관하는지)", input({ name: "n1", value: "회계 보관 · KICKS 자금", maxlength: "40", required: true })), field("계좌 1 종류", kindSelect("k1", "held")), field("계좌 1 학기 시작 잔액 ($)", moneyInput("o1")),
+		field("계좌 2 이름", input({ name: "n2", value: "RSO 계정", maxlength: "40", required: true })), field("계좌 2 종류", kindSelect("k2", "bank")), field("계좌 2 학기 시작 잔액 ($)", input({ name: "o2", inputmode: "decimal", placeholder: "0.00" })),
+		field("시작 기준일 (이 날 시작 시점의 잔액, 이 날의 거래부터 입력)", dateInput("on")),
+		el("button", { class: "fin-btn is-primary" }, "새 장부 만들기"));
+		const newBook = [guide("학기마다 장부를 하나씩 만듭니다. 학기 시작 잔액은 지난 학기 보고서의 마지막 잔액(계좌별)을 적으면 됩니다.",
+			"개인 계좌는 동아리 돈으로 남아 있는 금액만 적습니다(개인 돈 제외).",
+			"시작 잔액은 기준일 시작 시점의 잔액이고, 기준일 당일 거래부터 장부에 넣습니다. 그보다 앞선 거래는 이미 시작 잔액에 들어 있어서 넣을 수 없습니다.",
+			"장부를 만들기 전에 회장과 회계가 같이 확인하세요: 계좌별 시작 잔액, 승인했지만 아직 안 보낸 정산, 아직 받을 SORF, 진행 중인 계좌 이동."), create];
+		// The next semester carrying on from this one: balances, unpaid requests and unfinished SORF items move once.
+		const carry = (from) => form(async (fd, f, b) => {
+			const id = String(fd.get("book")).trim().toUpperCase(), dues = toCents(fd.get("dues"));
+			if (!/^[A-Z]{2}\d{2}$/.test(id) || !dues) return flash("학기(예: SP27)와 기본 회비를 확인해 주세요.", true);
+			const r = await act("book/create", { book: id, carryFrom: from, startOn: fd.get("start"), defaultDues: dues }, b);
+			if (r.ok) { me.books.unshift(id); book = id; try { localStorage.setItem(BKEY, id); } catch {} fill($("fin-book"), me.books.map((x) => el("option", { value: x, selected: x === id || null }, `${x} 장부`))); tab = "summary"; await load(); }
+		}, field("새 학기", input({ name: "book", maxlength: "4", placeholder: "예: SP27", required: true })), field("새 학기 시작일", dateInput("start", "")),
+		field("기본 회비 ($)", moneyInput("dues", null, "30.00")), el("button", { class: "fin-btn is-primary" }, `${from}에서 이어서 새 장부 만들기`));
+		const carrySection = (from) => [el("h2", {}, "다음 학기로 이어가기"),
+			guide(`${from} 장부를 끝내고 다음 학기 장부를 만듭니다. 한 번에 이렇게 됩니다:`,
+				`계좌별 시작 잔액 = ${from}의 시작일 전날까지 잔액 (계좌 이름·종류도 그대로).`,
+				`아직 송금하지 않은 정산(검토 대기·승인)은 새 장부로 옮겨지고, ${from}에서는 '다음 학기로 이어짐'이 됩니다. 송금은 새 장부에서 한 번만 기록합니다.`,
+				`아직 환급이 안 끝난 SORF 물품은 산 금액을 그대로 가지고 새 장부로 옮겨집니다. 환급은 새 장부에서 기록합니다.`,
+				`${from}에는 시작일 이후 날짜의 거래를 더 넣을 수 없습니다. ${from}에 시작일 이후 거래가 이미 있으면 만들지 않습니다.`,
+				`${from}의 기록과 마감한 달은 그대로 남습니다. 12월에 보내고 1월에 들어온 계좌 이동처럼 학기를 걸친 돈은 ${from} 장부의 잔액에 이미 들어 있어서 따로 할 일이 없습니다.`),
+			carry(from)];
+		if (!B) return [el("h2", {}, "새 학기 장부"), ...newBook, ...peopleSection()];
+		return [
+			el("h2", {}, `${book} 설정`),
+			form(async (fd, f, b) => { const v = toCents(fd.get("dues")); if (!v) return flash("금액을 확인해 주세요.", true); await act("book/settings", { defaultDues: v }, b); },
+				field("기본 회비 ($) · 앞으로 회비 명단에 추가하는 사람에게 적용", moneyInput("dues", (B.book.default_dues_cents / 100).toFixed(2)), true), el("button", { class: "fin-btn" }, "저장")),
+			el("h2", {}, "계좌와 학기 시작 잔액"),
+			table(["계좌", "종류", "시작 기준일", "$학기 시작 잔액", "$지금 잔액", ""], B.accounts.map((a) => el("tr", {}, td(a.name), td(KIND_LABEL[a.kind] ?? ""), td(a.opening_on, "fin-date"), td(money(a.opening_cents), "num"), td(money(a.balance_cents), "num"),
+				td(btn("시작 잔액 고치기", () => openDialog(`${a.name} 학기 시작 잔액`, form(async (fd, _f, b) => {
+					const raw = String(fd.get("opening")).trim(); const v = toCents(raw.replace(/^-/, ""));
+					if (v == null) return flash("금액을 확인해 주세요.", true);
+					await act("account/opening", { accountId: a.account_id, opening: raw.startsWith("-") ? -v : v, seen: a.opening_cents, openingOn: fd.get("on"), reason: String(fd.get("reason")).trim() }, b);
+				}, field("학기 시작 잔액 ($)", moneyInput("opening", (a.opening_cents / 100).toFixed(2))), field("기준일", dateInput("on", a.opening_on)),
+				field("고치는 이유 (기록에 남습니다)", el("textarea", { name: "reason", rows: "2", maxlength: "200", required: true }), true),
+				el("div", { class: "fin-acts is-wide" }, el("button", { class: "fin-btn is-primary" }, "저장"), btn("닫기", closeDialog, "is-quiet")))), "is-quiet"))))),
+			el("details", { class: "fin-more" }, el("summary", {}, "+ 계좌 추가"),
+				form(async (fd, f, b) => { const v = toCents(fd.get("opening")); if (v == null) return flash("금액을 확인해 주세요.", true); await act("account/add", { name: fd.get("name"), opening: v, kind: fd.get("kind"), openingOn: fd.get("on") }, b); },
+					field("계좌 이름 (누가 보관하는지)", input({ name: "name", maxlength: "40", required: true, placeholder: "예: 회장 보관 · KICKS 자금" })), field("종류", kindSelect()), field("학기 시작 잔액 ($)", moneyInput("opening")), field("기준일", dateInput("on")), el("button", { class: "fin-btn" }, "추가"))),
+			B.book.ends_on ? el("p", { class: "fin-note" }, `이 장부는 ${B.book.ends_on}부터 다음 학기 장부로 이어졌습니다. 그날 이후 거래는 다음 학기 장부에 넣습니다.`) : carrySection(book),
+			me.role === "president" ? [el("h2", {}, "사진 자동으로 읽기 (Cloudflare AI)"),
+				el("p", { class: "fin-muted" }, "처음 한 번, 회장이 모델 라이선스와 이용 정책을 읽고 동의해야 사진 자동 읽기가 켜집니다. 동의하지 않아도 사진 올리기와 직접 입력은 그대로 됩니다."),
+				el("div", { class: "fin-acts" },
+					el("a", { class: "fin-link", href: "https://github.com/meta-llama/llama-models/blob/main/models/llama3_2/LICENSE", target: "_blank", rel: "noopener" }, "라이선스 읽기"),
+					el("a", { class: "fin-link", href: "https://github.com/meta-llama/llama-models/blob/main/models/llama3_2/USE_POLICY.md", target: "_blank", rel: "noopener" }, "이용 정책 읽기"),
+					btn("읽었고 동의합니다", (ev) => act("ai/agree", {}, ev.currentTarget), "is-quiet"))] : null,
+			me.role === "president" ? [el("h2", {}, "연결 안 된 영수증 사진"),
+				el("p", { class: "fin-muted" }, "다시 시도하거나 입력을 그만둔 경우, 어느 거래나 정산에도 연결되지 않은 사진이 남을 수 있습니다. 하루 이상 지난 것만 보이고 지울 수 있습니다."),
+				btn("연결 안 된 사진 보기", async () => {
+					let list = [];
+					try { list = (await get("receipts/unlinked")).receipts; } catch { return flash("불러오지 못했습니다.", true); }
+					openDialog(`연결 안 된 사진 ${list.length}장`, list.length ? table(["올린 사람", "올린 날", "", ""], list.map((r) => el("tr", {}, td(r.uploaded_by), td(r.created_at.slice(0, 10)),
+						td(receiptLink(r.receipt_key)), td(btn("지우기", async (ev) => { const x = await act("receipt/delete", { key: r.receipt_key }, ev.currentTarget); if (x.ok) ev.currentTarget.closest("tr").remove(); }, "is-quiet")))))
+						: el("p", { class: "fin-muted" }, "정리할 사진이 없습니다."), el("div", { class: "fin-acts" }, btn("닫기", closeDialog, "is-quiet")));
+				}, "is-quiet")] : null,
+			el("h2", {}, "내보내기 (내부용, 학기말 보관)"),
+			el("div", { class: "fin-acts" },
+				el("a", { class: "fin-btn", href: `${API}/export?book=${book}&type=ledger` }, "거래 장부 CSV"),
+				el("a", { class: "fin-btn", href: `${API}/export?book=${book}&type=summary` }, "학기 요약 CSV")),
+			...peopleSection(),
+			el("details", { class: "fin-more" }, el("summary", {}, "+ 새 학기 장부"), newBook),
+		];
+	}
+
+	start();
+</script>
+
+<style is:global>
+	.fin { max-width: 980px; margin: 0 auto; padding: 16px 16px 80px; }
+	.fin-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+	.fin-top h1 { margin: 0; font-size: 1.35rem; }
+	.fin .fin-top select { width: auto; max-width: 60%; min-height: 40px; padding: 6px 10px; border: 1px solid var(--k-line); border-radius: 0; background: #fff; font: inherit; }
+	.fin h2 { margin: 24px 0 8px; font-size: 1.05rem; }
+	.fin-me { margin: 28px 0 0; color: var(--k-muted); font-size: 0.8rem; }
+	.fin-error { margin: 20px 0; padding: 14px; border: 1px solid #e0b4b4; background: #fff6f6; color: #8a1f1f; }
+	.fin-flash { position: fixed; left: 12px; right: 12px; bottom: 16px; z-index: 50; max-width: 560px; margin: 0 auto; padding: 10px 12px; border-left: 3px solid var(--k-olive); background: #f6f8f2; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15); font-size: 0.9rem; }
+	.fin-flash.is-bad { border-left-color: #b42318; background: #fff6f6; color: #8a1f1f; }
+	.fin-tabs { position: sticky; top: 0; z-index: 5; display: flex; overflow-x: auto; margin: 10px 0 6px; border-bottom: 1px solid var(--k-line); background: #fff; }
+	.fin-tabs button { flex: 1 0 auto; min-height: 46px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; background: none; font: inherit; font-weight: 600; color: var(--k-muted); cursor: pointer; }
+	.fin-tabs button[aria-selected="true"] { border-bottom-color: var(--k-olive); color: var(--k-ink); }
+	.fin-muted { margin: 6px 0; color: var(--k-muted); font-size: 0.85rem; }
+	.fin-warn { margin: 6px 0; color: #8a4b00; font-size: 0.88rem; font-weight: 600; }
+	.fin-in { color: #2f5a2a; }
+	.fin-out { color: #8a3a1f; }
+	.fin-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 12px 0; }
+	.fin-card { display: grid; gap: 4px; padding: 12px; border: 1px solid var(--k-line); background: #fff; font-size: 0.85rem; color: var(--k-muted); }
+	.fin-card strong { color: var(--k-ink); font-family: var(--k-font-display); font-size: 1.35rem; font-variant-numeric: tabular-nums; }
+	.fin-card small { font-size: 0.78rem; }
+	.fin-todo, .fin-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+	.fin-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+	.fin-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 38px; padding: 6px 12px; border: 1px solid var(--k-line); border-radius: 0; background: #fff; color: var(--k-ink); font: inherit; font-size: 0.9rem; font-weight: 600; text-decoration: none; cursor: pointer; white-space: nowrap; }
+	.fin-btn.is-primary { border-color: var(--k-olive); background: var(--k-olive); color: #fff; }
+	.fin-btn.is-quiet { color: var(--k-muted); font-weight: 500; }
+	.fin-btn.is-todo { border-color: var(--k-olive); color: var(--k-olive); }
+	.fin-btn:disabled { opacity: 0.5; cursor: default; }
+	.fin-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; align-items: end; margin: 8px 0; }
+	.fin-form.is-inline { max-width: 520px; }
+	.fin-field { display: grid; gap: 4px; font-size: 0.82rem; color: var(--k-muted); }
+	.fin input, .fin select { width: 100%; min-width: 0; min-height: 42px; padding: 7px 9px; border: 1px solid var(--k-line); border-radius: 0; background: #fff; font: inherit; font-size: 0.95rem; color: var(--k-ink); }
+	.fin input[type="checkbox"] { width: auto; min-height: 0; }
+	.fin-scroll { overflow-x: auto; }
+	.fin-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+	.fin-table th, .fin-table td { padding: 8px 8px; border-bottom: 1px solid var(--k-line); text-align: left; vertical-align: middle; }
+	.fin-table th { color: var(--k-muted); font-weight: 600; white-space: nowrap; }
+	.fin-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+	.fin-table tr.is-void td { color: #9a9a9a; text-decoration: line-through; }
+	.fin-table tr.is-void td:last-child { text-decoration: none; }
+	.fin-table .fin-acts select { width: auto; min-height: 38px; }
+	.fin-link { color: var(--k-olive); font-weight: 600; }
+	.fin-box { margin: 10px 0; padding: 12px; border: 1px solid var(--k-line); }
+	.fin-box.is-void { background: #fafafa; color: var(--k-muted); }
+	.fin-box p { margin: 4px 0; }
+	.fin-box-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+	.fin-pill { padding: 3px 9px; border-radius: 999px; background: #f1f3ed; color: var(--k-olive); font-size: 0.78rem; font-weight: 600; white-space: nowrap; }
+	.fin-nums { font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+	.fin-more { margin: 10px 0; }
+	.fin-more > summary, .fin-history > summary { color: var(--k-olive); font-weight: 600; cursor: pointer; }
+	.fin-history { margin: 26px 0 0; }
+	.fin-picks { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 4px 10px; max-height: 240px; overflow-y: auto; padding: 8px; border: 1px solid var(--k-line); }
+	.fin-picks label { display: flex; align-items: center; gap: 6px; font-size: 0.9rem; }
+	.fin-guide { margin: 10px 0 14px; padding: 10px 14px; border-left: 3px solid var(--k-olive); background: #f6f8f2; font-size: 0.9rem; }
+	.fin-guide p { margin: 0; }
+	.fin-guide ul { margin: 6px 0 0; padding-left: 20px; }
+	.fin-guide li { margin: 3px 0; }
+	.fin-guide summary { margin-top: 6px; color: var(--k-olive); font-weight: 600; font-size: 0.85rem; cursor: pointer; }
+	.fin-guide.is-bank { margin-top: 24px; border-left-color: #c08a00; background: #fffaf0; }
+	.fin-steps { padding-left: 22px; }
+	.fin-steps li { margin: 6px 0; }
+	.fin-note { margin: 4px 0 8px; color: var(--k-muted); font-size: 0.88rem; }
+	.fin-note.is-pre { white-space: pre-line; color: inherit; font-size: 0.95rem; }
+	.fin-form .is-wide, .fin-field.is-wide { grid-column: 1 / -1; }
+	.fin textarea { width: 100%; padding: 7px 9px; border: 1px solid var(--k-line); border-radius: 0; font: inherit; font-size: 0.95rem; resize: vertical; }
+	.fin-btn.is-danger { border-color: #b42318; background: #b42318; color: #fff; }
+	.fin-src { display: block; color: var(--k-muted); font-size: 0.75rem; }
+	.fin-filters { display: grid; grid-template-columns: 2fr repeat(4, 1fr) auto; gap: 6px; align-items: center; margin: 6px 0; }
+	.fin-check { display: flex; align-items: center; gap: 6px; font-size: 0.85rem; color: var(--k-muted); white-space: nowrap; }
+	.fin-badge { display: inline-block; min-width: 18px; margin-left: 6px; padding: 0 5px; border-radius: 999px; background: var(--k-olive); color: #fff; font-size: 0.72rem; line-height: 18px; text-align: center; }
+	.fin-h2row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 24px 0 8px; }
+	.fin-h2row h2 { margin: 0; }
+	.fin-form.is-dues { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); max-width: 820px; padding: 10px 12px; background: #f6f8f2; }
+	.fin-filters.is-main { grid-template-columns: 2fr 1fr; max-width: 640px; }
+	.fin-copy { width: 100%; font: inherit; }
+	.fin-date { white-space: nowrap; }
+	.fin-src-tag { display: inline-block; margin-left: 6px; padding: 0 5px; border: 1px solid #c9d6b8; background: #f3f7ee; color: #2f6b2a; font-size: 0.72rem; }
+	.fin-src-tag.is-last { border-color: #e6d3a6; background: #fdf8ec; color: #8a5a00; }
+	.fin-draft { display: grid; grid-template-columns: 220px 1fr; gap: 16px; align-items: start; }
+	.fin-draft .fin-form { grid-template-columns: repeat(4, minmax(0, 1fr)); max-width: none; margin: 0; padding: 0; }
+	.fin-thumb { display: flex; align-items: center; justify-content: center; min-height: 160px; background: #f4f4f1; color: var(--k-muted); font-size: 0.85rem; text-align: center; }
+	.fin-thumb img { display: block; max-width: 100%; max-height: 320px; object-fit: contain; }
+	@media (max-width: 900px) { .fin-draft { grid-template-columns: 1fr; } .fin-draft .fin-form { grid-template-columns: 1fr 1fr; } }
+	.fin-first { margin-top: 4px; }
+	.fin-say { color: var(--k-ink, #111); }
+	.fin-say.is-warn { background: #fbf0ee; color: #a3362a; }
+	.fin-ok { color: #2f6b2a; }
+	.fin-table tr.is-warn-row td { background: #fff6f4; }
+	.fin-pill.is-warn { border-color: #e6c3bd; color: #a3362a; background: #fff6f4; }
+	.fin-pill.is-ok { border-color: #c9d6b8; color: #2f6b2a; background: #f3f7ee; }
+	.fin-check-card.is-done { background: #fbfcf9; }
+	.fin-lockbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 6px 0 14px; padding: 12px 14px; border: 1px solid var(--k-line); }
+	.fin-lockbar.is-locked { background: #f3f7ee; }
+	.fin-btn.is-disabled { opacity: 0.45; cursor: not-allowed; }
+	.fin-inline { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+	.fin-inline select { width: auto; }
+	.fin-pickitems .fin-partrow { display: grid; grid-template-columns: auto 1fr 110px; align-items: center; gap: 8px; padding: 4px 0; }
+	.fin-part { width: 100%; }
+	.fin-lead { margin: 4px 0 8px; font-size: 1rem; }
+	.fin-h2-in { margin: 0 0 6px; font-size: 1.05rem; }
+	.fin-form.is-entry { grid-template-columns: repeat(4, minmax(0, 1fr)); max-width: 1000px; align-items: end; }
+	.fin-form.is-entry > .fin-say { grid-column: span 3; align-self: center; margin: 0; padding: 10px 12px; background: #f6f8f2; font-weight: 600; }
+	.fin-form.is-entry > .fin-extra { grid-column: 1 / -1; }
+	.fin-form.is-nested { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+	@media (max-width: 900px) { .fin-form.is-entry { grid-template-columns: 1fr 1fr; } .fin-form.is-entry > .fin-say { grid-column: 1 / -1; } }
+	@media (max-width: 640px) { .fin-form.is-entry { grid-template-columns: 1fr; } .fin-form.is-entry > .is-wide, .fin-form.is-entry > .fin-say { grid-column: auto; } }
+	.fin-extra > summary { font-size: 0.92rem; font-weight: 500; }
+	.fin-form.is-nested { margin-top: 8px; padding: 0; }
+	.fin-btn.is-big { min-height: 46px; font-size: 1rem; }
+	.fin-dialog-more { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--k-line); }
+	.fin-btn.is-danger-quiet { border-color: #e6c3bd; color: #a3362a; background: #fff; }
+	.fin-sub { display: flex; gap: 6px; margin: 4px 0 14px; }
+	.fin-sub button { min-height: 36px; padding: 4px 16px; border: 1px solid var(--k-line); background: #fff; font: inherit; cursor: pointer; }
+	.fin-sub button[aria-selected="true"] { border-color: var(--k-olive); background: var(--k-olive); color: #fff; }
+	.fin-tick { white-space: nowrap; color: var(--k-muted); }
+	.fin-tick.is-on { color: #2f5a2a; font-weight: 600; }
+	.fin-pickitems { margin: 0; padding: 8px 10px; border: 1px solid var(--k-line); }
+	.fin-pickitems legend { padding: 0 4px; font-size: 0.85rem; color: var(--k-muted); }
+	.fin-pickitems label { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 0.92rem; }
+	.fin-pill.is-neg { background: #fbeee9; color: #8a3a1f; }
+	.fin-table .fin-budget-input { max-width: 130px; min-height: 36px; }
+	.fin-table tr.is-total td { font-weight: 700; border-top: 2px solid var(--k-ink); }
+	.fin-report h3 { margin: 18px 0 6px; font-size: 0.98rem; }
+	.fin-dialog { width: min(640px, calc(100vw - 24px)); max-height: calc(100vh - 40px); padding: 16px 18px 18px; border: 1px solid var(--k-line); border-radius: 0; }
+	.fin-dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
+	.fin-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+	.fin-dialog-head h2 { margin: 0 0 6px; }
+	.fin-x { border: 0; background: none; font-size: 1.1rem; cursor: pointer; color: var(--k-muted); }
+	@media (max-width: 900px) { .fin-filters { grid-template-columns: 1fr 1fr; } }
+	/* Printing the report: only the report, no site chrome. */
+	@media print {
+		.k-header, .k-notice, .k-footer, .fin-top, .fin-tabs, .fin-me, .fin-noprint, .fin-flash { display: none !important; }
+		.fin { max-width: none; padding: 0; }
+		.fin-report .fin-table { font-size: 10pt; }
+		.fin-report h2 { margin-top: 0; }
+	}
+	/* Phones: each table row becomes a small card (amount on the right, buttons underneath). */
+	@media (max-width: 640px) {
+		.fin-table thead { display: none; }
+		.fin-table, .fin-table tbody { display: block; }
+		.fin-table tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 10px 0; border-bottom: 1px solid var(--k-line); }
+		.fin-table td { padding: 0; border: 0; }
+		.fin-table td.num { margin-left: auto; font-weight: 700; }
+		.fin-table td:last-child { flex-basis: 100%; margin-top: 6px; }
+		.fin-table tr.is-void td { text-decoration: none; }
+		.fin-table tr.is-void td.num { text-decoration: line-through; }
+	}
+</style>
