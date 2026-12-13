@@ -57,10 +57,9 @@ for (const p of profiles as Profile[]) {
 				</details>
 				<details class="tb-more">
 					<summary><T en="More settings" ko="설정 더 보기" /></summary>
-					<label class="tb-switch tb-row"><input type="checkbox" id="tb-use-picks" checked /> <T en="Use “who's better?” picks (pooled into one rating per player)" ko="“둘 중 누가 더 잘해?” 비교 결과도 반영 (선수마다 점수 1개로)" /></label>
 					<div class="tb-row">
 						<label class="tb-field"><T en="League weeks" ko="리그 주차 수" /><select id="tb-weeks">{[3, 4, 5, 6, 7, 8].map((n) => <option value={n} selected={n === 5}>{n}</option>)}</select></label>
-						<label class="tb-field"><T en="Newcomer score if unrated" ko="응답 없는 신입 점수" />
+						<label class="tb-field"><T en="Newcomer score when there are too few picks" ko="비교가 부족한 신입 점수" />
 							<span class="tb-pair"><select id="tb-nlo"></select>~<select id="tb-nhi"></select></span>
 						</label>
 					</div>
@@ -131,7 +130,7 @@ for (const p of profiles as Profile[]) {
 	} from "../../lib/team-balance";
 
 	type Session = { id: string; title: string; players: number; raters: number; created_at: number };
-	type Saved = { pool?: Record<string, boolean>; skip?: Record<string, string[]>; excluded?: string[]; usePicks?: boolean; pos?: Record<string, Position | "">; gk: Record<string, boolean>; lock: Record<string, number | null>; tier: Record<string, 0 | 1 | 2 | null>; avail: Record<string, Avail[]>; teams: number; weeks: number; nlo: number; nhi: number };
+	type Saved = { pool?: Record<string, boolean>; skip?: Record<string, string[]>; excluded?: string[]; pos?: Record<string, Position | "">; gk: Record<string, boolean>; lock: Record<string, number | null>; tier: Record<string, 0 | 1 | 2 | null>; avail: Record<string, Avail[]>; teams: number; weeks: number; nlo: number; nhi: number };
 
 	// Its own key, not the shared staff key: only the owner sees the scores.
 	const KEY = "kicks-ratings-owner-key";
@@ -253,7 +252,6 @@ for (const p of profiles as Profile[]) {
 		drawTeamsSeg();
 		$<HTMLSelectElement>("tb-weeks").value = String(saved.weeks);
 		fillRange();
-		$<HTMLInputElement>("tb-use-picks").checked = saved.usePicks !== false;
 		build();
 	}
 
@@ -320,7 +318,7 @@ for (const p of profiles as Profile[]) {
 				c: (r.c ?? []).filter(([a, b]) => !skip.has(nameOf(a)) && !skip.has(nameOf(b))),
 			};
 		});
-		const rated = aggregateRatings(raw.players, results, [saved.nlo, saved.nhi], saved.usePicks !== false);
+		const rated = aggregateRatings(raw.players, results, [saved.nlo, saved.nhi]);
 		// Hidden names (left the club) still count in the picks math but aren't placed on teams.
 		players = rated.filter((r) => !raw!.players[r.index]?.[2]).map((r) => {
 			const h = history[r.name];
@@ -559,7 +557,6 @@ for (const p of profiles as Profile[]) {
 		if (box.checked) set.add(who); else set.delete(who);
 		saved.excluded = [...set]; store(); build();
 	});
-	$("tb-use-picks").addEventListener("change", (e) => { saved.usePicks = (e.target as HTMLInputElement).checked; store(); build(); });
 	$("tb-weeks").addEventListener("change", (e) => { saved.weeks = Number((e.target as HTMLSelectElement).value); store(); build(); });
 	for (const id of ["tb-nlo", "tb-nhi"]) $(id).addEventListener("change", () => {
 		const lo = Number($<HTMLSelectElement>("tb-nlo").value), hi = Number($<HTMLSelectElement>("tb-nhi").value);
