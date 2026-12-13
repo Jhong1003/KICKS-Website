@@ -929,3 +929,18 @@ test("carrying a semester on: balances, unpaid requests and unfinished SORF item
 	b = await book();
 	assert.deepEqual({ balance: b.totals.balance_cents, accounts: b.accounts.map((a) => a.balance_cents), income: b.totals.income_cents, expense: b.totals.expense_cents }, before, "the old book's numbers didn't move");
 });
+
+test("typed in for someone else: the president or treasurer files a request as a person on the list; staff can't; the log keeps who typed it", async () => {
+	const { treas, staff1, staff2, book } = await setup();
+	const key = (await treas("receipt", null, JPEG)).data.key;
+	const req = { book: B, clientId: cid(), purchaseDate: "2027-02-01", merchant: "Target", purpose: "시작 자금 반환", category: "기타 지출", cents: 10000, receiptKey: key, forEmail: "staff1@x.com" };
+	assert.equal((await treas("reimb", req)).data.status, "saved");
+	const b = await book();
+	assert.equal(b.requests[0].requester_email, "staff1@x.com", "the request is the staff member's");
+	assert.equal(b.changes[0].by, "treas@x.com", "the log keeps who typed it");
+	assert.match(b.changes[0].after_json, /"entered_for":true/);
+	assert.equal((await staff1(`mine?book=${B}`)).data.requests.length, 1, "they see it as their own");
+	const k2 = (await staff2("receipt", null, JPEG)).data.key;
+	assert.equal((await staff2("reimb", { ...req, clientId: cid(), receiptKey: k2 })).status, 403, "staff can't file for others");
+	assert.equal((await treas("reimb", { ...req, clientId: cid(), forEmail: "nobody@example.com" })).data.status, "not_in_people");
+});

@@ -1066,15 +1066,24 @@ const ACTIONS_MORE = {
 		const category = EXPENSE_CATEGORIES.includes(body.category) ? body.category : undefined;
 		if (bad(amount, merchant, purpose, category) || !isDate(body.purchaseDate) || !CLIENT_ID.test(body.clientId ?? "")
 			|| typeof body.receiptKey !== "string" || !(await receiptOk(db, me, body.receiptKey))) return { error: "bad_request" };
+		// The president or treasurer may enter a request for someone else on the people list (money a staff
+		// member spent, typed in for them); it is then that person's request, and the log shows who typed it.
+		let who = { email: me.email, name: me.name };
+		if (body.forEmail != null && body.forEmail !== me.email) {
+			if (!["president", "treasurer"].includes(me.role)) return { error: "forbidden", code: 403 };
+			const p = await one(db, "SELECT email, name FROM people WHERE email = ? AND disabled_at IS NULL", String(body.forEmail));
+			if (!p) return { status: "not_in_people" };
+			who = p;
+		}
 		const did = "EXISTS (SELECT 1 FROM reimbursements WHERE client_id = ? AND write_id = ?)";
 		return {
 			statements: [
 				S(`INSERT INTO reimbursements (book_id, client_id, requester_email, requester_name, purchase_date, merchant, purpose, category, cents,
 					receipt_key, created_at, write_id) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 					WHERE EXISTS (SELECT 1 FROM receipts WHERE receipt_key = ?) ON CONFLICT (client_id) DO NOTHING`,
-					w.book, body.clientId, me.email, me.name, body.purchaseDate, merchant, purpose, category, amount, body.receiptKey, w.at, w.id, body.receiptKey),
+					w.book, body.clientId, who.email, who.name, body.purchaseDate, merchant, purpose, category, amount, body.receiptKey, w.at, w.id, body.receiptKey),
 				...logged(w, did, [body.clientId, w.id], { table: "reimbursements", key: body.clientId, action: "insert",
-					after: { requester: me.email, purchase_date: body.purchaseDate, merchant, purpose, category, cents: amount } }),
+					after: { requester: who.email, ...(who.email !== me.email ? { entered_for: true } : {}), purchase_date: body.purchaseDate, merchant, purpose, category, cents: amount } }),
 			],
 			// Nothing is filed if the photo was cleaned up meanwhile (upload again).
 			check: async () => ((await one(db, "SELECT 1 AS x FROM reimbursements WHERE client_id = ?", body.clientId)) ? "saved" : "no_receipt"),

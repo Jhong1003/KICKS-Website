@@ -275,7 +275,7 @@ and write rules → remote D1 + public read → one match end to end on a phone
 ### Club money (/admin/finance)
 
 President and treasurer keep one ledger per semester; other staff only send
-their own reimbursement requests. Korean runbook: [docs/finance.md](docs/finance.md).
+their own reimbursement requests (president/treasurer may file one for a person on the list: `forEmail`, logged as `entered_for`). Korean runbook: [docs/finance.md](docs/finance.md).
 Own D1 database **`kicks-finance`** (`FINANCE_DB`, `migrations-finance/`) and a
 private R2 bucket **`kicks-receipts`** (`RECEIPTS`, no public URL), never shared
 with the league or visits databases, the site build or the data workflows.

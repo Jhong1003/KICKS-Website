@@ -105,6 +105,7 @@ const players = (profiles as any[])
 		changed_elsewhere: "그사이 다른 화면에서 바뀌었습니다. 기록하지 않았고, 다시 불러왔으니 금액을 확인해 주세요.", has_history: "연결된 기록이 있어 지우거나 취소할 수 없습니다.",
 		not_ready: "아직 마감할 수 없습니다. 계좌마다 월말 기준 대조와 명세서 보관을 마치고, 차이가 있으면 금액과 근거를 적어 주세요.",
 		before_start: "이 계좌의 시작 잔액 기준일보다 앞선 날짜입니다. 그 돈은 이미 시작 잔액에 들어 있습니다.",
+		not_in_people: "그 사람이 회계 화면 명단에 없습니다. 설정에서 먼저 추가해 주세요.",
 		ai_licence: "사진 자동 읽기를 쓰려면 회장이 설정에서 모델 라이선스에 한 번 동의해야 합니다. 칸은 직접 채워도 됩니다.",
 		after_end: "이 장부는 다음 학기로 이어졌습니다. 그 날짜의 거래는 다음 학기 장부에 넣어 주세요.",
 		old_has_later: "지난 장부에 새 학기 시작일 이후 날짜의 거래가 있습니다. 그 거래를 먼저 정리해 주세요.",
@@ -229,7 +230,7 @@ const players = (profiles as any[])
 	const FIELD = { cents: "금액", occurred_on: "날짜", account_id: "계좌", category: "분류", merchant: "거래처", purpose: "내용", linked_grant_id: "SORF", event_id: "행사",
 		receipt_key: "영수증", pay_method: "결제 방법", note: "메모", requested_cents: "신청 금액", approved_cents: "승인 금액", decision: "결과", refund_requested_on: "환급 신청일",
 		name: "이름", label: "이름", opening_cents: "시작 잔액", default_dues_cents: "기본 회비", status: "상태", waived: "면제", role: "역할", disabled: "빠짐",
-		purchase_date: "결제일", self_approved: "본인 승인", opening_on: "시작 기준일", grant_id: "SORF 신청", grant_item_id: "SORF 물품", event_date: "날짜", source: "종류", requester: "신청자", accounts: "계좌" };
+		purchase_date: "결제일", self_approved: "본인 승인", entered_for: "대신 입력", opening_on: "시작 기준일", grant_id: "SORF 신청", grant_item_id: "SORF 물품", event_date: "날짜", source: "종류", requester: "신청자", accounts: "계좌" };
 	const TABLE_NAME = { entries: "거래", dues_members: "회비 명단", reimbursements: "정산 요청", grants: "SORF 신청", grant_items: "SORF 물품", events: "행사", budgets: "예산",
 		money_accounts: "계좌", books: "장부", people: "회계 화면 사용자", month_locks: "월 마감" };
 	const ACTION_NAME = { insert: "추가", update: "수정", void: "취소", delete: "삭제" };
@@ -943,6 +944,9 @@ const players = (profiles as any[])
 
 	const STAGE = { review: "검토 대기", to_pay: "송금 대기", paid: "송금 완료", rejected: "반려", withdrawn: "철회", carried: "다음 학기로 이어짐" };
 	function requestForm() {
+		// President and treasurer can type in a request for someone on the people list (money they spent).
+		const others = FULL() ? (people ?? []).filter((p) => !p.disabled_at && p.email !== me.email) : [];
+		const whose = others.length ? select("forEmail", [[me.email, `나 (${me.name})`], ...others.map((p) => [p.email, `${p.name} (${ROLE[p.role] ?? p.role})`])], me.email) : null;
 		return form(async (fd, f, b) => {
 			const cents = toCents(fd.get("cents"));
 			const file = fd.get("receipt");
@@ -952,10 +956,11 @@ const players = (profiles as any[])
 			let receiptKey;
 			try { receiptKey = await uploadReceipt(file); } catch (err) { b.disabled = false; return flash(err.message, true); }
 			const r = await act("reimb", { clientId: f.dataset.cid ||= newId(), purchaseDate: fd.get("purchaseDate"), merchant: fd.get("merchant"),
-				purpose: fd.get("purpose"), category: fd.get("category"), cents, receiptKey }, b);
+				purpose: fd.get("purpose"), category: fd.get("category"), cents, receiptKey, forEmail: fd.get("forEmail") || me.email }, b);
 			if (r.ok) { delete f.dataset.cid; f.reset(); }
 		},
-		field("내가 결제한 날", dateInput("purchaseDate")), field("구매처", input({ name: "merchant", maxlength: "80", placeholder: "예: Target", required: true })),
+		whose ? field("누구 돈인가요 (대신 입력)", whose) : null,
+		field("결제한 날", dateInput("purchaseDate")), field("구매처", input({ name: "merchant", maxlength: "80", placeholder: "예: Target", required: true })),
 		field("구매 내용", input({ name: "purpose", maxlength: "120", placeholder: "예: 경기용 물 2박스", required: true })), field("분류", select("category", EXPENSE.map((c) => [c, c]))),
 		field("금액 ($)", moneyInput("cents")), field("영수증 사진", input({ type: "file", name: "receipt", accept: "image/*", required: true })),
 		el("button", { class: "fin-btn is-primary" }, "정산 요청"));
@@ -1014,7 +1019,7 @@ const players = (profiles as any[])
 			table(head, toPay),
 			el("h2", {}, "송금 완료"), table(head, done),
 			closed.length ? el("details", { class: "fin-more" }, el("summary", {}, `반려·철회 ${closed.length}`), table(head, closed)) : null,
-			el("details", { class: "fin-more" }, el("summary", {}, "+ 내 정산 요청 올리기"), intro),
+			el("details", { class: "fin-more" }, el("summary", {}, "+ 정산 요청 올리기 (본인 또는 운영진 대신)"), intro),
 		];
 	}
 
