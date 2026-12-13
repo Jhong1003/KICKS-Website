@@ -654,9 +654,10 @@ const players = (profiles as any[])
 		field(me.role === "president" ? "영수증 사진 (없으면 송금 캡처, 회장은 없어도 기록 가능)" : "영수증 사진 (없으면 은행·Zelle 송금 화면 캡처)",
 			input({ type: "file", name: "receipt", accept: "image/*", required: me.role !== "president" })),
 		field("증빙 종류", select("proof", PROOF_OPTIONS, "receipt")),
+		// The optional extras sit above the summary and the button, so nothing is passed by on the way down.
+		moreBox,
 		sayLine,
 		el("button", { class: "fin-btn is-primary is-big" }, "기록"),
-		moreBox,
 		el("datalist", { id: "fin-merchants" }, [...new Set(B.entries.map((e) => e.merchant).filter(Boolean))].sort().map((m) => el("option", { value: m }))));
 		add.classList.add("is-entry");
 		add.addEventListener("input", setMoreLabel); add.addEventListener("change", setMoreLabel);
