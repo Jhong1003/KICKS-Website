@@ -606,9 +606,12 @@ const players = (profiles as any[])
 		});
 		// Only what every entry needs is on show; the rest waits under "더 적기".
 		const acctSel = accountSelect();
-		const moreBox = el("details", { class: "fin-more is-wide fin-extra" }, el("summary", {}, "더 적기 · SORF·행사·결제 방법·메모 (선택)"),
+		// How the money moved is asked every time: cash never shows on a statement, so month-end needs it.
+		const howSel = select("payMethod", [["", "고르기"], ...PAY.map((m) => [m, m])]);
+		howSel.required = true;
+		const moreBox = el("details", { class: "fin-more is-wide fin-extra" }, el("summary", {}, "더 적기 · SORF·행사·메모 (선택)"),
 			el("div", { class: "fin-form is-nested" }, grant, field("행사", select("eventId", eventOptions())),
-				field("결제 방법", select("payMethod", payOptions())), field("메모", input({ name: "note", maxlength: "200" }))));
+				field("메모", input({ name: "note", maxlength: "200" }))));
 		// One line that says what will be booked, before the button.
 		const sayLine = el("p", { class: "fin-say is-wide" });
 		const setMoreLabel = () => {
@@ -647,7 +650,7 @@ const players = (profiles as any[])
 		},
 		field("실제 거래일 (돈이 움직인 날)", dateInput("occurredOn")), field("수입 / 지출", dir), field("금액 ($)", moneyInput("cents")), field("계좌", acctSel),
 		field("거래처 (누구에게·누구에게서)", input({ name: "merchant", maxlength: "80", placeholder: "예: CRCE", required: true, list: "fin-merchants", autocomplete: "off" })),
-		field("내용", input({ name: "purpose", maxlength: "120", placeholder: "예: 2월 코트 예약", required: true })), field("분류", cat),
+		field("내용", input({ name: "purpose", maxlength: "120", placeholder: "예: 2월 코트 예약", required: true })), field("분류", cat), field("결제 방법", howSel),
 		field(me.role === "president" ? "영수증 사진 (없으면 송금 캡처, 회장은 없어도 기록 가능)" : "영수증 사진 (없으면 은행·Zelle 송금 화면 캡처)",
 			input({ type: "file", name: "receipt", accept: "image/*", required: me.role !== "president" })),
 		field("증빙 종류", select("proof", PROOF_OPTIONS, "receipt")),
@@ -827,7 +830,7 @@ const players = (profiles as any[])
 			field(tagOf("account_id", "계좌"), accountSelect("accountId", d.account_id ?? last().accountId ?? held)),
 			field(tagOf("merchant", "거래처"), input({ name: "merchant", maxlength: "80", required: true, value: d.merchant ?? "", list: "fin-merchants" })),
 			field(tagOf("purpose", "내용"), input({ name: "purpose", maxlength: "120", required: true, value: d.purpose ?? "" })), field(tagOf("category", "분류"), cat),
-			field(tagOf("pay_method", "결제 방법"), select("payMethod", payOptions(), d.pay_method ?? last().payMethod ?? "")),
+			field(tagOf("pay_method", "결제 방법"), (() => { const x = select("payMethod", [["", "고르기"], ...PAY.map((m) => [m, m])], d.pay_method ?? last().payMethod ?? ""); x.required = true; return x; })()),
 			field("증빙", select("proof", PROOF_OPTIONS, d.proof ?? "receipt")),
 			field("메모", input({ name: "note", maxlength: "200", value: d.note ?? "" }), true),
 			twinNote,
