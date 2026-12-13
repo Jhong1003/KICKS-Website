@@ -1,6 +1,6 @@
 // Club money API: /api/finance/* on the kicks-finance D1 (env.FINANCE_DB),
 // receipts in a private R2 bucket (env.RECEIPTS). Schema and rules:
-// migrations-finance/0001_finance_core.sql. Korean runbook: docs/finance.md.
+// migrations-finance/ (0001 core, 0002 optional request photo). Korean runbook: docs/finance.md.
 //
 // Sign-in is the same Cloudflare Access app as /admin, checked here on every
 // request (accessEmail in league.js), but who may do what comes only from
@@ -1068,8 +1068,10 @@ const ACTIONS_MORE = {
 	async reimb(db, me, body, w) {
 		const amount = cents(body.cents), merchant = text(body.merchant, 80), purpose = text(body.purpose, 120);
 		const category = EXPENSE_CATEGORIES.includes(body.category) ? body.category : undefined;
+		// A photo is needed, except on a request the president files (the money is already shown elsewhere).
+		const withPhoto = body.receiptKey != null;
 		if (bad(amount, merchant, purpose, category) || !isDate(body.purchaseDate) || !CLIENT_ID.test(body.clientId ?? "")
-			|| typeof body.receiptKey !== "string" || !(await receiptOk(db, me, body.receiptKey))) return { error: "bad_request" };
+			|| (withPhoto ? typeof body.receiptKey !== "string" || !(await receiptOk(db, me, body.receiptKey)) : me.role !== "president")) return { error: "bad_request" };
 		// The president or treasurer may enter a request for someone else on the people list (money a staff
 		// member spent, typed in for them); it is then that person's request, and the log shows who typed it.
 		let who = { email: me.email, name: me.name };
@@ -1084,8 +1086,9 @@ const ACTIONS_MORE = {
 			statements: [
 				S(`INSERT INTO reimbursements (book_id, client_id, requester_email, requester_name, purchase_date, merchant, purpose, category, cents,
 					receipt_key, created_at, write_id) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-					WHERE EXISTS (SELECT 1 FROM receipts WHERE receipt_key = ?) ON CONFLICT (client_id) DO NOTHING`,
-					w.book, body.clientId, who.email, who.name, body.purchaseDate, merchant, purpose, category, amount, body.receiptKey, w.at, w.id, body.receiptKey),
+					WHERE ? IS NULL OR EXISTS (SELECT 1 FROM receipts WHERE receipt_key = ?) ON CONFLICT (client_id) DO NOTHING`,
+					w.book, body.clientId, who.email, who.name, body.purchaseDate, merchant, purpose, category, amount, body.receiptKey ?? null, w.at, w.id,
+					body.receiptKey ?? null, body.receiptKey ?? null),
 				...logged(w, did, [body.clientId, w.id], { table: "reimbursements", key: body.clientId, action: "insert",
 					after: { requester: who.email, ...(who.email !== me.email ? { entered_for: true } : {}), purchase_date: body.purchaseDate, merchant, purpose, category, cents: amount } }),
 			],

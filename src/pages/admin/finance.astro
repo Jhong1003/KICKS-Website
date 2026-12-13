@@ -161,7 +161,7 @@ const players = (profiles as any[])
 		if (!res.ok || !data.key) throw new Error(data.error === "not_image" ? "사진 파일만 올릴 수 있습니다." : "영수증을 올리지 못했습니다.");
 		return data.key;
 	}
-	const receiptLink = (key) => (key ? el("a", { class: "fin-link", href: `${API}/receipt?key=${encodeURIComponent(key)}`, target: "_blank", rel: "noopener" }, "영수증") : "—");
+	const receiptLink = (key, none = "—") => (key ? el("a", { class: "fin-link", href: `${API}/receipt?key=${encodeURIComponent(key)}`, target: "_blank", rel: "noopener" }, "영수증") : none);
 
 	// ---------- small building blocks ----------
 
@@ -957,10 +957,11 @@ const players = (profiles as any[])
 			const cents = toCents(fd.get("cents"));
 			const file = fd.get("receipt");
 			if (!cents) return flash("금액을 확인해 주세요.", true);
-			if (!file?.size) return flash("영수증 사진을 붙여 주세요.", true);
+			const pres = me.role === "president";
+			if (!file?.size && !pres) return flash("영수증 사진을 붙여 주세요.", true);
 			b.disabled = true;
-			let receiptKey;
-			try { receiptKey = await uploadReceipt(file); } catch (err) { b.disabled = false; return flash(err.message, true); }
+			let receiptKey = null;
+			if (file?.size) { try { receiptKey = await uploadReceipt(file); } catch (err) { b.disabled = false; return flash(err.message, true); } }
 			const r = await act("reimb", { clientId: f.dataset.cid ||= newId(), purchaseDate: fd.get("purchaseDate"), merchant: fd.get("merchant"),
 				purpose: fd.get("purpose"), category: fd.get("category"), cents, receiptKey, forEmail: fd.get("forEmail") || me.email }, b);
 			if (r.ok) { delete f.dataset.cid; f.reset(); }
@@ -968,7 +969,8 @@ const players = (profiles as any[])
 		whose ? field("누구 돈인가요 (대신 입력)", whose) : null,
 		field("결제한 날", dateInput("purchaseDate")), field("구매처", input({ name: "merchant", maxlength: "80", placeholder: "예: Target", required: true })),
 		field("구매 내용", input({ name: "purpose", maxlength: "120", placeholder: "예: 경기용 물 2박스", required: true })), field("분류", select("category", EXPENSE.map((c) => [c, c]))),
-		field("금액 ($)", moneyInput("cents")), field("영수증 사진", input({ type: "file", name: "receipt", accept: "image/*", required: true })),
+		field("금액 ($)", moneyInput("cents")),
+		field(me.role === "president" ? "영수증 사진 (회장은 없어도 됨)" : "영수증 사진", input({ type: "file", name: "receipt", accept: "image/*", required: me.role !== "president" })),
 		el("button", { class: "fin-btn is-primary" }, "정산 요청"));
 	}
 	function requests() {
@@ -976,7 +978,7 @@ const players = (profiles as any[])
 		if (!FULL()) {
 			return [el("h2", {}, "내 돈으로 결제한 것 정산 요청"), ...intro, el("h2", {}, "내 요청"), table(["결제일", "내용", "$금액", "상태", "영수증", ""], (B?.mine ?? []).map((r) => el("tr", {},
 				td(r.purchase_date), td(`${r.merchant} · ${r.purpose}`), td(money(r.cents), "num"),
-				td(`${STAGE[r.stage]}${r.paid_on ? ` · ${r.paid_on}` : ""}${r.decision_note ? ` · ${r.decision_note}` : ""}`), td(receiptLink(r.receipt_key)),
+				td(`${STAGE[r.stage]}${r.paid_on ? ` · ${r.paid_on}` : ""}${r.decision_note ? ` · ${r.decision_note}` : ""}`), td(receiptLink(r.receipt_key, "사진 없음")),
 				td(r.stage === "review" ? btn("철회", (ev) => act("reimb/withdraw", { reqId: r.req_id }, ev.currentTarget), "is-quiet") : ""))), "아직 요청이 없습니다.")];
 		}
 		const payDate = dateInput("paidOn"), acct = accountSelect();
@@ -984,7 +986,7 @@ const players = (profiles as any[])
 		const grName = new Map(B.grants.map((x) => [x.grant_id, x.label]));
 		const tags = (r) => [r.event_id ? `행사: ${evName.get(r.event_id)}` : null, r.grant_id ? `SORF: ${grName.get(r.grant_id)}` : null].filter(Boolean).join(" · ");
 		const row = (r, actions) => el("tr", {}, td(r.requester_name), td(r.purchase_date), td([`${r.merchant} · ${r.purpose}`, tags(r) ? el("small", { class: "fin-src" }, tags(r)) : null]),
-			td(r.category), td(money(r.cents), "num"), td(receiptLink(r.receipt_key)), td(actions));
+			td(r.category), td(money(r.cents), "num"), td(receiptLink(r.receipt_key, "사진 없음")), td(actions));
 		const by = (s) => B.requests.filter((r) => r.stage === s);
 		const editReq = (r) => btn("고치기", () => openDialog("정산 요청 고치기", el("p", { class: "fin-note" }, `${r.requester_name}의 요청입니다. 영수증과 다르게 적힌 부분만 고치세요. 원래 내용과 이유가 기록에 남고, 요청한 사람 화면에도 고친 내용이 보입니다.`),
 			form(async (fd, _f, b) => {
