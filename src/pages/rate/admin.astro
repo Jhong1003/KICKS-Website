@@ -142,7 +142,7 @@ const lastLeague = all.filter((p) => p.leagues.some((l) => l.league === latestLe
 					${edit.hidden.length ? `<p class="ra-note">${L("Hidden now", "지금 숨긴 선수")}: ${edit.hidden.map(esc).join(", ")}</p>` : ""}
 					<div class="ra-row"><button type="button" class="ra-small ra-main" data-act="save">${L("Save names", "명단 저장")}</button></div>
 				</div>` : ""}
-				${rows ? `<ul class="ra-raters">${rows.length ? rows.map((r) => `<li><b>${esc(r.who)}</b> · ${L(`${r.scored} scored, ${r.picks} picks`, `점수 ${r.scored}명, 비교 ${r.picks}번`)} · ${when.format(new Date(r.updated_at))}</li>`).join("") : `<li>${L("No one yet.", "아직 아무도 안 했어요.")}</li>`}</ul>` : ""}
+				${rows ? `<ul class="ra-raters">${rows.length ? rows.map((r) => `<li><b>${esc(r.who)}</b> · ${r.scored ? L(`${r.scored} scored, ${r.picks} picks`, `점수 ${r.scored}명, 비교 ${r.picks}번`) : L(`${r.picks} picks`, `${r.picks}문항`)} · ${when.format(new Date(r.updated_at))}</li>`).join("") : `<li>${L("No one yet.", "아직 아무도 안 했어요.")}</li>`}</ul>` : ""}
 			</li>`;
 		}).join("") : `<li class="ra-note">${L("No surveys yet.", "아직 만든 설문이 없어요.")}</li>`;
 	}

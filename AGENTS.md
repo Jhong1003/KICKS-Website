@@ -1114,11 +1114,9 @@ codes.
   `/rate/admin/#new=<code>`. Per session: raters so far, who rated, "결과 복사"
   (one `KICKS-RES1:` line per rater — base64url JSON `{v, who, p, s, c}`, the
   format the tool reads), delete (two taps; deletes its results too).
-- `/rate/?s=<id>`: rater types their name, then either "둘 중 누가 더 잘해?"
-  (pairwise picks: better / about the same / don't know; least-compared player
-  first, about players × 3 picks) or 1–5 scores in halves with "?" = don't know,
-  using the shared scale (`RatingGuide.astro` — same wording as the tool's
-  guide). Saves itself 2.5 s after each change and when the tab is hidden; one
+- `/rate/?s=<id>`: rater types their name, then answers "who's better?" picks
+  (better / about the same / don't know; least-compared player first; 40 at
+  least). The 1–5 score tab is hidden; older score answers still count. Saves itself 2.5 s after each change and when the tab is hidden; one
   row per browser (random token in localStorage `kicks-rate-token`), a resend
   replaces it. Draft per session in localStorage `kicks-rate-<id>`.
 - API [functions/api/ratings.js](functions/api/ratings.js) (`/api/ratings`,
