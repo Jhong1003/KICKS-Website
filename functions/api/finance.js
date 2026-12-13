@@ -1069,9 +1069,12 @@ const ACTIONS_MORE = {
 		// The president or treasurer may enter a request for someone else on the people list (money a staff
 		// member spent, typed in for them); it is then that person's request, and the log shows who typed it.
 		let who = { email: me.email, name: me.name };
-		if (body.forEmail != null && body.forEmail !== me.email) {
+		const forOther = (body.forEmail != null && body.forEmail !== me.email) || body.forPerson != null;
+		if (forOther) {
 			if (!["president", "treasurer"].includes(me.role)) return { error: "forbidden", code: 403 };
-			const p = await one(db, "SELECT email, name FROM people WHERE email = ? AND disabled_at IS NULL", String(body.forEmail));
+			const p = body.forPerson != null
+				? await one(db, "SELECT email, name FROM people WHERE rowid = ? AND disabled_at IS NULL", Number(body.forPerson))
+				: await one(db, "SELECT email, name FROM people WHERE email = ? AND disabled_at IS NULL", String(body.forEmail));
 			if (!p) return { status: "not_in_people" };
 			who = p;
 		}
@@ -1469,7 +1472,11 @@ export async function onRequest({ request, env }) {
 		}
 		if (route === "people") {
 			if (!full) return respond({ error: "forbidden" }, 403);
-			return respond({ people: await all(db, "SELECT email, name, role, added_at, disabled_at FROM people ORDER BY disabled_at IS NOT NULL, role, name") });
+			// Only the president, who keeps the list, sees the emails; the treasurer gets names, roles and a
+			// row number to pick someone by when typing a request in for them.
+			const rows = await all(db, "SELECT rowid AS person_id, email, name, role, added_at, disabled_at FROM people ORDER BY disabled_at IS NOT NULL, role, name");
+			if (me.role === "president") return respond({ people: rows.map((p) => ({ ...p, is_me: p.email === me.email })) });
+			return respond({ people: rows.map(({ email, ...p }) => ({ ...p, is_me: email === me.email })) });
 		}
 		const book = url.searchParams.get("book") ?? "";
 		if (!BOOK_ID.test(book)) return respond({ error: "bad_book" }, 400);
