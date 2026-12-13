@@ -944,3 +944,16 @@ test("typed in for someone else: the president or treasurer files a request as a
 	assert.equal((await staff2("reimb", { ...req, clientId: cid(), receiptKey: k2 })).status, 403, "staff can't file for others");
 	assert.equal((await treas("reimb", { ...req, clientId: cid(), forEmail: "nobody@example.com" })).data.status, "not_in_people");
 });
+
+test("no receipt: only the president can record or keep an entry without one", async () => {
+	const { treas, pres, book, personal } = await setup();
+	const e = { book: B, direction: "income", accountId: personal, occurredOn: "2027-02-01", category: "기타 수입", merchant: "홍지환", purpose: "동아리 초기 자금 (나중에 돌려줌)", cents: 12000 };
+	assert.equal((await treas("entry", { ...e, clientId: cid() })).data.error, "bad_entry", "the treasurer still needs a photo");
+	assert.equal((await pres("entry", { ...e, clientId: cid() })).data.status, "saved");
+	const row = (await book()).entries.find((x) => x.purpose.startsWith("동아리 초기"));
+	assert.equal(row.receipt_key, null);
+	assert.equal((await book()).totals.balance_cents, 120000 + 12000);
+	const seen = Object.fromEntries(["occurred_on", "account_id", "cents", "category", "merchant", "purpose", "linked_grant_id", "event_id", "receipt_key", "pay_method", "note", "proof"].map((f) => [f, row[f] ?? null]));
+	assert.equal((await treas("entry/edit", { book: B, entryId: row.entry_id, seen, next: { ...seen, note: "돌려줄 돈" }, reason: "메모" })).data.error, "bad_edit", "the treasurer can't keep it without a photo");
+	assert.equal((await pres("entry/edit", { book: B, entryId: row.entry_id, seen, next: { ...seen, note: "돌려줄 돈" }, reason: "메모" })).data.status, "saved");
+});

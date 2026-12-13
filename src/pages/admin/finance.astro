@@ -569,7 +569,8 @@ const players = (profiles as any[])
 			field("행사", select("event_id", eventOptions(), e.event_id)),
 			field("결제 방법", select("pay_method", payOptions(), e.pay_method)), field("메모", input({ name: "note", value: e.note, maxlength: "200" })),
 			direct ? field("증빙 종류", select("proof", PROOF_OPTIONS, e.proof ?? "receipt")) : null,
-			field(e.receipt_key ? "영수증 바꾸기 (바꿀 때만)" : "영수증 사진 (필수)", input({ type: "file", name: "receipt", accept: "image/*", required: !e.receipt_key })),
+			field(e.receipt_key ? "영수증 바꾸기 (바꿀 때만)" : me.role === "president" ? "영수증 사진 (있으면 붙이기)" : "영수증 사진 (필수)",
+				input({ type: "file", name: "receipt", accept: "image/*", required: !e.receipt_key && me.role !== "president" })),
 		] : el("p", { class: "fin-note is-wide" }, "SORF 입금은 날짜·계좌·금액만 고칠 수 있습니다."),
 		field("고치는 이유 (기록에 남습니다)", el("textarea", { name: "reason", rows: "2", maxlength: "200", required: true }), true),
 		el("div", { class: "fin-acts is-wide" }, el("button", { class: "fin-btn is-primary" }, "고친 내용 저장"), btn("닫기", closeDialog, "is-quiet")));
@@ -619,9 +620,13 @@ const players = (profiles as any[])
 		const save = async (fd, f, b) => {
 			const cents = toCents(fd.get("cents"));
 			let receiptKey = null;
+			const photo = fd.get("receipt");
+			if (!photo?.size && me.role !== "president") return flash("영수증 사진을 붙여 주세요.", true);
 			b.disabled = true;
-			try { receiptKey = await uploadReceipt(fd.get("receipt")); }
-			catch (err) { b.disabled = false; return flash(err.message, true); }
+			if (photo?.size) {
+				try { receiptKey = await uploadReceipt(photo); }
+				catch (err) { b.disabled = false; return flash(err.message, true); }
+			}
 			const r = await act("entry", { clientId: f.dataset.cid ||= newId(), direction: fd.get("direction"), accountId: Number(fd.get("accountId")),
 				occurredOn: fd.get("occurredOn"), category: fd.get("category"), merchant: fd.get("merchant"), purpose: fd.get("purpose"), cents,
 				linkedGrantId: income ? null : numOrNull(fd.get("linkedGrantId")), eventId: numOrNull(fd.get("eventId")), receiptKey,
@@ -631,7 +636,7 @@ const players = (profiles as any[])
 		const add = form(async (fd, f, b) => {
 			const cents = toCents(fd.get("cents"));
 			if (!cents) return flash("금액을 확인해 주세요.", true);
-			if (!fd.get("receipt")?.size) return flash("영수증 사진을 붙여 주세요.", true);
+			if (!fd.get("receipt")?.size && me.role !== "president") return flash("영수증 사진을 붙여 주세요.", true);
 			// Same day, same amount, same place already in the book: ask before adding a likely double.
 			const signed = fd.get("direction") === "income" ? cents : -cents;
 			const twin = B.entries.find((e) => !e.voided_at && e.occurred_on === fd.get("occurredOn") && e.cents === signed
@@ -643,7 +648,8 @@ const players = (profiles as any[])
 		field("실제 거래일 (돈이 움직인 날)", dateInput("occurredOn")), field("수입 / 지출", dir), field("금액 ($)", moneyInput("cents")), field("계좌", acctSel),
 		field("거래처 (누구에게·누구에게서)", input({ name: "merchant", maxlength: "80", placeholder: "예: CRCE", required: true, list: "fin-merchants", autocomplete: "off" })),
 		field("내용", input({ name: "purpose", maxlength: "120", placeholder: "예: 2월 코트 예약", required: true })), field("분류", cat),
-		field("영수증 사진 (없으면 은행·Zelle 송금 화면 캡처)", input({ type: "file", name: "receipt", accept: "image/*", required: true })),
+		field(me.role === "president" ? "영수증 사진 (없으면 송금 캡처, 회장은 없어도 기록 가능)" : "영수증 사진 (없으면 은행·Zelle 송금 화면 캡처)",
+			input({ type: "file", name: "receipt", accept: "image/*", required: me.role !== "president" })),
 		field("증빙 종류", select("proof", PROOF_OPTIONS, "receipt")),
 		sayLine,
 		el("button", { class: "fin-btn is-primary is-big" }, "기록"),
@@ -692,7 +698,7 @@ const players = (profiles as any[])
 				el("p", { class: "fin-muted" }, `${rows.length}건 · 수입 ${money(inn)} · 지출 ${money(out)} (취소·계좌 이동 제외)`),
 				table(["거래일", "내용", "분류", "계좌", "행사", "$금액", "영수증", "처리"], rows.map((e) => el("tr", { class: e.voided_at ? "is-void" : null },
 					td(e.occurred_on, "fin-date"), td([e.merchant ? `${e.merchant} · ` : "", e.purpose ?? "", el("small", { class: "fin-src" }, [SOURCE[e.source], e.pay_method, e.note].filter(Boolean).join(" · "))]), td(e.category), td(acct.get(e.account_id)),
-					td(evName.get(e.event_id) ?? ""), td(money(e.cents), `num ${e.cents > 0 ? "fin-in" : "fin-out"}`), td([receiptLink(e.receipt_key), e.receipt_key && e.proof === "payment" ? el("small", { class: "fin-src" }, "지급 증빙") : null]), td(entryActions(e)))),
+					td(evName.get(e.event_id) ?? ""), td(money(e.cents), `num ${e.cents > 0 ? "fin-in" : "fin-out"}`), td(e.source === "direct" && !e.receipt_key ? el("small", { class: "fin-warn" }, "영수증 없음") : [receiptLink(e.receipt_key), e.receipt_key && e.proof === "payment" ? el("small", { class: "fin-src" }, "지급 증빙") : null]), td(entryActions(e)))),
 				"조건에 맞는 거래가 없습니다."));
 		};
 		const f = (k, node) => { node.addEventListener("input", () => { filters[k] = node.type === "checkbox" ? node.checked : node.value; show(); }); return node; };

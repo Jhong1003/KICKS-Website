@@ -713,14 +713,18 @@ async function directEntry(db, me, body, w, extra = "1", extraParams = []) {
 		const proof = PROOF(body.proof);
 		if (!["income", "expense"].includes(body.direction) || bad(amount, account, grant, event, category, merchant, purpose, how, note, proof) || !isDate(body.occurredOn)
 			|| !CLIENT_ID.test(body.clientId ?? "") || (income && grant != null)
-			// Every entry typed in here needs its receipt (proof) photo.
-			|| typeof body.receiptKey !== "string" || !(await receiptOk(db, me, body.receiptKey))) return { error: "bad_entry" };
+			// Every entry typed in here needs its receipt (proof) photo, except one the president enters without
+			// any (shown as "영수증 없음"; the log says who).
+			|| (body.receiptKey == null ? me.role !== "president" || extra !== "1"
+				: typeof body.receiptKey !== "string" || !(await receiptOk(db, me, body.receiptKey)))) return { error: "bad_entry" };
+		const withPhoto = body.receiptKey != null;
 		const [cond, condParams] = links(w, grant, event);
 		return {
 			statements: addEntry(w, { client_id: body.clientId, account_id: account, source: "direct", occurred_on: body.occurredOn, category,
 				merchant, purpose, cents: income ? amount : -amount, receipt_key: body.receiptKey ?? null, linked_grant_id: grant, event_id: event, pay_method: how, note, proof },
 			// the photo must still be there when this is written (it may have been cleaned up meanwhile)
-			`${cond} AND ${extra} AND EXISTS (SELECT 1 FROM receipts WHERE receipt_key = ?)`, [...condParams, ...extraParams, body.receiptKey]),
+			withPhoto ? `${cond} AND ${extra} AND EXISTS (SELECT 1 FROM receipts WHERE receipt_key = ?)` : `${cond} AND ${extra}`,
+			withPhoto ? [...condParams, ...extraParams, body.receiptKey] : [...condParams, ...extraParams]),
 			clientId: body.clientId,
 		};
 	}
@@ -768,7 +772,7 @@ const ACTIONS_MORE = {
 			// A purchase of a SORF item stays with that item's application.
 			if (row.grant_item_id != null && grant !== row.linked_grant_id) return { error: "bad_edit" };
 			const key = n.receipt_key ?? null;
-			if (key == null || (key !== row.receipt_key && !(await receiptOk(db, me, key)))) return { error: "bad_edit" };
+			if (key == null ? me.role !== "president" : key !== row.receipt_key && !(await receiptOk(db, me, key))) return { error: "bad_edit" };
 			Object.assign(next, { category, merchant, purpose, linked_grant_id: grant, event_id: event, receipt_key: key, pay_method: how, note, proof });
 		}
 		const changed = FIELDS.filter((f) => (next[f] ?? null) !== (row[f] ?? null));
