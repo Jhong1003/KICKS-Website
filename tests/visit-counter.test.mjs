@@ -40,6 +40,12 @@ test('atomic SQL increments, isolated dates, API guards and failures', async () 
   assert.equal((await onRequest({request:req('POST'),env})).status,403);
   assert.equal((await onRequest({request:req('POST',{'Origin':'https://evil.test','X-Kicks-Visit':'1'}),env})).status,403);
   assert.equal((await onRequest({request:req('PUT'),env})).status,405);
+  const preview='https://survey-cleanup-kicks-website.kicks-uiuc.workers.dev';
+  const fromPreview=await onRequest({request:new Request(preview+'/api/visits',{method:'POST',
+    headers:{'Origin':preview,'X-Kicks-Visit':'1','Sec-Fetch-Site':'same-origin'}}),env});
+  assert.equal(fromPreview.status,200);
+  assert.equal((await fromPreview.json()).visits,100);
+  assert.equal((await (await onRequest({request:req(),env})).json()).visits,100);
   assert.equal((await onRequest({request:req(),env:{}})).status,503);
   assert.equal((await onRequest({request:req(),env:{VISITS_DB:{prepare(){throw Error('offline')}}}})).status,503);
   db.close();

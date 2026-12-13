@@ -9,6 +9,10 @@ export const incrementSQL = `INSERT INTO daily_visits (date, visits) VALUES (?1,
   ON CONFLICT(date) DO UPDATE SET visits = daily_visits.visits + 1
   RETURNING visits`;
 
+// Only the real site counts. Preview deployments (and local dev) show the
+// current total but never add to it.
+export const COUNTED_HOSTS = new Set(['kicksuiuc.com', 'www.kicksuiuc.com']);
+
 export async function onRequest({ request, env }) {
   const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
   const respond = (body, status = 200) => Response.json(body, { status, headers });
@@ -25,7 +29,8 @@ export async function onRequest({ request, env }) {
     if (!env.VISITS_DB) return respond({ unavailable: true }, 503);
     const now = Date.now();
     const date = chicagoDate(new Date(now));
-    const row = await env.VISITS_DB.prepare(request.method === 'POST'
+    const count = request.method === 'POST' && COUNTED_HOSTS.has(new URL(request.url).hostname);
+    const row = await env.VISITS_DB.prepare(count
       ? incrementSQL : 'SELECT visits FROM daily_visits WHERE date = ?1').bind(date).first();
     const visits = row?.visits ?? 0;
     if (!Number.isSafeInteger(visits) || visits < 0) return respond({ unavailable: true }, 503);
