@@ -149,7 +149,8 @@ export async function readBook(db, book) {
 			status, decided_by, decided_at, decision_note, created_at, carried_from, carried_to, write_id AS version FROM reimbursements WHERE book_id = ? ORDER BY req_id`, book),
 		all(db, `SELECT check_id, account_id, as_of, checked_on, kind, actual_cents, actual_in, actual_out, ledger_cents, ledger_in, ledger_out,
 			matched, difference_cents, explained_cents, next_check, resolved_at, resolved_by, resolve_note, note, statement_kept, by, at FROM checks WHERE book_id = ? ORDER BY check_id`, book),
-		all(db, "SELECT at, by, table_name, row_key, action, before_json, after_json, reason FROM changes WHERE book_id = ? ORDER BY change_id DESC LIMIT 300", book),
+		all(db, `SELECT c.at, c.by, p.name AS by_name, p.role AS by_role, c.table_name, c.row_key, c.action, c.before_json, c.after_json, c.reason
+			FROM changes c LEFT JOIN people p ON p.email = c.by WHERE c.book_id = ? ORDER BY c.change_id DESC LIMIT 300`, book),
 		all(db, "SELECT event_id, name, event_date, cancelled_at FROM events WHERE book_id = ? ORDER BY COALESCE(event_date, '9999'), event_id", book),
 		all(db, "SELECT direction, category, cents FROM budgets WHERE book_id = ?", book),
 		all(db, `SELECT item_id, grant_id, name, requested_cents, decision, approved_cents, refund_requested_on, refund_closed_at, refund_close_reason,
