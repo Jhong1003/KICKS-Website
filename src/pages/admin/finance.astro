@@ -240,6 +240,7 @@ const players = (profiles as any[])
 		if (k === "cents" || k.endsWith("_cents")) return money(v);
 		if (k === "account_id") return B.accounts.find((a) => a.account_id === v)?.name ?? `#${v}`;
 		if (k === "event_id") return B.events.find((x) => x.event_id === v)?.name ?? `#${v}`;
+		if (k === "requester") return (B.requests ?? []).find((r) => r.requester_email === v)?.requester_name ?? v;
 		if (k === "grant_id" || k === "linked_grant_id") return B.grants.find((x) => x.grant_id === v)?.label ?? `#${v}`;
 		if (k === "receipt_key") return "사진";
 		if (Array.isArray(v)) return v.map((x) => (x && typeof x === "object" ? [x.name, x.opening != null ? money(x.opening) : x.opening_cents != null ? money(x.opening_cents) : null].filter(Boolean).join(" ") : x)).join(", ");
@@ -354,7 +355,7 @@ const players = (profiles as any[])
 				const box = el("input", { type: "checkbox" });
 				const body = el("div", {});
 				const show = () => fill(body, table(["시각", "누가", "무엇", "이유"], B.changes.filter((c) => !box.checked || own(c)).slice(0, 150).map((c) => el("tr", {},
-					td(c.at.slice(0, 16).replace("T", " ")), td(c.by), td([describeChange(c), own(c) ? el("b", { class: "fin-warn" }, " · 본인 승인") : null]), td(c.reason ?? ""))), "해당하는 기록이 없습니다."));
+					td(c.at.slice(0, 16).replace("T", " ")), td(c.by_name ? `${c.by_name} (${ROLE[c.by_role] ?? c.by_role})` : c.by), td([describeChange(c), own(c) ? el("b", { class: "fin-warn" }, " · 본인 승인") : null]), td(c.reason ?? ""))), "해당하는 기록이 없습니다."));
 				box.addEventListener("change", show); show();
 				return el("details", { class: "fin-history" }, el("summary", {}, "변경 기록 보기 (누가 언제 무엇을 바꿨는지)"),
 					el("label", { class: "fin-check" }, box, "본인이 승인한 정산만 보기"), body);
