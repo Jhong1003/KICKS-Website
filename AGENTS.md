@@ -296,7 +296,7 @@ outside income/spending; balance checks store the book `revision`, so any later
 change shows. Same write_id pattern as the league writes. Also: events (a tag on
 entries and requests, per-event in/out/net), budgets per category (plan vs
 actual, never in a balance), full-field entry fixes (`entry/edit` with `seen`
-and `next`, refused if the row moved on), month-end checks per account as of a statement date (`checks`: entries up to `as_of` only;
+and `next`, refused if the row moved on), semester-end counts (`count`: the amount actually held per account, set against the ledger, a difference needs a note; the month-end statement screens are kept in the code but hidden, since the club gets no statements) and month-end checks per account as of a statement date (`checks`: entries up to `as_of` only;
 `held` accounts = club money in a personal account, closed line by line, never by a total — each ledger
 line is `check_marks` state `found` or `deferred` (reason + `next_check`, carried into the month it falls
 due), void once the entry's amount/date/account changes, and `check_gaps` for statement lines missing

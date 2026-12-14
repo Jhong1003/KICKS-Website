@@ -513,6 +513,28 @@ const ACTIONS = {
 			result: { status: "saved" },
 		};
 	},
+	async count(db, me, body, w) {
+		// End of semester: the treasurer types how much club money they actually hold in one account; it is
+		// set against the ledger balance on that date. No statement is needed. A difference needs a note.
+		const account = id(body.accountId), actual = signedCents(body.actual), note = text(body.note, 200, false);
+		const a = account && await one(db, "SELECT account_id, kind FROM money_accounts WHERE account_id = ? AND book_id = ?", account, w.book);
+		if (account && !a) return { error: "no_account", code: 404 };
+		if (bad(account, actual, note) || !isDate(body.asOf)) return { error: "bad_check" };
+		const ledger = await one(db, `SELECT a.opening_cents + COALESCE((SELECT SUM(cents) FROM entries WHERE account_id = a.account_id AND voided_at IS NULL AND occurred_on <= ?), 0) AS c
+			FROM money_accounts a WHERE a.account_id = ?`, body.asOf, account);
+		if (actual !== ledger.c && !note) return { status: "need_note" };
+		const L = (cond) => `COALESCE((SELECT SUM(cents) FROM entries WHERE account_id = ? AND voided_at IS NULL AND ${cond}), 0)`;
+		return {
+			statements: [S(`INSERT INTO checks (book_id, account_id, as_of, checked_on, kind, actual_cents, ledger_cents, ledger_in, ledger_out,
+					matched, difference_cents, note, statement_kept, by, at)
+				SELECT ?, ?, ?, ?, ?, ?, x.lc, x.li, x.lo, ? = x.lc, ? - x.lc, ?, 0, ?, ?
+				FROM (SELECT a.opening_cents + ${L("occurred_on <= ?")} AS lc, ${L("cents > 0 AND occurred_on <= ?")} AS li, -${L("cents < 0 AND occurred_on <= ?")} AS lo
+					FROM money_accounts a WHERE a.account_id = ?) x`,
+				w.book, account, body.asOf, w.at.slice(0, 10), a.kind, actual, actual, actual, note, w.by, w.at,
+				account, body.asOf, account, body.asOf, account, body.asOf, account)],
+			result: { status: "saved" },
+		};
+	},
 	async "check/check-resolve"(db, me, body, w) {
 		// A bank difference carried to the next month has cleared: say so (the original note stays).
 		const check = id(body.checkId), note = text(body.note, 200);

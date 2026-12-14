@@ -1011,6 +1011,19 @@ test("name-only people: the president adds someone without an email, files a req
 	assert.equal((await pres("people/set-email", { key: p.email, email: "x@example.com" })).data.error, "no_person", "the name-only key is gone");
 });
 
+test("semester-end count: one amount per account against the ledger; a difference needs a note", async () => {
+	const { treas, staff1, book, personal } = await setup();
+	const c = { book: B, accountId: personal, asOf: "2027-05-10", actual: 100000 };
+	assert.equal((await treas("count", c)).data.status, "saved", "matches the opening 1000.00");
+	let a = (await book()).accounts.find((x) => x.account_id === personal);
+	assert.ok(a.checks.at(-1).matched);
+	assert.equal((await treas("count", { ...c, actual: 98000 })).data.status, "need_note");
+	assert.equal((await treas("count", { ...c, actual: 98000, note: "현금 $20 보관 중 분실 확인 중" })).data.status, "saved");
+	a = (await book()).accounts.find((x) => x.account_id === personal);
+	assert.equal(a.checks.at(-1).difference_cents, -2000);
+	assert.equal((await staff1("count", c)).status, 403, "staff can't");
+});
+
 test("request fix: a photo can be added or replaced before payout; the old one is logged", async () => {
 	const { pres, treas, book } = await setup();
 	const req = { book: B, clientId: cid(), purchaseDate: "2026-08-18", merchant: "Amazon", purpose: "풋살공", category: "장비", cents: 5513 };
