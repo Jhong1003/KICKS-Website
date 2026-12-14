@@ -1567,7 +1567,9 @@ export async function onRequest({ request, env }) {
 		if (!full) return respond({ error: "forbidden" }, 403);
 		if (route === "book") {
 			const data = await readBook(db, book);
-			return data ? respond(data) : respond({ error: "no_book" }, 404);
+			if (!data) return respond({ error: "no_book" }, 404);
+			// The change log is for the president only; the treasurer's book comes without it.
+			return respond(me.role === "president" ? data : { ...data, changes: [] });
 		}
 		if (route === "export") {
 			const data = await readBook(db, book);
