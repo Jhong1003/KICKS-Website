@@ -607,9 +607,9 @@ const players = (profiles as any[])
 		// How the money moved is asked every time: cash never shows on a statement, so month-end needs it.
 		const howSel = select("payMethod", [["", "고르기"], ...PAY.map((m) => [m, m])]);
 		howSel.required = true;
-		const moreBox = el("details", { class: "fin-more is-wide fin-extra" }, el("summary", {}, "더 적기 · SORF·행사·메모 (선택)"),
-			el("div", { class: "fin-form is-nested" }, grant, field("행사", select("eventId", eventOptions())),
-				field("메모", input({ name: "note", maxlength: "200" }))));
+		// Event, SORF and note are always on show (not folded away), event first: easy to forget otherwise.
+		const moreBox = el("div", { class: "fin-form is-nested is-wide fin-extra" }, field("행사 (해당되면)", select("eventId", eventOptions())), grant,
+			field("메모 (선택)", input({ name: "note", maxlength: "200" })));
 		// One line that says what will be booked, before the button.
 		const sayLine = el("p", { class: "fin-say is-wide" });
 		const setMoreLabel = () => {
@@ -669,7 +669,6 @@ const players = (profiles as any[])
 				if (add.elements[k]) add.elements[k].value = v ?? "";
 			}
 			queueMicrotask(setMoreLabel);
-			if (e.event_id || e.pay_method || e.note || (e.linked_grant_id && !e.grant_item_id)) moreBox.open = true;
 			queueMicrotask(() => add.scrollIntoView({ block: "center" }));
 		}
 		const move = B.accounts.length > 1 ? el("details", { class: "fin-more" }, el("summary", {}, "+ 계좌 사이에 돈 옮기기"),
@@ -764,7 +763,7 @@ const players = (profiles as any[])
 				"영수증 사진은 꼭 붙여야 저장됩니다. 수입이라 영수증이 없으면 입금 확인 화면(은행 앱 캡처)이나 후원 확인서 사진을 붙이세요. 사진은 비공개로 저장되고 회장·회계만 볼 수 있습니다.",
 				"잘못 적었으면 그 줄의 '고치기'를 누릅니다. 고치기 창 아래에 '이 거래 취소'도 있습니다. 어느 쪽이든 원래 기록과 이유가 남습니다.",
 				"돈이 실제로 들어오거나 나간 계좌를 꼭 고르세요. 기록 버튼 위 한 줄에 무엇이 기록될지 보입니다.",
-				"SORF, 행사, 메모는 '더 적기'를 눌러야 보입니다. 필요할 때만 적으세요.",
+				"행사, SORF 연결, 메모는 해당될 때만 고르거나 적으세요. 행사 비용이나 행사 때 걷은 돈이면 꼭 행사를 고릅니다.",
 				"거래 장부는 달별로 접혀 있고 최신 달이 위에 있습니다. 같은 날 받은 회비는 한 줄로 묶여 있어 누르면 사람별로 펼쳐집니다.",
 				"매주 같은 거래(예: 코트비)는 그 줄의 '고치기' → '같은 내용으로 새로 적기'를 누르면 입력칸이 채워집니다. 날짜·금액·영수증만 확인하고 기록하세요.",
 				"같은 날·같은 금액·같은 거래처가 이미 있으면 중복이 아닌지 한 번 더 묻습니다.",
