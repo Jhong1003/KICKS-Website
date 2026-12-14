@@ -1129,16 +1129,20 @@ const ACTIONS_MORE = {
 		const req = id(body.reqId), amount = cents(body.cents), merchant = text(body.merchant, 80), purpose = text(body.purpose, 120), reason = text(body.reason, 200);
 		const category = EXPENSE_CATEGORIES.includes(body.category) ? body.category : undefined;
 		if (bad(req, amount, merchant, purpose, category, reason) || !isDate(body.purchaseDate)) return { error: "bad_request" };
-		const before = await one(db, "SELECT purchase_date, merchant, purpose, category, cents FROM reimbursements WHERE req_id = ? AND book_id = ?", req, w.book);
+		const before = await one(db, "SELECT purchase_date, merchant, purpose, category, cents, receipt_key FROM reimbursements WHERE req_id = ? AND book_id = ?", req, w.book);
 		if (!before) return { error: "no_request", code: 404 };
-		const after = { purchase_date: body.purchaseDate, merchant, purpose, category, cents: amount };
+		// A new photo replaces (or adds) the receipt; without one the photo stays as it is.
+		const photo = body.receiptKey ?? null;
+		if (photo != null && (typeof photo !== "string" || !(await receiptOk(db, me, photo)))) return { error: "bad_request" };
+		const after = { purchase_date: body.purchaseDate, merchant, purpose, category, cents: amount, receipt_key: photo ?? before.receipt_key };
 		if (JSON.stringify(before) === JSON.stringify(after)) return { status: "unchanged" };
 		const did = "EXISTS (SELECT 1 FROM reimbursements WHERE req_id = ? AND write_id = ?)";
 		return {
 			statements: [
-				S(`UPDATE reimbursements SET purchase_date = ?, merchant = ?, purpose = ?, category = ?, cents = ?, write_id = ?
-					WHERE req_id = ? AND status IN ('review', 'approved') AND NOT EXISTS (SELECT 1 FROM entries WHERE reimbursement_id = ? AND voided_at IS NULL)`,
-					after.purchase_date, merchant, purpose, category, amount, w.id, req, req),
+				S(`UPDATE reimbursements SET purchase_date = ?, merchant = ?, purpose = ?, category = ?, cents = ?, receipt_key = ?, write_id = ?
+					WHERE req_id = ? AND status IN ('review', 'approved') AND NOT EXISTS (SELECT 1 FROM entries WHERE reimbursement_id = ? AND voided_at IS NULL)
+					AND (? IS NULL OR EXISTS (SELECT 1 FROM receipts WHERE receipt_key = ?))`,
+					after.purchase_date, merchant, purpose, category, amount, after.receipt_key, w.id, req, req, photo, photo),
 				...logged(w, did, [req, w.id], { table: "reimbursements", key: req, action: "update", before, after, reason }),
 			],
 			check: async () => ((await one(db, "SELECT write_id FROM reimbursements WHERE req_id = ?", req))?.write_id === w.id ? "saved" : "not_payable"),

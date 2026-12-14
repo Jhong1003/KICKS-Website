@@ -1023,3 +1023,20 @@ test("semester-end count: one amount per account against the ledger; a differenc
 	assert.equal(a.checks.at(-1).difference_cents, -2000);
 	assert.equal((await staff1("count", c)).status, 403, "staff can't");
 });
+
+test("request fix: a photo can be added or replaced before payout; the old one is logged", async () => {
+	const { pres, treas, book } = await setup();
+	const req = { book: B, clientId: cid(), purchaseDate: "2026-08-18", merchant: "Amazon", purpose: "풋살공", category: "장비", cents: 5513 };
+	assert.equal((await pres("reimb", req)).data.status, "saved");
+	const r = (await book()).requests[0];
+	const key = (await treas("receipt", null, JPEG)).data.key;
+	const fix = { book: B, reqId: r.req_id, purchaseDate: r.purchase_date, merchant: r.merchant, purpose: r.purpose, category: r.category, cents: r.cents, reason: "주문 내역 사진 붙임", receiptKey: key };
+	assert.equal((await treas("reimb/edit", fix)).data.status, "saved");
+	assert.equal((await book()).requests[0].receipt_key, key);
+	const key2 = (await treas("receipt", null, JPEG)).data.key;
+	assert.equal((await treas("reimb/edit", { ...fix, receiptKey: key2, reason: "사진 잘못 올림" })).data.status, "saved");
+	const b = await book();
+	assert.equal(b.requests[0].receipt_key, key2);
+	assert.match(b.changes.find((c) => c.reason === "사진 잘못 올림").before_json, new RegExp(key.replaceAll("/", "\\/")));
+	assert.equal((await treas("reimb/edit", { ...fix, receiptKey: undefined, reason: "그대로" })).data.status, "unchanged", "no new photo keeps the current one");
+});
