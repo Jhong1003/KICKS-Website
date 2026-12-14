@@ -1218,6 +1218,23 @@ const ACTIONS_MORE = {
 			refused: async () => ((await one(db, "SELECT write_id FROM reimbursements WHERE req_id = ?", req))?.write_id !== version ? "changed_elsewhere" : "not_payable"),
 		};
 	},
+	async "reimb/pay-many"(db, me, body, w) {
+		// Several approved requests paid at once (one Zelle to one person, say): each still gets its own payout
+		// entry, written in one batch. If any of them changed since the screen showed it, nothing is written.
+		const list = Array.isArray(body.items) && body.items.length >= 1 && body.items.length <= 60 ? body.items : undefined;
+		if (bad(list) || new Set(list.map((x) => x?.reqId)).size !== list.length) return { error: "bad_request" };
+		const plans = [];
+		for (const x of list) {
+			const plan = await ACTIONS["reimb/pay"](db, me, { ...x, accountId: body.accountId, occurredOn: body.occurredOn }, w);
+			if (plan.error || plan.status) return plan;
+			plans.push(plan);
+		}
+		return {
+			statements: plans.flatMap((p) => p.statements),
+			check: async () => ((await all(db, "SELECT COUNT(*) AS n FROM entries WHERE write_id = ? AND source = 'reimbursement'", w.id))[0].n ? "saved" : "not_payable"),
+			count: async () => (await all(db, "SELECT COUNT(*) AS n FROM entries WHERE write_id = ? AND source = 'reimbursement'", w.id))[0].n,
+		};
+	},
 	async "reimb/unpay"(db, me, body, w) {
 		// Puts the books right after 송금 완료 was tapped by mistake. It doesn't move any money back.
 		const req = id(body.reqId), reason = text(body.reason, 200);

@@ -975,6 +975,34 @@ const players = (profiles as any[])
 		field(me.role === "president" ? "영수증 사진 (회장은 없어도 됨)" : "영수증 사진", input({ type: "file", name: "receipt", accept: "image/*", required: me.role !== "president" })),
 		el("button", { class: "fin-btn is-primary" }, "정산 요청"));
 	}
+	// 송금 대기, one folded line per person: how much the club owes them, opened to see each request.
+	const openPeople = new Set();
+	function payGroups(rows, rendered, head, payDate, acct) {
+		if (!rows.length) return table(head, []);
+		const groups = new Map();
+		rows.forEach((r, i) => {
+			const g = groups.get(r.requester_email) ?? { name: r.requester_name, email: r.requester_email, reqs: [], trs: [] };
+			g.reqs.push(r); g.trs.push(rendered[i]); groups.set(r.requester_email, g);
+		});
+		const total = (g) => g.reqs.reduce((t, r) => t + r.cents, 0);
+		return [...groups.values()].sort((a, b) => total(b) - total(a)).map((g) => {
+			const payAll = g.reqs.length > 1 ? btn(`${g.name}에게 ${g.reqs.length}건 한 번에 송금 완료 (${money(total(g))})`, () => {
+				if (!payDate.value) return flash("실제로 돈을 보낸 날을 먼저 고르세요.", true);
+				confirmDialog("한 번에 송금 완료", `${g.name} · ${g.reqs.length}건 · 총 ${money(total(g))}\n보낸 날 ${payDate.value} · ${acct.selectedOptions[0]?.textContent ?? ""}\n\n${g.reqs.map((r) => `${r.purchase_date} ${r.merchant} · ${r.purpose} · ${money(r.cents)}`).join("\n")}\n\n실제로 이 금액을 보낸 뒤에 누르세요. 요청마다 장부에 지출이 한 줄씩 기록됩니다.`,
+					`${g.reqs.length}건 송금 완료`, async (yb) => {
+						const r = await act("reimb/pay-many", { accountId: Number(acct.value), occurredOn: payDate.value,
+							items: g.reqs.map((x) => ({ reqId: x.req_id, clientId: newId(), seenCents: x.cents, seenVersion: x.version })) }, yb);
+						if (r.ok) flash(`${g.name}에게 보낸 ${r.data.count ?? g.reqs.length}건을 송금 완료로 기록했습니다.`);
+					});
+			}, "is-primary") : null;
+			const box = el("details", { class: "fin-more fin-payee", open: openPeople.has(g.email) || null },
+				el("summary", {}, el("b", {}, g.name), ` · ${g.reqs.length}건 · ${money(total(g))}`),
+				payAll ? el("div", { class: "fin-acts" }, payAll) : null,
+				table(head, g.trs));
+			box.addEventListener("toggle", () => { if (box.open) openPeople.add(g.email); else openPeople.delete(g.email); });
+			return box;
+		});
+	}
 	function requests() {
 		const intro = [el("p", { class: "fin-muted" }, "동아리 일로 내 돈으로 결제했으면 영수증 사진과 함께 올려 주세요. 회계 담당이 확인 후 돈을 보내 드립니다. 계좌번호나 카드번호는 적지 마세요."), requestForm()];
 		if (!FULL()) {
@@ -1017,7 +1045,8 @@ const players = (profiles as any[])
 					field("SORF 신청 (물품이 아니라 신청 전체에 해당하면)", select("g", grantOptions())), field("행사 (해당되면)", select("e", eventOptions())),
 					el("div", { class: "fin-acts is-wide" }, el("button", { class: "fin-btn is-primary" }, "승인"), receiptLink(r.receipt_key), btn("닫기", closeDialog, "is-quiet")))), "is-primary"),
 			editReq(r), reject(r))));
-		const toPay = by("to_pay").map((r) => row(r, el("div", { class: "fin-acts" },
+		const toPayRows = by("to_pay");
+		const toPay = toPayRows.map((r) => row(r, el("div", { class: "fin-acts" },
 			btn(`${money(r.cents)} 송금 완료 기록`, (ev) => act("reimb/pay", { reqId: r.req_id, accountId: Number(acct.value), occurredOn: payDate.value, clientId: newId(), seenCents: r.cents, seenVersion: r.version }, ev.currentTarget), "is-primary"),
 			editReq(r), reject(r))));
 		const done = by("paid").map((r) => row(r, el("div", { class: "fin-acts" }, `송금 ${r.paid_on}`,
@@ -1034,7 +1063,7 @@ const players = (profiles as any[])
 			el("h2", {}, `검토 대기 ${review.length}`), table(head, review),
 			el("h2", {}, `송금 대기 ${toPay.length}`),
 			el("div", { class: "fin-form is-inline" }, field("실제로 돈을 보낸 날", payDate), field("보낸 계좌", acct)),
-			table(head, toPay),
+			payGroups(toPayRows, toPay, head, payDate, acct),
 			el("h2", {}, "송금 완료"), table(head, done),
 			closed.length ? el("details", { class: "fin-more" }, el("summary", {}, `반려·철회 ${closed.length}`), table(head, closed)) : null,
 			el("details", { class: "fin-more" }, el("summary", {}, "+ 정산 요청 올리기 (본인 또는 운영진 대신)"), intro),
@@ -1542,6 +1571,8 @@ const players = (profiles as any[])
 	.fin-filters.is-main { grid-template-columns: 2fr 1fr; max-width: 640px; }
 	.fin-copy { width: 100%; font: inherit; }
 	.fin-date { white-space: nowrap; }
+	.fin-payee > summary { font-size: 0.95rem; padding: 6px 0; }
+	.fin-payee > .fin-acts { margin: 6px 0; }
 	.fin-src-tag { display: inline-block; margin-left: 6px; padding: 0 5px; border: 1px solid #c9d6b8; background: #f3f7ee; color: #2f6b2a; font-size: 0.72rem; }
 	.fin-src-tag.is-last { border-color: #e6d3a6; background: #fdf8ec; color: #8a5a00; }
 	.fin-draft { display: grid; grid-template-columns: 220px 1fr; gap: 16px; align-items: start; }
