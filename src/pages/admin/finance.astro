@@ -996,10 +996,18 @@ const players = (profiles as any[])
 			form(async (fd, _f, b) => {
 				const cents = toCents(fd.get("cents"));
 				if (!cents) return flash("금액을 확인해 주세요.", true);
-				await act("reimb/edit", { reqId: r.req_id, purchaseDate: fd.get("purchaseDate"), merchant: fd.get("merchant"), purpose: fd.get("purpose"), category: fd.get("category"), cents, reason: String(fd.get("reason")).trim() }, b);
+				let receiptKey = null;
+				const photo = fd.get("receipt");
+				if (photo?.size) {
+					b.disabled = true;
+					try { receiptKey = await uploadReceipt(photo); } catch (err) { b.disabled = false; return flash(err.message, true); }
+				}
+				await act("reimb/edit", { reqId: r.req_id, purchaseDate: fd.get("purchaseDate"), merchant: fd.get("merchant"), purpose: fd.get("purpose"), category: fd.get("category"), cents, reason: String(fd.get("reason")).trim(), ...(receiptKey ? { receiptKey } : {}) }, b);
 			}, field("결제일", dateInput("purchaseDate", r.purchase_date)), field("구매처", input({ name: "merchant", value: r.merchant, maxlength: "80", required: true })),
 			field("구매 내용", input({ name: "purpose", value: r.purpose, maxlength: "120", required: true })), field("분류", select("category", EXPENSE.map((c) => [c, c]), r.category)),
-			field("금액 ($)", moneyInput("cents", (r.cents / 100).toFixed(2))), field("고치는 이유 (기록에 남습니다)", el("textarea", { name: "reason", rows: "2", maxlength: "200", required: true }), true),
+			field("금액 ($)", moneyInput("cents", (r.cents / 100).toFixed(2))),
+			field(r.receipt_key ? "영수증 사진 바꾸기 (바꿀 때만)" : "영수증 사진 붙이기 (있으면)", input({ type: "file", name: "receipt", accept: "image/*" })),
+			field("고치는 이유 (기록에 남습니다)", el("textarea", { name: "reason", rows: "2", maxlength: "200", required: true }), true),
 			el("div", { class: "fin-acts is-wide" }, el("button", { class: "fin-btn is-primary" }, "저장"), receiptLink(r.receipt_key), btn("닫기", closeDialog, "is-quiet")))), "is-quiet");
 		const reject = (r) => btn("반려", () => askReason("정산 반려", `${r.requester_name} · ${r.merchant} · ${money(r.cents)}`, "반려 이유 (요청한 사람에게 보입니다)",
 			(note, b) => act("reimb/reject", { reqId: r.req_id, note }, b)), "is-quiet");
