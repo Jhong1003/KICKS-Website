@@ -1003,10 +1003,11 @@ const players = (profiles as any[])
 			return box;
 		});
 	}
+	const byPurchase = (x, y) => (x.purchase_date === y.purchase_date ? y.req_id - x.req_id : x.purchase_date < y.purchase_date ? 1 : -1);
 	function requests() {
 		const intro = [el("p", { class: "fin-muted" }, "동아리 일로 내 돈으로 결제했으면 영수증 사진과 함께 올려 주세요. 회계 담당이 확인 후 돈을 보내 드립니다. 계좌번호나 카드번호는 적지 마세요."), requestForm()];
 		if (!FULL()) {
-			return [el("h2", {}, "내 돈으로 결제한 것 정산 요청"), ...intro, el("h2", {}, "내 요청"), table(["결제일", "내용", "$금액", "상태", "영수증", ""], (B?.mine ?? []).map((r) => el("tr", {},
+			return [el("h2", {}, "내 돈으로 결제한 것 정산 요청"), ...intro, el("h2", {}, "내 요청"), table(["결제일", "내용", "$금액", "상태", "영수증", ""], [...(B?.mine ?? [])].sort(byPurchase).map((r) => el("tr", {},
 				td(r.purchase_date), td(`${r.merchant} · ${r.purpose}`), td(money(r.cents), "num"),
 				td(`${STAGE[r.stage]}${r.paid_on ? ` · ${r.paid_on}` : ""}${r.decision_note ? ` · ${r.decision_note}` : ""}`), td(receiptLink(r.receipt_key, "사진 없음")),
 				td(r.stage === "review" ? btn("철회", (ev) => act("reimb/withdraw", { reqId: r.req_id }, ev.currentTarget), "is-quiet") : ""))), "아직 요청이 없습니다.")];
@@ -1017,7 +1018,8 @@ const players = (profiles as any[])
 		const tags = (r) => [r.event_id ? `행사: ${evName.get(r.event_id)}` : null, r.grant_id ? `SORF: ${grName.get(r.grant_id)}` : null].filter(Boolean).join(" · ");
 		const row = (r, actions) => el("tr", {}, td(r.requester_name), td(r.purchase_date), td([`${r.merchant} · ${r.purpose}`, tags(r) ? el("small", { class: "fin-src" }, tags(r)) : null]),
 			td(r.category), td(money(r.cents), "num"), td(receiptLink(r.receipt_key, "사진 없음")), td(actions));
-		const by = (s) => B.requests.filter((r) => r.stage === s);
+		// Newest purchase date first (latest filed first within a day), like the ledger.
+		const by = (s) => B.requests.filter((r) => r.stage === s).sort(byPurchase);
 		const editReq = (r) => btn("고치기", () => openDialog("정산 요청 고치기", el("p", { class: "fin-note" }, `${r.requester_name}의 요청입니다. 영수증과 다르게 적힌 부분만 고치세요. 요청한 사람 화면에도 고친 내용이 보입니다.`),
 			form(async (fd, _f, b) => {
 				const cents = toCents(fd.get("cents"));
@@ -1052,7 +1054,7 @@ const players = (profiles as any[])
 		const done = by("paid").map((r) => row(r, el("div", { class: "fin-acts" }, `송금 ${r.paid_on}`,
 			btn("송금 완료 취소", () => askReason("송금 완료 취소", "장부에서 '송금 완료'를 되돌려 송금 대기로 바꿉니다. 실제로 보낸 돈은 되돌리지 않습니다.", "취소하는 이유",
 				(reason, b) => act("reimb/unpay", { reqId: r.req_id, reason }, b)), "is-quiet"))));
-		const closed = B.requests.filter((r) => ["rejected", "withdrawn"].includes(r.stage)).map((r) => row(r, `${STAGE[r.stage]}${r.decision_note ? ` · ${r.decision_note}` : ""}`));
+		const closed = B.requests.filter((r) => ["rejected", "withdrawn"].includes(r.stage)).sort(byPurchase).map((r) => row(r, `${STAGE[r.stage]}${r.decision_note ? ` · ${r.decision_note}` : ""}`));
 		const head = ["신청자", "결제일", "내용", "분류", "$금액", "영수증", "처리"];
 		return [
 			guide("운영진이 자기 돈으로 결제한 것을 돌려주는 곳입니다. 검토 대기 → 승인 → 실제로 돈을 보낸 뒤 '송금 완료' 순서입니다.",
