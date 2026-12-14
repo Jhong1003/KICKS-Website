@@ -106,6 +106,7 @@ const players = (profiles as any[])
 		not_ready: "아직 마감할 수 없습니다. 계좌마다 월말 기준 대조와 명세서 보관을 마치고, 차이가 있으면 금액과 근거를 적어 주세요.",
 		before_start: "이 계좌의 시작 잔액 기준일보다 앞선 날짜입니다. 그 돈은 이미 시작 잔액에 들어 있습니다.",
 		not_in_people: "그 사람이 회계 화면 명단에 없습니다. 설정에서 먼저 추가해 주세요.",
+		need_note: "장부와 금액이 다릅니다. 이유를 적어 주세요.",
 		ai_licence: "사진 자동 읽기를 쓰려면 회장이 설정에서 모델 라이선스에 한 번 동의해야 합니다. 칸은 직접 채워도 됩니다.",
 		after_end: "이 장부는 다음 학기로 이어졌습니다. 그 날짜의 거래는 다음 학기 장부에 넣어 주세요.",
 		old_has_later: "지난 장부에 새 학기 시작일 이후 날짜의 거래가 있습니다. 그 거래를 먼저 정리해 주세요.",
@@ -300,7 +301,7 @@ const players = (profiles as any[])
 		render();
 	}
 
-	const TABS = [["summary", "요약"], ["ledger", "장부"], ["dues", "회비"], ["requests", "정산"], ["grants", "SORF"], ["monthly", "월말 정리"], ["semester", "학기 정리"], ["settings", "설정"]];
+	const TABS = [["summary", "요약"], ["ledger", "장부"], ["dues", "회비"], ["requests", "정산"], ["grants", "SORF"], ["semester", "학기 정리"], ["settings", "설정"]];
 	function render() {
 		const tabs = FULL() ? TABS : [["requests", "정산 요청"]];
 		// A small number on a tab = things waiting there.
@@ -319,13 +320,11 @@ const players = (profiles as any[])
 	function summary() {
 		const t = B.totals, d = B.todo;
 		const go = (k, text, n) => btn(text, () => goTo(k), n ? "is-todo" : "is-quiet");
-		const open = (B.close ?? []).filter((c) => !c.locked && c.month < today().slice(0, 7) && B.entries.some((e) => e.occurred_on.startsWith(c.month))).length;
 		return [
 			el("h2", { class: "fin-first" }, "처리할 일"),
 			el("div", { class: "fin-todo" },
 				go("dues", `아직 확인 안 된 회비 ${d.dues_unpaid}명`, d.dues_unpaid), go("requests", `검토할 정산 ${d.requests_to_review}건`, d.requests_to_review),
-				go("requests", `송금할 정산 ${d.requests_to_pay}건`, d.requests_to_pay), go("grants", `SORF 진행 중인 물품 ${d.grants_waiting}개`, d.grants_waiting),
-				go("monthly", `마감 안 된 지난달 ${open}개`, open)),
+				go("requests", `송금할 정산 ${d.requests_to_pay}건`, d.requests_to_pay), go("grants", `SORF 진행 중인 물품 ${d.grants_waiting}개`, d.grants_waiting)),
 			el("h2", {}, "계좌별 잔액"),
 			el("div", { class: "fin-cards" },
 				B.accounts.map((a) => card(a.name, money(a.balance_cents), a.kind === "bank" ? "KICKS 돈만 있는 계좌" : "개인 계좌에 보관 중")),
@@ -346,8 +345,7 @@ const players = (profiles as any[])
 					el("li", {}, el("b", {}, "동아리 돈으로 결제하거나 돈이 들어오면: "), "장부 탭에서 수입·지출을 적고 영수증을 붙입니다. 행사 비용이면 행사를 고릅니다."),
 					el("li", {}, el("b", {}, "운영진이 자기 돈으로 결제했으면: "), "그 사람이 정산 요청을 올립니다. 정산 탭에서 확인 후 승인하고, 실제로 돈을 보낸 날 '송금 완료'를 누릅니다."),
 					el("li", {}, el("b", {}, "SORF 지원금: "), "SORF 탭에서 신청·승인 금액을 적고, 실제로 돈이 들어온 날 입금을 기록합니다."),
-					el("li", {}, el("b", {}, "한 달에 한 번: "), "월말 정리 탭에서 잔액 대조를 하고, 은행 거래내역을 저장한 뒤, 그 달을 마감합니다."),
-					el("li", {}, el("b", {}, "학기말: "), "학기 정리 → 보고서를 PDF로 저장하고 설정에서 CSV를 내려받아 보관합니다."),
+					el("li", {}, el("b", {}, "학기말: "), "학기 정리 → 잔액 확인에서 실제로 맡고 있는 동아리 돈을 적어 장부와 맞춰 보고, 보고서를 PDF로 저장하고 설정에서 CSV를 내려받아 보관합니다."),
 					el("li", {}, el("b", {}, "잘못 적었으면: "), "지우지 말고 '고치기' 또는 '취소'를 누르고 이유를 적습니다. 원래 기록은 남습니다."),
 				)),
 			(() => {
@@ -1185,7 +1183,7 @@ const players = (profiles as any[])
 				"4) 환급 서류를 내면 '환급 신청함'에 날짜를 적습니다.",
 				"5) KICKS 돈이 있는 계좌에 환급금이 실제로 들어오면 'KICKS 계좌 입금 기록'. 여러 물품이 한 번에 들어왔으면 물품마다 받은 몫을 적습니다. 장부에 수입으로 들어갑니다.",
 				"6) 덜 받았으면 그 물품은 '일부 환급'으로 남습니다. 나머지가 안 나오기로 확인되면 '나머지 안 나옴 확정'에 이유를 적습니다.",
-				"SORF 환급은 KICKS 돈을 보관하는 개인 계좌로 들어옵니다. 월말 대조 때 그 계좌 명세서의 동아리 입금에 포함해서 세면 됩니다.",
+				"SORF 환급은 KICKS 돈을 보관하는 개인 계좌로 들어옵니다.",
 				"'구매액 기준 환급 대기'는 우리 돈으로 먼저 산 금액 중 아직 돌려받지 못한 금액입니다. 실제 환급이 구매액과 다르면 '일부 환급'으로 남으니 회계가 확인하세요. 금액을 맞추려고 거래를 만들지 마세요."),
 			el("div", { class: "fin-cards" },
 				card("신청한 금액", money(sum("requested_cents"))), card("승인된 금액", money(sum("approved_cents"))),
@@ -1259,13 +1257,44 @@ const players = (profiles as any[])
 
 	// ---------- 학기 정리: 행사 · 예산 · 보고서 ----------
 
-	let semTab = "events";
+	let semTab = "count";
 	function semester() {
-		const subs = [["events", "행사"], ["budget", "예산"], ["report", "보고서"]];
+		const subs = [["count", "잔액 확인"], ["events", "행사"], ["budget", "예산"], ["report", "보고서"]];
 		return [
 			el("div", { class: "fin-sub fin-noprint", role: "tablist" }, subs.map(([k, t]) => el("button", { type: "button", role: "tab", "aria-selected": String(k === semTab),
 				onclick: () => { semTab = k; render(); } }, t))),
-			{ events, budget, report }[semTab](),
+			{ count, events, budget, report }[semTab](),
+		];
+	}
+
+	// ---------- 잔액 확인: 학기 말에 실제로 맡고 있는 돈과 장부를 한 번 맞춰 봄 ----------
+
+	const lastCount = (a) => (a.checks ?? []).filter((c) => c.actual_cents != null).sort((x, y) => (x.at < y.at ? 1 : -1))[0];
+	function count() {
+		const ledgerOn = (a, d) => a.opening_cents + B.entries.filter((e) => !e.voided_at && e.account_id === a.account_id && e.occurred_on <= d).reduce((t, e) => t + e.cents, 0);
+		return [
+			guide("학기 말에 한 번, 계좌마다 실제로 맡고 있는 동아리 돈을 적어 장부와 맞춰 봅니다. 은행 내역을 보여 줄 필요는 없고 금액만 적습니다.",
+				"개인 계좌에 보관 중이면 그 계좌에 있는 돈 중 동아리 몫만 적습니다(개인 돈 제외). RSO 계정은 SOFC 화면에 보이는 잔액을 적습니다.",
+				"다르면 차이와 이유가 메모로 남습니다. 잔액을 맞추려고 없는 거래를 만들지 마세요. 빠진 거래가 있으면 장부에 기록하고 다시 확인합니다."),
+			B.accounts.map((a) => {
+				const c = lastCount(a);
+				const live = el("p", { class: "fin-say" });
+				const f = form(async (fd, _f, b) => {
+					const actual = toCents(fd.get("actual"));
+					if (actual == null) return flash("금액을 확인해 주세요.", true);
+					await act("count", { accountId: a.account_id, asOf: fd.get("asOf"), actual, note: String(fd.get("note") ?? "").trim() || null }, b);
+				}, field("확인한 날", dateInput("asOf", today())), field("실제로 맡고 있는 동아리 돈 ($)", moneyInput("actual")),
+				field("다르면 이유", input({ name: "note", maxlength: "200", placeholder: "예: 12/10 Costco 영수증 아직 안 넣음" }), true), live,
+				el("button", { class: "fin-btn is-primary" }, "확인 기록"));
+				const show = () => {
+					const d = f.querySelector("[name=asOf]").value || today(), v = toCents(f.querySelector("[name=actual]").value), L = ledgerOn(a, d);
+					live.textContent = `장부 ${d} 잔액 ${money(L)}` + (v == null ? "" : v === L ? "  ·  일치합니다" : `  ·  차이 ${money(v - L)} (${v > L ? "실제가 더 많음" : "실제가 더 적음"}) → 이유를 적어 주세요`);
+				};
+				f.addEventListener("input", show); show();
+				return el("section", { class: "fin-card-block" }, el("h3", {}, a.name),
+					c ? el("p", { class: c.matched ? "fin-ok" : "fin-warn" }, `지난 확인 ${c.as_of}: 실제 ${money(c.actual_cents)} / 장부 ${money(c.ledger_cents)} · ${c.matched ? "일치" : `차이 ${money(c.difference_cents)} · ${c.note ?? ""}`}`)
+						: el("p", { class: "fin-muted" }, "아직 확인한 적이 없습니다."), f);
+			}),
 		];
 	}
 
@@ -1311,7 +1340,7 @@ const players = (profiles as any[])
 				el("h3", {}, "8. 넘겨받는 사람이 확인할 것"),
 				el("ul", {},
 					el("li", {}, `아직 확인 안 된 회비 ${unpaid.length}명, 보내지 않은 정산 ${B.todo.requests_to_pay}건, 환급을 기다리는 SORF ${money(sumBy(liveGrants, "refund_waiting_cents"))}`),
-					el("li", {}, "은행 거래내역(명세서)은 동아리 폴더에 따로 보관돼 있어야 합니다. 이 보고서의 잔액과 은행 잔액을 함께 확인하세요."),
+					B.accounts.map((a) => { const c = lastCount(a); return el("li", {}, c ? `${a.name}: ${c.as_of} 잔액 확인 — 실제 ${money(c.actual_cents)} / 장부 ${money(c.ledger_cents)}${c.matched ? " (일치)" : ` (차이 ${money(c.difference_cents)} · ${c.note ?? ""})`}` : `${a.name}: 아직 잔액 확인 안 함 (학기 정리 → 잔액 확인)`); }),
 					el("li", {}, "취소된 거래와 고친 기록은 거래 장부 CSV와 변경 기록에서 볼 수 있습니다.")),
 			),
 		];
