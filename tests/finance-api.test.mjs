@@ -991,3 +991,22 @@ test("people list: only the president sees emails; the treasurer types a request
 	const gone = forTreas.find((p) => p.disabled_at);
 	assert.equal((await treas("reimb", { ...req, clientId: cid(), forPerson: gone.person_id })).data.status, "not_in_people", "someone taken off the list can't be picked");
 });
+
+test("name-only people: the president adds someone without an email, files a request for them, then puts an email on them", async () => {
+	const { env, pres, treas, book } = await setup();
+	assert.equal((await treas("people/add", { noEmail: true, name: "노윤오" })).status, 403, "only the president");
+	assert.equal((await pres("people/add", { noEmail: true, name: "노윤오", role: "president" })).data.status, "saved");
+	const p = (await pres("people")).data.people.find((x) => x.name === "노윤오");
+	assert.ok(p.email.startsWith("noemail:"));
+	assert.equal((await pres("people/add", { noEmail: true, name: "노윤오" })).data.status, "exists", "the same name isn't added twice");
+	assert.equal(p.role, "staff", "always staff, whatever was sent");
+	assert.equal((await pres("people/update", { email: p.email, role: "treasurer" })).data.error, "bad_person", "can't be given a ledger role");
+	const req = { book: B, clientId: cid(), purchaseDate: "2026-08-21", merchant: "Zelle", purpose: "초기 자금 반환", category: "기타 지출", cents: 7000, forPerson: p.person_id };
+	assert.equal((await pres("reimb", req)).data.status, "saved");
+	assert.equal((await book()).requests[0].requester_name, "노윤오");
+	assert.equal((await pres("people/set-email", { key: p.email, email: "Yunoh@Example.com" })).data.status, "saved");
+	assert.equal((await book()).requests[0].requester_email, "yunoh@example.com", "the request follows the person");
+	const yunoh = as(env, "yunoh@example.com");
+	assert.equal((await yunoh(`mine?book=${B}`)).data.requests.length, 1, "they can now log in and see it");
+	assert.equal((await pres("people/set-email", { key: p.email, email: "x@example.com" })).data.error, "no_person", "the name-only key is gone");
+});

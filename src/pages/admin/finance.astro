@@ -956,7 +956,7 @@ const players = (profiles as any[])
 	function requestForm() {
 		// President and treasurer can type in a request for someone on the people list (money they spent).
 		const others = FULL() ? (people ?? []).filter((p) => !p.disabled_at && !p.is_me) : [];
-		const whose = others.length ? select("forPerson", [["", `나 (${me.name})`], ...others.map((p) => [String(p.person_id), `${p.name} (${ROLE[p.role] ?? p.role})`])], "") : null;
+		const whose = others.length ? select("forPerson", [["", `나 (${me.name})`], ...others.map((p) => [String(p.person_id), `${p.name} (${p.name_only ? "이름만" : ROLE[p.role] ?? p.role})`])], "") : null;
 		return form(async (fd, f, b) => {
 			const cents = toCents(fd.get("cents"));
 			const file = fd.get("receipt");
@@ -1321,9 +1321,18 @@ const players = (profiles as any[])
 
 	function peopleSection() {
 		const isPres = me.role === "president";
-		const rows = (people ?? []).map((p) => el("tr", { class: p.disabled_at ? "is-void" : null }, td(p.name), isPres ? td(p.email) : null, td(p.disabled_at ? `빠짐 (${p.disabled_at.slice(0, 10)})` : ROLE[p.role]),
+		// Someone added by name only (no email) can't log in; they are there so a request can be filed for them.
+		const nameOnly = (p) => !!p.name_only;
+		const setEmail = (p) => openDialog(`${p.name}에게 이메일 붙이기`, el("p", { class: "fin-note" }, "이 이메일로 로그인할 수 있게 됩니다. 이 사람 이름으로 올린 정산 요청도 그대로 따라갑니다."),
+			form(async (fd, _f, b) => { const r = await act("people/set-email", { key: p.email, email: fd.get("email") }, b); if (r.ok) closeDialog(); },
+				field("로그인 이메일", input({ type: "email", name: "email", maxlength: "120", required: true })),
+				el("div", { class: "fin-acts is-wide" }, el("button", { class: "fin-btn is-primary" }, "붙이기"), btn("닫기", closeDialog, "is-quiet"))));
+		const rows = (people ?? []).map((p) => el("tr", { class: p.disabled_at ? "is-void" : null }, td(p.name),
+			isPres ? td(nameOnly(p) ? el("span", { class: "fin-muted" }, "이메일 없음 · 로그인 안 함") : p.email) : null,
+			td(p.disabled_at ? `빠짐 (${p.disabled_at.slice(0, 10)})` : nameOnly(p) ? "이름만 (정산 받는 사람)" : ROLE[p.role]),
 			td(!isPres || p.disabled_at ? "" : el("div", { class: "fin-acts" },
-				(() => { const s = select("role", Object.entries(ROLE), p.role); s.addEventListener("change", (ev) => act("people/update", { email: p.email, role: s.value }, ev.currentTarget)); return s; })(),
+				nameOnly(p) ? btn("이메일 붙이기", () => setEmail(p), "is-quiet")
+					: (() => { const s = select("role", Object.entries(ROLE), p.role); s.addEventListener("change", (ev) => act("people/update", { email: p.email, role: s.value }, ev.currentTarget)); return s; })(),
 				btn("빼기", () => openDialog(`${p.name}을(를) 회계 명단에서 뺄까요?`, el("p", { class: "fin-note" }, "바로 회계 화면을 쓸 수 없게 됩니다. 이 사람이 남긴 기록은 그대로 남습니다."),
 					el("div", { class: "fin-acts" }, btn("빼기", (ev) => act("people/update", { email: p.email, disabled: true }, ev.currentTarget), "is-danger"), btn("닫기", closeDialog, "is-quiet"))), "is-quiet")))));
 		return [
@@ -1331,8 +1340,12 @@ const players = (profiles as any[])
 			guide("회장·회계는 장부 전체를 보고 처리합니다. 운영진은 자기 정산 요청만 올리고 볼 수 있습니다.",
 				"사람을 추가하거나 빼는 것은 회장만 할 수 있습니다.",
 				"추가한 사람은 그 이메일로 받은 인증 코드로 로그인하면 바로 쓸 수 있습니다.",
-				"운영진이 바뀌면 이전 담당자는 '빼기'로 바로 접근을 막으세요. 그 사람이 남긴 기록은 그대로 남습니다."),
+				"운영진이 바뀌면 이전 담당자는 '빼기'로 바로 접근을 막으세요. 그 사람이 남긴 기록은 그대로 남습니다.",
+				"이메일을 모르거나 이미 나간 사람에게 돈을 돌려줘야 하면 '이름만 추가'로 넣습니다. 로그인은 못 하고, 정산 요청의 '누구 돈인가요'에서 고를 수만 있습니다. 나중에 이메일을 알게 되면 '이메일 붙이기'를 누릅니다."),
 			isPres ? table(["이름", "이메일", "역할", "바꾸기"], rows, "명단이 비어 있습니다.") : table(["이름", "역할", ""], rows, "명단이 비어 있습니다."),
+			isPres ? el("details", { class: "fin-more" }, el("summary", {}, "+ 이름만 추가 (이메일 없이, 로그인 안 함)"),
+				form(async (fd, f, b) => { const r = await act("people/add", { noEmail: true, name: fd.get("name") }, b); if (r.ok) f.reset(); },
+					field("이름", input({ name: "name", maxlength: "40", required: true, placeholder: "예: 노윤오" })), el("button", { class: "fin-btn is-primary" }, "추가"))) : null,
 			isPres ? el("details", { class: "fin-more" }, el("summary", {}, "+ 사람 추가"),
 				form(async (fd, f, b) => { const r = await act("people/add", { email: fd.get("email"), name: fd.get("name"), role: fd.get("role") }, b); if (r.ok) f.reset(); },
 					field("이름", input({ name: "name", maxlength: "40", required: true })), field("로그인 이메일", input({ type: "email", name: "email", maxlength: "120", required: true })),
