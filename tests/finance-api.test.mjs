@@ -1040,3 +1040,25 @@ test("request fix: a photo can be added or replaced before payout; the old one i
 	assert.match(b.changes.find((c) => c.reason === "사진 잘못 올림").before_json, new RegExp(key.replaceAll("/", "\\/")));
 	assert.equal((await treas("reimb/edit", { ...fix, receiptKey: undefined, reason: "그대로" })).data.status, "unchanged", "no new photo keeps the current one");
 });
+
+test("pay many: one person's approved requests paid in one go, each its own entry; a changed one stops the whole batch", async () => {
+	const { pres, treas, book, personal } = await setup();
+	for (const [p, c] of [["콘", 2611], ["공", 5513], ["조끼", 9394]]) {
+		await pres("reimb", { book: B, clientId: cid(), purchaseDate: "2026-08-18", merchant: "Amazon", purpose: p, category: "장비", cents: c });
+	}
+	for (const r of (await book()).requests) await treas("reimb/approve", { book: B, reqId: r.req_id });
+	let reqs = (await book()).requests;
+	const items = reqs.map((r) => ({ reqId: r.req_id, clientId: cid(), seenCents: r.cents, seenVersion: r.version }));
+	const stale = items.map((x, i) => (i === 0 ? { ...x, seenCents: x.seenCents + 1 } : x));
+	assert.equal((await treas("reimb/pay-many", { book: B, accountId: personal, occurredOn: "2026-12-14", items: stale })).data.status, "changed_elsewhere");
+	assert.equal((await book()).entries.filter((e) => e.source === "reimbursement").length, 0, "nothing written");
+	const r = await treas("reimb/pay-many", { book: B, accountId: personal, occurredOn: "2026-12-14", items });
+	assert.equal(r.data.status, "saved");
+	assert.equal(r.data.count, 3);
+	const b = await book();
+	assert.equal(b.entries.filter((e) => e.source === "reimbursement" && !e.voided_at).length, 3);
+	assert.ok(b.requests.every((x) => x.stage === "paid"));
+	assert.equal(b.totals.balance_cents, 100000 + 20000 - (2611 + 5513 + 9394));
+	assert.equal((await treas("reimb/pay-many", { book: B, accountId: personal, occurredOn: "2026-12-14", items })).data.status, "not_payable", "a resend doesn't pay twice");
+	assert.equal((await book()).entries.filter((e) => e.source === "reimbursement" && !e.voided_at).length, 3);
+});
