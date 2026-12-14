@@ -82,6 +82,9 @@ function logged(w, did, didParams, { table, key, action, before = null, after = 
 	return out;
 }
 
+/** Key of someone on the people list with no email: never a sign-in address, so they can't log in. */
+const NO_EMAIL = "noemail:";
+
 const ENTRY_COLS = ["book_id", "client_id", "account_id", "source", "occurred_on", "category", "merchant", "purpose", "cents",
 	"receipt_key", "linked_grant_id", "grant_item_id", "dues_member_id", "reimbursement_id", "grant_id", "transfer_id", "event_id", "pay_method", "note", "proof", "recorded_at", "recorded_by", "write_id"];
 
@@ -1301,11 +1304,17 @@ Object.assign(ACTIONS, ACTIONS_MORE);
 // Who may use this page. Changing the list is the president's alone; it needs no book.
 const PEOPLE_ACTIONS = {
 	async "people/add"(db, me, body, w) {
-		const email = typeof body.email === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email.trim()) && body.email.trim().length <= 120 ? body.email.trim().toLowerCase() : undefined;
-		const name = text(body.name, 40), role = ["president", "treasurer", "staff"].includes(body.role) ? body.role : undefined;
+		// Someone with no email (a former board member who is owed money, say) goes in by name only, so a
+		// request can be filed for them. Their key can never be a sign-in email, so they can't log in; an
+		// email can be put on them later (people/set-email). Always staff.
+		const noEmail = body.noEmail === true;
+		const email = noEmail ? `${NO_EMAIL}${crypto.randomUUID()}`
+			: typeof body.email === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email.trim()) && body.email.trim().length <= 120 ? body.email.trim().toLowerCase() : undefined;
+		const name = text(body.name, 40), role = noEmail ? "staff" : ["president", "treasurer", "staff"].includes(body.role) ? body.role : undefined;
 		if (bad(email, name, role)) return { error: "bad_person" };
 		const row = await one(db, "SELECT disabled_at FROM people WHERE email = ?", email);
 		if (row && !row.disabled_at) return { status: "exists", code: 409 };
+		if (noEmail && await one(db, "SELECT 1 AS x FROM people WHERE name = ? AND disabled_at IS NULL", name)) return { status: "exists", code: 409 };
 		return {
 			statements: [
 				S(`INSERT INTO people (email, name, role, added_at) VALUES (?, ?, ?, ?)
@@ -1316,13 +1325,31 @@ const PEOPLE_ACTIONS = {
 			result: { status: "saved" },
 		};
 	},
+	async "people/set-email"(db, me, body, w) {
+		// Puts a sign-in email on someone added by name only; their requests move with them.
+		const old = typeof body.key === "string" && body.key.startsWith(NO_EMAIL) ? body.key : undefined;
+		const email = typeof body.email === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email.trim()) && body.email.trim().length <= 120 ? body.email.trim().toLowerCase() : undefined;
+		if (bad(old, email)) return { error: "bad_person" };
+		if (!(await one(db, "SELECT 1 AS x FROM people WHERE email = ?", old))) return { error: "no_person", code: 404 };
+		if (await one(db, "SELECT 1 AS x FROM people WHERE email = ?", email)) return { status: "exists", code: 409 };
+		const did = "EXISTS (SELECT 1 FROM people WHERE email = ? AND write_id = ?)";
+		return {
+			statements: [
+				S("UPDATE people SET email = ?, write_id = ? WHERE email = ? AND NOT EXISTS (SELECT 1 FROM people WHERE email = ?)", email, w.id, old, email),
+				S(`UPDATE reimbursements SET requester_email = ? WHERE requester_email = ? AND ${did}`, email, old, email, w.id),
+				S(`INSERT INTO changes (book_id, at, by, table_name, row_key, action, before_json, after_json, write_id) SELECT '-', ?, ?, 'people', ?, 'update', ?, ?, ? WHERE ${did}`,
+					w.at, w.by, email, json({ email: "(없음)" }), json({ email }), w.id, email, w.id),
+			],
+			result: { status: "saved" },
+		};
+	},
 	async "people/update"(db, me, body, w) {
 		const email = typeof body.email === "string" ? body.email.toLowerCase() : "";
 		const row = await one(db, "SELECT name, role, disabled_at FROM people WHERE email = ?", email);
 		if (!row) return { error: "no_person", code: 404 };
 		const role = body.role == null ? row.role : ["president", "treasurer", "staff"].includes(body.role) ? body.role : undefined;
 		const off = body.disabled === true;
-		if (bad(role)) return { error: "bad_person" };
+		if (bad(role) || (email.startsWith(NO_EMAIL) && role !== "staff")) return { error: "bad_person" };
 		const disabledAt = off ? (row.disabled_at ?? w.at) : row.disabled_at && !body.enable ? row.disabled_at : null;
 		// Never leaves the list without an active president. Checked in the write itself, so two
 		// presidents removing each other at the same moment can't both go through.
@@ -1482,8 +1509,9 @@ export async function onRequest({ request, env }) {
 			// Only the president, who keeps the list, sees the emails; the treasurer gets names, roles and a
 			// row number to pick someone by when typing a request in for them.
 			const rows = await all(db, "SELECT rowid AS person_id, email, name, role, added_at, disabled_at FROM people ORDER BY disabled_at IS NOT NULL, role, name");
-			if (me.role === "president") return respond({ people: rows.map((p) => ({ ...p, is_me: p.email === me.email })) });
-			return respond({ people: rows.map(({ email, ...p }) => ({ ...p, is_me: email === me.email })) });
+			const tag = (p) => ({ is_me: p.email === me.email, name_only: p.email.startsWith(NO_EMAIL) });
+			if (me.role === "president") return respond({ people: rows.map((p) => ({ ...p, ...tag(p) })) });
+			return respond({ people: rows.map(({ email, ...p }) => ({ ...p, ...tag({ email }) })) });
 		}
 		const book = url.searchParams.get("book") ?? "";
 		if (!BOOK_ID.test(book)) return respond({ error: "bad_book" }, 400);
