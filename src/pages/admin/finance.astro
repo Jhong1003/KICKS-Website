@@ -100,7 +100,7 @@ const players = (profiles as any[])
 	}
 
 	const SAY = {
-		saved: "저장했습니다.", already_saved: "이미 저장된 기록입니다. 한 번만 반영했습니다.", voided: "취소했습니다. 기록은 남아 있습니다.",
+		saved: "저장했습니다.", already_saved: "이미 저장된 기록입니다. 한 번만 반영했습니다.", voided: "취소했습니다.",
 		already_paid: "이미 납부 확인된 회원입니다.", not_payable: "승인된 요청만 송금 완료할 수 있습니다. 이미 송금 완료된 요청일 수 있습니다.",
 		changed_elsewhere: "그사이 다른 화면에서 바뀌었습니다. 기록하지 않았고, 다시 불러왔으니 금액을 확인해 주세요.", has_history: "연결된 기록이 있어 지우거나 취소할 수 없습니다.",
 		not_ready: "아직 마감할 수 없습니다. 계좌마다 월말 기준 대조와 명세서 보관을 마치고, 차이가 있으면 금액과 근거를 적어 주세요.",
@@ -346,10 +346,10 @@ const players = (profiles as any[])
 					el("li", {}, el("b", {}, "운영진이 자기 돈으로 결제했으면: "), "그 사람이 정산 요청을 올립니다. 정산 탭에서 확인 후 승인하고, 실제로 돈을 보낸 날 '송금 완료'를 누릅니다."),
 					el("li", {}, el("b", {}, "SORF 지원금: "), "SORF 탭에서 신청·승인 금액을 적고, 실제로 돈이 들어온 날 입금을 기록합니다."),
 					el("li", {}, el("b", {}, "학기말: "), "학기 정리 → 잔액 확인에서 실제로 맡고 있는 동아리 돈을 적어 장부와 맞춰 보고, 보고서를 PDF로 저장하고 설정에서 CSV를 내려받아 보관합니다."),
-					el("li", {}, el("b", {}, "잘못 적었으면: "), "지우지 말고 '고치기' 또는 '취소'를 누르고 이유를 적습니다. 원래 기록은 남습니다."),
+					el("li", {}, el("b", {}, "잘못 적었으면: "), "지우지 말고 '고치기' 또는 '취소'를 누르고 이유를 적습니다."),
 				)),
-			(() => {
-				// "본인 승인만" picks out requests approved by the person who sent them (allowed, worth a look at month end).
+			me.role !== "president" ? null : (() => {
+				// Only the president sees the change log. "본인 승인만" picks out requests approved by the person who sent them (allowed, worth a look at month end).
 				const own = (c) => c.table_name === "reimbursements" && (c.after_json ?? "").includes('"self_approved":true');
 				const box = el("input", { type: "checkbox" });
 				const body = el("div", {});
@@ -570,9 +570,9 @@ const players = (profiles as any[])
 			field(e.receipt_key ? "영수증 바꾸기 (바꿀 때만)" : me.role === "president" ? "영수증 사진 (있으면 붙이기)" : "영수증 사진 (필수)",
 				input({ type: "file", name: "receipt", accept: "image/*", required: !e.receipt_key && me.role !== "president" })),
 		] : el("p", { class: "fin-note is-wide" }, "SORF 입금은 날짜·계좌·금액만 고칠 수 있습니다."),
-		field("고치는 이유 (기록에 남습니다)", el("textarea", { name: "reason", rows: "2", maxlength: "200", required: true }), true),
+		field("고치는 이유", el("textarea", { name: "reason", rows: "2", maxlength: "200", required: true }), true),
 		el("div", { class: "fin-acts is-wide" }, el("button", { class: "fin-btn is-primary" }, "고친 내용 저장"), btn("닫기", closeDialog, "is-quiet")));
-		openDialog("거래 고치기", el("p", { class: "fin-note" }, "원래 내용과 고친 내용, 이유가 변경 기록에 남습니다."), f,
+		openDialog("거래 고치기", f,
 			el("div", { class: "fin-dialog-more" },
 				direct ? btn("같은 내용으로 새로 적기 (복사)", () => copyEntry(e), "is-quiet") : null,
 				btn("이 거래 취소", () => voidEntry(e), "is-danger-quiet")));
@@ -720,7 +720,7 @@ const players = (profiles as any[])
 			guide("동아리 돈이 들어오거나 나갈 때마다 한 줄씩 적습니다. 회비와 정산 송금은 각 화면에서 처리하면 여기에 자동으로 들어옵니다.",
 				"실제 거래일은 적는 날이 아니라 돈이 실제로 움직인 날입니다(은행 기록의 날짜).",
 				"영수증 사진은 꼭 붙여야 저장됩니다. 수입이라 영수증이 없으면 입금 확인 화면(은행 앱 캡처)이나 후원 확인서 사진을 붙이세요. 사진은 비공개로 저장되고 회장·회계만 볼 수 있습니다.",
-				"잘못 적었으면 그 줄의 '고치기'를 누릅니다. 고치기 창 아래에 '이 거래 취소'도 있습니다. 어느 쪽이든 원래 기록과 이유가 남습니다.",
+				"잘못 적었으면 그 줄의 '고치기'를 누릅니다. 고치기 창 아래에 '이 거래 취소'도 있습니다.",
 				"돈이 실제로 들어오거나 나간 계좌를 꼭 고르세요. 기록 버튼 위 한 줄에 무엇이 기록될지 보입니다.",
 				"SORF, 행사, 결제 방법, 메모는 '더 적기'를 눌러야 보입니다. 필요할 때만 적으세요.",
 				"매주 같은 거래(예: 코트비)는 그 줄의 '고치기' → '같은 내용으로 새로 적기'를 누르면 입력칸이 채워집니다. 날짜·금액·영수증만 확인하고 기록하세요.",
@@ -1018,7 +1018,7 @@ const players = (profiles as any[])
 		const row = (r, actions) => el("tr", {}, td(r.requester_name), td(r.purchase_date), td([`${r.merchant} · ${r.purpose}`, tags(r) ? el("small", { class: "fin-src" }, tags(r)) : null]),
 			td(r.category), td(money(r.cents), "num"), td(receiptLink(r.receipt_key, "사진 없음")), td(actions));
 		const by = (s) => B.requests.filter((r) => r.stage === s);
-		const editReq = (r) => btn("고치기", () => openDialog("정산 요청 고치기", el("p", { class: "fin-note" }, `${r.requester_name}의 요청입니다. 영수증과 다르게 적힌 부분만 고치세요. 원래 내용과 이유가 기록에 남고, 요청한 사람 화면에도 고친 내용이 보입니다.`),
+		const editReq = (r) => btn("고치기", () => openDialog("정산 요청 고치기", el("p", { class: "fin-note" }, `${r.requester_name}의 요청입니다. 영수증과 다르게 적힌 부분만 고치세요. 요청한 사람 화면에도 고친 내용이 보입니다.`),
 			form(async (fd, _f, b) => {
 				const cents = toCents(fd.get("cents"));
 				if (!cents) return flash("금액을 확인해 주세요.", true);
@@ -1033,7 +1033,7 @@ const players = (profiles as any[])
 			field("구매 내용", input({ name: "purpose", value: r.purpose, maxlength: "120", required: true })), field("분류", select("category", EXPENSE.map((c) => [c, c]), r.category)),
 			field("금액 ($)", moneyInput("cents", (r.cents / 100).toFixed(2))),
 			field(r.receipt_key ? "영수증 사진 바꾸기 (바꿀 때만)" : "영수증 사진 붙이기 (있으면)", input({ type: "file", name: "receipt", accept: "image/*" })),
-			field("고치는 이유 (기록에 남습니다)", el("textarea", { name: "reason", rows: "2", maxlength: "200", required: true }), true),
+			field("고치는 이유", el("textarea", { name: "reason", rows: "2", maxlength: "200", required: true }), true),
 			el("div", { class: "fin-acts is-wide" }, el("button", { class: "fin-btn is-primary" }, "저장"), receiptLink(r.receipt_key), btn("닫기", closeDialog, "is-quiet")))), "is-quiet");
 		const reject = (r) => btn("반려", () => askReason("정산 반려", `${r.requester_name} · ${r.merchant} · ${money(r.cents)}`, "반려 이유 (요청한 사람에게 보입니다)",
 			(note, b) => act("reimb/reject", { reqId: r.req_id, note }, b)), "is-quiet");
@@ -1094,7 +1094,7 @@ const players = (profiles as any[])
 				await act("item/edit", { itemId: it.item_id, name: fd.get("name"), requested, decision: fd.get("decision"), approved, refundRequestedOn: fd.get("asked") || null }, b);
 			}, field("물품", input({ name: "name", value: it.name, maxlength: "80", required: true })), field("신청 금액 ($)", moneyInput("requested", (it.requested_cents / 100).toFixed(2))),
 			field("결과", dec), appr, asked,
-			el("p", { class: "fin-note is-wide" }, "이미 구매한 물품은 거절이나 결과 대기로 되돌릴 수 없습니다. 바뀐 내용은 변경 기록에 남습니다."), actions(el("button", { class: "fin-btn is-primary" }, "저장"))));
+			el("p", { class: "fin-note is-wide" }, "이미 구매한 물품은 거절이나 결과 대기로 되돌릴 수 없습니다."), actions(el("button", { class: "fin-btn is-primary" }, "저장"))));
 		}
 		function buyItem(it) {
 			const f = form(async (fd, f, b) => {
@@ -1378,7 +1378,7 @@ const players = (profiles as any[])
 				el("ul", {},
 					el("li", {}, `아직 확인 안 된 회비 ${unpaid.length}명, 보내지 않은 정산 ${B.todo.requests_to_pay}건, 환급을 기다리는 SORF ${money(sumBy(liveGrants, "refund_waiting_cents"))}`),
 					B.accounts.map((a) => { const c = lastCount(a); return el("li", {}, c ? `${a.name}: ${c.as_of} 잔액 확인 — 실제 ${money(c.actual_cents)} / 장부 ${money(c.ledger_cents)}${c.matched ? " (일치)" : ` (차이 ${money(c.difference_cents)} · ${c.note ?? ""})`}` : `${a.name}: 아직 잔액 확인 안 함 (학기 정리 → 잔액 확인)`); }),
-					el("li", {}, "취소된 거래와 고친 기록은 거래 장부 CSV와 변경 기록에서 볼 수 있습니다.")),
+					el("li", {}, "취소된 거래는 거래 장부 CSV에서 볼 수 있습니다.")),
 			),
 		];
 	}
@@ -1462,7 +1462,7 @@ const players = (profiles as any[])
 					if (v == null) return flash("금액을 확인해 주세요.", true);
 					await act("account/opening", { accountId: a.account_id, opening: raw.startsWith("-") ? -v : v, seen: a.opening_cents, openingOn: fd.get("on"), reason: String(fd.get("reason")).trim() }, b);
 				}, field("학기 시작 잔액 ($)", moneyInput("opening", (a.opening_cents / 100).toFixed(2))), field("기준일", dateInput("on", a.opening_on)),
-				field("고치는 이유 (기록에 남습니다)", el("textarea", { name: "reason", rows: "2", maxlength: "200", required: true }), true),
+				field("고치는 이유", el("textarea", { name: "reason", rows: "2", maxlength: "200", required: true }), true),
 				el("div", { class: "fin-acts is-wide" }, el("button", { class: "fin-btn is-primary" }, "저장"), btn("닫기", closeDialog, "is-quiet")))), "is-quiet"))))),
 			el("details", { class: "fin-more" }, el("summary", {}, "+ 계좌 추가"),
 				form(async (fd, f, b) => { const v = toCents(fd.get("opening")); if (v == null) return flash("금액을 확인해 주세요.", true); await act("account/add", { name: fd.get("name"), opening: v, kind: fd.get("kind"), openingOn: fd.get("on") }, b); },

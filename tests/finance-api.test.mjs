@@ -88,7 +88,7 @@ async function setup() {
 	const treas = as(env, "treas@x.com"), pres = as(env, "Pres@X.com");
 	const r = await treas("book/create", { book: B, defaultDues: 3000, accounts: [{ name: "개인 계좌", opening: 100000 }, { name: "RSO 계좌", opening: 20000, kind: "bank" }] });
 	assert.equal(r.data.status, "saved");
-	const book = async () => (await treas(`book?book=${B}`)).data;
+	const book = async () => (await pres(`book?book=${B}`)).data;
 	const acct = (await book()).accounts;
 	return { env, treas, pres, staff1: as(env, "staff1@x.com"), staff2: as(env, "staff2@x.com"), book, personal: acct[0].account_id, rso: acct[1].account_id };
 }
@@ -1061,4 +1061,10 @@ test("pay many: one person's approved requests paid in one go, each its own entr
 	assert.equal(b.totals.balance_cents, 100000 + 20000 - (2611 + 5513 + 9394));
 	assert.equal((await treas("reimb/pay-many", { book: B, accountId: personal, occurredOn: "2026-12-14", items })).data.status, "not_payable", "a resend doesn't pay twice");
 	assert.equal((await book()).entries.filter((e) => e.source === "reimbursement" && !e.voided_at).length, 3);
+});
+
+test("change log: only the president gets it", async () => {
+	const { pres, treas } = await setup();
+	assert.ok((await pres(`book?book=${B}`)).data.changes.length > 0);
+	assert.equal((await treas(`book?book=${B}`)).data.changes.length, 0);
 });
