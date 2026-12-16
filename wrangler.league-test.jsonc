@@ -1,19 +1,30 @@
-// Only for d1/remote_write_test.mjs: runs this Worker on your computer
-// (`wrangler dev`) against the REAL kicks-league D1, to check the league
-// write rules on real D1 batches. No static assets, no other databases.
-// Never deployed (`wrangler deploy` uses wrangler.jsonc).
+// Only for d1/remote_write_test.mjs and d1/phone_test.mjs: runs this Worker on
+// your computer (`wrangler dev --local`) against a throwaway LOCAL D1 kept in
+// .wrangler/test-state, filled with made-up test rows. It points at no
+// Cloudflare resource: the database_id is a placeholder, there is no
+// "remote", no R2, no AI, no vars or secrets. d1/local_guard.mjs refuses to
+// run the scripts if that ever changes. Never deployed (`wrangler deploy`
+// uses wrangler.jsonc).
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "kicks-website-league-test",
+  "name": "kicks-website-local-test",
   "main": "worker/index.js",
   "compatibility_date": "2026-07-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  // The built site (npm run build), so /admin/ can be tried on localhost.
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/api/league", "/api/league/*"]
+  },
   "d1_databases": [
     {
       "binding": "LEAGUE_DB",
-      "database_name": "kicks-league",
-      "database_id": "e957989e-ef3b-4842-b8ef-bf98fa026f12",
-      "migrations_dir": "migrations-league",
-      "remote": true
+      "database_name": "kicks-league-local-test",
+      "database_id": "00000000-0000-4000-8000-000000000000",
+      "migrations_dir": "migrations-league"
     }
   ]
 }

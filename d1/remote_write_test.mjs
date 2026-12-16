@@ -1,30 +1,30 @@
-// The league write rules, checked on the REAL kicks-league D1.
+// The league write rules, checked through wrangler's own D1 on this computer.
 //
 //   node d1/remote_write_test.mjs
-//   node d1/remote_write_test.mjs --local   (same cases on wrangler's local D1)
 //
-// Runs the Worker on this computer (wrangler dev, wrangler.league-test.jsonc)
-// with the real D1 behind it, and sends it the same cases as
-// tests/league-writes.test.mjs - including two copies of one goal sent at
-// the same moment. Uses only a throwaway test league (ZZ99-L1) and test
-// accounts, and puts everything back at the end: test rows, their change_log
-// lines and published_version. FA26 records are never touched. Needs
-// `npx wrangler login` with the club's Cloudflare account.
+// Runs the Worker on this computer (wrangler dev --local, wrangler.league-test.jsonc)
+// with a throwaway local D1 behind it (.wrangler/test-state), and sends it the
+// same cases as tests/league-writes.test.mjs - including two copies of one goal
+// sent at the same moment. Local only: d1/local_guard.mjs stops it before it
+// runs anything if --remote is passed or the test config points anywhere but
+// the local test database. Made-up rows only (league ZZ99-L1, test players and
+// account), put back at the end: test rows, their change_log lines and
+// published_version. The file name is kept from when this ran on the live D1.
 import { spawn, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
+import { checkLocalOnly, LOCAL_ARGS, LOCAL_ENV, TEST_DB } from "./local_guard.mjs";
 
-const DB = "kicks-league";
-const LOCAL = process.argv.includes("--local");
-const WHERE = LOCAL ? "--local" : "--remote";
+checkLocalOnly();
+
 const PORT = 8799;
 const BASE = `http://localhost:${PORT}/api/league/`;
 const OWNER = "remote-test-owner@kicks.local";
 const L = "ZZ99-L1", M1 = "ZZ99-L1-W01-M01", M2 = "ZZ99-L1-W01-M02";
 
 function sql(command) {
-	const out = execFileSync("npx", ["wrangler", "d1", "execute", DB, WHERE, "--json", "-c", "wrangler.league-test.jsonc", "--command", command],
-		{ encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+	const out = execFileSync("npx", ["wrangler", "d1", "execute", TEST_DB, ...LOCAL_ARGS, "--json", "--command", command],
+		{ encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: LOCAL_ENV });
 	return JSON.parse(out).flatMap((r) => r.results ?? []);
 }
 
@@ -67,16 +67,20 @@ async function check(name, fn) {
 
 // The values to put back. Saved to a file first, so a run stopped half-way
 // (Ctrl-C) is put back by the next run instead of keeping its test changes.
-const SAVED = `d1/out/remote-test-before${LOCAL ? "-local" : ""}.json`;
+const SAVED = "d1/out/local-write-test-before.json";
 mkdirSync("d1/out", { recursive: true });
+mkdirSync("dist", { recursive: true }); // wrangler dev wants the static folder to exist
+execFileSync("npx", ["wrangler", "d1", "migrations", "apply", TEST_DB, ...LOCAL_ARGS], { stdio: ["ignore", "ignore", "inherit"], env: LOCAL_ENV });
+sql(`INSERT OR IGNORE INTO players (player_id, name, status, sort_order) VALUES
+	('P001', '테스트 선수 1', 'active', 9901), ('P002', '테스트 선수 2', 'active', 9902), ('P003', '테스트 선수 3', 'active', 9903);`);
 const before = existsSync(SAVED)
 	? JSON.parse(readFileSync(SAVED, "utf8"))
 	: sql("SELECT (SELECT published_version FROM publish_state WHERE id = 1) AS pv, (SELECT COALESCE(MAX(change_id), 0) FROM change_log) AS cl")[0];
 writeFileSync(SAVED, JSON.stringify(before));
 console.log(`kicks-league before: published_version ${before.pv}, change_log up to #${before.cl}`);
 sql(`DELETE FROM change_log WHERE change_id > ${before.cl};` + CLEANUP + `UPDATE publish_state SET published_version = ${before.pv} WHERE id = 1;`); // an interrupted run
-const players = sql("SELECT player_id FROM players ORDER BY sort_order LIMIT 3").map((r) => r.player_id);
-assert.deepEqual(players.length, 3, "needs three players in kicks-league");
+const players = sql("SELECT player_id FROM players WHERE player_id IN ('P001', 'P002', 'P003') ORDER BY sort_order").map((r) => r.player_id);
+assert.deepEqual(players.length, 3, "needs the three test players");
 const [P1, P2, P3] = players;
 sql(`
 	INSERT INTO seasons VALUES ('ZZ99', 'Remote test', 99);
@@ -88,11 +92,11 @@ sql(`
 	INSERT INTO accounts VALUES ('${OWNER}', 'Remote test', 'owner', datetime('now'), NULL);`);
 const snapshotBefore = sql("SELECT json_group_array(client_id) AS s FROM goal_events g JOIN matches m USING (match_id) JOIN league_weeks w ON w.league_id = m.league_id AND w.week = m.week WHERE w.approved_at IS NOT NULL")[0].s;
 
-const dev = spawn("npx", ["wrangler", "dev", "-c", "wrangler.league-test.jsonc", "--port", String(PORT),
-	"--var", `LEAGUE_DEV_EMAIL:${OWNER}`, ...(LOCAL ? ["--local"] : [])], { stdio: ["ignore", "ignore", "inherit"] });
+const dev = spawn("npx", ["wrangler", "dev", ...LOCAL_ARGS, "--port", String(PORT),
+	"--var", `LEAGUE_DEV_EMAIL:${OWNER}`], { stdio: ["ignore", "ignore", "inherit"], env: LOCAL_ENV });
 try {
 	await waitForServer(dev);
-	console.log(`Worker running on this computer against the ${LOCAL ? "local" : "real"} D1. Cases:`);
+	console.log("Worker running on this computer against the local test D1. Cases:");
 	const g1 = goal({ scorerId: P1, assistId: P2 });
 
 	await check("a goal is saved once", async () => {
@@ -187,5 +191,5 @@ try {
 	if (after.pv === before.pv && after.left_over === 0) rmSync(SAVED);
 }
 const failed = results.filter(([s]) => s === "FAIL").length;
-console.log(failed ? `\nFAILED: ${failed} of ${results.length}` : `\nOK: all ${results.length} cases pass on the ${LOCAL ? "local" : "real"} D1.`);
+console.log(failed ? `\nFAILED: ${failed} of ${results.length}` : `\nOK: all ${results.length} cases pass on the local test D1.`);
 process.exit(failed ? 1 : 0);

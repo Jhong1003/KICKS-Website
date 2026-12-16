@@ -192,7 +192,8 @@ and write rules → remote D1 + public read → one match end to end on a phone
   `match-status`, and `approve` (owner only). POSTs need same-origin +
   `X-Kicks-League: 1`. Sign-in is **Cloudflare Access**; the Worker also
   verifies the Access JWT itself (`ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` vars),
-  since `workers_dev` is on and that address skips Access, and the email must
+  so a request that reaches it without passing Access is still refused
+  (`workers_dev` and `preview_urls` are off; see wrangler.jsonc), and the email must
   be an enabled row in `accounts` (owner / manager). `LEAGUE_DEV_EMAIL`
   stands in for it only on localhost (`wrangler dev`). Tests:
   `node --test tests/league-api.test.mjs`.
@@ -229,18 +230,25 @@ and write rules → remote D1 + public read → one match end to end on a phone
   timeline (`goalTimeLabel` in src/lib/match-timeline.ts, sits at that second
   on the bar); `build_goal_events` carries `elapsed_s` into goal_events.json
   only when present, so the Sheet era's file is unchanged.
-- **Real-D1 check** [d1/remote_write_test.mjs](d1/remote_write_test.mjs):
-  `node d1/remote_write_test.mjs` runs the Worker on your computer
-  ([wrangler.league-test.jsonc](wrangler.league-test.jsonc), never deployed)
-  against the real kicks-league D1 and sends it the write cases, two copies of
-  one goal at once included, in a throwaway league `ZZ99-L1`; it puts back
-  its rows, change_log lines and `published_version` (saved first in
-  `d1/out/`, so an interrupted run is undone by the next). `--local` runs the
-  same on wrangler's local D1.
+- **Local D1 check** [d1/remote_write_test.mjs](d1/remote_write_test.mjs)
+  (name kept from when it ran on the live D1): `node d1/remote_write_test.mjs`
+  runs the Worker on your computer (`wrangler dev --local`,
+  [wrangler.league-test.jsonc](wrangler.league-test.jsonc), never deployed)
+  against a throwaway local D1 in `.wrangler/test-state` and sends it the write
+  cases, two copies of one goal at once included, in a throwaway league
+  `ZZ99-L1` with made-up players; it puts back its rows, change_log lines and
+  `published_version` (saved first in `d1/out/`, so an interrupted run is
+  undone by the next).
 - **Phone test** [d1/phone_test.mjs](d1/phone_test.mjs): `node d1/phone_test.mjs
-  setup` adds a throwaway league `ZZ98-L1` on the real D1 (3 teams of 3 active
-  players, week 1 already 확정, week 2 open) for trying /admin end to end on a
-  phone; `cleanup` removes it and puts change_log and `published_version` back.
+  setup` adds a throwaway league `ZZ98-L1` to the same local test D1 (3 teams
+  of 3 made-up players, week 1 already 확정, week 2 open) for trying /admin end
+  to end on `localhost` (the steps are at the top of the file); `cleanup`
+  removes it and puts change_log and `published_version` back. A real phone
+  would need its own test environment, which is not set up.
+- **Local only**: both scripts start with [d1/local_guard.mjs](d1/local_guard.mjs),
+  which stops them before anything runs if `--remote` is passed or the test
+  config has `"remote": true`, a live database id or name, or any binding but
+  `LEAGUE_DB` and the static files. Never point them at the live databases.
 - **New league** [d1/new_league.py](d1/new_league.py): one JSON file (teams,
   colours, players by exact name, `new_players`, weeks, rounds per week, or
   explicit `fixtures`) → `d1/out/new_league_<id>.sql`, checked first on a
@@ -327,6 +335,8 @@ with a reason; drafts never touch the balance. `draft/read` fills a draft's empt
 photo with Workers AI (`AI` binding, `@cf/meta/llama-3.2-11b-vision-instruct`, licence accepted once by the president with `ai/agree`; `sources` marks fields read from the photo or
 taken from the last pick, and the page keeps unsaved edits across reloads), at most
 `FINANCE_AI_DAILY` (30) reads a UTC day (`ai_reads`) to stay inside the free allowance; without the binding it says so.
+On localhost (`wrangler dev`) the binding would still reach the real Workers AI, so `workersAi` treats it as missing
+there unless `FINANCE_AI_LOCAL` is `"1"` (the tests set it, with a stand-in AI).
 Tests: `node --test tests/finance-api.test.mjs`.
 
 ### Google Sheets → Python → JSON pipeline
