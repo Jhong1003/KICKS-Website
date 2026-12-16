@@ -404,15 +404,16 @@ or saved. /join and `recruitment.json` still use the Google Forms.
   makes pages only under `astro dev` and loads the form only there, so the build is
   unchanged (no page, text or script in dist/). No analytics (`analytics={false}` on
   BaseLayout), noindex. The form has `method="dialog"`, stays hidden without
-  JavaScript, never sends anything, keeps nothing in storage or the URL, and clears
-  itself after the LOCAL-TEST receipt and on back/forward.
+  JavaScript, keeps nothing in storage or the URL, and clears itself after the receipt
+  and on back/forward. Under plain `astro dev` it sends nothing (LOCAL-TEST receipt);
+  through the local recruitment Worker it really submits to the local test database
+  (Application B-2 below).
 - Tests: `node --test tests/application-forms.test.mjs tests/application-isolation.test.mjs`
   (the dist/ checks need a fresh build) and
   `PLAYWRIGHT_MODULE=<playwright index.mjs> node tests/application.browser.mjs`
   (starts its own dev server on 127.0.0.1; stop any other with `npx astro dev stop`).
 - Before any real use: final wording, V01 (school rules, eligibility, privacy notice),
-  then the server side (Application B-1 below, local only) and a page that uses it (B-2,
-  not built).
+  and putting the server side (B-1) and the page (B-2) live — neither is yet.
 
 ### SP27 application server (local only, Application B-1)
 
@@ -468,6 +469,45 @@ database, the preview page above still sends nothing, /join still uses Google Fo
   (`wrangler deploy --dry-run`, nothing uploaded: no recruitment code in the live Worker).
 - Not checked yet: a real Turnstile round trip (Siteverify unreachable here), how the live
   D1 and edge behave (FK, triggers, request streams), Rate Limiting on the free plan.
+
+### SP27 application page on the server (local only, Application B-2)
+
+The same /apply-preview page, now drawn from a definition in the browser and able to
+submit — still **only on this computer**: no page in the build, no route on the live
+Worker, /join still uses Google Forms.
+
+- [src/lib/application/render.js](src/lib/application/render.js) draws each question
+  from the stored definition with Application A's markup and classes (text set as text,
+  both languages); `readAnswer` / `writeAnswer` / `answerNode` for reading, keeping and
+  reviewing answers. ApplicationQuestion.astro is gone: the questions come from the
+  server's active version now.
+- [src/lib/application/client.js](src/lib/application/client.js): `loadForm` (GET
+  /api/recruit/form; a plain-`astro dev` 404 page means "no server" → the built-in
+  forms and the LOCAL-TEST preview), `createSender` (one request key per set of answers,
+  kept in memory only; the same key and the exact same answers text again after a lost
+  answer, a timeout or a 5xx; a new key after any change to the answers, version or rev;
+  one request at a time), `classify` (what each server answer means), `carryAcross`
+  (answers kept by id and type when the form is drawn again).
+- ApplicationForm.astro on submit: 200 → reference; connection trouble → "press submit
+  again" (same request); Turnstile failed → new token, same key; 409 settings_changed →
+  the form reloaded and drawn again with the answers kept where they fit, a notice, and
+  back to the first question needing attention; closed → the closed message; 422 → the
+  error on its question; 410 / key conflict → send again with a new key. Turnstile:
+  explicit widget from challenges.cloudflare.com with Cloudflare's public test site key
+  (always passes) — the real widget, a real key and Siteverify are not tried here.
+- The local Worker passes every non-API GET to astro dev on 127.0.0.1:4321, so the page
+  and /api/recruit share one address (the same-origin check holds as it would live), and
+  accepts Cloudflare's test token `XXXX.DUMMY.TOKEN.XXXX`.
+- Try it: `node d1/recruit_dev.mjs` (local test database with every window open, astro
+  dev and the Worker; prints the four addresses on 127.0.0.1:8798; Ctrl-C stops),
+  `node d1/recruit_dev.mjs set player=closed phase=after paused=1 …` (switches, rev up),
+  `show` (what was submitted, no answers), `reset`.
+- Tests: `node --test tests/application-client.test.mjs`; `PLAYWRIGHT_MODULE=<playwright
+  index.mjs> node tests/application-b2.browser.mjs` (local D1 + Worker + astro dev +
+  Chrome: each form, double press, lost answer, Turnstile, a switch flipped mid-fill,
+  closed mid-fill, a server-only 422, manager teams, storage/network/console; Turnstile's
+  script is replaced by a stand-in in the browser; wipes its state); and the Application
+  A browser test (preview mode) still passes unchanged.
 
 ### Google Sheets → Python → JSON pipeline
 

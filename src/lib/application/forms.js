@@ -374,6 +374,33 @@ export const UI = Object.freeze({
 	},
 	again: { en: "Start over", ko: "처음부터 다시" },
 	needsJs: { en: "This form needs JavaScript.", ko: "이 지원서는 JavaScript가 필요합니다." },
+	// Sending (Application B-2). Drafts: final wording with the rest of the screen text.
+	loading: { en: "Loading the application…", ko: "지원서를 불러오고 있습니다." },
+	loadFailed: { en: "We couldn't load the application. Please try again in a moment.", ko: "지원서를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요." },
+	notAvailable: { en: "This application isn't available right now.", ko: "현재 이 지원서는 열려 있지 않습니다." },
+	tryAgain: { en: "Try again", ko: "다시 시도" },
+	verifyTitle: { en: "Security check", ko: "보안 확인" },
+	verifyNeeded: { en: "Please complete the security check above the submit button.", ko: "제출 버튼 위의 보안 확인을 완료해 주세요." },
+	verifyFailed: { en: "The security check expired or didn't pass. Please complete it again and submit.", ko: "보안 확인이 만료되었거나 통과하지 못했습니다. 다시 확인한 뒤 제출해 주세요." },
+	verifyUnavailable: { en: "The security check couldn't load. Please check your connection.", ko: "보안 확인을 불러오지 못했습니다. 인터넷 연결을 확인해 주세요." },
+	sendFailed: {
+		en: "We couldn't confirm that your application was received (connection problem). Please press “Submit application” again: the same application is sent again and won't be counted twice.",
+		ko: "연결 문제로 접수 여부를 확인하지 못했습니다. ‘지원서 제출’을 다시 눌러 주세요. 같은 지원서로 다시 전송되며 중복 접수되지 않습니다.",
+	},
+	settingsChanged: {
+		en: "Recruitment details were updated while you were filling this in. Please check your answers and submit again.",
+		ko: "작성하는 동안 모집 정보가 변경되었습니다. 작성한 내용을 확인한 뒤 다시 제출해 주세요.",
+	},
+	answersDropped: {
+		en: "Some questions changed, so a few answers were cleared. Please check them before submitting.",
+		ko: "일부 문항이 변경되어 몇몇 답변이 지워졌습니다. 제출 전에 확인해 주세요.",
+	},
+	sendAgain: { en: "This application couldn't be accepted as it was sent. Please submit it again.", ko: "보낸 그대로는 접수할 수 없었습니다. 다시 제출해 주세요." },
+	sendRejected: { en: "Something went wrong. Please reload the page and try again.", ko: "문제가 발생했습니다. 페이지를 새로고침한 뒤 다시 시도해 주세요." },
+	localServerBanner: {
+		en: "Local test — made-up data only. Saved only in this computer's test database.",
+		ko: "로컬 시험 — 가상 데이터만 입력하세요. 이 컴퓨터의 시험용 데이터베이스에만 저장됩니다.",
+	},
 });
 
 /** Error messages, by the code validate.js returns. */

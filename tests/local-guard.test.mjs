@@ -88,6 +88,10 @@ test("recruitment test config: local, 127.0.0.1 only, its own Worker and state, 
 	assert.ok(Object.isFrozen(RECRUIT_ENV));
 	assert.ok(Object.keys(RECRUIT_ENV).every((k) => RECRUIT_ENV_ALLOW.includes(k) || ["WRANGLER_SEND_METRICS", "CLOUDFLARE_CF_FETCH_ENABLED"].includes(k)));
 	assert.doesNotMatch(readFileSync("d1/recruit_concurrency_test.mjs", "utf8") + readFileSync("d1/worker_bundle_check.mjs", "utf8"), /["']npx["']/, "never npx");
+	const localWorker = readFileSync("d1/recruit_local_worker.mjs", "utf8");
+	assert.match(localWorker, /^const PAGES = "http:\/\/127\.0\.0\.1:4321";$/m, "pages come from this computer's astro dev only");
+	assert.deepEqual([...localWorker.matchAll(/(?<!async )\bfetch\(([^,]+),/g)].map((m) => m[1]), ["`${PAGES}${url.pathname}${url.search}`"], "its only outgoing request");
+	assert.match(readFileSync("d1/recruit_dev.mjs", "utf8"), /checkLocalOnly\(process\.argv\.slice\(2\), RECRUIT_TARGET\);/);
 	assert.ok(!/recruit/.test(readFileSync("wrangler.jsonc", "utf8")));
 	assert.ok(!/recruit/.test(readFileSync("worker/index.js", "utf8")), "the live Worker has no /api/recruit route");
 });
