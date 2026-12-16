@@ -7,10 +7,20 @@
 // "remote": true in the test config, a database id or name that the live
 // site uses (read from wrangler.jsonc), or any binding other than LEAGUE_DB
 // and the static files. It reads two files and sends nothing anywhere.
+//
+// The members database (migrations-members/) has its own local test config,
+// wrangler.members-test.jsonc, checked the same way with MEMBERS_TARGET: one
+// MEMBERS_DB binding with a placeholder id, nothing else. The live config has
+// no members database at all yet.
 import { readFileSync } from "node:fs";
 
 export const TEST_CONFIG = "wrangler.league-test.jsonc";
 export const TEST_DB = "kicks-league-local-test";
+/** Which local test config, database name and binding a check is about. */
+export const LEAGUE_TARGET = Object.freeze({ config: TEST_CONFIG, db: TEST_DB, binding: "LEAGUE_DB" });
+export const MEMBERS_TARGET = Object.freeze({ config: "wrangler.members-test.jsonc", db: "kicks-members-local-test", binding: "MEMBERS_DB" });
+/** The only database id a local test config may carry. */
+export const PLACEHOLDER_ID = "00000000-0000-4000-8000-000000000000";
 export const PERSIST = ".wrangler/test-state";
 /** Every wrangler call from the test scripts carries these. */
 export const LOCAL_ARGS = ["--local", "-c", TEST_CONFIG, "--persist-to", PERSIST];
@@ -36,11 +46,12 @@ export function parseJsonc(text) {
 }
 
 /** What is wrong with running locally; empty means safe. */
-export function localOnlyProblems(argv, testConfig, liveConfig) {
+export function localOnlyProblems(argv, testConfig, liveConfig, target = LEAGUE_TARGET) {
+	const { config: TEST_CONFIG, db: TEST_DB, binding } = target;
 	const problems = [];
 	if (argv.some((a) => a === "--remote" || a.startsWith("--remote="))) problems.push("--remote is not allowed");
 	if (/"remote"\s*:\s*true/.test(JSON.stringify(testConfig))) problems.push(`${TEST_CONFIG} has "remote": true`);
-	for (const key of Object.keys(testConfig)) if (!ALLOWED_KEYS.has(key)) problems.push(`${TEST_CONFIG} has "${key}" (only LEAGUE_DB and static files are allowed)`);
+	for (const key of Object.keys(testConfig)) if (!ALLOWED_KEYS.has(key)) problems.push(`${TEST_CONFIG} has "${key}" (only ${binding} and static files are allowed)`);
 	const live = liveConfig.d1_databases ?? [];
 	const liveIds = new Set(live.map((d) => d.database_id)), liveNames = new Set(live.map((d) => d.database_name));
 	const dbs = testConfig.d1_databases ?? [];
@@ -49,16 +60,18 @@ export function localOnlyProblems(argv, testConfig, liveConfig) {
 		if (liveIds.has(d.database_id)) problems.push(`${TEST_CONFIG} uses a live database_id`);
 		if (liveNames.has(d.database_name)) problems.push(`${TEST_CONFIG} uses a live database_name (${d.database_name})`);
 		if (d.database_name !== TEST_DB) problems.push(`${TEST_CONFIG} database_name must be ${TEST_DB}`);
-		if (d.binding !== "LEAGUE_DB") problems.push(`${TEST_CONFIG} binding must be LEAGUE_DB`);
+		if (d.binding !== binding) problems.push(`${TEST_CONFIG} binding must be ${binding}`);
+		if (d.database_id !== PLACEHOLDER_ID) problems.push(`${TEST_CONFIG} database_id must be the placeholder`);
+		if (d.preview_database_id !== undefined) problems.push(`${TEST_CONFIG} must not have a preview_database_id`);
 	}
 	return problems;
 }
 
 /** Stops the script (exit 1) unless it is safely local. */
-export function checkLocalOnly(argv = process.argv.slice(2)) {
+export function checkLocalOnly(argv = process.argv.slice(2), target = LEAGUE_TARGET) {
 	let problems;
 	try {
-		problems = localOnlyProblems(argv, parseJsonc(readFileSync(TEST_CONFIG, "utf8")), parseJsonc(readFileSync("wrangler.jsonc", "utf8")));
+		problems = localOnlyProblems(argv, parseJsonc(readFileSync(target.config, "utf8")), parseJsonc(readFileSync("wrangler.jsonc", "utf8")), target);
 	} catch (e) {
 		problems = [`could not read the configs: ${e.message}`];
 	}
