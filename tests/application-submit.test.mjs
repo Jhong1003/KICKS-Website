@@ -124,6 +124,7 @@ test("seed: settings, four scheduled windows and version 1 of each form; running
 	assert.equal((await seedRecruitment(db, S)).changes, 0);
 	assert.equal(JSON.stringify(rows(db, "SELECT * FROM recruitment_settings").concat(rows(db, "SELECT * FROM recruitment_windows"), rows(db, "SELECT * FROM form_active"))), snapshot, "current switches and versions kept");
 	await assert.rejects(seedRecruitment(db, "XX27"), /season/);
+	await assert.rejects(seedRecruitment(db, "SU27"), /season/, "no summer recruiting");
 });
 
 test("seed refuses to run over a different version 1", async () => {
@@ -140,8 +141,8 @@ test("constraints: versions can't change or go, references hold, season and valu
 	assert.throws(() => db.raw.exec("UPDATE form_active SET version = 9 WHERE form_code = 'new_player'"), /FOREIGN KEY/);
 	assert.throws(() => db.raw.exec("INSERT INTO recruitment_windows VALUES ('FA27', 'player', 'open')"), /FOREIGN KEY/);
 	assert.throws(() => db.raw.exec("INSERT INTO selection_tracks VALUES ('0123456789abcdef0123456789abcdef', 'player', 'received')"), /FOREIGN KEY/);
-	for (const bad of ["SP2", "sp27", "XX27", "SPAB", "SP277", "FA2a"]) assert.throws(() => db.raw.exec(`INSERT INTO recruitment_settings (season) VALUES ('${bad}')`), /CHECK/, bad);
-	for (const good of ["FA27", "SU28", "SP30"]) db.raw.exec(`INSERT INTO recruitment_settings (season) VALUES ('${good}')`);
+	for (const bad of ["SP2", "sp27", "XX27", "SPAB", "SP277", "FA2a", "SU27", "SU28"]) assert.throws(() => db.raw.exec(`INSERT INTO recruitment_settings (season) VALUES ('${bad}')`), /CHECK/, bad);
+	for (const good of ["FA27", "SP30"]) db.raw.exec(`INSERT INTO recruitment_settings (season) VALUES ('${good}')`);
 	assert.throws(() => db.raw.exec("UPDATE recruitment_windows SET status = 'paused' WHERE track = 'player'"), /CHECK/);
 	assert.throws(() => db.raw.exec("INSERT INTO submission_requests VALUES ('" + "a".repeat(64) + "', 'gone', 'x', NULL)"), /CHECK/);
 });
@@ -245,7 +246,7 @@ test("request shape: anything unexpected is 400 before any lookup", async () => 
 	const bad = [
 		null, [], { ...body("new_player"), extra: 1 },
 		body("new_player", { idempotencyKey: "short" }), body("new_player", { idempotencyKey: "k".repeat(65) }), body("new_player", { idempotencyKey: "a+b/c=".repeat(5) }),
-		body("new_player", { season: "XX27" }), body("new_player", { form: "coach" }), body("new_player", { version: 0 }), body("new_player", { rev: "2" }),
+		body("new_player", { season: "XX27" }), body("new_player", { season: "SU27" }), body("new_player", { form: "coach" }), body("new_player", { version: 0 }), body("new_player", { rev: "2" }),
 		body("new_player", { answers: [] }), body("new_player", { answers: { a: { b: { c: { d: 1 } } } } }), body("new_player", { answers: { a: Infinity } }),
 		body("new_player", { turnstileToken: "" }), body("new_player", { turnstileToken: "t".repeat(2049) }),
 	];
@@ -503,7 +504,7 @@ test("GET form: the definition, version, rev and what is open; no applications o
 	assert.deepEqual({ ...data, definition: undefined }, { ok: true, season: S, form: "new_manager", version: 1, rev: 2, availability: "open", openFieldPhase: "before", teams: { pr: "closed", club: "scheduled", match: "open" }, definition: undefined });
 	assert.deepEqual(data.definition, seedDefinitions().new_manager);
 	assert.ok(!JSON.stringify(data).includes("example.com"));
-	for (const q of ["season=SP27&form=coach", "season=XX&form=new_player", "season=FA27&form=new_player"]) {
+	for (const q of ["season=SP27&form=coach", "season=XX&form=new_player", "season=FA27&form=new_player", "season=SU27&form=new_player"]) {
 		assert.equal((await handleRecruit(new Request(`${ORIGIN}/api/recruit/form?${q}`), { MEMBERS_DB: db })).status, 404, q);
 	}
 	assert.equal((await handleRecruit(new Request(`${ORIGIN}/api/recruit/form?season=SP27&form=new_player`, { method: "POST" }), { MEMBERS_DB: db })).status, 405);

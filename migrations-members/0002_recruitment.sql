@@ -18,9 +18,9 @@
 --   * application_deletions keeps only the ids of deleted applications, so the
 --     deletions can be applied again after a restore. No names, times or reasons.
 
--- One row per recruiting semester ('SP27').
+-- One row per recruiting semester: spring or fall ('SP27', 'FA27'); there is no summer recruiting.
 CREATE TABLE IF NOT EXISTS recruitment_settings (
-	season            TEXT PRIMARY KEY CHECK (length(season) = 4 AND substr(season, 1, 2) IN ('SP', 'SU', 'FA') AND substr(season, 3, 2) GLOB '[0-9][0-9]'),
+	season            TEXT PRIMARY KEY CHECK (length(season) = 4 AND substr(season, 1, 2) IN ('SP', 'FA') AND substr(season, 3, 2) GLOB '[0-9][0-9]'),
 	rev               INTEGER NOT NULL DEFAULT 1 CHECK (rev >= 1),
 	paused            INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
 	open_field_phase  TEXT NOT NULL DEFAULT 'before' CHECK (open_field_phase IN ('before', 'after'))

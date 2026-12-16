@@ -18,8 +18,8 @@
 // MEMBERS_DB and nothing else, the local-only Worker d1/recruit_local_worker.mjs as
 // its main, no static files, its own state folder (.wrangler/recruit-test-state), and
 // `wrangler dev` started on 127.0.0.1 only (recruitDevArgs): any --ip/--host or
-// tunnel option on the command line is refused, and the scripts drop Cloudflare
-// credentials from the environment they pass to wrangler (RECRUIT_ENV).
+// tunnel option on the command line is refused, and the scripts pass wrangler only
+// the few variables in RECRUIT_ENV_ALLOW (no sign-ins of any kind).
 import { readFileSync } from "node:fs";
 
 export const TEST_CONFIG = "wrangler.league-test.jsonc";
@@ -42,8 +42,22 @@ export const PERSIST = ".wrangler/test-state";
 export const LOCAL_ARGS = ["--local", "-c", TEST_CONFIG, "--persist-to", PERSIST];
 /** ...and runs with these: no usage metrics, no download of Cloudflare's request-metadata file. */
 export const LOCAL_ENV = { ...process.env, WRANGLER_SEND_METRICS: "false", CLOUDFLARE_CF_FETCH_ENABLED: "false" };
-/** LOCAL_ENV without any Cloudflare sign-in: the recruitment scripts never need one. */
-export const RECRUIT_ENV = Object.fromEntries(Object.entries(LOCAL_ENV).filter(([k]) => !/^(CLOUDFLARE_API_TOKEN|CLOUDFLARE_API_KEY|CLOUDFLARE_EMAIL|CLOUDFLARE_ACCOUNT_ID|CF_API_TOKEN|CF_ACCOUNT_ID)$/.test(k)));
+/**
+ * The only variables the recruitment scripts pass on to wrangler (and keep for
+ * themselves): named one by one, nothing by prefix. Everything else in the
+ * environment — GitHub, cloud or session sign-ins, proxy settings — stays out, so a
+ * child process never sees it. Nothing here needs the network.
+ */
+export const RECRUIT_ENV_ALLOW = Object.freeze(["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "TZ"]);
+/** The environment for the recruitment scripts, built from `source` with RECRUIT_ENV_ALLOW only. */
+export function recruitEnv(source = process.env) {
+	const env = {};
+	for (const k of RECRUIT_ENV_ALLOW) if (typeof source[k] === "string") env[k] = source[k];
+	env.WRANGLER_SEND_METRICS = "false";
+	env.CLOUDFLARE_CF_FETCH_ENABLED = "false";
+	return env;
+}
+export const RECRUIT_ENV = Object.freeze(recruitEnv());
 /** wrangler d1 arguments for the recruitment test database. */
 export const RECRUIT_LOCAL_ARGS = ["--local", "-c", RECRUIT_TARGET.config, "--persist-to", RECRUIT_TARGET.persist];
 /** Arguments after `wrangler` for the recruitment Worker: `dev` on this computer's loopback address only. */

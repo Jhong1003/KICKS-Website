@@ -308,7 +308,7 @@ export function newQuestionId(used, random = (n) => crypto.getRandomValues(new U
 
 // ---- Database ----
 
-const SEASON_RE = /^(SP|SU|FA)\d\d$/;
+const SEASON_RE = /^(SP|FA)\d\d$/; // recruiting semesters: spring and fall only
 
 /**
  * Puts a semester's starting rows in place: settings (rev 1, not paused, Open Field

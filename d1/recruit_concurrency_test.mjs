@@ -11,17 +11,18 @@
 // on 127.0.0.1 and sends it real HTTP requests at once, plus the 32 KB limit.
 //
 // Local only: d1/local_guard.mjs (RECRUIT_TARGET) stops it first if anything points
-// anywhere but the throwaway local test database, and wrangler runs without any
-// Cloudflare credentials. The state folder .wrangler/recruit-test-state is wiped at the
+// anywhere but the throwaway local test database, and wrangler gets only the few
+// variables in RECRUIT_ENV_ALLOW (no sign-ins of any kind, checked first below). The state folder .wrangler/recruit-test-state is wiped at the
 // start and the end. Made-up applicants only. Turnstile is the local stand-in.
 import { spawn, execFileSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import assert from "node:assert/strict";
-import { checkLocalOnly, RECRUIT_TARGET, RECRUIT_ENV, RECRUIT_LOCAL_ARGS, recruitDevArgs } from "./local_guard.mjs";
+import { checkLocalOnly, RECRUIT_TARGET, RECRUIT_ENV, RECRUIT_ENV_ALLOW, RECRUIT_LOCAL_ARGS, recruitDevArgs } from "./local_guard.mjs";
 
 checkLocalOnly(process.argv.slice(2), RECRUIT_TARGET);
-Object.assign(process.env, { WRANGLER_SEND_METRICS: "false", CLOUDFLARE_CF_FETCH_ENABLED: "false" });
-for (const k of Object.keys(process.env)) if (!(k in RECRUIT_ENV)) delete process.env[k]; // no Cloudflare credentials, for getPlatformProxy too
+// This process keeps only the allowed variables too (getPlatformProxy runs in it).
+for (const k of Object.keys(process.env)) if (!(k in RECRUIT_ENV)) delete process.env[k];
+Object.assign(process.env, RECRUIT_ENV);
 
 const { getPlatformProxy } = await import("wrangler");
 const { handleRecruit } = await import("../functions/api/recruit.js");
@@ -78,6 +79,14 @@ const idOf = async (reference) => (await db.prepare("SELECT submission_id FROM s
 const ALL_TABLES = ["submissions", "submission_requests", "selection_tracks", "email_outbox", "application_deletions"];
 const totals = async () => Object.fromEntries(await Promise.all(ALL_TABLES.map(async (t) => [t, await count(t)])));
 
+console.log("Part 0: what a child process of this script can see");
+await check("a child gets only the allowed variables (no GitHub, cloud or session sign-ins)", async () => {
+	const keys = JSON.parse(execFileSync(process.execPath, ["-e", "process.stdout.write(JSON.stringify(Object.keys(process.env)))"], { encoding: "utf8", env: RECRUIT_ENV }));
+	const allowed = new Set([...RECRUIT_ENV_ALLOW, "WRANGLER_SEND_METRICS", "CLOUDFLARE_CF_FETCH_ENABLED"]);
+	assert.deepEqual(keys.filter((k) => !allowed.has(k)), []);
+	assert.deepEqual(Object.keys(process.env).filter((k) => !allowed.has(k)), [], "this process too");
+});
+
 console.log("Part 1: server functions on wrangler's local D1");
 try {
 	await check("migrations 0001 + 0002 applied; members tables there; foreign keys on", async () => {
@@ -100,7 +109,7 @@ try {
 	await check("foreign keys and CHECKs refuse bad rows", async () => {
 		await assert.rejects(db.prepare("UPDATE form_active SET version = 9 WHERE form_code = 'new_player'").run(), /FOREIGN KEY/);
 		await assert.rejects(db.prepare("INSERT INTO selection_tracks (submission_id, track) VALUES ('0123456789abcdef0123456789abcdef', 'player')").run(), /FOREIGN KEY/);
-		for (const bad of ["XX27", "SP2", "sp27", "SPAB"]) await assert.rejects(db.prepare("INSERT INTO recruitment_settings (season) VALUES (?1)").bind(bad).run(), /CHECK/, bad);
+		for (const bad of ["XX27", "SP2", "sp27", "SPAB", "SU27"]) await assert.rejects(db.prepare("INSERT INTO recruitment_settings (season) VALUES (?1)").bind(bad).run(), /CHECK/, bad);
 		await assert.rejects(db.prepare("UPDATE recruitment_windows SET status = 'paused' WHERE track = 'player'").run(), /CHECK/);
 		await assert.rejects(db.prepare("INSERT INTO submission_requests VALUES (?1, 'gone', 'x', NULL)").bind("a".repeat(64)).run(), /CHECK/);
 	});

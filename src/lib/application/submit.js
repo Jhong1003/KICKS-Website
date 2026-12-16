@@ -27,7 +27,7 @@ import { definitionAvailability, validateWithDefinition } from "./validate.js";
 import { KEY_MAX, TOKEN_MAX, MAX_QUESTIONS, TEAM_CODES, FORM_TRACK, formTracks } from "./definition.js";
 
 export const KEY_RE = new RegExp(`^[A-Za-z0-9_-]{22,${KEY_MAX}}$`);
-const SEASON_RE = /^(SP|SU|FA)\d\d$/;
+const SEASON_RE = /^(SP|FA)\d\d$/; // recruiting semesters: spring and fall only
 const ID_RE = /^[0-9a-f]{32}$/;
 const TOP_KEYS = ["idempotencyKey", "season", "form", "version", "rev", "answers", "turnstileToken"];
 const FP_PREFIX = "kicks-recruit-fp-v1\n";

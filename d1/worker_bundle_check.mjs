@@ -4,8 +4,9 @@
 //
 // Builds the Worker exactly as `wrangler deploy` would from wrangler.jsonc, but with
 // --dry-run (compile and check only, nothing uploaded) into a temporary folder, with
-// every Cloudflare credential removed from the environment. Then reads esbuild's list
+// no sign-in of any kind in its environment. Then reads esbuild's list
 // of files that went into the bundle (--metafile) and the bundle text itself.
+// wrangler gets only the variables in RECRUIT_ENV_ALLOW (d1/local_guard.mjs).
 // Passes only if none of the recruitment files are inputs and none of their marker
 // strings are in the output, while the live API files (a control) are.
 //
