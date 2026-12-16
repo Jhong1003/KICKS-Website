@@ -1,0 +1,25 @@
+// Local only: runs the application form's server side (d1/recruit_local_worker.mjs)
+// on this computer against a throwaway LOCAL D1 for the members/recruitment tables,
+// kept in .wrangler/recruit-test-state (apart from every other local test state). It
+// points at no Cloudflare resource: the database_id is a placeholder, there is no
+// "remote", no R2, no AI, no vars or secrets, no static files. d1/local_guard.mjs
+// (RECRUIT_TARGET) checks that and starts it on 127.0.0.1 only;
+// tests/local-guard.test.mjs fails if it changes. Never deployed.
+//
+//   node d1/recruit_concurrency_test.mjs
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "kicks-recruit-local-test",
+  "main": "d1/recruit_local_worker.mjs",
+  "compatibility_date": "2026-07-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "d1_databases": [
+    {
+      "binding": "MEMBERS_DB",
+      "database_name": "kicks-members-local-test",
+      "database_id": "00000000-0000-4000-8000-000000000000",
+      "migrations_dir": "migrations-members"
+    }
+  ]
+}

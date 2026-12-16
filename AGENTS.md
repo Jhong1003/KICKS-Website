@@ -411,7 +411,63 @@ or saved. /join and `recruitment.json` still use the Google Forms.
   `PLAYWRIGHT_MODULE=<playwright index.mjs> node tests/application.browser.mjs`
   (starts its own dev server on 127.0.0.1; stop any other with `npx astro dev stop`).
 - Before any real use: final wording, V01 (school rules, eligibility, privacy notice),
-  then the server side (Application B) — not built yet.
+  then the server side (Application B-1 below, local only) and a page that uses it (B-2,
+  not built).
+
+### SP27 application server (local only, Application B-1)
+
+Taking applications on the server — **not connected to anything live**: worker/index.js
+does not import it (no `/api/recruit` route on the site), wrangler.jsonc has no members
+database, the preview page above still sends nothing, /join still uses Google Forms.
+
+- Tables: [migrations-members/0002_recruitment.sql](migrations-members/0002_recruitment.sql),
+  in the members database next to 0001 (which it doesn't change). `recruitment_settings`
+  (per semester: `rev`, `paused`, `open_field_phase`), `recruitment_windows` (player, pr,
+  club, match: scheduled / open / closed), `form_versions` (every version as JSON, kept
+  for good — triggers refuse UPDATE/DELETE), `form_active`, `submissions` (answers split
+  by reader: general / contact / academic / opinion), `submission_requests` (SHA-256 of
+  the request key, the request's fingerprint, "done" or "gone"), `selection_tracks`
+  ('player', or one row per manager team picked; never a player track from a manager
+  form), `email_outbox` (one pending receipt row, no address or text; sending is later),
+  `application_deletions` (ids only).
+- Definitions: [src/lib/application/definition.js](src/lib/application/definition.js) —
+  the seed is forms.js as plain JSON (`definitionFromForm` in validate.js; the preview's
+  `validateApplication` runs through the same `validateWithDefinition`). A new version
+  must pass `validateDefinition` (name/e-mail kept and required; manager forms keep
+  `preferred_teams` required, unconditional, choices exactly pr/club/match; korean_name,
+  email and graduation types only on their own question; `showIf` only on an earlier
+  question; `POLICY_LOCKS` for who reads existing answers and never-scored ones; every
+  valid application fits in 32 KB, `requestUpperBound`) and `checkDefinitionChange` (ids
+  keep their type, deleted ids never return, new questions flag a V01 review).
+  `publishFormVersion` is refused while the form is open or recruitment paused.
+  `seedRecruitment` is safe to re-run (changes nothing that exists).
+- Submitting: [src/lib/application/submit.js](src/lib/application/submit.js) +
+  [functions/api/recruit.js](functions/api/recruit.js) (`GET /api/recruit/form`,
+  `POST /api/recruit/submit`: same origin, `X-Kicks-Recruit: 1`, JSON, 32 KB counted while
+  reading). Order: shape → request key (same key + same fingerprint = the same receipt,
+  even after closing, no Turnstile again; other content 409; deleted 410) → open, same
+  version and `rev` as the page (else 409) → answers → Turnstile → one batch whose INSERT
+  re-checks rev/open/paused/version and that the key and reference are unused → read back.
+  The fingerprint only sorts object keys (no trim, no Unicode normalising, no reordering):
+  anything else with the same key is a conflict. Any change to the switches or the active
+  version raises `rev` (`updateRecruitment`). Turnstile is passed in
+  (`deps.verifyTurnstile`); without one nothing is accepted. `makeSiteverify` is the real
+  one for later (no remoteip; its own idempotency key per request key and token).
+- Deleting: `deleteSubmission` (server function only, no route): one batch — id into
+  `application_deletions`, pending e-mail and tracks removed, the key "gone" with no
+  fingerprint, the row removed. `exportDeletions` / `reapplyDeletions` re-apply the kept
+  id list after restoring an older copy; restoring to before an application existed can
+  still let a resend of its key be taken again (ids-only ledger, accepted).
+- Local run: [d1/recruit_local_worker.mjs](d1/recruit_local_worker.mjs) (stand-in Turnstile,
+  127.0.0.1 only) with [wrangler.recruit-test.jsonc](wrangler.recruit-test.jsonc),
+  checked by `d1/local_guard.mjs` (`RECRUIT_TARGET`: placeholder MEMBERS_DB only, own
+  state folder, `--ip 127.0.0.1`, no Cloudflare credentials).
+- Tests: `node --test tests/application-definition.test.mjs tests/application-submit.test.mjs`
+  (SQLite stand-in), `node d1/recruit_concurrency_test.mjs` (wrangler's local D1 and the
+  local Worker over HTTP; wipes its state), `npm run build && node d1/worker_bundle_check.mjs`
+  (`wrangler deploy --dry-run`, nothing uploaded: no recruitment code in the live Worker).
+- Not checked yet: a real Turnstile round trip (Siteverify unreachable here), how the live
+  D1 and edge behave (FK, triggers, request streams), Rate Limiting on the free plan.
 
 ### Google Sheets → Python → JSON pipeline
 
