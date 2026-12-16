@@ -509,6 +509,45 @@ Worker, /join still uses Google Forms.
   script is replaced by a stand-in in the browser; wipes its state); and the Application
   A browser test (preview mode) still passes unchanged.
 
+### Recruiting admin page (local only, Recruitment Admin-1)
+
+The recruiting switches, the president's form editor and the applications — **only on
+this computer**: no page in the build, no route on the live Worker, no live members
+database, no Access app for it yet.
+
+- API [functions/api/recruit-admin.js](functions/api/recruit-admin.js)
+  (`/api/recruit/admin/*`: `me`, `status` GET/POST, `form` GET/POST, `applications`,
+  `application`, `delete`) over [src/lib/application/admin.js](src/lib/application/admin.js).
+  Sign-in by default is the Access JWT only (`accessEmail` with `RECRUIT_ACCESS_AUD`, no
+  local stand-in); the local Worker passes its own. Roles come from the kicks-members rows
+  for the club's current semester as the server knows it (`deps.roleSeason` /
+  `KICKS_CURRENT_SEASON`, never the request; none set = 503). STAFF opens the pages;
+  switches H/V; form edit and delete H only (`recruitment.form.edit`,
+  `applications.delete` in authz.js); answers are cut in the server's answer: general
+  STAFF, academic (`applications.academic.read`) and returning opinions EB only, contacts
+  EB or a contact task covering one of the application's tracks or the application itself.
+  A part someone may not read is left out — its questions and choice lists too.
+- Writes never overwrite a newer state: switches only at the `rev` the screen showed
+  (409 `stale` with the current state), a form only on top of the version the editor
+  opened (409 `stale`), refused while open or paused (409 `locked`, checked again in the
+  INSERT), `validateDefinition` + `checkDefinitionChange` (422). Delete = B-1's
+  `deleteSubmission` (one batch, id only in `application_deletions`, no who/when/why, the
+  pending receipt e-mail removed, the request key "gone").
+- Page [src/pages/admin/recruitment/[...page].astro](src/pages/admin/recruitment/[...page].astro):
+  `astro dev` only, Korean only, noindex, no analytics; its script is `is:inline` plain
+  JavaScript (a bundled script would leave a stray file in dist/). Text set as text,
+  nothing in storage. Tabs 모집 상태 / 지원서 / 양식 편집 (president), delete with one
+  confirm, a JSON box for anything the editor doesn't cover. The "시험 로그인" switcher sets
+  the cookie `kicks-local-as`, which only the local Worker reads.
+- Try it: `node d1/recruit_dev.mjs` also seeds made-up staff (`H`, `V`, `MD`, `TR`, `PR`,
+  `CT` = Club manager with a Club contact task, `MEMBER`, `OLD` = inactive vice
+  president; `<code>@example.test`) and prints `http://127.0.0.1:8798/admin/recruitment/`.
+- Tests: `node --test tests/recruit-admin.test.mjs` (SQLite stand-in: every role against
+  every route, reader cuts, lookup failure, rev and version races, locks, D6–D8, delete and
+  re-applying it after a restore, HTTP checks); `PLAYWRIGHT_MODULE=<playwright index.mjs>
+  node tests/recruit-admin.browser.mjs` (local D1 + Worker + astro dev + Chrome; wipes its
+  state). Not checked: real Access, the live D1.
+
 ### Google Sheets → Python → JSON pipeline
 
 The League pages (standings, match results/fixtures, player leaderboard)

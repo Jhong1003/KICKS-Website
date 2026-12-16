@@ -1,0 +1,553 @@
+---
+// LOCAL ONLY: the recruiting admin page (Recruitment Admin-1) — recruiting switches,
+// the president's form editor, and the applications. Exists only under `astro dev` on
+// this computer: getStaticPaths gives no page in a build, so nothing here reaches dist/
+// or the live site. Everything goes through /api/recruit/admin/* (functions/api/
+// recruit-admin.js), served only by the local recruitment Worker (node
+// d1/recruit_dev.mjs → http://127.0.0.1:8798/admin/recruitment/). The server decides
+// every permission and leaves out what a person may not read; hiding a button here is
+// only for convenience. Korean only, like /admin/. Made-up data only.
+import BaseLayout from "../../../layouts/BaseLayout.astro";
+import recruitment from "../../../data/recruitment.json";
+
+export function getStaticPaths() {
+	if (!import.meta.env.DEV) return [];
+	return [{ params: { page: undefined } }];
+}
+---
+
+<BaseLayout title="모집 관리 (로컬) | KICKS" description="KICKS 모집 관리" noindex analytics={false} defaultLang="ko">
+	<main class="ra" data-season={recruitment.season}>
+		<p class="ra-banner" role="note">로컬 시험 전용 화면입니다. 가상 데이터만 사용합니다.</p>
+		<div class="ra-local">
+			<label for="ra-as">시험 로그인</label>
+			<select id="ra-as">
+				<option value="H">회장 (H)</option>
+				<option value="V">부회장 (V)</option>
+				<option value="MD">보드 (MD)</option>
+				<option value="TR">보드 (TR)</option>
+				<option value="PR">PR 매니저</option>
+				<option value="CT">Club 매니저 · Club 연락 담당</option>
+				<option value="MEMBER">일반 회원</option>
+				<option value="OLD">이번 학기 비활동 회원</option>
+				<option value="NONE">로그아웃</option>
+			</select>
+		</div>
+
+		<div class="ra-top">
+			<h1>모집 관리</h1>
+			<select id="ra-season" aria-label="모집 학기"></select>
+		</div>
+		<p class="ra-me" id="ra-me"></p>
+		<p class="ra-error" id="ra-error" role="alert" hidden></p>
+
+		<div id="ra-body" hidden>
+			<div class="ra-tabs" role="tablist">
+				<button type="button" role="tab" data-tab="status" aria-selected="true">모집 상태</button>
+				<button type="button" role="tab" data-tab="apps" aria-selected="false">지원서</button>
+				<button type="button" role="tab" data-tab="edit" aria-selected="false" id="ra-tab-edit" hidden>양식 편집</button>
+			</div>
+
+			<section data-pane="status">
+				<div id="ra-status"></div>
+				<p class="ra-msg" id="ra-status-msg" role="status"></p>
+				<button type="button" class="k-btn" id="ra-status-save" hidden>저장</button>
+			</section>
+
+			<section data-pane="apps" hidden>
+				<select id="ra-filter" aria-label="양식">
+					<option value="">전체 양식</option>
+				</select>
+				<p class="ra-msg" id="ra-apps-msg" role="status"></p>
+				<div id="ra-list"></div>
+				<div class="ra-detail" id="ra-detail" hidden></div>
+			</section>
+
+			<section data-pane="edit" hidden>
+				<select id="ra-edit-form" aria-label="편집할 양식"></select>
+				<p class="ra-note" id="ra-edit-info"></p>
+				<div id="ra-editor"></div>
+				<details class="ra-json">
+					<summary>JSON으로 직접 편집</summary>
+					<textarea id="ra-json" rows="16" spellcheck="false" aria-label="양식 정의 JSON"></textarea>
+					<button type="button" class="k-btn k-btn--line" id="ra-json-apply">JSON 적용</button>
+				</details>
+				<ul class="ra-errors" id="ra-edit-errors"></ul>
+				<p class="ra-msg" id="ra-edit-msg" role="status"></p>
+				<button type="button" class="k-btn" id="ra-publish">새 버전으로 게시</button>
+			</section>
+		</div>
+	</main>
+</BaseLayout>
+
+<script is:inline>
+	// Plain JavaScript inside the page (is:inline): a bundled script would be emitted as a
+	// stray file in dist/ even though no page is built.
+	(() => {
+	  const API = "/api/recruit/admin/";
+	  const FORM_LABEL = { new_player: "신규 선수", returning_player: "기존 선수", new_manager: "신규 매니저", returning_manager: "기존 매니저" };
+	  const FORMS = Object.keys(FORM_LABEL);
+	  const TRACK_LABEL = { player: "선수", pr: "PR 매니저", club: "Club 매니저", match: "Match 매니저" };
+	  const STATE_LABEL = { scheduled: "예정", open: "모집 중", closed: "마감" };
+	  const ACCESS_LABEL = { general: "일반", academic: "학업", contact: "연락처", returning_opinion: "기존 선수 의견" };
+	  const TERM_LABEL = { spring: "봄", summer: "여름", fall: "가을" };
+	  const TYPE_LABEL = { korean_name: "한글 이름", text: "단답", email: "이메일", longtext: "장문", single: "단일 선택", multi: "복수 선택", graduation: "졸업 학기" };
+	  const LOCKED = /* @__PURE__ */ new Set(["korean_name", "english_name", "email", "preferred_teams"]);
+	  const ERROR_TEXT = {
+	    locked_missing: "꼭 있어야 하는 문항이 빠졌습니다.",
+	    locked_changed: "이름·이메일 문항은 필수로 두어야 하고 조건을 붙일 수 없습니다.",
+	    teams_missing: "희망 팀 문항이 빠졌습니다.",
+	    teams_changed: "희망 팀 문항(PR·Club·Match, 필수)은 바꿀 수 없습니다.",
+	    type_changed: "문항 형식은 바꿀 수 없습니다. 삭제하고 새 문항으로 추가해 주세요.",
+	    id_reused: "삭제했던 문항은 다시 살릴 수 없습니다. 새 문항으로 추가해 주세요.",
+	    special_type: "새 문항은 단답·장문·단일 선택·복수 선택만 가능합니다.",
+	    too_large: "모든 답을 최대로 채우면 접수 한도를 넘습니다. 글자 수 제한을 줄여 주세요.",
+	    options_empty: "비어 있는 선택지 목록이 있습니다.",
+	    option_invalid: "선택지에 한국어·영어 문구가 모두 있어야 합니다.",
+	    option_duplicate: "같은 선택지 코드가 두 번 있습니다.",
+	    text_missing: "한국어·영어 문구가 비어 있습니다.",
+	    questions_invalid: "문항이 없거나 너무 많습니다."
+	  };
+	  const STATUS_TEXT = {
+	    signed_out: "로그인이 필요합니다.",
+	    no_permission: "이 화면이나 작업의 권한이 없습니다.",
+	    stale: "다른 곳에서 먼저 바뀌었습니다. 최신 상태를 다시 불러왔습니다.",
+	    locked: "모집 중이거나 일시정지 중이라 저장되지 않았습니다. 모집을 마감하거나 예정으로 바꾼 뒤 수정해 주세요.",
+	    not_found: "찾을 수 없습니다. 이미 삭제되었을 수 있습니다.",
+	    unavailable: "서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.",
+	    bad_request: "요청이 올바르지 않습니다.",
+	    no_server: "로컬 모집 서버가 실행 중이 아닙니다. node d1/recruit_dev.mjs로 시작한 주소에서 열어 주세요."
+	  };
+	  const $ = (id) => document.getElementById(id);
+	  function el(tag, props = {}, ...kids) {
+	    const node = document.createElement(tag);
+	    for (const [k, v] of Object.entries(props)) {
+	      if (k === "text") node.textContent = v;
+	      else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+	      else if (k in node && k !== "list") node[k] = v;
+	      else node.setAttribute(k, v);
+	    }
+	    for (const kid of kids) if (kid) node.append(kid);
+	    return node;
+	  }
+	  const msgFor = (code) => STATUS_TEXT[code] ?? `오류가 났습니다 (${code}).`;
+	  let season = document.querySelector("main.ra").dataset.season;
+	  let me = null;
+	  let status = null;
+	  async function api(path, body) {
+	    const init = body === void 0 ? {} : {
+	      method: "POST",
+	      headers: { "Content-Type": "application/json", "X-Kicks-Recruit-Admin": "1" },
+	      body: JSON.stringify(body)
+	    };
+	    let res;
+	    try {
+	      res = await fetch(API + path, { ...init, credentials: "same-origin", cache: "no-store" });
+	    } catch {
+	      return { status: 0, body: { ok: false, code: "unavailable" } };
+	    }
+	    if (!(res.headers.get("Content-Type") ?? "").includes("application/json")) return { status: res.status, body: { ok: false, code: "no_server" } };
+	    return { status: res.status, body: await res.json().catch(() => ({ ok: false, code: "unavailable" })) };
+	  }
+	  function showError(code) {
+	    const box = $("ra-error");
+	    box.hidden = !code;
+	    box.textContent = code ? msgFor(code) : "";
+	  }
+	  const asSelect = $("ra-as");
+	  asSelect.value = /(?:^|;\s*)kicks-local-as=([A-Z]+)/.exec(document.cookie)?.[1] ?? "H";
+	  asSelect.addEventListener("change", () => {
+	    document.cookie = `kicks-local-as=${asSelect.value}; path=/; SameSite=Strict`;
+	    location.reload();
+	  });
+	  function selectTab(name) {
+	    for (const b of document.querySelectorAll("[data-tab]")) b.setAttribute("aria-selected", String(b.dataset.tab === name));
+	    for (const p of document.querySelectorAll("[data-pane]")) p.hidden = p.dataset.pane !== name;
+	    if (name === "status") loadStatus();
+	    if (name === "apps") loadApps();
+	    if (name === "edit") loadForm();
+	  }
+	  for (const b of document.querySelectorAll("[data-tab]")) b.addEventListener("click", () => selectTab(b.dataset.tab));
+	  async function start() {
+	    const r = await api(`me?season=${encodeURIComponent(season)}`);
+	    $("ra-body").hidden = !r.body.ok;
+	    if (!r.body.ok) return showError(r.body.code);
+	    showError(null);
+	    me = r.body;
+	    const seasonSelect = $("ra-season");
+	    seasonSelect.replaceChildren(...me.seasons.map((s) => el("option", { value: s, text: s })));
+	    seasonSelect.value = season;
+	    $("ra-me").textContent = `역할: ${me.roles.join(", ") || "없음"} · 볼 수 있는 항목: ${[
+	      "일반",
+	      me.can.academic && "학업",
+	      me.can.contacts === "all" ? "연락처" : me.can.contacts === "assigned" && "연락처(담당 범위)",
+	      me.can.opinions && "기존 선수 의견"
+	    ].filter(Boolean).join(", ")}`;
+	    $("ra-tab-edit").hidden = !me.can.formEdit;
+	    const filter = $("ra-filter");
+	    if (filter.options.length === 1) filter.append(...FORMS.map((f) => el("option", { value: f, text: FORM_LABEL[f] })));
+	    const editForm = $("ra-edit-form");
+	    if (!editForm.options.length) editForm.append(...FORMS.map((f) => el("option", { value: f, text: FORM_LABEL[f] })));
+	    await loadStatus();
+	  }
+	  $("ra-season").addEventListener("change", (e) => {
+	    season = e.target.value;
+	    start();
+	  });
+	  async function loadStatus(note = "") {
+	    const r = await api(`status?season=${encodeURIComponent(season)}`);
+	    if (!r.body.ok) return showError(r.body.code);
+	    status = r.body;
+	    drawStatus();
+	    $("ra-status-msg").textContent = note;
+	  }
+	  function drawStatus() {
+	    const can = me.can.window;
+	    const rows = Object.keys(TRACK_LABEL).map((t) => el(
+	      "div",
+	      { class: "ra-field" },
+	      el("label", { for: `ra-w-${t}`, text: TRACK_LABEL[t] }),
+	      el(
+	        "select",
+	        { id: `ra-w-${t}`, disabled: !can, "data-window": t },
+	        ...Object.keys(STATE_LABEL).map((s) => el("option", { value: s, text: STATE_LABEL[s], selected: status.windows[t] === s }))
+	      )
+	    ));
+	    const paused = el("label", { class: "ra-check" }, el("input", { type: "checkbox", id: "ra-paused", checked: status.paused, disabled: !can }), "모집 전체 일시정지");
+	    const phase = el(
+	      "div",
+	      { class: "ra-field" },
+	      el("label", { for: "ra-phase", text: "Open Field" }),
+	      el(
+	        "select",
+	        { id: "ra-phase", disabled: !can },
+	        el("option", { value: "before", text: "진행 전", selected: status.openFieldPhase === "before" }),
+	        el("option", { value: "after", text: "종료 후", selected: status.openFieldPhase === "after" })
+	      )
+	    );
+	    const forms = el("ul", { class: "ra-forms" }, ...FORMS.map((f) => {
+	      const x = status.forms[f];
+	      return el("li", { text: `${FORM_LABEL[f]} · 버전 ${x.version} · 지원서 ${x.applications}건 · ${x.editable ? "편집 가능" : "모집 중이라 편집 불가"}` });
+	    }));
+	    $("ra-status").replaceChildren(el("div", { class: "ra-grid" }, ...rows, phase), paused, el("h2", { text: "양식" }), forms);
+	    $("ra-status-save").hidden = !can;
+	  }
+	  $("ra-status-save").addEventListener("click", async () => {
+	    const windows = {};
+	    for (const s of document.querySelectorAll("[data-window]")) if (s.value !== status.windows[s.dataset.window]) windows[s.dataset.window] = s.value;
+	    const change = { season, rev: status.rev };
+	    if (Object.keys(windows).length) change.windows = windows;
+	    const paused = $("ra-paused").checked;
+	    if (paused !== status.paused) change.paused = paused;
+	    const phase = $("ra-phase").value;
+	    if (phase !== status.openFieldPhase) change.openFieldPhase = phase;
+	    if (Object.keys(change).length === 2) {
+	      $("ra-status-msg").textContent = "바뀐 내용이 없습니다.";
+	      return;
+	    }
+	    const btn = $("ra-status-save");
+	    btn.disabled = true;
+	    const r = await api("status", change);
+	    btn.disabled = false;
+	    if (r.body.ok) {
+	      status = r.body;
+	      drawStatus();
+	      $("ra-status-msg").textContent = "저장했습니다.";
+	      return;
+	    }
+	    if (r.body.code === "stale" && r.body.windows) {
+	      status = r.body;
+	      drawStatus();
+	    }
+	    $("ra-status-msg").textContent = msgFor(r.body.code);
+	  });
+	  async function loadApps() {
+	    const form = $("ra-filter").value;
+	    const r = await api(`applications?season=${encodeURIComponent(season)}${form ? `&form=${form}` : ""}`);
+	    $("ra-detail").hidden = true;
+	    if (!r.body.ok) {
+	      $("ra-apps-msg").textContent = msgFor(r.body.code);
+	      $("ra-list").replaceChildren();
+	      return;
+	    }
+	    const list = r.body.applications;
+	    $("ra-apps-msg").textContent = `${list.length}건`;
+	    $("ra-list").replaceChildren(...list.map((a) => el(
+	      "button",
+	      { type: "button", class: "ra-row", "data-app": a.id, onclick: () => openApp(a.id) },
+	      el("span", { class: "ra-ref", text: a.reference }),
+	      el("span", { class: "ra-name", text: a.name ?? "(이름 없음)" }),
+	      el("span", { class: "ra-sub", text: `${FORM_LABEL[a.form]} · ${a.tracks.map((t) => TRACK_LABEL[t]).join(", ")} · ${new Date(a.submittedAt).toLocaleString("ko-KR")}` })
+	    )));
+	  }
+	  $("ra-filter").addEventListener("change", loadApps);
+	  function optionLabel(def, listName, code) {
+	    return def.options?.[listName]?.find((o) => o.code === code)?.ko ?? code;
+	  }
+	  function answerText(def, q, value, phase) {
+	    if (value === void 0 || value === null) return "—";
+	    if (typeof value === "string") return value;
+	    if (q.type === "korean_name") return value.notApplicable ? "해당 없음" : value.text;
+	    if (q.type === "graduation") return value.undecided ? "미정" : `${value.year}년 ${TERM_LABEL[value.term] ?? value.term}`;
+	    const listName = q.phases ? q.phases[phase]?.options ?? q.options : q.options;
+	    const other = value.otherText ? ` — ${value.otherText}` : "";
+	    if (q.type === "single") return optionLabel(def, listName, value.choice) + other;
+	    if (q.type === "multi") return value.choices.map((c) => optionLabel(def, listName, c)).join(", ") + other;
+	    return JSON.stringify(value);
+	  }
+	  async function openApp(id) {
+	    const r = await api(`application?season=${encodeURIComponent(season)}&id=${id}`);
+	    const box = $("ra-detail");
+	    box.hidden = false;
+	    if (!r.body.ok) {
+	      box.replaceChildren(el("p", { text: msgFor(r.body.code) }));
+	      return;
+	    }
+	    const a = r.body.application;
+	    const phase = a.openFieldPhase ?? "before";
+	    const items = a.definition.questions.map((q) => {
+	      const label = q.phases ? q.phases[phase]?.ko ?? q.ko : q.ko;
+	      return el("div", { class: "ra-qa" }, el("dt", { text: label }), el("dd", { text: answerText(a.definition, q, a.answers[q.id], phase) }));
+	    });
+	    const head = el(
+	      "div",
+	      { class: "ra-detail-head" },
+	      el("h2", { text: a.reference }),
+	      el("button", { type: "button", class: "ra-x", "aria-label": "닫기", text: "✕", onclick: () => {
+	        box.hidden = true;
+	      } })
+	    );
+	    const meta = el("p", { class: "ra-note", text: `${FORM_LABEL[a.form]} · 양식 버전 ${a.version} · ${a.tracks.map((t) => TRACK_LABEL[t]).join(", ")} · ${new Date(a.submittedAt).toLocaleString("ko-KR")} · 보이는 항목: ${a.parts.map((p) => ACCESS_LABEL[p]).join(", ")}` });
+	    const del = me.can.delete ? deleteBlock(a) : null;
+	    box.replaceChildren(head, meta, el("dl", {}, ...items), del);
+	    box.scrollIntoView({ block: "nearest" });
+	  }
+	  function deleteBlock(a) {
+	    const wrap = el("div", { class: "ra-delete" });
+	    const ask = el("button", { type: "button", class: "k-btn k-btn--line", text: "이 지원서 삭제" });
+	    const confirmBox = el(
+	      "div",
+	      { class: "ra-confirm", hidden: true },
+	      el("p", { text: `${a.reference} 지원서를 삭제합니다. 답변과 관련 기록이 모두 지워지고 되돌릴 수 없습니다.` })
+	    );
+	    const yes = el("button", { type: "button", class: "k-btn ra-danger", text: "삭제" });
+	    const no = el("button", { type: "button", class: "k-btn k-btn--line", text: "취소", onclick: () => {
+	      confirmBox.hidden = true;
+	      ask.hidden = false;
+	    } });
+	    const out = el("p", { class: "ra-msg", role: "status" });
+	    yes.addEventListener("click", async () => {
+	      yes.disabled = true;
+	      const r = await api("delete", { season, id: a.id });
+	      yes.disabled = false;
+	      if (r.body.ok) {
+	        await loadApps();
+	        $("ra-apps-msg").textContent = `${a.reference} 지원서를 삭제했습니다.`;
+	        return;
+	      }
+	      out.textContent = msgFor(r.body.code);
+	    });
+	    ask.addEventListener("click", () => {
+	      ask.hidden = true;
+	      confirmBox.hidden = false;
+	    });
+	    confirmBox.append(yes, no);
+	    wrap.append(ask, confirmBox, out);
+	    return wrap;
+	  }
+	  let editing = null;
+	  const randomCode = (prefix, n) => prefix + [...crypto.getRandomValues(new Uint8Array(n))].map((b) => "abcdefghijklmnopqrstuvwxyz234567"[b & 31]).join("");
+	  function newQuestionId(def) {
+	    const used = new Set(def.questions.map((q) => q.id));
+	    for (; ; ) {
+	      const id = randomCode("q_", 10);
+	      if (!used.has(id)) return id;
+	    }
+	  }
+	  async function loadForm(note = "") {
+	    const form = $("ra-edit-form").value || FORMS[0];
+	    const r = await api(`form?season=${encodeURIComponent(season)}&form=${form}`);
+	    if (form !== ($("ra-edit-form").value || FORMS[0])) return;
+	    $("ra-edit-errors").replaceChildren();
+	    $("ra-edit-msg").textContent = note;
+	    if (!r.body.ok) {
+	      $("ra-edit-info").textContent = msgFor(r.body.code);
+	      $("ra-editor").replaceChildren();
+	      return;
+	    }
+	    editing = { form, baseVersion: r.body.version, editable: r.body.editable, def: r.body.definition };
+	    $("ra-edit-info").textContent = `현재 버전 ${r.body.version} (버전 ${r.body.versions.join(", ")} 보관 중). ` + (r.body.editable ? "게시하면 새 버전이 만들어지고, 이전 버전과 그 지원서는 그대로 남습니다." : "모집 중이거나 일시정지 중이라 수정할 수 없습니다. 모집 상태에서 마감 또는 예정으로 바꾼 뒤 수정해 주세요.");
+	    $("ra-publish").disabled = !r.body.editable;
+	    drawEditor();
+	  }
+	  $("ra-edit-form").addEventListener("change", () => loadForm());
+	  function textInput(value, onInput, label, disabled = false) {
+	    return el("input", { type: "text", value: value ?? "", "aria-label": label, disabled, oninput: (e) => onInput(e.target.value) });
+	  }
+	  function drawEditor() {
+	    const def = editing.def;
+	    const off = !editing.editable;
+	    const cards = def.questions.map((q, i) => {
+	      const locked = LOCKED.has(q.id);
+	      const tools = el(
+	        "div",
+	        { class: "ra-qtools" },
+	        el("button", { type: "button", text: "↑", "aria-label": "위로", disabled: off || i === 0, onclick: () => {
+	          def.questions.splice(i - 1, 0, def.questions.splice(i, 1)[0]);
+	          drawEditor();
+	        } }),
+	        el("button", { type: "button", text: "↓", "aria-label": "아래로", disabled: off || i === def.questions.length - 1, onclick: () => {
+	          def.questions.splice(i + 1, 0, def.questions.splice(i, 1)[0]);
+	          drawEditor();
+	        } }),
+	        el("button", { type: "button", text: "삭제", disabled: off || locked, onclick: () => {
+	          def.questions.splice(i, 1);
+	          drawEditor();
+	        } })
+	      );
+	      const head = el("p", { class: "ra-qhead", text: `${i + 1}. ${TYPE_LABEL[q.type] ?? q.type} · ${ACCESS_LABEL[q.access] ?? q.access}${q.options ? ` · 선택지: ${q.options}` : ""}${q.showIf ? ` · 조건: ${q.showIf.question}` : ""}${q.openField ? " · Open Field 전/후 문구" : ""}` });
+	      const fields = [
+	        el("label", { class: "ra-small", text: "한국어" }),
+	        textInput(q.ko, (v) => {
+	          q.ko = v;
+	        }, `${i + 1}번 한국어 문구`, off),
+	        el("label", { class: "ra-small", text: "영어" }),
+	        textInput(q.en, (v) => {
+	          q.en = v;
+	        }, `${i + 1}번 영어 문구`, off)
+	      ];
+	      const req = el("label", { class: "ra-check" }, el("input", { type: "checkbox", checked: q.required, disabled: off || locked, onchange: (e) => {
+	        q.required = e.target.checked;
+	      } }), "필수");
+	      const max = typeof q.maxChars === "number" ? el("label", { class: "ra-check" }, "글자 수 제한 ", el("input", { type: "number", min: 1, max: 2e3, value: q.maxChars, disabled: off, class: "ra-num", oninput: (e) => {
+	        q.maxChars = Number(e.target.value);
+	      } })) : null;
+	      return el("div", { class: "ra-q" }, tools, head, ...fields, el("div", { class: "ra-qrow" }, req, max));
+	    });
+	    const lists = Object.entries(def.options ?? {}).map(([name, list]) => el(
+	      "div",
+	      { class: "ra-q" },
+	      el("p", { class: "ra-qhead", text: `선택지 목록: ${name}` }),
+	      ...list.map((o, j) => el(
+	        "div",
+	        { class: "ra-opt" },
+	        textInput(o.ko, (v) => {
+	          o.ko = v;
+	        }, `${name} ${j + 1} 한국어`, off),
+	        textInput(o.en, (v) => {
+	          o.en = v;
+	        }, `${name} ${j + 1} 영어`, off),
+	        el("button", { type: "button", text: "삭제", disabled: off || name === "team", onclick: () => {
+	          list.splice(j, 1);
+	          drawEditor();
+	        } })
+	      )),
+	      el("button", { type: "button", class: "ra-add", text: "+ 선택지", disabled: off || name === "team", onclick: () => {
+	        list.push({ code: randomCode("o", 8), en: "New choice", ko: "새 선택지" });
+	        drawEditor();
+	      } })
+	    ));
+	    const typeSel = el("select", { "aria-label": "새 문항 형식", disabled: off }, ...["text", "longtext", "single", "multi"].map((t) => el("option", { value: t, text: TYPE_LABEL[t] })));
+	    const accessSel = el("select", { "aria-label": "새 문항 열람 범위", disabled: off }, ...Object.keys(ACCESS_LABEL).map((a) => el("option", { value: a, text: ACCESS_LABEL[a] })));
+	    const add = el(
+	      "div",
+	      { class: "ra-q" },
+	      el("p", { class: "ra-qhead", text: "새 문항 추가" }),
+	      typeSel,
+	      accessSel,
+	      el("button", { type: "button", class: "ra-add", text: "+ 문항", disabled: off, onclick: () => {
+	        const type = typeSel.value;
+	        const id = newQuestionId(def);
+	        const q = { id, type, en: "New question", ko: "새 문항", required: false, access: accessSel.value };
+	        if (type === "text" || type === "longtext") q.maxChars = type === "text" ? 100 : 1e3;
+	        else {
+	          const list = `list_${id}`;
+	          def.options[list] = [{ code: randomCode("o", 8), en: "Choice 1", ko: "선택지 1" }];
+	          q.options = list;
+	        }
+	        def.questions.push(q);
+	        drawEditor();
+	      } })
+	    );
+	    $("ra-editor").replaceChildren(el("h2", { text: "문항" }), ...cards, add, el("h2", { text: "선택지" }), ...lists);
+	    $("ra-json").value = JSON.stringify(def, null, 2);
+	  }
+	  $("ra-json-apply").addEventListener("click", () => {
+	    try {
+	      editing.def = JSON.parse($("ra-json").value);
+	      drawEditor();
+	      $("ra-edit-msg").textContent = "JSON을 적용했습니다. 게시하기 전까지 저장되지 않습니다.";
+	    } catch {
+	      $("ra-edit-msg").textContent = "JSON 형식이 올바르지 않습니다.";
+	    }
+	  });
+	  $("ra-publish").addEventListener("click", async () => {
+	    if (!editing) return;
+	    const btn = $("ra-publish");
+	    btn.disabled = true;
+	    const r = await api("form", { season, form: editing.form, baseVersion: editing.baseVersion, definition: editing.def });
+	    btn.disabled = false;
+	    const errors = $("ra-edit-errors");
+	    errors.replaceChildren();
+	    if (r.body.ok) {
+	      const notes = (r.body.warnings ?? []).some((w) => w.code === "v01_review") ? " 새 문항은 개인정보 안내(V01) 검토가 필요합니다." : "";
+	      await loadForm(`버전 ${r.body.version}으로 게시했습니다.${notes}`);
+	      return;
+	    }
+	    if (r.body.code === "invalid") {
+	      errors.append(...r.body.errors.map((e) => el("li", { text: `${ERROR_TEXT[e.code] ?? `확인 필요 (${e.code})`}${e.id ? ` — 문항 ${e.id}` : ""}${e.list ? ` — 선택지 ${e.list}` : ""}` })));
+	      $("ra-edit-msg").textContent = "저장되지 않았습니다. 아래 내용을 고쳐 주세요.";
+	      return;
+	    }
+	    if (r.body.code === "stale") return loadForm(msgFor("stale") + " 편집 중이던 내용은 반영되지 않았습니다.");
+	    $("ra-edit-msg").textContent = msgFor(r.body.code);
+	  });
+	  start();
+	})();
+</script>
+
+<style is:global>
+	.ra { max-width: 860px; margin: 0 auto; padding: 16px 16px 96px; }
+	.ra [hidden] { display: none !important; }
+	.ra-banner { margin: 0 0 10px; padding: 10px 14px; background: #fff4d6; border: 1px solid #e2c36b; font-size: 0.88rem; font-weight: 600; }
+	.ra-local { display: flex; align-items: center; gap: 8px; margin: 0 0 14px; font-size: 0.85rem; color: var(--k-muted); }
+	.ra-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+	.ra-top h1 { margin: 0; font-size: 1.35rem; }
+	.ra select, .ra input[type="text"], .ra input[type="number"], .ra textarea { min-height: 40px; padding: 6px 8px; border: 1px solid var(--k-line); border-radius: 0; background: #fff; font: inherit; color: var(--k-ink); }
+	.ra input[type="text"] { width: 100%; }
+	.ra textarea { width: 100%; font-family: ui-monospace, monospace; font-size: 0.8rem; }
+	.ra-me, .ra-note, .ra-small { color: var(--k-muted); font-size: 0.85rem; }
+	.ra-error { margin: 16px 0; padding: 14px; border: 1px solid #e0b4b4; background: #fff6f6; color: #8a1f1f; }
+	.ra-msg { min-height: 1.2em; font-size: 0.9rem; }
+	.ra-tabs { position: sticky; top: 0; z-index: 5; display: flex; margin: 10px 0; border-bottom: 1px solid var(--k-line); background: #fff; }
+	.ra-tabs button { flex: 1; min-height: 46px; border: 0; border-bottom: 2px solid transparent; background: none; font: inherit; font-weight: 600; color: var(--k-muted); cursor: pointer; }
+	.ra-tabs button[aria-selected="true"] { border-bottom-color: var(--k-olive); color: var(--k-ink); }
+	.ra h2 { margin: 22px 0 8px; font-size: 1.05rem; }
+	.ra-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+	.ra-field { display: grid; gap: 4px; font-weight: 600; font-size: 0.9rem; }
+	.ra-check { display: inline-flex; align-items: center; gap: 6px; margin: 10px 12px 0 0; font-size: 0.9rem; }
+	.ra-forms { margin: 0; padding-left: 18px; font-size: 0.9rem; }
+	.ra-row { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; width: 100%; margin: 0 0 8px; padding: 10px 12px; border: 1px solid var(--k-line); background: #fff; font: inherit; text-align: left; cursor: pointer; }
+	.ra-ref { font-family: var(--k-font-display); font-weight: 700; }
+	.ra-sub { grid-column: 1 / -1; color: var(--k-muted); font-size: 0.82rem; }
+	.ra-detail { margin: 14px 0; padding: 14px; border: 1px solid var(--k-olive); }
+	.ra-detail-head { display: flex; justify-content: space-between; align-items: center; }
+	.ra-detail-head h2 { margin: 0; }
+	.ra-x { border: 0; background: none; font-size: 1.1rem; cursor: pointer; }
+	.ra-qa { padding: 8px 0; border-top: 1px solid var(--k-line); }
+	.ra-qa dt { font-weight: 600; font-size: 0.88rem; }
+	.ra-qa dd { margin: 4px 0 0; white-space: pre-wrap; }
+	.ra-delete { margin-top: 16px; }
+	.ra-confirm { margin-top: 8px; padding: 12px; border: 1px solid #e0b4b4; background: #fff6f6; }
+	.ra-confirm .k-btn { margin-right: 8px; }
+	.ra-danger { background: #8a1f1f; border-color: #8a1f1f; }
+	.ra-q { display: grid; gap: 6px; margin: 0 0 10px; padding: 12px; border: 1px solid var(--k-line); }
+	.ra-qhead { margin: 0; font-weight: 600; font-size: 0.88rem; }
+	.ra-qtools { display: flex; gap: 6px; justify-content: flex-end; }
+	.ra-qtools button, .ra-opt button, .ra-add { min-height: 32px; padding: 2px 10px; border: 1px solid var(--k-line); background: #fff; font: inherit; font-size: 0.85rem; cursor: pointer; }
+	.ra-qrow { display: flex; flex-wrap: wrap; align-items: center; }
+	.ra-num { width: 90px; }
+	.ra-opt { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; }
+	.ra-json { margin: 14px 0; }
+	.ra-errors { color: #8a1f1f; font-size: 0.9rem; }
+</style>

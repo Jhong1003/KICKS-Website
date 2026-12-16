@@ -13,7 +13,16 @@
 // the public test site key gives) pass, "fail" fails, "dup" is "already used", "down"
 // is "can't reach Turnstile", "wait-<ms>" passes after that many milliseconds (to make
 // two requests overlap).
+//
+// The recruiting admin API (/api/recruit/admin/*, functions/api/recruit-admin.js) runs
+// here with a stand-in sign-in, on loopback only and in this file only: the cookie
+// `kicks-local-as` (set by the local admin page's switcher) names one of the made-up
+// people d1/recruit_dev.mjs puts in the local test database — <code>@example.test — and
+// "NONE" means signed out. No cookie = the made-up president. The semester whose roles
+// count is the recruiting semester in src/data/recruitment.json.
 import { handleRecruit } from "../functions/api/recruit.js";
+import { handleRecruitAdmin } from "../functions/api/recruit-admin.js";
+import recruitment from "../src/data/recruitment.json";
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 /** The Astro dev server on this computer (`astro dev --host 127.0.0.1 --port 4321`). */
@@ -31,10 +40,18 @@ async function standInTurnstile(token) {
 	return { ok: false, code: "invalid" };
 }
 
+/** The made-up person the local admin page is signed in as (stand-in for Access). */
+function localSignIn(request) {
+	const match = /(?:^|;\s*)kicks-local-as=([A-Z]{1,8})(?:;|$)/.exec(request.headers.get("Cookie") ?? "");
+	const code = match ? match[1] : "H";
+	return code === "NONE" ? null : `${code.toLowerCase()}@example.test`;
+}
+
 export default {
 	async fetch(request, env) {
 		const url = new URL(request.url);
 		if (!LOOPBACK.has(url.hostname)) return new Response("local test only", { status: 403 });
+		if (url.pathname.startsWith("/api/recruit/admin/")) return handleRecruitAdmin(request, env, { signedInEmail: localSignIn, roleSeason: recruitment.season });
 		if (url.pathname.startsWith("/api/recruit/")) return handleRecruit(request, env, { verifyTurnstile: standInTurnstile });
 		if (request.method !== "GET" && request.method !== "HEAD") return new Response("not here", { status: 405 });
 		try {
