@@ -29,7 +29,12 @@ export const ROLES = STAFF;
  */
 export const ACTIONS = Object.freeze({
 	"recruitment.window.manage": { roles: ["H", "V"] },
+	// Recruitment Admin-1 (operator decisions): only the president edits a form or deletes
+	// an application; major, level and graduation term are EB only, like contacts minus CT.
+	"recruitment.form.edit": { roles: ["H"] },
+	"applications.delete": { roles: ["H"] },
 	"applications.answers.read": { roles: STAFF },
+	"applications.academic.read": { roles: BOARD },
 	"applications.contacts.read": { roles: BOARD, assignment: "contact" },
 	"applications.returning_opinions.read": { roles: BOARD },
 	"applications.manual_intake": { roles: ["H", "V"], assignment: "intake" },

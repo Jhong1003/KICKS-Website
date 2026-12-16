@@ -1,9 +1,10 @@
 // Try the application forms end to end on this computer (local only):
 //
 //   node d1/recruit_dev.mjs              start: local test database (made once: the four
-//                                        forms, every window open), the Astro dev server on
-//                                        127.0.0.1:4321 and the local recruitment Worker on
-//                                        127.0.0.1:8798. Open the address it prints. Ctrl-C stops.
+//                                        forms, every window open, and the made-up staff
+//                                        below), the Astro dev server on 127.0.0.1:4321 and
+//                                        the local recruitment Worker on 127.0.0.1:8798. Open
+//                                        the addresses it prints. Ctrl-C stops.
 //   node d1/recruit_dev.mjs set player=closed pr=open club=scheduled match=open paused=1 phase=after
 //                                        change the switches while it runs (another terminal);
 //                                        raises the rev like the admin page will
@@ -14,6 +15,10 @@
 // throwaway local D1 only, 127.0.0.1 only, no Cloudflare credentials passed on. The
 // automated tests (d1/recruit_concurrency_test.mjs, tests/application-b2.browser.mjs) use
 // and wipe the same local state. Made-up answers only.
+//
+// The recruiting admin page (/admin/recruitment/, Recruitment Admin-1) signs in as one
+// of LOCAL_PEOPLE through the local Worker's stand-in (switcher at the top of the
+// page): made-up members <code>@example.test with roles for the recruiting semester.
 import { spawn, execFileSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { checkLocalOnly, RECRUIT_TARGET, RECRUIT_ENV, RECRUIT_LOCAL_ARGS, recruitDevArgs } from "./local_guard.mjs";
@@ -24,6 +29,37 @@ const ASTRO = "node_modules/.bin/astro";
 for (const bin of [WRANGLER, ASTRO]) if (!existsSync(bin)) { console.error(`${bin} is missing (npm ci first)`); process.exit(1); }
 const SEASON = JSON.parse(readFileSync("src/data/recruitment.json", "utf8")).season;
 const WORKER_PORT = 8798;
+
+/**
+ * Made-up people for the local admin page: code → roles this semester (+ a contact task,
+ * or inactive this semester). Their address is <code>@example.test (lower case).
+ */
+const LOCAL_PEOPLE = Object.freeze({
+	H: { roles: ["H"] },
+	V: { roles: ["V"] },
+	MD: { roles: ["MD"] },
+	TR: { roles: ["TR"] },
+	PR: { roles: ["PR"] },
+	CT: { roles: ["CL"], contact: "club" },
+	MEMBER: { roles: [] },
+	OLD: { roles: ["V"], inactive: true },
+});
+
+/** Puts LOCAL_PEOPLE in the members tables (skips anyone already there). */
+async function seedLocalPeople(db, season) {
+	const { createMember, grantRole, assign, setTerm } = await import("../src/lib/members/writes.js");
+	const at = new Date().toISOString();
+	const run = (pairs) => db.batch(pairs.map(([sql, params]) => db.prepare(sql).bind(...params)));
+	const wid = () => `local-${crypto.randomUUID()}`;
+	for (const [code, p] of Object.entries(LOCAL_PEOPLE)) {
+		const memberId = `M_TEST${code.padEnd(12, "0")}`;
+		if (await db.prepare("SELECT 1 AS x FROM members WHERE member_id = ?1").bind(memberId).first()) continue;
+		await run(createMember({ memberId, displayName: `Test ${code}`, email: `${code.toLowerCase()}@example.test`, season, by: "setup", at, writeId: wid() }));
+		for (const role of p.roles) await run(grantRole({ memberId, season, role, by: "setup", at, writeId: wid() }));
+		if (p.contact) await run(assign({ memberId, season, kind: "contact", scope: p.contact, by: "setup", at, writeId: wid() }));
+		if (p.inactive) await run(setTerm({ memberId, season, status: "inactive", from: "active", by: "setup", at, writeId: wid() }));
+	}
+}
 const [command = "start", ...args] = process.argv.slice(2);
 
 const sql = (command) => JSON.parse(execFileSync(WRANGLER, ["d1", "execute", RECRUIT_TARGET.db, ...RECRUIT_LOCAL_ARGS, "--json", "--command", command],
@@ -61,6 +97,7 @@ if (command === "reset") {
 	try {
 		const { changes } = await seedRecruitment(proxy.env.MEMBERS_DB, SEASON);
 		if (changes > 0) await updateRecruitment(proxy.env.MEMBERS_DB, SEASON, { windows: { player: "open", pr: "open", club: "open", match: "open" } });
+		await seedLocalPeople(proxy.env.MEMBERS_DB, SEASON);
 	} finally {
 		await proxy.dispose();
 	}
@@ -76,6 +113,8 @@ if (command === "reset") {
 	process.on("SIGTERM", stop);
 	console.log(`\n  Application forms (local test database, ${SEASON}):`);
 	for (const slug of ["new-player", "new-manager", "returning-player", "returning-manager"]) console.log(`    http://127.0.0.1:${WORKER_PORT}/apply-preview/${slug}/`);
+	console.log(`\n  Recruiting admin (sign in as a made-up person with the switcher at the top):`);
+	console.log(`    http://127.0.0.1:${WORKER_PORT}/admin/recruitment/`);
 	console.log("\n  Made-up answers only. Ctrl-C stops both servers.\n");
 	await new Promise(() => {});
 } else {

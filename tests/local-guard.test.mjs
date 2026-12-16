@@ -92,6 +92,13 @@ test("recruitment test config: local, 127.0.0.1 only, its own Worker and state, 
 	assert.match(localWorker, /^const PAGES = "http:\/\/127\.0\.0\.1:4321";$/m, "pages come from this computer's astro dev only");
 	assert.deepEqual([...localWorker.matchAll(/(?<!async )\bfetch\(([^,]+),/g)].map((m) => m[1]), ["`${PAGES}${url.pathname}${url.search}`"], "its only outgoing request");
 	assert.match(readFileSync("d1/recruit_dev.mjs", "utf8"), /checkLocalOnly\(process\.argv\.slice\(2\), RECRUIT_TARGET\);/);
+	// Recruitment Admin-1: the stand-in sign-in lives only here, after the loopback check,
+	// and names only made-up example.test people; the made-up people are seeded locally only.
+	const loopback = localWorker.indexOf('if (!LOOPBACK.has(url.hostname)) return new Response("local test only", { status: 403 });');
+	const adminRoute = localWorker.indexOf('handleRecruitAdmin(request, env, { signedInEmail: localSignIn');
+	assert.ok(loopback > 0 && adminRoute > loopback, "admin route only after the loopback check");
+	assert.match(localWorker, /return code === "NONE" \? null : `\$\{code\.toLowerCase\(\)\}@example\.test`;/);
+	assert.match(readFileSync("d1/recruit_dev.mjs", "utf8"), /email: `\$\{code\.toLowerCase\(\)\}@example\.test`/);
 	assert.ok(!/recruit/.test(readFileSync("wrangler.jsonc", "utf8")));
 	assert.ok(!/recruit/.test(readFileSync("worker/index.js", "utf8")), "the live Worker has no /api/recruit route");
 });
