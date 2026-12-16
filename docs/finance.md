@@ -65,7 +65,7 @@
 | `treasurer` (회계 담당) | 장부, 회비, 정산 승인·송금, SORF, 잔액 대조, CSV, 모든 영수증 |
 | `staff` (운영진) | 자기 정산 요청 올리기·철회, 자기 요청과 자기가 올린 영수증만 보기 |
 
-로그인은 Cloudflare Access(/admin과 같은 앱)로 하지만, 권한은 회계 DB의 `people` 명단에서만 정합니다. 리그 기록 권한이 있다고 회계를 볼 수 있는 것은 아닙니다.
+로그인은 회계 전용 Cloudflare Access 앱("KICKS finance", 리그 앱과 따로)으로 하고, 무엇을 할 수 있는지는 회계 DB의 `people` 명단에서만 정합니다. 리그 기록 권한이 있다고 회계를 볼 수 있는 것은 아닙니다.
 
 ## 처음 한 번 설정
 
@@ -74,8 +74,8 @@
 3. 마이그레이션: `npx wrangler d1 migrations apply kicks-finance --remote`
 3-1. (사진 자동으로 읽기) `wrangler.jsonc`에 `"ai": { "binding": "AI" }`를 넣습니다. 하루에 읽는 사진 수는 `vars`의 `FINANCE_AI_DAILY`(기본 30)로 정합니다. Workers 무료 플랜이면 무료 한도를 넘는 요청은 실패만 하고 비용은 나가지 않습니다. 유료 플랜이면 무료 한도를 넘는 만큼 청구되므로, 첫 주에 대시보드에서 사진 한 장에 쓰는 양을 보고 `FINANCE_AI_DAILY`를 무료 한도 안으로 맞춥니다. 설정하지 않으면 '자동으로 읽기'만 꺼지고 나머지는 그대로 됩니다.
 4. Cloudflare Access에 회계 전용 앱을 새로 만듭니다 (리그 앱과 따로).
-   - 이름 "KICKS finance", 경로 두 개: `kicksuiuc.com/admin/finance`, `kicksuiuc.com/api/finance`
-   - 정책: Allow, Include **Everyone** (로그인 방법은 이메일 인증 코드). 누구든 자기 이메일을 인증해야 들어오고, 무엇을 볼 수 있는지는 아래 명단(`people`)이 정합니다. 명단에 없는 사람은 돈 정보·영수증을 하나도 받지 못합니다.
+   - 이름 "KICKS finance", 경로 네 개: `kicksuiuc.com/admin/finance`, `kicksuiuc.com/api/finance`, `www.kicksuiuc.com/admin/finance`, `www.kicksuiuc.com/api/finance` (www를 빠뜨리면 그쪽 관리자 화면이 로그인 없이 열립니다)
+   - 정책: Allow, Include **승인한 이메일 목록**(Emails). 리그 앱의 목록과 따로 관리합니다. 목록에 있는 사람만 이메일 인증 코드를 받아 들어올 수 있고, 들어온 뒤 무엇을 볼 수 있는지는 아래 명단(`people`)이 정합니다. Include를 Everyone으로 두지 않습니다. 그러면 이메일만 인증하면 누구나 화면까지 들어오고, 그때마다 Zero Trust 좌석(무료 50석)을 하나씩 차지합니다.
    - 앱의 Application Audience (AUD) Tag를 `wrangler.jsonc`의 `vars`에 `FINANCE_ACCESS_AUD`로 넣습니다. 리그 앱의 `ACCESS_AUD`와 다른 값이라, 한쪽 로그인으로 다른 쪽이 열리지 않습니다.
 5. 명단 등록 (아래).
 
@@ -92,8 +92,8 @@ npx wrangler d1 execute kicks-finance --remote --command "UPDATE people SET role
 npx wrangler d1 execute kicks-finance --remote --command "UPDATE people SET disabled_at = datetime('now') WHERE email = 'name@example.com'"
 ```
 
-운영진이 바뀌면 Access 정책에서도 그 이메일을 빼 주세요.
+Access 정책의 이메일 목록과 `people` 명단은 따로 있습니다. 새 운영진은 회장이 개별로 확인한 뒤 두 곳 모두에 추가하고, 운영진이 바뀌면 두 곳 모두에서 뺍니다. 한쪽에만 있으면 로그인이 안 되거나, 로그인은 되는데 아무것도 볼 수 없습니다.
 
 ## 백업
 
-리그 DB와 같은 방법입니다(`docs/league-d1-backup.md`). 내보낸 파일에는 회원 이름과 금액이 들어 있으니 저장소에 올리지 않습니다. 영수증 사진은 R2에 따로 있습니다.
+`docs/league-d1-backup.md`의 보호 백업 절차로, 리그·방문 데이터베이스와 함께 암호화해 둡니다. 영수증 사진(R2)도 같은 백업에 들어갑니다. 내보낸 파일에는 회원 이름과 금액이 들어 있으니 평문으로 두거나 저장소에 올리지 않습니다.

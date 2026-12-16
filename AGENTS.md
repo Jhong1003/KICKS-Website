@@ -198,7 +198,8 @@ and write rules → remote D1 + public read → one match end to end on a phone
   stands in for it only on localhost (`wrangler dev`). Tests:
   `node --test tests/league-api.test.mjs`.
 - **Admin page** [src/pages/admin/index.astro](src/pages/admin/index.astro)
-  (`/admin/`, Korean only, behind the same Access app): 경기·골 is a list of
+  (`/admin/`, Korean only, behind the same Access app, which covers the same paths on
+  kicksuiuc.com and www.kicksuiuc.com and lets in an approved list of emails only): 경기·골 is a list of
   the week's matches; tapping one opens its own screen — big clock, each
   team's score inside its team-coloured goal button (tap anywhere on it:
   scorer, then assist), 일시정지 / 경기 종료 (two taps; then back to the
@@ -262,10 +263,14 @@ and write rules → remote D1 + public read → one match end to end on a phone
   compares with the committed src/data; writes nothing unless `--write` (the
   switch, not used yet).
 - **Backup and restore** (Korean runbook): [docs/league-d1-backup.md](docs/league-d1-backup.md) —
-  weekly `wrangler d1 export` to the owner's computer (never the repo: it holds
-  the accounts' emails), Time Travel restore by timestamp with the previous
-  bookmark noted, and a restore drill into a throwaway database checked with
-  `build_from_d1.py --snapshot`.
+  the three D1 databases and the R2 receipts, exported inside an encrypted work
+  space and kept only as `age`-encrypted archives (never plain files, never the
+  repo: they hold emails, money and private ratings), then read back on the
+  owner's computer with [scripts/backup/check_tar.py](scripts/backup/check_tar.py)
+  and [scripts/backup/verify_restore.py](scripts/backup/verify_restore.py)
+  (tests: `python3 -m unittest tests.test_backup_scripts`). Also Time Travel
+  restore by timestamp with the previous bookmark noted. Anything that changes a
+  live database needs the owner's go-ahead first.
 - [d1/public_snapshot.sql](d1/public_snapshot.sql): everything the site is
   built from in **one SELECT** (one consistent point in time), approved weeks
   only — drafts never reach the site until approval.
@@ -288,8 +293,8 @@ Own D1 database **`kicks-finance`** (`FINANCE_DB`, `migrations-finance/`) and a
 private R2 bucket **`kicks-receipts`** (`RECEIPTS`, no public URL), never shared
 with the league or visits databases, the site build or the data workflows.
 API [functions/api/finance.js](functions/api/finance.js) (`/api/finance/*`, its own
-Access app "KICKS finance" over /admin/finance and /api/finance, policy Everyone with a
-verified email, checked with `accessEmail` from league.js against `FINANCE_ACCESS_AUD`; roles
+Access app "KICKS finance" over /admin/finance and /api/finance on kicksuiuc.com and www,
+letting in an approved list of emails kept apart from the league app's list, checked with `accessEmail` from league.js against `FINANCE_ACCESS_AUD`; roles
 only from the finance `people` table: president = treasurer rights, staff = own requests and
 uploads only). Integer cents; every total comes from live `entries`; entries
 are voided, never deleted; amount fixes logged with before/after and reason;
@@ -336,7 +341,8 @@ photo with Workers AI (`AI` binding, `@cf/meta/llama-3.2-11b-vision-instruct`, l
 taken from the last pick, and the page keeps unsaved edits across reloads), at most
 `FINANCE_AI_DAILY` (30) reads a UTC day (`ai_reads`) to stay inside the free allowance; without the binding it says so.
 On localhost (`wrangler dev`) the binding would still reach the real Workers AI, so `workersAi` treats it as missing
-there unless `FINANCE_AI_LOCAL` is `"1"` (the tests set it, with a stand-in AI).
+there unless `FINANCE_AI_LOCAL` is `"1"` (the tests set it, with a stand-in AI). Never pass
+`FINANCE_AI_LOCAL` to `wrangler dev` with wrangler.jsonc: that run would reach the real Workers AI.
 Tests: `node --test tests/finance-api.test.mjs`.
 
 ### Google Sheets → Python → JSON pipeline
@@ -1258,11 +1264,10 @@ Jhong1003. Never push straight to `main`; instead:
    <330735776+Jhong1003@users.noreply.github.com>**, and only him. Branch commits are **unsigned** (`git config --local
    commit.gpgsign false` first): a signing key that isn't on the Jhong1003
    account would make GitHub label them "Unverified".
-2. Open a pull request and **squash-merge** it (REST API
-   `PUT /repos/Jhong1003/KICKS-Website/pulls/<n>/merge` with
-   `merge_method: squash`, or the owner clicks "Squash and merge"). GitHub
-   signs the squash commit itself, so `main` gets one Verified commit
-   merged by Jhong1003. Delete the branch afterwards.
+2. Push the branch and stop there. **The owner opens the pull request and
+   squash-merges it** ("Squash and merge"). GitHub signs the squash commit
+   itself, so `main` gets one Verified commit merged by Jhong1003. Delete the
+   branch afterwards.
 
 **Jihwan is the only name on the work.** Commit messages, PR titles and
 descriptions, and squash-merge messages carry no co-author trailers, session

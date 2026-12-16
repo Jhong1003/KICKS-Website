@@ -34,9 +34,9 @@ visits merely because time passed. Old totals expire within 60 seconds or at
 Chicago midnight, whichever is earlier. Zero, invalid data, timeout, and API/D1
 failure hide the counter. No-JS pages simply omit it.
 
-Only `kicksuiuc.com` and `www.kicksuiuc.com` count. On any other host (preview
-deployments, local dev) POST passes the same checks but only reads the total,
-so testing previews never inflates the public number.
+Only `kicksuiuc.com` and `www.kicksuiuc.com` count. On any other host (local
+dev) POST passes the same checks but only reads the total, so testing never
+inflates the public number.
 
 POST requires an exact same-origin Origin and `X-Kicks-Visit: 1`; cross-site
 requests are rejected. Client guards prevent ordinary repeat increments. A caller
@@ -68,11 +68,11 @@ D1 writes have been performed. A future authorized deployment will apply the
 binding alongside code and assets. Check Domains & Routes and GET `/api/visits`
 after that deployment. Do not remove/recreate the existing Worker or DNS records.
 
-Workers version/preview URLs use the deployed version's bindings; unlike Pages,
-there is no automatic separate Preview D1 environment here. A deployed preview
-with this configuration can write to the production counter. Use local testing,
-or explicitly configure a separate test Worker/database before remote preview
-counter testing. Local `wrangler dev` and `d1 execute --local` use local D1 only.
+Version/preview URLs and builds for non-production branches are off. Turned
+back on, they would run unmerged code against the live bindings (there is no
+separate preview D1 here), so they stay off unless a separate test environment
+is set up first. Test locally: `wrangler dev` and `d1 execute --local` use local
+D1 only.
 
 ## Local verification
 
