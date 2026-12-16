@@ -13,6 +13,11 @@
 //
 // Context: { season: "SP27", phase: "before" | "after" (Open Field),
 //            status: { paused, player, pr, club, match } each "scheduled" | "open" | "closed" }.
+//
+// Two ways in: the forms.js helpers (formQuestions, isVisible, validateApplication —
+// the local preview page) and the definition ones (validateWithDefinition and
+// friends — the server, which checks against the stored version of a form). Both run
+// the same checks: validateApplication goes through validateWithDefinition.
 import { FORMS, OPTIONS, OPEN_FIELD, LIMITS, DEFINITION_VERSION } from "./forms.js";
 
 /** Length as the limits count it: Unicode code points (a Korean syllable is 1, 😀 is 1, 👍🏽 is 2). */
@@ -94,6 +99,100 @@ export function formAvailability(formCode, status = {}) {
 const isPlainObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const onlyKeys = (value, keys) => Object.keys(value).every((k) => keys.includes(k));
 
+// ---- Definitions ----
+// A definition is one form as plain JSON: what the server stores for each version
+// (form_versions in migrations-members/0002) and checks every submission against.
+// It carries its own copy of the choice lists it uses (`options`), the Open Field
+// wording for both phases inside the question (`phases`), and conditions as data:
+//   showIf { question: "<earlier id>", anyOf: ["code", ...] | { before: [...], after: [...] } }
+// (shown when that question's answer includes one of the codes in this phase).
+// definitionFromForm() turns forms.js into this shape; the checks below work on it,
+// and validateApplication() (the preview page's entry point) goes through them too.
+
+const SHOW_IF = {
+	openFieldReason: () => ({
+		question: "open_field_availability",
+		anyOf: { before: [...OPEN_FIELD.new_player.before.reasonWhen], after: [...OPEN_FIELD.new_player.after.reasonWhen] },
+	}),
+	prChosen: () => ({ question: "preferred_teams", anyOf: ["pr"] }),
+};
+
+const fromFormCache = new Map();
+
+/** One forms.js form as a definition (plain JSON, the initial seed). null for an unknown form. */
+export function definitionFromForm(formCode) {
+	const form = FORMS[formCode];
+	if (!form) return null;
+	if (fromFormCache.has(formCode)) return fromFormCache.get(formCode);
+	const used = [];
+	const use = (name) => { if (name && !used.includes(name)) used.push(name); };
+	const questions = form.questions.map((q) => {
+		const { showIf, openField, ...out } = q;
+		if (openField) {
+			const w = OPEN_FIELD[openField];
+			delete out.options;
+			out.openField = true;
+			out.phases = {
+				before: { en: w.before.en, ko: w.before.ko, options: w.before.options, ...(w.noteBefore ? { noteEn: w.noteBefore.en, noteKo: w.noteBefore.ko } : {}) },
+				after: { en: w.after.en, ko: w.after.ko, options: w.after.options },
+			};
+			use(w.before.options);
+			use(w.after.options);
+		}
+		if (q.id === "open_field_absence_reason") {
+			const r = OPEN_FIELD.new_player.reason;
+			out.phases = { before: { en: r.before.en, ko: r.before.ko }, after: { en: r.after.en, ko: r.after.ko } };
+		}
+		if (showIf) out.showIf = SHOW_IF[showIf]();
+		use(out.options);
+		return out;
+	});
+	const def = JSON.parse(JSON.stringify({
+		schema: 1,
+		form: form.code,
+		track: form.track,
+		slug: form.slug,
+		en: form.en,
+		ko: form.ko,
+		...(form.intro ? { intro: form.intro } : {}),
+		otherMax: LIMITS.other,
+		options: Object.fromEntries(used.map((name) => [name, OPTIONS[name]])),
+		questions,
+	}));
+	fromFormCache.set(formCode, def);
+	return def;
+}
+
+/** A definition's question as it reads in this phase (Open Field text and choices). */
+export const definitionQuestion = (question, ctx) => (question.phases ? { ...question, ...question.phases[phaseOf(ctx)] } : question);
+
+/** A definition's questions, in order, as shown in this phase. */
+export const definitionQuestions = (def, ctx) => (def?.questions ?? []).map((q) => definitionQuestion(q, ctx));
+
+const definitionOptions = (def, question) => def?.options?.[question.options] ?? [];
+
+/** Should this question of a definition be shown (and its answer kept)? */
+export function definitionVisible(def, question, answers, ctx) {
+	const cond = question.showIf;
+	if (!cond) return true;
+	const ref = (def?.questions ?? []).find((q) => q.id === cond.question);
+	if (!ref) return false;
+	const codes = Array.isArray(cond.anyOf) ? cond.anyOf : cond.anyOf?.[phaseOf(ctx)] ?? [];
+	const value = answers?.[cond.question];
+	if (ref.type === "multi") return Array.isArray(value?.choices) && value.choices.some((c) => codes.includes(c));
+	return codes.includes(value?.choice);
+}
+
+/** formAvailability for a definition ("open", "scheduled", "closed" or "paused"). */
+export function definitionAvailability(def, status = {}) {
+	if (!def) return "closed";
+	if (status.paused) return "paused";
+	const tracks = def.track === "player" ? [status.player] : [status.pr, status.club, status.match];
+	if (tracks.includes("open")) return "open";
+	if (tracks.includes("scheduled")) return "scheduled";
+	return "closed";
+}
+
 function checkText(q, raw, errors, out) {
 	if (raw !== undefined && typeof raw !== "string") return void errors.push({ id: q.id, code: "invalid_value" });
 	const text = cleanText(raw);
@@ -106,17 +205,17 @@ function checkText(q, raw, errors, out) {
 	out[q.id] = text;
 }
 
-function checkOther(q, value, chosen, errors) {
+function checkOther(q, value, chosen, errors, options, otherMax) {
 	if (value.otherText === undefined) return undefined;
 	if (typeof value.otherText !== "string") return void errors.push({ id: q.id, code: "invalid_value" });
 	const text = cleanText(value.otherText);
-	const allowsOther = optionsFor(q).some((opt) => opt.other && chosen.includes(opt.code));
+	const allowsOther = options.some((opt) => opt.other && chosen.includes(opt.code));
 	if (!text || !allowsOther) return undefined; // nothing typed, or "Other" not chosen: dropped
-	if (countChars(text) > LIMITS.other) return void errors.push({ id: q.id, code: "too_long", max: LIMITS.other });
+	if (countChars(text) > otherMax) return void errors.push({ id: q.id, code: "too_long", max: otherMax });
 	return text;
 }
 
-function checkSingle(q, raw, errors, out) {
+function checkSingle(q, raw, errors, out, options, otherMax) {
 	if (raw === undefined || raw === null) {
 		if (q.required) errors.push({ id: q.id, code: "required" });
 		return;
@@ -126,14 +225,14 @@ function checkSingle(q, raw, errors, out) {
 		if (q.required) errors.push({ id: q.id, code: "required" });
 		return;
 	}
-	if (!optionsFor(q).some((opt) => opt.code === raw.choice)) return void errors.push({ id: q.id, code: "invalid_choice" });
+	if (!options.some((opt) => opt.code === raw.choice)) return void errors.push({ id: q.id, code: "invalid_choice" });
 	const before = errors.length;
-	const otherText = checkOther(q, raw, [raw.choice], errors);
+	const otherText = checkOther(q, raw, [raw.choice], errors, options, otherMax);
 	if (errors.length > before) return;
 	out[q.id] = otherText ? { choice: raw.choice, otherText } : { choice: raw.choice };
 }
 
-function checkMulti(q, raw, answers, errors, out) {
+function checkMulti(q, raw, answers, errors, out, options, otherMax) {
 	if (raw === undefined || raw === null) {
 		if (q.required) errors.push({ id: q.id, code: "required" });
 		return;
@@ -141,7 +240,6 @@ function checkMulti(q, raw, answers, errors, out) {
 	if (!isPlainObject(raw) || !onlyKeys(raw, ["choices", "otherText"]) || !Array.isArray(raw.choices)) return void errors.push({ id: q.id, code: "invalid_value" });
 	const choices = raw.choices;
 	if (new Set(choices).size !== choices.length) return void errors.push({ id: q.id, code: "invalid_value" });
-	const options = optionsFor(q);
 	if (!choices.every((c) => options.some((opt) => opt.code === c))) return void errors.push({ id: q.id, code: "invalid_choice" });
 	if (!choices.length) {
 		if (q.required) errors.push({ id: q.id, code: "required" });
@@ -151,7 +249,7 @@ function checkMulti(q, raw, answers, errors, out) {
 	if (choices.length > 1 && choices.some((c) => exclusive.includes(c))) return void errors.push({ id: q.id, code: "exclusive_choice" });
 	if (q.notSameAs && choices.includes(answers?.[q.notSameAs]?.choice)) return void errors.push({ id: q.id, code: "duplicate_position" });
 	const before = errors.length;
-	const otherText = checkOther(q, raw, choices, errors);
+	const otherText = checkOther(q, raw, choices, errors, options, otherMax);
 	if (errors.length > before) return;
 	// Kept in the order the options are listed, whatever order they were ticked in.
 	const ordered = options.map((opt) => opt.code).filter((c) => choices.includes(c));
@@ -183,34 +281,50 @@ function checkGraduation(q, raw, ctx, errors, out) {
 }
 
 /**
- * Check one whole application. Returns { ok, errors, data }: `errors` lists
- * { id, code, max? } in question order; `data` is the normalized submission (only
- * shown questions, nothing empty) and is set only when ok. Unknown question ids are
- * errors, never ignored; answers to hidden questions are dropped.
+ * Check answers against a definition (no open/closed check: the caller decides that).
+ * Returns { ok, errors, data }: `errors` lists { id, code, max? } (unknown ids first,
+ * then question order); `data` = { answers, openFieldPhase? } — only shown questions,
+ * nothing empty — set only when ok. Unknown question ids are errors, never ignored;
+ * answers to hidden questions are dropped.
  */
-export function validateApplication(formCode, rawAnswers, ctx = {}) {
-	const form = FORMS[formCode];
-	if (!form) return { ok: false, errors: [{ id: null, code: "form_closed" }], data: null };
-	if (formAvailability(formCode, ctx.status) !== "open") return { ok: false, errors: [{ id: null, code: "form_closed" }], data: null };
+export function validateWithDefinition(def, rawAnswers, ctx = {}) {
+	if (!def || !Array.isArray(def.questions)) return { ok: false, errors: [{ id: null, code: "form_closed" }], data: null };
 	if (!isPlainObject(rawAnswers)) return { ok: false, errors: [{ id: null, code: "invalid_value" }], data: null };
-
-	const questions = formQuestions(formCode, ctx);
+	const otherMax = def.otherMax;
+	const questions = definitionQuestions(def, ctx);
 	const known = new Set(questions.map((q) => q.id));
 	// A key set to undefined (never in JSON) counts as absent.
 	const errors = Object.keys(rawAnswers).filter((id) => rawAnswers[id] !== undefined && !known.has(id)).map((id) => ({ id, code: "unknown_field" }));
 	const answers = {};
 	for (const q of questions) {
-		if (!isVisible(q, rawAnswers, ctx)) continue; // hidden: its answer is not part of the submission
+		if (!definitionVisible(def, q, rawAnswers, ctx)) continue; // hidden: its answer is not part of the submission
 		const raw = rawAnswers[q.id];
+		const options = definitionOptions(def, q);
 		if (q.type === "korean_name") checkKoreanName(q, raw, errors, answers);
 		else if (q.type === "graduation") checkGraduation(q, raw, ctx, errors, answers);
-		else if (q.type === "single") checkSingle(q, raw, errors, answers);
-		else if (q.type === "multi") checkMulti(q, raw, rawAnswers, errors, answers);
+		else if (q.type === "single") checkSingle(q, raw, errors, answers, options, otherMax);
+		else if (q.type === "multi") checkMulti(q, raw, rawAnswers, errors, answers, options, otherMax);
 		else checkText(q, raw, errors, answers);
 	}
 	if (errors.length) return { ok: false, errors, data: null };
-	const data = { form: formCode, version: DEFINITION_VERSION, answers };
+	const data = { answers };
 	if (questions.some((q) => q.openField)) data.openFieldPhase = phaseOf(ctx);
+	return { ok: true, errors: [], data };
+}
+
+/**
+ * Check one whole application to a forms.js form (the preview page). Returns
+ * { ok, errors, data } as validateWithDefinition, with data = { form, version,
+ * answers, openFieldPhase? }, after checking that the form is open.
+ */
+export function validateApplication(formCode, rawAnswers, ctx = {}) {
+	const form = FORMS[formCode];
+	if (!form) return { ok: false, errors: [{ id: null, code: "form_closed" }], data: null };
+	if (formAvailability(formCode, ctx.status) !== "open") return { ok: false, errors: [{ id: null, code: "form_closed" }], data: null };
+	const result = validateWithDefinition(definitionFromForm(formCode), rawAnswers, ctx);
+	if (!result.ok) return result;
+	const data = { form: formCode, version: DEFINITION_VERSION, answers: result.data.answers };
+	if (result.data.openFieldPhase) data.openFieldPhase = result.data.openFieldPhase;
 	return { ok: true, errors: [], data };
 }
 
