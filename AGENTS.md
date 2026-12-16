@@ -345,6 +345,32 @@ there unless `FINANCE_AI_LOCAL` is `"1"` (the tests set it, with a stand-in AI).
 `FINANCE_AI_LOCAL` to `wrangler dev` with wrangler.jsonc: that run would reach the real Workers AI.
 Tests: `node --test tests/finance-api.test.mjs`.
 
+### Members and permissions (local only, not live)
+
+The base for recruitment and staff accounts. **Nothing on the site uses it yet**:
+no live database, no binding in wrangler.jsonc, not connected to the league or
+finance sign-in. Own database (later `kicks-members`, `migrations-members/`):
+`members` (one permanent `member_id`), `member_emails` (sign-in addresses, one
+live owner each), `member_terms` (active / inactive per semester), `role_grants`
+(H, V, MD, TR, TD, PR, CL, MM per semester), `assignments` (evaluator, contact,
+intake, withdrawal — for a track, one application or `*`), `audit_log` (ids and
+action codes only) and `deletion_ledger` (approved removals, no personal details,
+exported with `LEDGER_EXPORT_SQL` and applied again after a restore with
+`reapplyLedger`).
+
+- [src/lib/members/authz.js](src/lib/members/authz.js): `authorize` decides one
+  action from the rows on every request — member, active this semester, a known
+  action, then a role or a matching assignment. Unknown actions and failed lookups
+  are refused. `canChangeRole`: board roles by the president only, PR/CL/MM by the
+  president or vice president, never one's own.
+- [src/lib/members/writes.js](src/lib/members/writes.js): one batch per change,
+  same write_id rule as the league writes (no change = no audit row); the last
+  president of a semester can't be revoked or purged.
+- Local test D1 only: [wrangler.members-test.jsonc](wrangler.members-test.jsonc)
+  (placeholder id, `MEMBERS_DB` only), checked by `d1/local_guard.mjs`
+  (`MEMBERS_TARGET`). Tests: `node --test tests/members-authz.test.mjs` (made-up
+  people only).
+
 ### Google Sheets → Python → JSON pipeline
 
 The League pages (standings, match results/fixtures, player leaderboard)

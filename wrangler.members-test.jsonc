@@ -1,0 +1,24 @@
+// Local only: a throwaway LOCAL D1 for the members tables (migrations-members/),
+// kept in .wrangler/test-state. It points at no Cloudflare resource: the
+// database_id is a placeholder, there is no "remote", no Worker, no R2, no AI,
+// no vars or secrets. d1/local_guard.mjs (MEMBERS_TARGET) checks that, and
+// tests/local-guard.test.mjs fails if it changes. Never deployed; the live
+// wrangler.jsonc has no members database yet.
+//
+//   npx wrangler d1 migrations apply kicks-members-local-test --local \
+//     -c wrangler.members-test.jsonc --persist-to .wrangler/test-state
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "kicks-members-local-test",
+  "compatibility_date": "2026-07-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "d1_databases": [
+    {
+      "binding": "MEMBERS_DB",
+      "database_name": "kicks-members-local-test",
+      "database_id": "00000000-0000-4000-8000-000000000000",
+      "migrations_dir": "migrations-members"
+    }
+  ]
+}

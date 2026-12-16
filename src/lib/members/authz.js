@@ -1,0 +1,120 @@
+// Who may do what, decided on every request from the kicks-members rows
+// (migrations-members/0001_members_core.sql). Not connected to any live API yet.
+//
+// A request is allowed only when every check passes, in this order:
+//   1. the signed-in e-mail belongs to a member (an address not removed);
+//   2. that member is active this semester (member_terms) and not purged;
+//   3. the action is in ACTIONS (anything else is refused);
+//   4. the member holds one of the action's roles this semester (not revoked), or,
+//      for actions that allow it, holds a live assignment of the action's kind whose
+//      scope covers the target.
+// Roles and assignments are separate: a role says what kind of work someone may do,
+// an assignment names the particular track or application they were given. Actions
+// that need no assignment never ask for one. A failed lookup refuses ("lookup_failed",
+// which an API should answer with 503, never with "allowed").
+//
+// Role codes come from the 15 Permission Matrix §2. EV (evaluator) and CT (contact
+// person) are assignments, not roles.
+
+export const BOARD = Object.freeze(["H", "V", "MD", "TR", "TD"]);          // EB
+export const MANAGER_ROLES = Object.freeze(["PR", "CL", "MM"]);
+export const STAFF = Object.freeze([...BOARD, ...MANAGER_ROLES]);           // STAFF = EB + PR, CL, MM
+export const ROLES = STAFF;
+
+/**
+ * Each action: `roles` that allow it, and optionally `assignment`, a kind of task
+ * that allows it for the assigned scope only. Recruitment rows follow 15 §4 and
+ * PM-B/C/G; account rows follow §7 and PM-I. Selection decisions other than the
+ * president's final say are left out until that step is designed.
+ */
+export const ACTIONS = Object.freeze({
+	"recruitment.window.manage": { roles: ["H", "V"] },
+	"applications.answers.read": { roles: STAFF },
+	"applications.contacts.read": { roles: BOARD, assignment: "contact" },
+	"applications.returning_opinions.read": { roles: BOARD },
+	"applications.manual_intake": { roles: ["H", "V"], assignment: "intake" },
+	"applications.correct_merge": { roles: ["H", "V"] },
+	"applications.withdraw": { roles: ["H", "V"], assignment: "withdrawal" },
+	"evaluations.assign": { roles: ["H", "V"] },
+	"evaluations.read_all": { roles: ["H", "V"] },
+	"evaluations.write_own": { roles: [], assignment: "evaluator" },
+	"evaluations.correct": { roles: ["H", "V"] },
+	"evaluations.finalize": { roles: ["H", "V"] },
+	"selection.finalize": { roles: ["H"] },
+	"selection.contact_log.write": { roles: BOARD, assignment: "contact" },
+	"members.register": { roles: ["H", "V"] },
+	"members.assign": { roles: ["H", "V"] },
+	"members.purge": { roles: ["H"] },
+	"audit.read": { roles: ["H", "V"] },
+});
+
+/** A sign-in address as stored: trimmed, lower case. */
+export function normalizeEmail(email) {
+	return typeof email === "string" ? email.trim().toLowerCase() : "";
+}
+
+/**
+ * What the database says about this e-mail for this semester, or null when no
+ * member owns it. `db.all(sql, ...params)` returns the rows (D1 or a test stand-in).
+ */
+export async function loadActor(db, email, season) {
+	const address = normalizeEmail(email);
+	if (!address) return null;
+	const [owner] = await db.all(
+		`SELECT m.member_id, m.purged_at FROM member_emails e JOIN members m ON m.member_id = e.member_id
+		 WHERE e.email = ?1 AND e.removed_at IS NULL`, address);
+	if (!owner) return null;
+	const [term] = await db.all("SELECT status FROM member_terms WHERE member_id = ?1 AND season = ?2", owner.member_id, season);
+	const roles = await db.all("SELECT role FROM role_grants WHERE member_id = ?1 AND season = ?2 AND revoked_at IS NULL", owner.member_id, season);
+	const tasks = await db.all("SELECT kind, scope FROM assignments WHERE member_id = ?1 AND season = ?2 AND revoked_at IS NULL", owner.member_id, season);
+	return {
+		memberId: owner.member_id,
+		active: owner.purged_at == null && term?.status === "active",
+		roles: new Set(roles.map((r) => r.role)),
+		assignments: tasks.map((t) => ({ kind: t.kind, scope: t.scope })),
+	};
+}
+
+/** Does an assignment's scope cover the target? '*' covers all; otherwise the track or the application. */
+export function scopeCovers(scope, target = {}) {
+	if (scope === "*") return true;
+	if (target.applicationId != null && scope === `app:${target.applicationId}`) return true;
+	return target.track != null && scope === target.track;
+}
+
+/** The decision for an already loaded actor (null = no member). */
+export function decide(actor, action, target = {}) {
+	if (!actor) return { allow: false, status: "no_member" };
+	if (!actor.active) return { allow: false, status: "inactive" };
+	const rule = Object.hasOwn(ACTIONS, action) ? ACTIONS[action] : null;
+	if (!rule) return { allow: false, status: "unknown_action" };
+	if (rule.roles.some((r) => actor.roles.has(r))) return { allow: true, status: "ok", via: "role" };
+	if (rule.assignment && actor.assignments.some((a) => a.kind === rule.assignment && scopeCovers(a.scope, target))) {
+		return { allow: true, status: "ok", via: "assignment" };
+	}
+	return { allow: false, status: "no_permission" };
+}
+
+/** Load and decide in one call; any lookup error refuses. */
+export async function authorize(db, { email, season, action, target }) {
+	let actor;
+	try {
+		actor = await loadActor(db, email, season);
+	} catch {
+		return { allow: false, status: "lookup_failed", memberId: null };
+	}
+	return { ...decide(actor, action, target), memberId: actor?.memberId ?? null };
+}
+
+/**
+ * May this actor give or take back this role for that member? Board roles: the
+ * president only. PR/CL/MM: the president or vice president. Nobody changes their
+ * own roles here (no self-promotion, and the president can't lock themselves out);
+ * the first president row is put in by hand at setup.
+ */
+export function canChangeRole(actor, role, targetMemberId) {
+	if (!actor?.active || !ROLES.includes(role)) return false;
+	if (targetMemberId === actor.memberId) return false;
+	if (BOARD.includes(role)) return actor.roles.has("H");
+	return actor.roles.has("H") || actor.roles.has("V");
+}
