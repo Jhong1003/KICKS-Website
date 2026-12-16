@@ -380,6 +380,39 @@ keeps the original `done_at`/`done_by` and records the reapply in the audit log)
   (`MEMBERS_TARGET`). Tests: `node --test tests/members-authz.test.mjs` (made-up
   people only).
 
+### SP27 application forms (local preview only, Application A)
+
+The four application forms (new / returning × player / manager, 18+1 / 14+1 / 12 / 14
+questions) exist **only as a local preview** — nothing on the live site, nothing sent
+or saved. /join and `recruitment.json` still use the Google Forms.
+
+- [src/lib/application/forms.js](src/lib/application/forms.js): every question —
+  id, Korean/English text (first draft; change wording only, never meaning, required
+  flag or choices, and bump `DEFINITION_VERSION`), choices, limits (code points:
+  names/Kakao 50, email 254, major/favorite 100, Other 200, Open Field reason 500,
+  long answers 1000) and who may read the answer (`access`: general / contact /
+  academic = EB only / returning_opinion = EB only, own API later).
+- [src/lib/application/validate.js](src/lib/application/validate.js): pure checks
+  shared by the page and, later, the server — required, allowed codes only, unknown
+  questions refused, hidden answers dropped, positions, "none" alone, PR camera, Open
+  Field before/after (switched by hand), graduation term from the recruiting semester
+  to +6 years or fully undecided, manager teams (a closed team can still be picked;
+  all closed = form closed).
+- Preview: `npm run dev` → `http://localhost:4321/apply-preview/new-player/` (also
+  `new-manager`, `returning-player`, `returning-manager`); the "미리보기 전환" links switch
+  recruiting states by URL. [src/pages/apply-preview/[form].astro](src/pages/apply-preview/[form].astro)
+  makes pages only under `astro dev` and loads the form only there, so the build is
+  unchanged (no page, text or script in dist/). No analytics (`analytics={false}` on
+  BaseLayout), noindex. The form has `method="dialog"`, stays hidden without
+  JavaScript, never sends anything, keeps nothing in storage or the URL, and clears
+  itself after the LOCAL-TEST receipt and on back/forward.
+- Tests: `node --test tests/application-forms.test.mjs tests/application-isolation.test.mjs`
+  (the dist/ checks need a fresh build) and
+  `PLAYWRIGHT_MODULE=<playwright index.mjs> node tests/application.browser.mjs`
+  (starts its own dev server on 127.0.0.1; stop any other with `npx astro dev stop`).
+- Before any real use: final wording, V01 (school rules, eligibility, privacy notice),
+  then the server side (Application B) — not built yet.
+
 ### Google Sheets → Python → JSON pipeline
 
 The League pages (standings, match results/fixtures, player leaderboard)

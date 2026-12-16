@@ -1,0 +1,58 @@
+---
+// LOCAL PREVIEW of the four SP27 application forms (Application A). Exists only under
+// `astro dev` on this computer: getStaticPaths gives no pages in a build, so nothing
+// here reaches dist/ or the live site. No analytics, noindex, not in the sitemap, not
+// linked from /join. Made-up data only; nothing is sent or saved (ApplicationForm).
+// The links at the top switch the recruiting states by URL — state names only.
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import T from "../../components/T.astro";
+import { FORMS, UI } from "../../lib/application/forms.js";
+import recruitment from "../../data/recruitment.json";
+
+export function getStaticPaths() {
+	if (!import.meta.env.DEV) return [];
+	return Object.values(FORMS).map((f) => ({ params: { form: f.slug }, props: { formCode: f.code } }));
+}
+
+// Loaded only in dev: a static import would put the form's script and styles into
+// the production build even though no page is made.
+const ApplicationForm = import.meta.env.DEV ? (await import("../../components/application/ApplicationForm.astro")).default : null;
+const { formCode } = Astro.props;
+const form = FORMS[formCode];
+const states = [
+	["기본: 모두 열림 · Open Field 전", ""],
+	["Open Field 종료 후", "?openField=after"],
+	["PR 팀만 마감", "?pr=closed"],
+	["매니저 전체 마감", "?pr=closed&club=closed&match=closed"],
+	["선수 모집 마감", "?player=closed"],
+	["모집 예정 (선수·매니저)", "?player=scheduled&pr=scheduled&club=scheduled&match=scheduled"],
+	["일시중단", "?paused=1"],
+];
+---
+
+<BaseLayout title={`${form.en} · local preview`} noindex analytics={false} defaultLang="ko">
+	<main class="k-page apply-preview">
+		<p class="preview-banner" role="note"><T en={UI.previewBanner.en} ko={UI.previewBanner.ko} /></p>
+		<details class="preview-tools">
+			<summary>미리보기 전환 (로컬 전용)</summary>
+			<p>양식:
+				{Object.values(FORMS).map((f) => <a href={`/apply-preview/${f.slug}/`} aria-current={f.code === formCode ? "page" : undefined}>{f.ko}</a>)}
+			</p>
+			<p>상태:
+				{states.map(([label, query]) => <a href={`/apply-preview/${form.slug}/${query}`}>{label}</a>)}
+			</p>
+		</details>
+		<h1 class="k-h1 apply-title"><T en={form.en} ko={form.ko} /></h1>
+		{ApplicationForm && <ApplicationForm formCode={formCode} season={recruitment.season} />}
+	</main>
+</BaseLayout>
+
+<style>
+	.apply-preview { padding-bottom: 64px; display: grid; gap: 20px; max-width: 808px; }
+	.apply-title { font-size: 2rem; }
+	.preview-banner { margin: 0; padding: 10px 14px; background: #fff4d6; border: 1px solid #e2c36b; font-size: 0.88rem; font-weight: 600; }
+	.preview-tools { font-size: 0.82rem; color: var(--k-muted); }
+	.preview-tools summary { cursor: pointer; }
+	.preview-tools p { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 8px 0 0; }
+	.preview-tools a[aria-current] { font-weight: 700; color: var(--k-olive); }
+</style>

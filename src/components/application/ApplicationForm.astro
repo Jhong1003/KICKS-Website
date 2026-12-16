@@ -1,0 +1,498 @@
+---
+// One application form as a single page in steps: basic information → application
+// questions → review → receipt. LOCAL PREVIEW ONLY (src/pages/apply-preview): the
+// form never leaves the browser. It has method="dialog" and no action (a submit
+// outside a dialog does nothing), stays hidden until its script is running, every
+// button is type="button", and the "submit" only shows the LOCAL-TEST receipt.
+// Nothing is written to localStorage, sessionStorage, IndexedDB, cookies or the URL;
+// answers live in the inputs only and are cleared after the receipt, and when the
+// page comes back from the back/forward cache.
+import T from "../T.astro";
+import ApplicationQuestion from "./ApplicationQuestion.astro";
+import { FORMS, COMMON_IDS, UI, OPEN_FIELD } from "../../lib/application/forms.js";
+import { resolveQuestion, graduationYears } from "../../lib/application/validate.js";
+
+interface Props {
+	formCode: string;
+	season: string;
+}
+
+const { formCode, season } = Astro.props;
+const form = FORMS[formCode];
+const years = graduationYears(season);
+const basic = form.questions.filter((q) => COMMON_IDS.includes(q.id));
+const rest = form.questions.filter((q) => !COMMON_IDS.includes(q.id));
+const variants = (q) =>
+	q.openField || q.id === "open_field_absence_reason"
+		? ["before", "after"].map((phase) => ({ q: resolveQuestion(q, { phase }), phase, suffix: `-${phase}` }))
+		: [{ q, phase: undefined, suffix: "" }];
+const steps = [
+	{ key: "basic", label: UI.stepBasic },
+	{ key: "questions", label: UI.stepQuestions },
+	{ key: "review", label: UI.stepReview },
+];
+---
+
+<div class="app" data-application={formCode} data-season={season}>
+	<div class="app-state" data-state hidden role="status">
+		<div data-state-msg="scheduled" hidden><T as="p" class="app-state-msg" en={UI.scheduled.en} ko={UI.scheduled.ko} /></div>
+		<div data-state-msg="closed" hidden><T as="p" class="app-state-msg" en={UI.closed.en} ko={UI.closed.ko} /></div>
+		<div data-state-msg="paused" hidden><T as="p" class="app-state-msg" en={UI.paused.en} ko={UI.paused.ko} /></div>
+	</div>
+
+	<noscript><T as="p" class="app-note app-note--box" en={UI.needsJs.en} ko={UI.needsJs.ko} /></noscript>
+
+	<form class="app-form" method="dialog" novalidate autocomplete="off" data-form hidden>
+		{form.intro && (
+			<div class="app-intro k-card">
+				<p class="app-intro-title">{form.intro.title}</p>
+				{form.intro.ko.map((line, i) => <T as="p" en={form.intro.en[i]} ko={line} />)}
+			</div>
+		)}
+
+		<ol class="app-progress" data-progress>
+			{steps.map((s, i) => (
+				<li data-progress-step={s.key}><span class="app-progress-num">{i + 1}</span><T en={s.label.en} ko={s.label.ko} /></li>
+			))}
+		</ol>
+
+		<div class="app-summary" data-summary role="alert" tabindex="-1" hidden>
+			<T as="p" class="app-summary-title" en={UI.errorsTitle.en} ko={UI.errorsTitle.ko} />
+			<ul data-summary-list></ul>
+		</div>
+
+		<section class="app-step" data-step="basic">
+			<h2 class="k-h2 app-step-title" tabindex="-1"><T en={UI.stepBasic.en} ko={UI.stepBasic.ko} /></h2>
+			{basic.map((q) => <ApplicationQuestion question={q} years={years} />)}
+			<div class="app-nav">
+				<button type="button" class="k-btn" data-next="questions"><T en={UI.next.en} ko={UI.next.ko} /></button>
+			</div>
+		</section>
+
+		<section class="app-step" data-step="questions" hidden>
+			<h2 class="k-h2 app-step-title" tabindex="-1"><T en={UI.stepQuestions.en} ko={UI.stepQuestions.ko} /></h2>
+			{rest.map((q) =>
+				variants(q).map((v) => (
+					<Fragment>
+						<ApplicationQuestion question={v.q} phase={v.phase} suffix={v.suffix} />
+						{q.openField === "new_player" && v.phase === "before" && (
+							<div data-phase-note="before"><T as="p" class="app-note app-note--box" en={OPEN_FIELD.new_player.noteBefore.en} ko={OPEN_FIELD.new_player.noteBefore.ko} /></div>
+						)}
+					</Fragment>
+				)),
+			)}
+			<div class="app-nav">
+				<button type="button" class="k-btn k-btn--line" data-back="basic"><T en={UI.back.en} ko={UI.back.ko} /></button>
+				<button type="button" class="k-btn" data-next="review"><T en={UI.next.en} ko={UI.next.ko} /></button>
+			</div>
+		</section>
+
+		<section class="app-step" data-step="review" hidden>
+			<h2 class="k-h2 app-step-title" tabindex="-1"><T en={UI.stepReview.en} ko={UI.stepReview.ko} /></h2>
+			<T as="p" class="app-help" en={UI.review.en} ko={UI.review.ko} />
+			<div data-review></div>
+			<T as="p" class="app-note app-note--box" en={UI.privacyDraft.en} ko={UI.privacyDraft.ko} />
+			<p class="app-status" data-submitting hidden role="status"><T en={UI.submitting.en} ko={UI.submitting.ko} /></p>
+			<div class="app-nav">
+				<button type="button" class="k-btn k-btn--line" data-back="questions"><T en={UI.back.en} ko={UI.back.ko} /></button>
+				<button type="button" class="k-btn" data-submit><T en={UI.submit.en} ko={UI.submit.ko} /></button>
+			</div>
+		</section>
+
+		<section class="app-step" data-step="done" hidden>
+			<h2 class="k-h2 app-step-title" tabindex="-1"><T en={UI.received.en} ko={UI.received.ko} /></h2>
+			<p class="app-ref"><T en={UI.reference.en} ko={UI.reference.ko} />: <strong>LOCAL-TEST</strong></p>
+			<T as="p" en={UI.after.en} ko={UI.after.ko} />
+			<T as="p" class="app-note app-note--box" en={UI.localReceipt.en} ko={UI.localReceipt.ko} />
+			<div class="app-nav">
+				<button type="button" class="k-btn k-btn--line" data-again><T en={UI.again.en} ko={UI.again.ko} /></button>
+			</div>
+		</section>
+	</form>
+</div>
+
+<script is:inline>
+	// Before anything else, and even if the module below fails: this form never submits.
+	document.querySelectorAll("[data-application] form").forEach(function (f) {
+		f.addEventListener("submit", function (e) { e.preventDefault(); });
+	});
+</script>
+
+<script>
+	import { FORMS, COMMON_IDS, OPTIONS, UI, ERRORS } from "../../lib/application/forms.js";
+	import {
+		countChars, formQuestions, isVisible, formAvailability, validateApplication, validateQuestions,
+	} from "../../lib/application/validate.js";
+	import { bilingualHtml } from "../../lib/i18n";
+
+	const root = document.querySelector<HTMLElement>("[data-application]");
+	const form = root?.querySelector<HTMLFormElement>("[data-form]");
+	if (root && form) start(root, form);
+
+	function start(root: HTMLElement, form: HTMLFormElement) {
+		const formCode = root.dataset.application!;
+		const def = FORMS[formCode];
+		const params = new URLSearchParams(location.search);
+		const track = (v: string | null) => (v === "scheduled" || v === "closed" ? v : "open");
+		// Preview-only switches for the recruiting states (state names only, never an answer).
+		const ctx = {
+			season: root.dataset.season,
+			phase: params.get("openField") === "after" ? "after" : "before",
+			status: { paused: params.get("paused") === "1", player: track(params.get("player")), pr: track(params.get("pr")), club: track(params.get("club")), match: track(params.get("match")) },
+		};
+		const questions = formQuestions(formCode, ctx);
+		const qDef = (id: string) => questions.find((q) => q.id === id);
+		const ids = [...new Set(questions.map((q) => q.id))];
+		const stepIds = { basic: ids.filter((id) => COMMON_IDS.includes(id)), questions: ids.filter((id) => !COMMON_IDS.includes(id)) };
+		let dirty = false;
+		let current = "basic";
+
+		const availability = formAvailability(formCode, ctx.status);
+		if (availability !== "open") {
+			const box = root.querySelector<HTMLElement>("[data-state]")!;
+			box.hidden = false;
+			box.querySelectorAll<HTMLElement>("[data-state-msg]").forEach((m) => { m.hidden = m.dataset.stateMsg !== availability; });
+			return;
+		}
+
+		/** The element of question `id` for this Open Field phase. */
+		const qEl = (id: string) =>
+			[...form.querySelectorAll<HTMLElement>(`[data-q="${id}"]`)].find((el) => !el.dataset.phase || el.dataset.phase === ctx.phase)!;
+
+		function read(id: string): any {
+			const el = qEl(id);
+			const type = el.dataset.type;
+			const val = (f: string) => el.querySelector<HTMLInputElement>(`[data-field="${f}"]`)?.value ?? "";
+			const other = () => {
+				const o = val("other");
+				return o.trim() ? o : undefined;
+			};
+			if (type === "korean_name") {
+				if (el.querySelector<HTMLInputElement>('[data-field="na"]')!.checked) return { notApplicable: true };
+				return val("text").trim() ? { text: val("text") } : undefined;
+			}
+			if (type === "single") {
+				const c = el.querySelector<HTMLInputElement>('[data-field="choice"]:checked');
+				if (!c) return undefined;
+				const o = other();
+				return o ? { choice: c.value, otherText: o } : { choice: c.value };
+			}
+			if (type === "multi") {
+				const cs = [...el.querySelectorAll<HTMLInputElement>('[data-field="choice"]:checked')].map((i) => i.value);
+				if (!cs.length) return undefined;
+				const o = other();
+				return o ? { choices: cs, otherText: o } : { choices: cs };
+			}
+			if (type === "graduation") {
+				const t = el.querySelector<HTMLInputElement>('[data-field="term"]:checked')?.value;
+				if (!t) return undefined;
+				if (t === "undecided") return { undecided: true };
+				const y = val("year");
+				return y ? { term: t, year: Number(y) } : { term: t };
+			}
+			return val("text").trim() ? val("text") : undefined;
+		}
+
+		function collect() {
+			const answers: Record<string, any> = {};
+			for (const id of ids) {
+				const a = read(id);
+				if (a !== undefined) answers[id] = a;
+			}
+			return answers;
+		}
+
+		function refresh() {
+			const answers = collect();
+			form.querySelectorAll<HTMLElement>("[data-phase]").forEach((el) => { el.hidden = el.dataset.phase !== ctx.phase; });
+			form.querySelectorAll<HTMLElement>("[data-phase-note]").forEach((el) => { el.hidden = el.dataset.phaseNote !== ctx.phase; });
+			for (const q of questions) {
+				const el = qEl(q.id);
+				if (q.showIf) el.hidden = !isVisible(q, answers, ctx);
+				// "Other" description box: only while an "Other" choice is ticked.
+				const box = el.querySelector<HTMLElement>("[data-other]");
+				if (box) {
+					const otherCodes = (OPTIONS[q.options] ?? []).filter((o) => o.other).map((o) => o.code);
+					box.hidden = ![...el.querySelectorAll<HTMLInputElement>('[data-field="choice"]:checked')].some((i) => otherCodes.includes(i.value));
+				}
+				const count = el.querySelector("[data-count]");
+				if (count) count.textContent = String(countChars(el.querySelector<HTMLInputElement>('[data-field="text"]')?.value));
+				const countOther = el.querySelector("[data-count-other]");
+				if (countOther) countOther.textContent = String(countChars(el.querySelector<HTMLInputElement>('[data-field="other"]')?.value));
+			}
+			// Korean name: "Not applicable" turns the box off.
+			const kn = qEl("korean_name");
+			const na = kn.querySelector<HTMLInputElement>('[data-field="na"]')!.checked;
+			const knText = kn.querySelector<HTMLInputElement>('[data-field="text"]')!;
+			knText.disabled = na;
+			if (na) knText.value = "";
+			// Graduation: no year when undecided; the exchange-student note only for exchange students.
+			const grad = qEl("graduation_term");
+			const undecided = answers.graduation_term?.undecided === true;
+			const year = grad.querySelector<HTMLSelectElement>('[data-field="year"]')!;
+			grad.querySelector<HTMLElement>("[data-year-box]")!.hidden = undecided;
+			if (undecided) year.value = "";
+			grad.querySelector<HTMLElement>("[data-exchange-note]")!.hidden = answers.academic_level?.choice !== "exchange";
+			// Terms before the recruiting semester can't be picked in its first year.
+			const startYear = Number(String(ctx.season).slice(2)) + 2000;
+			const order = ["spring", "summer", "fall"];
+			const startTerm = { SP: "spring", SU: "summer", FA: "fall" }[String(ctx.season).slice(0, 2)];
+			grad.querySelectorAll<HTMLInputElement>('[data-field="term"]').forEach((t) => {
+				const early = Number(year.value) === startYear && order.indexOf(t.value) >= 0 && order.indexOf(t.value) < order.indexOf(startTerm!);
+				t.disabled = early;
+				if (early) t.checked = false;
+			});
+			// Secondary positions can't repeat the primary one.
+			if (qDef("secondary_positions")) {
+				const primary = answers.primary_position?.choice;
+				qEl("secondary_positions").querySelectorAll<HTMLInputElement>('[data-field="choice"]').forEach((i) => {
+					i.disabled = i.value === primary;
+					if (i.disabled) i.checked = false;
+				});
+			}
+			// Closed manager teams stay selectable, marked closed (F07).
+			if (qDef("preferred_teams")) {
+				qEl("preferred_teams").querySelectorAll<HTMLElement>("[data-option]").forEach((l) => {
+					l.toggleAttribute("data-closed", (ctx.status as any)[l.dataset.option!] === "closed");
+				});
+			}
+		}
+
+		form.addEventListener("change", (e) => {
+			const input = e.target as HTMLInputElement;
+			// "Little to no experience" stands alone.
+			if (input.closest('[data-q="soccer_experience"]') && input.checked) {
+				input.closest("[data-q]")!.querySelectorAll<HTMLInputElement>('[data-field="choice"]').forEach((i) => {
+					if (i !== input && (input.value === "none" || i.value === "none")) i.checked = false;
+				});
+			}
+			dirty = true;
+			refresh();
+		});
+		form.addEventListener("input", () => { dirty = true; refresh(); });
+
+		// ── Errors ──────────────────────────────────────────────────────────────
+		const summary = form.querySelector<HTMLElement>("[data-summary]")!;
+		function clearErrors() {
+			summary.hidden = true;
+			summary.querySelector("[data-summary-list]")!.replaceChildren();
+			form.querySelectorAll<HTMLElement>("[data-error]").forEach((p) => { p.hidden = true; p.replaceChildren(); });
+			form.querySelectorAll("[aria-invalid]").forEach((i) => i.removeAttribute("aria-invalid"));
+		}
+		const message = (err: any) => {
+			const m = (ERRORS as any)[err.code] ?? ERRORS.invalid_value;
+			return bilingualHtml(m.en.replace("{max}", err.max), m.ko.replace("{max}", err.max));
+		};
+		function showErrors(errors: any[]) {
+			clearErrors();
+			const list = summary.querySelector("[data-summary-list]")!;
+			let first: HTMLElement | null = null;
+			for (const err of errors) {
+				const q = qDef(err.id);
+				if (!q) continue;
+				const el = qEl(err.id);
+				const p = el.querySelector<HTMLElement>("[data-error]")!;
+				p.innerHTML = message(err);
+				p.hidden = false;
+				const target = el.querySelector<HTMLElement>("input:not(:disabled), textarea, select");
+				el.querySelectorAll("input, textarea, select").forEach((i) => i.setAttribute("aria-invalid", "true"));
+				first ??= target;
+				const li = document.createElement("li");
+				const a = document.createElement("a");
+				a.href = "#";
+				a.innerHTML = bilingualHtml(q.en, q.ko);
+				a.addEventListener("click", (ev) => { ev.preventDefault(); target?.focus(); });
+				li.append(a);
+				list.append(li);
+			}
+			summary.hidden = false;
+			first?.focus();
+		}
+
+		// ── Steps ───────────────────────────────────────────────────────────────
+		function goTo(step: string) {
+			current = step;
+			form.querySelectorAll<HTMLElement>("[data-step]").forEach((s) => { s.hidden = s.dataset.step !== step; });
+			form.querySelectorAll<HTMLElement>("[data-progress-step]").forEach((li) => {
+				if (li.dataset.progressStep === step) li.setAttribute("aria-current", "step");
+				else li.removeAttribute("aria-current");
+			});
+			form.querySelector<HTMLElement>("[data-progress]")!.hidden = step === "done";
+			form.querySelector<HTMLElement>(".app-intro")?.toggleAttribute("hidden", step !== "basic");
+			window.scrollTo({ top: 0 });
+			form.querySelector<HTMLElement>(`[data-step="${step}"] .app-step-title`)?.focus();
+		}
+
+		form.querySelectorAll<HTMLButtonElement>("[data-next]").forEach((b) =>
+			b.addEventListener("click", () => {
+				const from = b.closest<HTMLElement>("[data-step]")!.dataset.step as "basic" | "questions";
+				const errors = validateQuestions(formCode, stepIds[from], collect(), ctx);
+				if (errors.length) return showErrors(errors);
+				clearErrors();
+				if (b.dataset.next === "review") renderReview();
+				goTo(b.dataset.next!);
+			}),
+		);
+		form.querySelectorAll<HTMLButtonElement>("[data-back]").forEach((b) => b.addEventListener("click", () => { clearErrors(); goTo(b.dataset.back!); }));
+
+		// ── Review ──────────────────────────────────────────────────────────────
+		const label = (opts: any[], code: string) => opts.find((o) => o.code === code);
+		function answerNode(q: any, a: any): Node {
+			const span = document.createElement("span");
+			const add = (en: string, ko: string) => span.insertAdjacentHTML("beforeend", bilingualHtml(en, ko));
+			const text = (t: string) => span.append(document.createTextNode(t)); // typed text: never as HTML
+			if (a === undefined) add(UI.noAnswer.en, UI.noAnswer.ko);
+			else if (typeof a === "string") text(a);
+			else if (q.type === "korean_name") a.notApplicable ? add(UI.notApplicable.en, UI.notApplicable.ko) : text(a.text);
+			else if (q.type === "graduation") {
+				if (a.undecided) add("Undecided", "미정");
+				else {
+					const t = label(OPTIONS.term, a.term);
+					add(`${t.en} ${a.year}`, `${a.year}년 ${t.ko}`);
+				}
+			} else {
+				const opts = OPTIONS[q.options];
+				const codes = q.type === "multi" ? a.choices : [a.choice];
+				add(codes.map((c: string) => label(opts, c).en).join(", "), codes.map((c: string) => label(opts, c).ko).join(", "));
+				if (a.otherText) text(` — ${a.otherText}`);
+			}
+			return span;
+		}
+		function renderReview() {
+			const out = form.querySelector<HTMLElement>("[data-review]")!;
+			out.replaceChildren();
+			const result = validateApplication(formCode, collect(), ctx);
+			if (!result.ok) return;
+			for (const [step, stepLabel] of [["basic", UI.stepBasic], ["questions", UI.stepQuestions]] as const) {
+				const sec = document.createElement("section");
+				sec.className = "app-review-section";
+				const head = document.createElement("div");
+				head.className = "app-review-head";
+				const h = document.createElement("h3");
+				h.innerHTML = bilingualHtml(stepLabel.en, stepLabel.ko);
+				const edit = document.createElement("button");
+				edit.type = "button";
+				edit.className = "k-btn k-btn--line app-edit";
+				edit.innerHTML = bilingualHtml(UI.edit.en, UI.edit.ko);
+				edit.addEventListener("click", () => goTo(step));
+				head.append(h, edit);
+				const dl = document.createElement("dl");
+				for (const id of stepIds[step]) {
+					const q = qDef(id)!;
+					if (!isVisible(q, collect(), ctx)) continue;
+					const dt = document.createElement("dt");
+					dt.innerHTML = bilingualHtml(q.en, q.ko);
+					const dd = document.createElement("dd");
+					dd.append(answerNode(q, result.data!.answers[id]));
+					dl.append(dt, dd);
+				}
+				sec.append(head, dl);
+				out.append(sec);
+			}
+		}
+
+		// ── Local "submit" (no network) and clean-up ────────────────────────────
+		function resetAll() {
+			form.reset();
+			form.querySelector("[data-review]")!.replaceChildren();
+			clearErrors();
+			dirty = false;
+			refresh();
+		}
+		form.querySelector<HTMLButtonElement>("[data-submit]")!.addEventListener("click", () => {
+			const result = validateApplication(formCode, collect(), ctx);
+			if (!result.ok) {
+				const firstStep = stepIds.basic.includes(result.errors[0].id) ? "basic" : "questions";
+				goTo(firstStep);
+				return showErrors(result.errors);
+			}
+			// Nothing to send: the preview stops here. The answers go with the reset.
+			resetAll();
+			goTo("done");
+		});
+		form.querySelector<HTMLButtonElement>("[data-again]")!.addEventListener("click", () => { resetAll(); goTo("basic"); });
+
+		window.addEventListener("beforeunload", (e) => {
+			if (dirty && current !== "done") e.preventDefault();
+		});
+		// Back/forward cache: a page shown again must not bring the answers back.
+		window.addEventListener("pageshow", (e) => {
+			if (e.persisted) { resetAll(); goTo("basic"); }
+		});
+
+		resetAll();
+		form.hidden = false;
+		goTo("basic");
+		window.scrollTo({ top: 0 });
+	}
+</script>
+
+<style>
+	.app { max-width: 760px; margin: 0; }
+	.app-form { display: grid; gap: 20px; }
+	.app :global(.app-state-msg) { margin: 0; padding: 20px; border: 1px solid var(--k-line); line-height: 1.6; }
+	.app-intro { display: grid; gap: 6px; padding: 20px; }
+	.app-intro :global(p) { margin: 0; line-height: 1.6; }
+	.app-intro-title { font-family: var(--k-font-display); font-weight: 700; }
+	.app-progress { display: flex; gap: 8px; margin: 0; padding: 0; list-style: none; flex-wrap: wrap; }
+	.app-progress li { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--k-line); color: var(--k-muted); font-size: 0.85rem; }
+	.app-progress li[aria-current="step"] { border-color: var(--k-olive); color: var(--k-olive); font-weight: 600; }
+	.app-progress-num { font-family: var(--k-font-display); font-weight: 700; }
+	.app-step { display: grid; gap: 22px; }
+	.app-step-title { margin: 0; }
+	.app-step-title:focus { outline: none; }
+	.app-summary { padding: 14px 16px; border: 2px solid #b3261e; background: #fff; }
+	.app :global(.app-summary-title) { margin: 0 0 6px; font-weight: 700; color: #b3261e; }
+	.app-summary ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+	.app-summary :global(a) { color: #b3261e; }
+	.app-nav { display: flex; gap: 10px; justify-content: space-between; flex-wrap: wrap; }
+	.app-nav :global(.k-btn) { min-width: 120px; min-height: 44px; }
+	.app-nav :global(.k-btn:only-child) { margin-left: auto; }
+	/* Text drawn through T.astro carries no scoped attribute: :global under .app. */
+	.app :global(.app-note) { margin: 0; color: var(--k-muted); font-size: 0.88rem; line-height: 1.6; }
+	.app :global(.app-note--box) { padding: 12px 14px; border-left: 3px solid var(--k-olive); background: #f6f7f3; color: var(--k-text); }
+	.app :global(.app-help) { margin: 0; color: var(--k-muted); font-size: 0.88rem; line-height: 1.6; }
+	.app-status { margin: 0; color: var(--k-muted); }
+	.app-ref { margin: 0; font-size: 1.05rem; }
+	/* The review is built by the script, so these need :global (no scoped attribute). */
+	.app :global(.app-review-section) { display: grid; gap: 10px; padding: 16px 0; border-top: 1px solid var(--k-line); }
+	.app :global(.app-review-head) { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+	.app :global(.app-review-head h3) { margin: 0; font-family: var(--k-font-display); font-size: 1.05rem; }
+	.app :global(.app-edit) { min-height: 40px; }
+	.app :global(.app-review-section dl) { margin: 0; display: grid; gap: 2px; }
+	.app :global(.app-review-section dt) { color: var(--k-muted); font-size: 0.82rem; margin-top: 10px; }
+	.app :global(.app-review-section dd) { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+
+	/* Questions (ApplicationQuestion.astro) */
+	.app :global(.app-q) { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
+	.app :global(.app-q[hidden]), .app :global([data-other][hidden]), .app :global([data-year-box][hidden]) { display: none; }
+	.app :global(.app-label) { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 0; font-weight: 600; line-height: 1.5; }
+	.app :global(.app-req) { color: var(--k-muted); font-size: 0.78rem; font-weight: 500; }
+	.app :global(.app-input) { width: 100%; padding: 11px 12px; border: 1px solid var(--k-line); border-radius: 0; background: #fff; font: inherit; font-size: 1rem; }
+	.app :global(.app-input:focus) { outline: 2px solid var(--k-olive); outline-offset: -1px; border-color: var(--k-olive); }
+	.app :global(.app-input:disabled) { background: #f3f3f3; }
+	.app :global(.app-input[aria-invalid="true"]) { border-color: #b3261e; }
+	.app :global(.app-textarea) { resize: vertical; min-height: 120px; }
+	.app :global(.app-select) { max-width: 200px; }
+	.app :global(.app-row) { display: grid; gap: 8px; }
+	.app :global(.app-check) { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; font-size: 0.92rem; }
+	.app :global(.app-count) { margin: 0; color: var(--k-muted); font-size: 0.78rem; text-align: right; font-variant-numeric: tabular-nums; }
+	.app :global(.app-options) { display: grid; gap: 6px; }
+	.app :global(.app-options--grid) { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+	.app :global(.app-options--terms) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+	.app :global(.app-option) { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; padding: 10px 12px; border: 1px solid var(--k-line); cursor: pointer; line-height: 1.45; }
+	.app :global(.app-option:has(input:checked)) { border-color: var(--k-olive); background: #f6f7f3; }
+	.app :global(.app-option:has(input:disabled)) { opacity: 0.45; cursor: not-allowed; }
+	.app :global(.app-option input) { margin-top: 3px; accent-color: var(--k-olive); }
+	.app :global(.app-option-text) { display: grid; gap: 2px; }
+	.app :global(.app-option-desc) { color: var(--k-muted); font-size: 0.8rem; }
+	.app :global(.app-team-closed) { color: #8a5a00; font-size: 0.8rem; font-weight: 600; }
+	.app :global(.app-option:not([data-closed]) .app-team-closed) { display: none; }
+	.app :global(.app-sublabel) { font-size: 0.85rem; color: var(--k-muted); }
+	.app :global(.app-other), .app :global(.app-year), .app :global(.app-grad) { display: grid; gap: 6px; }
+	.app :global(.app-error) { margin: 0; color: #b3261e; font-size: 0.88rem; }
+	@media (max-width: 600px) {
+		.app :global(.app-options--terms) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+		.app-nav :global(.k-btn) { flex: 1; }
+	}
+</style>
