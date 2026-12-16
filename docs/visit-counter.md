@@ -53,8 +53,10 @@ counter. There is no IP rate limit, fingerprint, secret, or user database.
   Do not recreate the database or reapply a production migration as part of build.
 - Custom domains `kicksuiuc.com` and `www.kicksuiuc.com` stay Dashboard-managed.
   No `route`/`routes` keys are declared in Wrangler.
-- `workers_dev: true` and `preview_urls: true` preserve the existing production
-  and preview workers.dev URLs. `keep_vars: true` preserves Dashboard variables.
+- `workers_dev: false` and `preview_urls: false`: the site is served only on the
+  custom domains above (a workers.dev address skips Access, and a preview URL
+  runs unmerged code against the live databases). `keep_vars: true` preserves
+  Dashboard variables.
 
 No SSR adapter, new Pages project, application secret, or Google credential is
 needed. The static-assets-only binding restriction is addressed by deploying an

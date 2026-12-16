@@ -3,8 +3,13 @@
   "name": "kicks-website",
   "main": "worker/index.js",
   "compatibility_date": "2026-07-01",
-  "workers_dev": true,
-  "preview_urls": true,
+  // The site is served only on its custom domains. workers_dev and preview_urls
+  // are off: a workers.dev address skips Cloudflare Access, and a preview
+  // (version) URL runs unmerged code against the live databases, secrets and AI.
+  // Test locally instead (see wrangler.league-test.jsonc). Builds for
+  // non-production branches are also off in the Dashboard (Settings > Build).
+  "workers_dev": false,
+  "preview_urls": false,
   "keep_vars": true,
   // Custom domains remain managed in the Dashboard. Do not add route/routes here.
   "assets": {

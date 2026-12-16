@@ -1432,6 +1432,17 @@ function sniff(bytes) {
 
 // --- reading a receipt photo (Workers AI) ----------------------------------------
 const READ_MODEL = "@cf/meta/llama-3.2-11b-vision-instruct";
+
+/**
+ * The Workers AI binding, or null. On localhost (`wrangler dev`) the binding still reaches the
+ * club's real Workers AI, so it is off there unless FINANCE_AI_LOCAL is "1" (the tests set it,
+ * with a stand-in AI). The live site is never on localhost, so it is unaffected.
+ */
+export function workersAi(request, env) {
+	const { hostname } = new URL(request.url);
+	if ((hostname === "localhost" || hostname === "127.0.0.1") && env.FINANCE_AI_LOCAL !== "1") return null;
+	return env.AI ?? null;
+}
 const READ_PROMPT = `This is a photo of a receipt or a payment screenshot (bank app, Zelle, Venmo) for a university student club.
 Reply with one JSON object only, no other text:
 {"date":"YYYY-MM-DD or null","type":"expense or income","amount":number in US dollars (the total paid or received) or null,
@@ -1609,8 +1620,9 @@ export async function onRequest({ request, env }) {
 	if (route === "ai/agree") {
 		// The president, having read the model's licence, accepts it once for this account (Workers AI asks for it).
 		if (me.role !== "president") return respond({ error: "president_only" }, 403);
-		if (!env.AI) return respond({ status: "ai_unavailable" });
-		try { await env.AI.run(READ_MODEL, { prompt: "agree" }); } catch { return respond({ status: "ai_failed" }); }
+		const ai = workersAi(request, env);
+		if (!ai) return respond({ status: "ai_unavailable" });
+		try { await ai.run(READ_MODEL, { prompt: "agree" }); } catch { return respond({ status: "ai_failed" }); }
 		return respond({ status: "saved" });
 	}
 
@@ -1622,7 +1634,8 @@ export async function onRequest({ request, env }) {
 		let body; try { body = JSON.parse(await request.text()); } catch { return respond({ error: "body" }, 400); }
 		const draftId = id(body?.draftId);
 		if (!draftId || !BOOK_ID.test(body?.book ?? "")) return respond({ error: "bad_draft" }, 400);
-		if (!env.AI) return respond({ status: "ai_unavailable" });
+		const ai = workersAi(request, env);
+		if (!ai) return respond({ status: "ai_unavailable" });
 		const d = await one(db, "SELECT * FROM drafts WHERE draft_id = ? AND book_id = ? AND status = 'pending'", draftId, body.book);
 		if (!d?.receipt_key) return respond({ status: "no_photo" }, 409);
 		const obj = await env.RECEIPTS?.get(d.receipt_key);
@@ -1633,7 +1646,7 @@ export async function onRequest({ request, env }) {
 		if (!took.meta?.changes) return respond({ status: "ai_limit" });
 		const bytes = new Uint8Array(await new Response(obj.body).arrayBuffer());
 		let read;
-		try { read = await readReceipt(env.AI, bytes); }
+		try { read = await readReceipt(ai, bytes); }
 		catch (e) { return respond({ status: /agree|licen[cs]e/i.test(String(e?.message ?? e)) ? "ai_licence" : "ai_failed" }); }
 		const fill = {
 			occurred_on: isDate(read?.date) ? read.date : null,

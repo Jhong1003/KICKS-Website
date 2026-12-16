@@ -764,6 +764,12 @@ test("reading a draft's photo: fills only empty fields and marks them; the licen
 		return { response: 'Sure! {"date":"2027-02-03","type":"expense","amount":90,"merchant":"CRCE","purpose":"court","category":"코트","method":"카드","unsure":"카드 끝자리 흐림"}' };
 	} };
 	env.FINANCE_AI_DAILY = "3";
+	// On localhost (wrangler dev) the binding would reach the real Workers AI: off unless asked for.
+	const localReader = as(env, "treas@x.com"), localBoss = as(env, "pres@x.com");
+	assert.equal((await localReader("draft/read", { book: B, draftId: a.draft_id })).data.status, "ai_unavailable", "off on localhost by default");
+	assert.equal((await localBoss("ai/agree", {})).data.status, "ai_unavailable");
+	assert.deepEqual(seen, [], "nothing reached the AI");
+	env.FINANCE_AI_LOCAL = "1";
 	const reader = as(env, "treas@x.com"), boss = as(env, "pres@x.com");
 	assert.equal((await reader("draft/read", { book: B, draftId: a.draft_id })).data.status, "ai_licence", "not accepted on anyone's behalf");
 	assert.equal((await reader("ai/agree", {})).status, 403, "the president's step");

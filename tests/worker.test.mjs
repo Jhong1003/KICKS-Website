@@ -11,8 +11,8 @@ test('existing Worker, assets, URLs and actual D1 binding configuration', () => 
   assert.equal(config.main, 'worker/index.js');
   assert.equal(config.assets.directory, './dist');
   assert.deepEqual(config.assets.run_worker_first, ['/api/visits', '/api/perks/*', '/api/reactions', '/api/keeper', '/api/freekick', '/api/ratings', '/api/league', '/api/league/*']);
-  assert.equal(config.workers_dev, true);
-  assert.equal(config.preview_urls, true);
+  assert.equal(config.workers_dev, false);
+  assert.equal(config.preview_urls, false);
   assert.equal(config.keep_vars, true);
   assert.equal('routes' in config, false);
   assert.equal('route' in config, false);

@@ -31,3 +31,6 @@ pnpm-debug.log*
 report/out/
 og/out/
 d1/out/
+
+# local Worker secrets for wrangler dev (never committed)
+.dev.vars*
