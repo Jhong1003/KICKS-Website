@@ -37,6 +37,7 @@ export const ACTIONS = Object.freeze({
 	"applications.withdraw": { roles: ["H", "V"], assignment: "withdrawal" },
 	"evaluations.assign": { roles: ["H", "V"] },
 	"evaluations.read_all": { roles: ["H", "V"] },
+	"evaluations.read_assigned": { roles: [], assignment: "evaluator" },
 	"evaluations.write_own": { roles: [], assignment: "evaluator" },
 	"evaluations.correct": { roles: ["H", "V"] },
 	"evaluations.finalize": { roles: ["H", "V"] },
@@ -45,7 +46,10 @@ export const ACTIONS = Object.freeze({
 	"members.register": { roles: ["H", "V"] },
 	"members.assign": { roles: ["H", "V"] },
 	"members.purge": { roles: ["H"] },
-	"audit.read": { roles: ["H", "V"] },
+	// §7: manager role and task changes H, V; everything else (board roles, accounts,
+	// removals) H only. What each one returns is limited in audit.js, not only here.
+	"audit.read_manager": { roles: ["H", "V"] },
+	"audit.read_all": { roles: ["H"] },
 });
 
 /** A sign-in address as stored: trimmed, lower case. */
@@ -107,14 +111,15 @@ export async function authorize(db, { email, season, action, target }) {
 }
 
 /**
- * May this actor give or take back this role for that member? Board roles: the
- * president only. PR/CL/MM: the president or vice president. Nobody changes their
- * own roles here (no self-promotion, and the president can't lock themselves out);
- * the first president row is put in by hand at setup.
+ * May this actor give or take back this role for that member (15 §7, PM-I)? The
+ * president: any role, their own included (an approved second role). The vice
+ * president: PR/CL/MM for someone else only — never their own roles and never a board
+ * role. Nobody else. A semester's last usable president is kept by the SQL in
+ * writes.js, not here; the first president row is put in by hand at setup.
  */
 export function canChangeRole(actor, role, targetMemberId) {
 	if (!actor?.active || !ROLES.includes(role)) return false;
-	if (targetMemberId === actor.memberId) return false;
-	if (BOARD.includes(role)) return actor.roles.has("H");
-	return actor.roles.has("H") || actor.roles.has("V");
+	if (actor.roles.has("H")) return true;
+	if (targetMemberId === actor.memberId || BOARD.includes(role)) return false;
+	return actor.roles.has("V");
 }

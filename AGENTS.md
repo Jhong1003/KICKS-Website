@@ -354,18 +354,27 @@ finance sign-in. Own database (later `kicks-members`, `migrations-members/`):
 live owner each), `member_terms` (active / inactive per semester), `role_grants`
 (H, V, MD, TR, TD, PR, CL, MM per semester), `assignments` (evaluator, contact,
 intake, withdrawal — for a track, one application or `*`), `audit_log` (ids and
-action codes only) and `deletion_ledger` (approved removals, no personal details,
-exported with `LEDGER_EXPORT_SQL` and applied again after a restore with
-`reapplyLedger`).
+action codes only), `write_claims` (every write_id ever used) and `deletion_ledger`
+(approved removals, one row per person, no personal details, exported with
+`LEDGER_EXPORT_SQL` and applied again after a restore with `reapplyLedger`, which
+keeps the original `done_at`/`done_by` and records the reapply in the audit log).
 
 - [src/lib/members/authz.js](src/lib/members/authz.js): `authorize` decides one
   action from the rows on every request — member, active this semester, a known
   action, then a role or a matching assignment. Unknown actions and failed lookups
-  are refused. `canChangeRole`: board roles by the president only, PR/CL/MM by the
-  president or vice president, never one's own.
+  are refused. `canChangeRole`: the president any role (their own too), the vice
+  president PR/CL/MM for others only.
+- [src/lib/members/audit.js](src/lib/members/audit.js): `readAudit` — the president
+  gets every row, the vice president only manager role and task changes (filtered
+  in the query).
 - [src/lib/members/writes.js](src/lib/members/writes.js): one batch per change,
-  same write_id rule as the league writes (no change = no audit row); the last
-  president of a semester can't be revoked or purged.
+  same write_id rule as the league writes (no change = no audit row); each batch
+  claims its write_id first, so a reused id fails the whole batch, and
+  `writeOutcome` says applied / no_change / not_run. A semester never loses its
+  last usable president (H grant, active, not purged, a live address): revoke,
+  inactive, removing the last address and purge do nothing then. `removeEmail` and
+  `purgeMember` take the current semester from the server, so an old semester's
+  grants never block clean-up. This is the database side only; Access is separate.
 - Local test D1 only: [wrangler.members-test.jsonc](wrangler.members-test.jsonc)
   (placeholder id, `MEMBERS_DB` only), checked by `d1/local_guard.mjs`
   (`MEMBERS_TARGET`). Tests: `node --test tests/members-authz.test.mjs` (made-up

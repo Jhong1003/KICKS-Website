@@ -7,9 +7,10 @@
 -- is connected to the league or finance databases, and their accounts/people
 -- lists are not copied in.
 --
--- Write ids: every change runs as one batch that stamps a fresh write_id on the row
--- it really changed, and the audit row is written only where that write_id is
--- found. A change that does nothing leaves no audit row (same rule as league-writes).
+-- Write ids: every change runs as one batch that first claims a fresh write_id
+-- (write_claims, so a reused id stops the batch), stamps it on the row it really
+-- changed, and writes the audit row only where that write_id is found. A change that
+-- does nothing leaves no audit row (same rule as league-writes).
 
 CREATE TABLE IF NOT EXISTS members (
 	member_id     TEXT PRIMARY KEY CHECK (member_id GLOB 'M_[0-9A-Z]*' AND length(member_id) = 18),
@@ -81,6 +82,14 @@ CREATE TABLE IF NOT EXISTS assignments (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS assignments_live ON assignments(member_id, season, kind, scope) WHERE revoked_at IS NULL;
 
+-- Every write_id a batch has used, changed something or not. Inserted first in each
+-- batch, so the same id can never run twice, and "ran, changed nothing" can be told
+-- apart from "never ran" (writeOutcome in writes.js).
+CREATE TABLE IF NOT EXISTS write_claims (
+	write_id  TEXT PRIMARY KEY,
+	at        TEXT NOT NULL
+);
+
 -- Who changed what. Ids and codes only: never a name, an e-mail address, an answer
 -- or a reason written in free text.
 CREATE TABLE IF NOT EXISTS audit_log (
@@ -93,9 +102,11 @@ CREATE TABLE IF NOT EXISTS audit_log (
 	write_id     TEXT NOT NULL UNIQUE
 );
 
--- Approved removals of personal details (expiry or a deletion request). No personal
--- details here, so the list can be copied out and kept with the encrypted backups,
--- and applied again after restoring an older backup.
+-- Approved removals of personal details (expiry or a deletion request), one row per
+-- person. No personal details here, so the list can be copied out and kept with the
+-- encrypted backups, and applied again after restoring an older backup. done_at and
+-- done_by are always the original removal's, also in a restored copy; when it was
+-- applied again is in audit_log ('member.purge.reapply').
 CREATE TABLE IF NOT EXISTS deletion_ledger (
 	ledger_id     INTEGER PRIMARY KEY AUTOINCREMENT,
 	subject_type  TEXT NOT NULL CHECK (subject_type IN ('member')),
@@ -103,6 +114,6 @@ CREATE TABLE IF NOT EXISTS deletion_ledger (
 	reason_code   TEXT NOT NULL CHECK (reason_code IN ('expired', 'request')),
 	done_at       TEXT NOT NULL,
 	done_by       TEXT NOT NULL,
-	write_id      TEXT NOT NULL UNIQUE
+	write_id      TEXT NOT NULL UNIQUE,
+	UNIQUE (subject_type, subject_id)
 );
-CREATE INDEX IF NOT EXISTS deletion_ledger_subject ON deletion_ledger(subject_type, subject_id);
