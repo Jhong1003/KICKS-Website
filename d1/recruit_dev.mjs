@@ -1,0 +1,84 @@
+// Try the application forms end to end on this computer (local only):
+//
+//   node d1/recruit_dev.mjs              start: local test database (made once: the four
+//                                        forms, every window open), the Astro dev server on
+//                                        127.0.0.1:4321 and the local recruitment Worker on
+//                                        127.0.0.1:8798. Open the address it prints. Ctrl-C stops.
+//   node d1/recruit_dev.mjs set player=closed pr=open club=scheduled match=open paused=1 phase=after
+//                                        change the switches while it runs (another terminal);
+//                                        raises the rev like the admin page will
+//   node d1/recruit_dev.mjs show         what was submitted (reference, form, tracks; no answers)
+//   node d1/recruit_dev.mjs reset        wipe the local test database
+//
+// Same guard as the other recruitment scripts (d1/local_guard.mjs, RECRUIT_TARGET): the
+// throwaway local D1 only, 127.0.0.1 only, no Cloudflare credentials passed on. The
+// automated tests (d1/recruit_concurrency_test.mjs, tests/application-b2.browser.mjs) use
+// and wipe the same local state. Made-up answers only.
+import { spawn, execFileSync } from "node:child_process";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { checkLocalOnly, RECRUIT_TARGET, RECRUIT_ENV, RECRUIT_LOCAL_ARGS, recruitDevArgs } from "./local_guard.mjs";
+
+checkLocalOnly(process.argv.slice(2), RECRUIT_TARGET);
+const WRANGLER = "node_modules/.bin/wrangler";
+const ASTRO = "node_modules/.bin/astro";
+for (const bin of [WRANGLER, ASTRO]) if (!existsSync(bin)) { console.error(`${bin} is missing (npm ci first)`); process.exit(1); }
+const SEASON = JSON.parse(readFileSync("src/data/recruitment.json", "utf8")).season;
+const WORKER_PORT = 8798;
+const [command = "start", ...args] = process.argv.slice(2);
+
+const sql = (command) => JSON.parse(execFileSync(WRANGLER, ["d1", "execute", RECRUIT_TARGET.db, ...RECRUIT_LOCAL_ARGS, "--json", "--command", command],
+	{ encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: RECRUIT_ENV })).flatMap((r) => r.results ?? []);
+
+if (command === "reset") {
+	rmSync(RECRUIT_TARGET.persist, { recursive: true, force: true });
+	console.log("local test database wiped");
+} else if (command === "show") {
+	console.table(sql(`SELECT s.reference, s.form_code, s.version, s.rev, s.submitted_at,
+		(SELECT group_concat(track) FROM selection_tracks t WHERE t.submission_id = s.submission_id) AS tracks
+		FROM submissions s ORDER BY s.submitted_at`));
+	console.table(sql(`SELECT rev, paused, open_field_phase, (SELECT group_concat(track || '=' || status) FROM recruitment_windows) AS windows FROM recruitment_settings`));
+} else if (command === "set") {
+	const statements = [];
+	for (const pair of args) {
+		const [k, v] = pair.split("=");
+		if (["player", "pr", "club", "match"].includes(k) && ["scheduled", "open", "closed"].includes(v)) statements.push(`UPDATE recruitment_windows SET status = '${v}' WHERE season = '${SEASON}' AND track = '${k}'`);
+		else if (k === "paused" && ["0", "1"].includes(v)) statements.push(`UPDATE recruitment_settings SET paused = ${v} WHERE season = '${SEASON}'`);
+		else if (k === "phase" && ["before", "after"].includes(v)) statements.push(`UPDATE recruitment_settings SET open_field_phase = '${v}' WHERE season = '${SEASON}'`);
+		else { console.error(`not understood: ${pair}`); process.exit(2); }
+	}
+	if (!statements.length) { console.error("nothing to set"); process.exit(2); }
+	statements.push(`UPDATE recruitment_settings SET rev = rev + 1 WHERE season = '${SEASON}'`);
+	sql(statements.join("; "));
+	console.table(sql(`SELECT rev, paused, open_field_phase, (SELECT group_concat(track || '=' || status) FROM recruitment_windows) AS windows FROM recruitment_settings`));
+} else if (command === "start") {
+	for (const k of Object.keys(process.env)) if (!(k in RECRUIT_ENV)) delete process.env[k];
+	Object.assign(process.env, RECRUIT_ENV);
+	execFileSync(WRANGLER, ["d1", "migrations", "apply", RECRUIT_TARGET.db, ...RECRUIT_LOCAL_ARGS], { stdio: ["ignore", "ignore", "inherit"], env: RECRUIT_ENV });
+	const { getPlatformProxy } = await import("wrangler");
+	const { seedRecruitment } = await import("../src/lib/application/definition.js");
+	const { updateRecruitment } = await import("../src/lib/application/submit.js");
+	const proxy = await getPlatformProxy({ configPath: RECRUIT_TARGET.config, persist: { path: `${RECRUIT_TARGET.persist}/v3` } });
+	try {
+		const { changes } = await seedRecruitment(proxy.env.MEMBERS_DB, SEASON);
+		if (changes > 0) await updateRecruitment(proxy.env.MEMBERS_DB, SEASON, { windows: { player: "open", pr: "open", club: "open", match: "open" } });
+	} finally {
+		await proxy.dispose();
+	}
+	const astroEnv = { ...RECRUIT_ENV, ASTRO_TELEMETRY_DISABLED: "1" };
+	const pages = spawn(ASTRO, ["dev", "--host", "127.0.0.1", "--port", "4321"], { stdio: ["ignore", "ignore", "inherit"], env: astroEnv, detached: true });
+	const worker = spawn(WRANGLER, recruitDevArgs(WORKER_PORT), { stdio: ["ignore", "ignore", "inherit"], env: RECRUIT_ENV, detached: true });
+	const stop = () => {
+		for (const p of [pages, worker]) { try { process.kill(-p.pid, "SIGTERM"); } catch { /* gone */ } }
+		try { execFileSync(ASTRO, ["dev", "stop"], { stdio: "ignore", env: astroEnv }); } catch { /* not running */ }
+		process.exit(0);
+	};
+	process.on("SIGINT", stop);
+	process.on("SIGTERM", stop);
+	console.log(`\n  Application forms (local test database, ${SEASON}):`);
+	for (const slug of ["new-player", "new-manager", "returning-player", "returning-manager"]) console.log(`    http://127.0.0.1:${WORKER_PORT}/apply-preview/${slug}/`);
+	console.log("\n  Made-up answers only. Ctrl-C stops both servers.\n");
+	await new Promise(() => {});
+} else {
+	console.error("start | set k=v ... | show | reset");
+	process.exit(2);
+}

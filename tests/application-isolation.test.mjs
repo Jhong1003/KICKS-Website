@@ -1,6 +1,7 @@
-// Application A stays a local preview and Application B-1 (the server side) stays local:
-// nothing of either in the production build or the live Worker, no network or storage
-// in the form code, and the live recruiting page and settings untouched.
+// Application A/B-2 (the application page) and B-1 (the server side) stay local:
+// nothing of either in the production build or the live Worker, no storage in the form
+// code and no network but its own /api/recruit and the Turnstile script, and the live
+// recruiting page and settings untouched.
 // The dist/ checks need a fresh `npm run build` first (skipped without dist/); the
 // Worker bundle check (d1/worker_bundle_check.mjs, wrangler deploy --dry-run, nothing
 // uploaded) runs with them unless RECRUIT_BUNDLE_CHECK=0.
@@ -17,9 +18,14 @@ const APP_FILES = [
 	"src/lib/application/forms.js",
 	"src/lib/application/validate.js",
 	"src/components/application/ApplicationForm.astro",
-	"src/components/application/ApplicationQuestion.astro",
+	"src/lib/application/render.js",
+	"src/lib/application/client.js",
 	"src/pages/apply-preview/[form].astro",
 ];
+/** Application B-2 additions besides the page code above. */
+const B2_FILES = ["d1/recruit_dev.mjs", "tests/application-client.test.mjs", "tests/application-b2.browser.mjs"];
+/** Files B-2 removes: the per-question component (the browser draws the questions now). */
+const B2_REMOVED = ["src/components/application/ApplicationQuestion.astro"];
 
 /** Application B-1: the server side, run only by the local-only Worker and the tests. */
 const B1_FILES = [
@@ -53,20 +59,31 @@ test("the preview page exists only under astro dev", () => {
 	assert.match(page, /analytics=\{false\}/);
 });
 
-test("no network, storage, console or real submit in the application code", () => {
+test("the application page: no storage, no console, no real form submit; network only to /api/recruit and the Turnstile script", () => {
 	for (const f of APP_FILES) {
-		const src = read(f).replace(/^\s*\/\/.*$/gm, "");
-		assert.doesNotMatch(src, /\bfetch\s*\(|XMLHttpRequest|sendBeacon|WebSocket|EventSource|localStorage|sessionStorage|indexedDB|document\.cookie|console\.|navigator\.clipboard/, f);
+		const src = read(f).replace(/^\s*(\/\/|\*).*$/gm, "");
+		assert.doesNotMatch(src, /XMLHttpRequest|sendBeacon|WebSocket|EventSource|localStorage|sessionStorage|indexedDB|document\.cookie|console\.|navigator\.clipboard/, f);
 		assert.doesNotMatch(src, /\baction=|formaction=|type="submit"/, f);
+		if (!f.endsWith("client.js") && !f.endsWith("ApplicationForm.astro")) assert.doesNotMatch(src, /\bfetch\s*\(|fetch\.bind/, f);
 	}
-	const form = read("src/components/application/ApplicationForm.astro");
+	const client = read("src/lib/application/client.js").replace(/^\s*(\/\/|\*).*$/gm, "");
+	assert.doesNotMatch(client, /https?:\/\//, "client.js: same-origin paths only");
+	assert.deepEqual([...client.matchAll(/fetchImpl\(\s*([^,]+),/g)].map((m) => m[1].trim()).sort(), ["SUBMIT_PATH", "`${FORM_PATH}?season=${encodeURIComponent(season)}&form=${encodeURIComponent(form)}`"]);
+	assert.doesNotMatch(client, /\bfetch\s*\(/, "client.js uses only the fetch it is given");
+	const form = read("src/components/application/ApplicationForm.astro").replace(/^\s*(\/\/|\*).*$/gm, "");
+	assert.deepEqual([...form.matchAll(/https?:\/\/[^"'`\s]+/g)].map((m) => m[0]), ["https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"], "the only outside address: Turnstile's script");
 	assert.match(form, /<form class="app-form" method="dialog" novalidate autocomplete="off" data-form hidden>/);
 	assert.match(form, /f\.addEventListener\("submit", function \(e\) \{ e\.preventDefault\(\); \}\);/);
-	const q = read("src/components/application/ApplicationQuestion.astro");
-	for (const tag of q.match(/<(input|textarea)\b[^>]*>/g)) {
-		if (/type=\{?"?(radio|checkbox)/.test(tag) || /type=\{q\.type === "single"/.test(tag)) continue;
-		assert.match(tag, /autocomplete="off"/, tag);
+	const render = read("src/lib/application/render.js");
+	const inputs = render.match(/el\("(input|textarea)", \{(?:[^{}]|\$\{[^}]*\})*\}/g);
+	assert.ok(inputs.length >= 6);
+	for (const tag of inputs) {
+		if (/type: (q\.type === "single" \? "radio" : "checkbox"|"radio"|"checkbox")/.test(tag)) continue;
+		assert.match(tag, /autocomplete: "off"/, tag);
 	}
+	const page = read("src/pages/apply-preview/[form].astro");
+	assert.match(page, /const TURNSTILE_TEST_SITEKEY = "1x00000000000000000000AA";/, "only Cloudflare's public test site key");
+	for (const f of B2_REMOVED) assert.equal(existsSync(join(root, f)), false, f);
 });
 
 test("B-1 server code: no route on the live Worker, no built-in Turnstile, no direct network, storage or logging", () => {
@@ -99,7 +116,8 @@ test("production build: no preview page, form text or form code", { skip: !exist
 	const files = walk(dist);
 	assert.equal(files.some((f) => f.includes("apply-preview")), false);
 	const markers = ["apply-preview", "data-application", "LOCAL-TEST", "Why would you like to join KICKS?", "KICKS에 지원하는 이유를 알려주세요", "open_field_absence_reason", "SP27-draft-1", "Little to no experience",
-		"/api/recruit", "X-Kicks-Recruit", "submission_requests", "kicks-recruit-fp-v1"];
+		"/api/recruit", "X-Kicks-Recruit", "submission_requests", "kicks-recruit-fp-v1",
+		"data-turnstile", "kicks-application-mode", "turnstile/v0/api.js", "1x00000000000000000000AA", "XXXX.DUMMY.TOKEN.XXXX"];
 	for (const f of files.filter((f) => /\.(html|js|css|xml|json|txt)$/.test(f))) {
 		const text = readFileSync(f, "utf8");
 		for (const m of markers) assert.equal(text.includes(m), false, `${m} in ${f}`);
@@ -137,8 +155,8 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 	assert.equal(changed, "", `changed: ${changed}`);
 	const all = execFileSync("git", ["diff", "--name-only", base], { cwd: root, encoding: "utf8" }).trim().split("\n").filter(Boolean);
 	const untracked = execFileSync("git", ["ls-files", "--others", "--exclude-standard"], { cwd: root, encoding: "utf8" }).trim().split("\n").filter(Boolean);
-	const allowed = new Set([...APP_FILES, ...B1_FILES, "src/layouts/BaseLayout.astro", "AGENTS.md", "tests/application-forms.test.mjs", "tests/application-isolation.test.mjs", "tests/application.browser.mjs"]);
+	const allowed = new Set([...APP_FILES, ...B1_FILES, ...B2_FILES, ...B2_REMOVED, "src/layouts/BaseLayout.astro", "AGENTS.md", "tests/application-forms.test.mjs", "tests/application-isolation.test.mjs", "tests/application.browser.mjs"]);
 	for (const f of [...all, ...untracked]) assert.ok(allowed.has(f), `outside the approved files: ${f}`);
-	const deleted = execFileSync("git", ["diff", "--name-only", "--diff-filter=D", base], { cwd: root, encoding: "utf8" }).trim();
-	assert.equal(deleted, "", "no file removed");
+	const deleted = execFileSync("git", ["diff", "--name-only", "--diff-filter=D", base], { cwd: root, encoding: "utf8" }).trim().split("\n").filter(Boolean);
+	assert.deepEqual(deleted.filter((f) => !B2_REMOVED.includes(f)), [], "no other file removed");
 });

@@ -1,9 +1,13 @@
 ---
-// LOCAL PREVIEW of the four SP27 application forms (Application A). Exists only under
-// `astro dev` on this computer: getStaticPaths gives no pages in a build, so nothing
-// here reaches dist/ or the live site. No analytics, noindex, not in the sitemap, not
-// linked from /join. Made-up data only; nothing is sent or saved (ApplicationForm).
-// The links at the top switch the recruiting states by URL — state names only.
+// LOCAL ONLY: the four SP27 application forms. Exists only under `astro dev` on this
+// computer: getStaticPaths gives no pages in a build, so nothing here reaches dist/ or
+// the live site. No analytics, noindex, not in the sitemap, not linked from /join.
+// Made-up data only.
+//   * plain `astro dev`: a preview from the built-in forms; nothing is sent or saved,
+//     and the links at the top switch the recruiting states by URL (state names only);
+//   * opened through the local recruitment Worker (node d1/recruit_dev.mjs): the form
+//     comes from the local test database and is really submitted to it (ApplicationForm).
+// Turnstile uses Cloudflare's public test site key, which always passes.
 import BaseLayout from "../../layouts/BaseLayout.astro";
 import T from "../../components/T.astro";
 import { FORMS, UI } from "../../lib/application/forms.js";
@@ -18,6 +22,8 @@ export function getStaticPaths() {
 // the production build even though no page is made.
 const ApplicationForm = import.meta.env.DEV ? (await import("../../components/application/ApplicationForm.astro")).default : null;
 const { formCode } = Astro.props;
+/** Cloudflare's public Turnstile test site key (always passes). Never a real key here. */
+const TURNSTILE_TEST_SITEKEY = "1x00000000000000000000AA";
 const form = FORMS[formCode];
 const states = [
 	["기본: 모두 열림 · Open Field 전", ""],
@@ -32,24 +38,36 @@ const states = [
 
 <BaseLayout title={`${form.en} · local preview`} noindex analytics={false} defaultLang="ko">
 	<main class="k-page apply-preview">
-		<p class="preview-banner" role="note"><T en={UI.previewBanner.en} ko={UI.previewBanner.ko} /></p>
+		<p class="preview-banner" role="note" data-banner="preview"><T en={UI.previewBanner.en} ko={UI.previewBanner.ko} /></p>
+		<p class="preview-banner" role="note" data-banner="server" hidden><T en={UI.localServerBanner.en} ko={UI.localServerBanner.ko} /></p>
 		<details class="preview-tools">
 			<summary>미리보기 전환 (로컬 전용)</summary>
 			<p>양식:
 				{Object.values(FORMS).map((f) => <a href={`/apply-preview/${f.slug}/`} aria-current={f.code === formCode ? "page" : undefined}>{f.ko}</a>)}
 			</p>
-			<p>상태:
+			<p data-preview-states>상태:
 				{states.map(([label, query]) => <a href={`/apply-preview/${form.slug}/${query}`}>{label}</a>)}
 			</p>
 		</details>
 		<h1 class="k-h1 apply-title"><T en={form.en} ko={form.ko} /></h1>
-		{ApplicationForm && <ApplicationForm formCode={formCode} season={recruitment.season} />}
+		{ApplicationForm && <ApplicationForm formCode={formCode} season={recruitment.season} turnstileSitekey={TURNSTILE_TEST_SITEKEY} />}
 	</main>
 </BaseLayout>
+
+<script>
+	// Server mode (through the local Worker): the other banner, and no URL state switches.
+	document.addEventListener("kicks-application-mode", (e) => {
+		if ((e as CustomEvent).detail !== "server") return;
+		document.querySelector<HTMLElement>('[data-banner="preview"]')!.hidden = true;
+		document.querySelector<HTMLElement>('[data-banner="server"]')!.hidden = false;
+		document.querySelector<HTMLElement>("[data-preview-states]")!.hidden = true;
+	});
+</script>
 
 <style>
 	.apply-preview { padding-bottom: 64px; display: grid; gap: 20px; max-width: 808px; }
 	.apply-title { font-size: 2rem; }
+	.preview-banner[hidden], [data-preview-states][hidden] { display: none; }
 	.preview-banner { margin: 0; padding: 10px 14px; background: #fff4d6; border: 1px solid #e2c36b; font-size: 0.88rem; font-weight: 600; }
 	.preview-tools { font-size: 0.82rem; color: var(--k-muted); }
 	.preview-tools summary { cursor: pointer; }
