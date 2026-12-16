@@ -1,0 +1,111 @@
+---
+// One application question, in both languages (T.astro), for the local preview form.
+// Inputs are drawn once and only their labels come in two languages, so switching
+// EN / 한 never touches what has been typed. Inputs carry no autocomplete and the
+// form never submits anywhere (see ApplicationForm.astro).
+import T from "../T.astro";
+import { OPTIONS, UI, TEAM_CLOSED_NOTE, RETURNING_OPINION_NOTE } from "../../lib/application/forms.js";
+
+interface Props {
+	question: any;
+	/** Added to element ids when the same question is drawn twice (Open Field before/after). */
+	suffix?: string;
+	/** "before" | "after" for the two Open Field variants. */
+	phase?: string;
+	years?: number[];
+}
+
+const { question: q, suffix = "", phase, years = [] } = Astro.props;
+const base = `aq-${q.id}${suffix}`;
+const options = q.options ? OPTIONS[q.options] : [];
+const errId = `${base}-err`;
+const describedBy = errId;
+const isGroup = ["single", "multi", "graduation", "korean_name"].includes(q.type);
+const Wrapper = isGroup ? "fieldset" : "div";
+---
+
+{q.id === "previous_satisfaction" && <T as="p" class="app-note app-note--box" en={RETURNING_OPINION_NOTE.en} ko={RETURNING_OPINION_NOTE.ko} />}
+<Wrapper
+	class="app-q"
+	data-q={q.id}
+	data-type={q.type}
+	data-required={q.required ? "1" : undefined}
+	data-show-if={q.showIf}
+	data-phase={phase}
+	data-max={q.maxChars}
+	data-options={q.options}
+>
+	{isGroup ? (
+		<legend class="app-label">
+			<T en={q.en} ko={q.ko} />
+			<span class="app-req">{q.required ? <T en={UI.required.en} ko={UI.required.ko} /> : <T en={UI.optional.en} ko={UI.optional.ko} />}</span>
+		</legend>
+	) : (
+		<label class="app-label" for={base}>
+			<T en={q.en} ko={q.ko} />
+			<span class="app-req">{q.required ? <T en={UI.required.en} ko={UI.required.ko} /> : <T en={UI.optional.en} ko={UI.optional.ko} />}</span>
+		</label>
+	)}
+	{q.helpEn && <T as="p" class="app-help" en={q.helpEn} ko={q.helpKo} />}
+
+	{q.type === "korean_name" && (
+		<div class="app-row">
+			<input id={base} class="app-input" type="text" autocomplete="off" spellcheck="false" data-field="text" aria-describedby={describedBy} />
+			<label class="app-check"><input type="checkbox" data-field="na" /><T en={UI.notApplicable.en} ko={UI.notApplicable.ko} /></label>
+		</div>
+	)}
+
+	{(q.type === "text" || q.type === "email") && (
+		<input id={base} class="app-input" type={q.type === "email" ? "email" : "text"} inputmode={q.type === "email" ? "email" : undefined} autocomplete="off" spellcheck={q.type === "email" ? "false" : undefined} data-field="text" aria-describedby={describedBy} />
+	)}
+
+	{q.type === "longtext" && <textarea id={base} class="app-input app-textarea" rows="5" autocomplete="off" data-field="text" aria-describedby={describedBy}></textarea>}
+
+	{q.maxChars && q.type !== "email" && <p class="app-count" aria-hidden="true"><span data-count>0</span> / {q.maxChars}</p>}
+
+	{(q.type === "single" || q.type === "multi") && (
+		<div class={`app-options${options.length > 4 ? " app-options--grid" : ""}`}>
+			{options.map((opt) => (
+				<label class="app-option" data-option={opt.code}>
+					<input type={q.type === "single" ? "radio" : "checkbox"} name={`${base}-choice`} value={opt.code} data-field="choice" aria-describedby={errId} />
+					<span class="app-option-text">
+						<T en={opt.en} ko={opt.ko} />
+						{opt.descEn && <T as="small" class="app-option-desc" en={opt.descEn} ko={opt.descKo} />}
+						{q.teamChoice && <T as="small" class="app-team-closed" en={TEAM_CLOSED_NOTE.en} ko={TEAM_CLOSED_NOTE.ko} />}
+					</span>
+				</label>
+			))}
+		</div>
+	)}
+
+	{options.some((opt) => opt.other) && (
+		<div class="app-other" data-other hidden>
+			<label class="app-sublabel" for={`${base}-other`}><T en={UI.otherDetail.en} ko={UI.otherDetail.ko} /></label>
+			<input id={`${base}-other`} class="app-input" type="text" autocomplete="off" data-field="other" />
+			<p class="app-count" aria-hidden="true"><span data-count-other>0</span> / 200</p>
+		</div>
+	)}
+
+	{q.type === "graduation" && (
+		<div class="app-grad">
+			<div class="app-options app-options--terms">
+				{OPTIONS.term.map((opt) => (
+					<label class="app-option">
+						<input type="radio" name={`${base}-term`} value={opt.code} data-field="term" aria-describedby={errId} />
+						<span class="app-option-text"><T en={opt.en} ko={opt.ko} /></span>
+					</label>
+				))}
+			</div>
+			<div class="app-year" data-year-box>
+				<label class="app-sublabel" for={`${base}-year`}><T en={UI.year.en} ko={UI.year.ko} /></label>
+				<select id={`${base}-year`} class="app-input app-select" data-field="year" aria-describedby={errId}>
+					<option value="">—</option>
+					{years.map((y) => <option value={String(y)}>{y}</option>)}
+				</select>
+			</div>
+			<div data-exchange-note hidden><T as="p" class="app-note" en={q.noteEn} ko={q.noteKo} /></div>
+		</div>
+	)}
+
+	<p class="app-error" id={errId} data-error hidden></p>
+</Wrapper>
