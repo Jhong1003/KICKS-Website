@@ -1541,16 +1541,28 @@ CSS framework, restyle components, or change the color palette
 ## Commits
 
 Everything that lands on `main` must show as **Verified** on GitHub under
-Jhong1003. Never push straight to `main`; instead:
+Jhong1003. Never push straight to `main`. Claude Code runs the Git and GitHub
+steps itself (`git`, `gh`, signed in as Jhong1003), each only after the owner
+approves it:
 
 1. Commit on a branch as **Jihwan Hong
    <330735776+Jhong1003@users.noreply.github.com>**, and only him. Branch commits are **unsigned** (`git config --local
    commit.gpgsign false` first): a signing key that isn't on the Jhong1003
    account would make GitHub label them "Unverified".
-2. Push the branch and stop there. **The owner opens the pull request and
-   squash-merges it** ("Squash and merge"). GitHub signs the squash commit
-   itself, so `main` gets one Verified commit merged by Jhong1003. Delete the
-   branch afterwards.
+2. Show the owner the final diff and the test and build results first.
+   **Commit, push and opening the pull request go ahead together on one
+   approval.** The PR title and body say what changed and how it was
+   verified, nothing else.
+3. **Merging needs its own approval, and merging is deploying**: Cloudflare
+   Workers Builds deploys every push to `main` to the live site, and there is
+   no branch protection or PR CI. Say so when asking. Right before merging,
+   check that the PR's head is exactly the code that was approved and that
+   the tests and `npm run build` pass on it. Then squash-merge
+   (`gh pr merge --squash` with an explicit subject and body), so GitHub signs
+   the squash commit and `main` gets one Verified commit merged by Jhong1003.
+   Delete the branch afterwards.
+4. After merging, check the Workers Builds result on the merge commit and that
+   the live site works, and report both.
 
 **Jihwan is the only name on the work.** Commit messages, PR titles and
 descriptions, and squash-merge messages carry no co-author trailers, session
