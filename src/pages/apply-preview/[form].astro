@@ -40,10 +40,14 @@ const states = [
 ];
 ---
 
-<BaseLayout title={`${form.en} · local preview`} noindex analytics={false} defaultLang="ko">
+<BaseLayout title={`${form.en} · ${MEMBERS_TEST_BUILD ? "test environment" : "local preview"}`} noindex analytics={false} defaultLang="ko">
 	<main class="k-page apply-preview">
-		<p class="preview-banner" role="note" data-banner="preview"><T en={UI.previewBanner.en} ko={UI.previewBanner.ko} /></p>
-		<p class="preview-banner" role="note" data-banner="server" hidden><T en={UI.localServerBanner.en} ko={UI.localServerBanner.ko} /></p>
+		{MEMBERS_TEST_BUILD
+			? <p class="preview-banner" role="note" data-banner="test"><T en={UI.testEnvBanner.en} ko={UI.testEnvBanner.ko} /></p>
+			: <Fragment>
+				<p class="preview-banner" role="note" data-banner="preview"><T en={UI.previewBanner.en} ko={UI.previewBanner.ko} /></p>
+				<p class="preview-banner" role="note" data-banner="server" hidden><T en={UI.localServerBanner.en} ko={UI.localServerBanner.ko} /></p>
+			</Fragment>}
 		{!MEMBERS_TEST_BUILD && <details class="preview-tools">
 			<summary>미리보기 전환 (로컬 전용)</summary>
 			<p>양식:
@@ -60,10 +64,13 @@ const states = [
 
 <script>
 	// Server mode (through the local Worker): the other banner, and no URL state switches.
+	// The test environment has only its own banner, so there is nothing to switch there.
 	document.addEventListener("kicks-application-mode", (e) => {
 		if ((e as CustomEvent).detail !== "server") return;
-		document.querySelector<HTMLElement>('[data-banner="preview"]')!.hidden = true;
-		document.querySelector<HTMLElement>('[data-banner="server"]')!.hidden = false;
+		const preview = document.querySelector<HTMLElement>('[data-banner="preview"]');
+		const server = document.querySelector<HTMLElement>('[data-banner="server"]');
+		if (preview) preview.hidden = true;
+		if (server) server.hidden = false;
 		const states = document.querySelector<HTMLElement>("[data-preview-states]");
 		if (states) states.hidden = true;
 	});
