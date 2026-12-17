@@ -1541,8 +1541,8 @@ CSS framework, restyle components, or change the color palette
 ## Commits
 
 Everything that lands on `main` must show as **Verified** on GitHub under
-Jhong1003. Never push straight to `main`. Claude Code runs the Git and GitHub
-steps itself (`git`, `gh`, signed in as Jhong1003), each only after the owner
+Jhong1003. Never push straight to `main`. The Git and GitHub steps are run for
+the owner (`git`, `gh`, signed in as Jhong1003), each only after the owner
 approves it:
 
 1. Commit on a branch as **Jihwan Hong
