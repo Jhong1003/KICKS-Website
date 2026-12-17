@@ -92,7 +92,7 @@ await check("a child gets only the allowed variables (no GitHub, cloud or sessio
 
 console.log("Part 1: server functions on wrangler's local D1");
 try {
-	await check("migrations 0001 + 0002 applied; members tables there; foreign keys on", async () => {
+	await check("migrations applied; members tables there; foreign keys on", async () => {
 		const names = (await db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table', 'trigger')").all()).results.map((r) => r.name);
 		for (const t of ["members", "deletion_ledger", ...ALL_TABLES, "recruitment_settings", "recruitment_windows", "form_versions", "form_active", "form_versions_no_update", "form_versions_no_delete"]) assert.ok(names.includes(t), t);
 		assert.equal((await db.prepare("PRAGMA foreign_keys").first()).foreign_keys, 1);
@@ -200,6 +200,19 @@ try {
 		assert.equal(res.status, 200);
 		assert.deepEqual((await send(b2)).data, data);
 		assert.equal(await count("submissions") - before, 2);
+	});
+	await check("two first registrations at once on wrangler's D1: one president, one state row, the other nothing", async () => {
+		const { runRecovery, loadOperator } = await import("../src/lib/members/recovery.js");
+		const before = await count("members");
+		const go = async (who) => runRecovery(db, { opId: crypto.randomUUID().replaceAll("-", ""), kind: "bootstrap", name: `Test ${who}` },
+			{ operator: await loadOperator(db, `${who}@example.test`), email: `${who}@example.test`, current: S });
+		const out = await Promise.all(["race-a", "race-b", "race-c"].map(go));
+		assert.equal(out.filter((o) => o.status === "applied").length, 1, JSON.stringify(out.map((o) => o.status)));
+		assert.ok(out.every((o) => ["applied", "stale", "initialized"].includes(o.status)), JSON.stringify(out.map((o) => o.status)));
+		assert.equal(await count("members") - before, 1);
+		assert.equal(await count("recovery_state"), 1);
+		assert.equal(await count("op_guards"), 0);
+		assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM role_grants WHERE role = 'H'").first()).n, 1);
 	});
 } finally {
 	await proxy.dispose();

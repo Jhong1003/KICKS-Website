@@ -24,9 +24,17 @@
 // The president's staff operations (/api/members/admin/*, functions/api/members-admin.js)
 // and the address check (/api/recruit/admin/whoami) run here the same way, with the same
 // stand-in sign-in.
+//
+// The first president and recovery (/api/members/recovery/*, functions/api/
+// members-recovery.js) and the address claim (/api/recruit/admin/claim) run here too,
+// with the same stand-in sign-in. The deploy variable MEMBERS_RECOVERY_UNTIL has a
+// stand-in of its own here and only here: the cookie `kicks-local-recovery-until` (a UTC
+// time, set by the local recovery page's "시험: 복구 경로 열기"). No cookie = closed,
+// exactly as live without the variable; the same 24-hour limit applies to it.
 import { handleRecruit } from "../functions/api/recruit.js";
 import { handleRecruitAdmin } from "../functions/api/recruit-admin.js";
 import { handleMembersAdmin, handleWhoami } from "../functions/api/members-admin.js";
+import { handleMembersRecovery, handleClaim } from "../functions/api/members-recovery.js";
 import recruitment from "../src/data/recruitment.json";
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
@@ -52,11 +60,20 @@ function localSignIn(request) {
 	return code === "NONE" ? null : `${code.toLowerCase()}@example.test`;
 }
 
+/** The stand-in for MEMBERS_RECOVERY_UNTIL (undefined = closed). */
+function localRecoveryUntil(request) {
+	return /(?:^|;\s*)kicks-local-recovery-until=([0-9T:.\-Z]{1,30})(?:;|$)/.exec(request.headers.get("Cookie") ?? "")?.[1];
+}
+
 export default {
 	async fetch(request, env) {
 		const url = new URL(request.url);
 		if (!LOOPBACK.has(url.hostname)) return new Response("local test only", { status: 403 });
 		if (url.pathname.startsWith("/api/members/admin/")) return handleMembersAdmin(request, env, { signedInEmail: localSignIn, roleSeason: recruitment.season });
+		if (url.pathname.startsWith("/api/members/recovery/")) {
+			return handleMembersRecovery(request, env, { signedInEmail: localSignIn, roleSeason: recruitment.season, recoveryUntil: localRecoveryUntil(request) });
+		}
+		if (url.pathname === "/api/recruit/admin/claim") return handleClaim(request, env, { signedInEmail: localSignIn, recoveryUntil: localRecoveryUntil(request) });
 		if (url.pathname === "/api/recruit/admin/whoami") return handleWhoami(request, env, { signedInEmail: localSignIn });
 		if (url.pathname.startsWith("/api/recruit/admin/")) return handleRecruitAdmin(request, env, { signedInEmail: localSignIn, roleSeason: recruitment.season });
 		if (url.pathname.startsWith("/api/recruit/")) return handleRecruit(request, env, { verifyTurnstile: standInTurnstile });

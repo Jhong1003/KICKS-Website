@@ -380,6 +380,56 @@ keeps the original `done_at`/`done_by` and records the reapply in the audit log)
   (`MEMBERS_TARGET`). Tests: `node --test tests/members-authz.test.mjs` (made-up
   people only).
 
+### First president and recovery (local only, not live)
+
+How the members database gets its first president, and what happens if no usable
+president is left. **Only on this computer**: no route on the live Worker, no Access
+app, no deploy variable, no live members database.
+
+- Tables [migrations-members/0007_recovery.sql](migrations-members/0007_recovery.sql)
+  (0001–0005 unchanged; 0006 is kept for the receipt e-mail): `recovery_state` (one row:
+  set up when, the one recovery operator, `needs_recovery_since`), `recovery_operations`
+  + `recovery_evidence` + `recovery_op_steps` (kept for good: kind, operator, target,
+  reason code, evidence codes, presidents left, no address or free text),
+  `recovery_claims` (SHA-256 of a new address its owner signed in with, used once),
+  `recovery_signins` (a usable president signed in while recovery was needed, with the id
+  of the address row used: it counts only while that row is live).
+- Rules [src/lib/members/recovery.js](src/lib/members/recovery.js), API
+  [functions/api/members-recovery.js](functions/api/members-recovery.js)
+  (`/api/members/recovery/state`, `op`): **closed unless opened** — it answers like a
+  missing path unless `MEMBERS_RECOVERY_UNTIL` is a time ahead and at most 24 hours
+  ahead. Sign-in is its own Access app (`RECOVERY_ACCESS_AUD`, refused if missing or the
+  same as the staff or recruiting app's); no role in authz.js opens it, the vice
+  president included. `bootstrap` runs once: the signed-in person
+  becomes this semester's president and the operator, refused once set up or where an H
+  was ever granted; any later "no president" goes through recovery. After that only the
+  operator, at that exact live address, gets anything, and never on their own member
+  (their own H goes only through an ordinary staff operation): `grant_h` (an existing active member, nothing else changes), `revoke_h` (keeps the
+  last usable president), `lockout` (may take the last one: then recovery is needed),
+  `email` (same person, new address: the owner first presses 복구용 새 이메일 확인 on the
+  recruiting page while signed in with it, valid 30 minutes by the database clock; two different kinds of
+  evidence; old addresses removed, member id, roles and history kept, never restores a
+  revoked role), `resume` (only after a usable president pressed 로그인 확인 보내기 on the
+  recruiting page after the lockout). Reasons: unreachable, lost_email, compromised,
+  no_successor; evidence: in_person, video_call, club_channel, staff_confirm (one, two
+  for e-mail). Every operation is one batch with guards re-checked inside it, an
+  operation id (same request = same answer) and ids-only audit rows.
+- While recovery is needed, `/api/members/admin/*` (except `signin-check`) and
+  `/api/recruit/admin/*` answer 503 `recovery_needed` for everyone, and a staff operation
+  already under way is stopped inside its batch; public pages, league and finance are
+  untouched. Two recruiting paths stay: `claim` (part of recovery, only while the path is
+  open) and `whoami` (reads nothing, shows the caller's own address). A recruiting write
+  already past its check when a lockout lands is not stopped inside its batch.
+- Page [src/pages/admin/recovery/[...page].astro](src/pages/admin/recovery/[...page].astro):
+  `astro dev` only, Korean, for a phone, every action on a second tap. `node
+  d1/recruit_dev.mjs` adds `OP` as the operator (the made-up staff are put in directly,
+  so the database is marked as set up); the page's test switch sets the cookie
+  `kicks-local-recovery-until`, which only the local Worker reads.
+- Tests: `node --test tests/members-recovery.test.mjs`; `PLAYWRIGHT_MODULE=<playwright
+  index.mjs> node tests/members-recovery.browser.mjs` (wipes its state); two first
+  registrations at once in `node d1/recruit_concurrency_test.mjs`. Not checked: real
+  Access, the live D1, session revocation.
+
 ### SP27 application forms (local preview only, Application A)
 
 The four application forms (new / returning × player / manager, 18+1 / 14+1 / 12 / 14

@@ -44,6 +44,16 @@ export function getStaticPaths() {
 		</div>
 		<p class="ra-me" id="ra-me"></p>
 		<p class="ra-error" id="ra-error" role="alert" hidden></p>
+		<section class="ra-recover" id="ra-recover" hidden>
+			<p>회장이라면 운영진 로그인으로 들어왔다는 기록을 남겨 주세요. 복구 담당자가 이 기록을 확인한 뒤에 화면이 다시 열립니다. 권한은 바뀌지 않습니다.</p>
+			<button type="button" id="ra-signin-check">로그인 확인 보내기</button>
+			<p class="ra-msg" id="ra-signin-msg" role="status"></p>
+		</section>
+		<section class="ra-recover" id="ra-claim" hidden>
+			<p>이메일 복구 중이라면, 새 이메일로 로그인한 지금 이 주소를 확인해 두세요. 30분 동안 한 번 쓸 수 있습니다. 권한은 바뀌지 않습니다.</p>
+			<button type="button" id="ra-claim-send">복구용 새 이메일 확인</button>
+			<p class="ra-msg" id="ra-claim-msg" role="status"></p>
+		</section>
 
 		<div id="ra-body" hidden>
 			<div class="ra-tabs" role="tablist">
@@ -205,7 +215,8 @@ export function getStaticPaths() {
 	    not_found: "찾을 수 없습니다. 이미 삭제되었을 수 있습니다.",
 	    unavailable: "서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.",
 	    bad_request: "요청이 올바르지 않습니다.",
-	    no_server: "로컬 모집 서버가 실행 중이 아닙니다. node d1/recruit_dev.mjs로 시작한 주소에서 열어 주세요."
+	    no_server: "로컬 모집 서버가 실행 중이 아닙니다. node d1/recruit_dev.mjs로 시작한 주소에서 열어 주세요.",
+	    recovery_needed: "복구가 필요한 상태라 운영진 화면이 잠겨 있습니다. 복구 담당자가 복구를 마치면 다시 열립니다."
 	  };
 	  const $ = (id) => document.getElementById(id);
 	  function el(tag, props = {}, ...kids) {
@@ -261,6 +272,9 @@ export function getStaticPaths() {
 	  async function start() {
 	    const r = await api(`me?season=${encodeURIComponent(season)}`);
 	    $("ra-body").hidden = !r.body.ok;
+	    $("ra-recover").hidden = r.body.code !== "recovery_needed";
+	    // The claim belongs to the recovery path, so it stays offered while recovery is needed.
+	    $("ra-claim").hidden = r.body.code !== "no_permission" && r.body.code !== "recovery_needed";
 	    if (!r.body.ok) return showError(r.body.code);
 	    showError(null);
 	    me = r.body;
@@ -284,6 +298,12 @@ export function getStaticPaths() {
 	    if (!editForm.options.length) editForm.append(...FORMS.map((f) => el("option", { value: f, text: FORM_LABEL[f] })));
 	    await loadStatus();
 	  }
+	  $("ra-claim-send").addEventListener("click", async () => {
+	    const r = await api("claim", {});
+	    $("ra-claim-msg").textContent = r.body.ok ? `확인했습니다: ${r.body.email} (30분 안에 복구 담당자에게 알려 주세요)`
+	      : r.status === 404 ? "지금은 복구 경로가 열려 있지 않습니다. 복구 담당자에게 문의해 주세요."
+	      : r.body.code === "used" ? "이미 복구에 쓴 이메일입니다." : msgFor(r.body.code);
+	  });
 	  $("ra-season").addEventListener("change", (e) => {
 	    season = e.target.value;
 	    start();
@@ -1162,6 +1182,13 @@ export function getStaticPaths() {
 	    }
 	  }
 	  const newOpId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+	  // Recovery needed: a president leaves a sign-in record (grants nothing).
+	  $("ra-signin-check").addEventListener("click", async () => {
+	    const r = await call("signin-check", {});
+	    $("ra-signin-msg").textContent = r.body.ok
+	      ? (r.body.recorded ? "기록했습니다. 복구 담당자에게 알려 주세요." : "지금은 복구가 필요한 상태가 아니라 기록하지 않았습니다.")
+	      : (CODE_TEXT[r.body.code] ?? `오류가 났습니다 (${r.body.code}).`);
+	  });
 	  // A request whose answer never came keeps its operation id, per content, until a clear
 	  // answer arrives: pressing the same button again sends the same operation. One
 	  // operation at a time.
@@ -1331,6 +1358,8 @@ export function getStaticPaths() {
 	.ra-me, .ra-note, .ra-small { color: var(--k-muted); font-size: 0.85rem; }
 	.ra-error { margin: 16px 0; padding: 14px; border: 1px solid #e0b4b4; background: #fff6f6; color: #8a1f1f; }
 	.ra-msg { min-height: 1.2em; font-size: 0.9rem; }
+	.ra-recover { margin: 0 0 16px; padding: 14px; border: 1px solid var(--k-line); }
+	.ra-recover button { min-height: 44px; padding: 0 16px; font: inherit; }
 	.ra-tabs { position: sticky; top: 0; z-index: 5; display: flex; margin: 10px 0; border-bottom: 1px solid var(--k-line); background: #fff; }
 	.ra-tabs button { flex: 1; min-height: 46px; border: 0; border-bottom: 2px solid transparent; background: none; font: inherit; font-weight: 600; color: var(--k-muted); cursor: pointer; }
 	.ra-tabs button[aria-selected="true"] { border-bottom-color: var(--k-olive); color: var(--k-ink); }
