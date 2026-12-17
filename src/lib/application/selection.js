@@ -16,7 +16,9 @@
 //     the application, and only after a final "accept";
 //   * contact records: EB or that contact person — when, who, kind and status, no text.
 // Nothing adds, averages, weights or ranks scores, and nothing decides a result; the
-// waiting list has no order. Returning players' opinions are never read here.
+// waiting list has no order. Returning players' opinions are never read here. A withdrawn
+// application or a live duplicate (Admin-3) takes no new evaluation or selection record —
+// checked before and again inside the INSERT/UPDATE; earlier records stay as they are.
 // Every write is one batch: it claims a fresh write_id, stamps it on what it really
 // changed, and the audit row (ids and action codes only, never text) is added only where
 // that write_id landed. A screen's old view never overwrites a newer one (`rev` for an
@@ -52,6 +54,17 @@ export async function applicationTracks(db, season, submissionId) {
 		(SELECT group_concat(track) FROM (SELECT track FROM selection_tracks t WHERE t.submission_id = s.submission_id ORDER BY track)) AS tracks
 		FROM submissions s WHERE s.submission_id = ?1 AND s.season = ?2`).bind(submissionId, season).first();
 	return row ? { form: row.form_code, tracks: row.tracks ? row.tracks.split(",") : [] } : null;
+}
+
+/** SQL: the application (parameter `p`) is neither withdrawn nor a live duplicate (Admin-3, 0004). */
+const takesRecords = (p) => `NOT EXISTS (SELECT 1 FROM withdrawals WHERE submission_id = ${p})
+	AND NOT EXISTS (SELECT 1 FROM submission_links WHERE duplicate_id = ${p} AND unlinked_at IS NULL)`;
+
+/** "withdrawn" | "merged" | null — why an application takes no new evaluation or selection record. */
+export async function closedReason(db, submissionId) {
+	const r = await db.prepare(`SELECT EXISTS (SELECT 1 FROM withdrawals WHERE submission_id = ?1) AS w,
+		EXISTS (SELECT 1 FROM submission_links WHERE duplicate_id = ?1 AND unlinked_at IS NULL) AS m`).bind(submissionId).first();
+	return r.w ? "withdrawn" : r.m ? "merged" : null;
 }
 
 /** May this actor record contacts / answers for this application (EB, or a contact task covering it)? */
@@ -228,6 +241,8 @@ export async function saveOwnEvaluation(db, { actor, roleSeason, season, submiss
 	const note = cleanOverall(overall);
 	if (!clean || !note.ok) return { status: "invalid" };
 	if (submit && !clean.complete) return { status: "incomplete" };
+	const closed = await closedReason(db, submissionId);
+	if (closed) return { status: closed };
 	const existing = await db.prepare("SELECT evaluation_id, state, rev FROM evaluations WHERE submission_id = ?1 AND track = ?2 AND kind = ?3 AND evaluator = ?4")
 		.bind(submissionId, track, kind, actor.memberId).first();
 	if (existing && existing.state !== "draft") return { status: "locked" };
@@ -238,11 +253,11 @@ export async function saveOwnEvaluation(db, { actor, roleSeason, season, submiss
 	const live = evaluatorLive("?7", "?8", "?9");
 	const write = existing
 		? db.prepare(`UPDATE evaluations SET state = ?2, overall = ?3, rev = rev + 1, updated_at = ?4, write_id = ?5
-			WHERE evaluation_id = ?1 AND state = 'draft' AND rev = ?6 AND evaluator = ?7 AND ${live}`)
+			WHERE evaluation_id = ?1 AND state = 'draft' AND rev = ?6 AND evaluator = ?7 AND ${live} AND ${takesRecords("?9")}`)
 			.bind(id, state, note.value, at, w, rev, actor.memberId, roleSeason, submissionId)
 		: db.prepare(`INSERT INTO evaluations (evaluation_id, submission_id, track, kind, evaluator, criteria_version, state, overall, rev, created_at, updated_at, write_id)
 			SELECT ?1, ?9, ?2, ?3, ?7, ?4, ?5, ?6, 1, ?10, ?10, ?11
-			WHERE ${live} AND EXISTS (SELECT 1 FROM submissions WHERE submission_id = ?9 AND season = ?12)
+			WHERE ${live} AND ${takesRecords("?9")} AND EXISTS (SELECT 1 FROM submissions WHERE submission_id = ?9 AND season = ?12)
 			AND NOT EXISTS (SELECT 1 FROM evaluations WHERE submission_id = ?9 AND track = ?2 AND kind = ?3 AND evaluator = ?7)`)
 			.bind(id, track, kind, CRITERIA_VERSION, state, note.value, actor.memberId, roleSeason, submissionId, at, w, season);
 	const results = await db.batch([
@@ -250,6 +265,8 @@ export async function saveOwnEvaluation(db, { actor, roleSeason, season, submiss
 		audit(db, w, at, actor.memberId, submit ? "evaluation.submit" : "evaluation.save", "evaluation", id, "evaluations"),
 	]);
 	if (results[1].meta?.changes !== 1) {
+		const nowClosed = await closedReason(db, submissionId);
+		if (nowClosed) return { status: nowClosed };
 		const still = assignedTo(actor, submissionId) && !!(await db.prepare(`SELECT 1 AS x WHERE ${evaluatorLive("?1", "?2", "?3")}`).bind(actor.memberId, roleSeason, submissionId).first());
 		return { status: still ? "stale" : "forbidden" };
 	}
@@ -383,6 +400,8 @@ export async function recordSelection(db, { actor, roleSeason, season, submissio
 	else if (kind === "final") allowed = can(actor, "selection.finalize");
 	else allowed = coversContact(actor, "selection.response.write", submissionId, [track]);
 	if (!allowed) return { status: "forbidden" };
+	const closed = await closedReason(db, submissionId);
+	if (closed) return { status: closed };
 	const last = "COALESCE((SELECT MAX(record_id) FROM selection_records WHERE submission_id = ?1 AND track = ?2), 0)";
 	const accepted = `(SELECT value FROM selection_records WHERE submission_id = ?1 AND track = ?2 AND kind = 'final' ORDER BY record_id DESC LIMIT 1) = 'accept'`;
 	if (kind === "response" && !(await db.prepare(`SELECT 1 AS x WHERE ${accepted}`).bind(submissionId, track).first())) return { status: "not_accepted" };
@@ -392,11 +411,11 @@ export async function recordSelection(db, { actor, roleSeason, season, submissio
 	const r = await db.batch([
 		claim(db, w, at),
 		db.prepare(`INSERT INTO selection_records (submission_id, track, kind, value, at, by, write_id)
-			SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE ${last} = ?8 AND ?9 IS NOT NULL AND EXISTS (SELECT 1 FROM submissions WHERE submission_id = ?1)
+			SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE ${last} = ?8 AND ?9 IS NOT NULL AND ${takesRecords("?1")} AND EXISTS (SELECT 1 FROM submissions WHERE submission_id = ?1)
 			${kind === "response" ? ` AND ${accepted}` : ""}${leadLive}`)
 			.bind(submissionId, track, kind, value, at, actor.memberId, w, seen, roleSeason),
 		audit(db, w, at, actor.memberId, `selection.${kind}`, "application", submissionId, "selection_records"),
 	]);
 	if (r[1].meta?.changes === 1) return { status: "saved" };
-	return { status: "stale" };
+	return { status: (await closedReason(db, submissionId)) ?? "stale" };
 }

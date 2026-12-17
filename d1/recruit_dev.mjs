@@ -21,6 +21,8 @@
 // page): made-up members <code>@example.test with roles for the recruiting semester.
 // Admin-2: EV is a match manager to name as an evaluator; MD leads the player and Club
 // proposals.
+// Admin-3: IN may enter player applications by hand (intake task); WD may record a
+// player applicant's withdrawal (withdrawal task).
 import { spawn, execFileSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { checkLocalOnly, RECRUIT_TARGET, RECRUIT_ENV, RECRUIT_LOCAL_ARGS, recruitDevArgs } from "./local_guard.mjs";
@@ -44,6 +46,8 @@ const LOCAL_PEOPLE = Object.freeze({
 	PR: { roles: ["PR"] },
 	CT: { roles: ["CL"], contact: "club" },
 	EV: { roles: ["MM"] },
+	IN: { roles: ["CL"], task: ["intake", "player"] },
+	WD: { roles: ["MM"], task: ["withdrawal", "player"] },
 	MEMBER: { roles: [] },
 	OLD: { roles: ["V"], inactive: true },
 });
@@ -62,6 +66,7 @@ async function seedLocalPeople(db, season) {
 		await run(createMember({ memberId, displayName: `Test ${code}`, email: `${code.toLowerCase()}@example.test`, season, by: "setup", at, writeId: wid() }));
 		for (const role of p.roles) await run(grantRole({ memberId, season, role, by: "setup", at, writeId: wid() }));
 		if (p.contact) await run(assign({ memberId, season, kind: "contact", scope: p.contact, by: "setup", at, writeId: wid() }));
+		if (p.task) await run(assign({ memberId, season, kind: p.task[0], scope: p.task[1], by: "setup", at, writeId: wid() }));
 		if (p.inactive) await run(setTerm({ memberId, season, status: "inactive", from: "active", by: "setup", at, writeId: wid() }));
 		for (const track of LOCAL_LEADS[code] ?? []) {
 			await db.prepare("INSERT INTO selection_leads (member_id, season, track, assigned_at, assigned_by) VALUES (?1, ?2, ?3, ?4, 'setup')").bind(memberId, season, track, at).run();
