@@ -19,6 +19,8 @@
 // The recruiting admin page (/admin/recruitment/, Recruitment Admin-1) signs in as one
 // of LOCAL_PEOPLE through the local Worker's stand-in (switcher at the top of the
 // page): made-up members <code>@example.test with roles for the recruiting semester.
+// Admin-2: EV is a match manager to name as an evaluator; MD leads the player and Club
+// proposals.
 import { spawn, execFileSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { checkLocalOnly, RECRUIT_TARGET, RECRUIT_ENV, RECRUIT_LOCAL_ARGS, recruitDevArgs } from "./local_guard.mjs";
@@ -41,9 +43,12 @@ const LOCAL_PEOPLE = Object.freeze({
 	TR: { roles: ["TR"] },
 	PR: { roles: ["PR"] },
 	CT: { roles: ["CL"], contact: "club" },
+	EV: { roles: ["MM"] },
 	MEMBER: { roles: [] },
 	OLD: { roles: ["V"], inactive: true },
 });
+/** Admin-2: the board member leading each track's proposals (named by H/V on the page too). */
+const LOCAL_LEADS = Object.freeze({ MD: ["player", "club"] });
 
 /** Puts LOCAL_PEOPLE in the members tables (skips anyone already there). */
 async function seedLocalPeople(db, season) {
@@ -58,6 +63,9 @@ async function seedLocalPeople(db, season) {
 		for (const role of p.roles) await run(grantRole({ memberId, season, role, by: "setup", at, writeId: wid() }));
 		if (p.contact) await run(assign({ memberId, season, kind: "contact", scope: p.contact, by: "setup", at, writeId: wid() }));
 		if (p.inactive) await run(setTerm({ memberId, season, status: "inactive", from: "active", by: "setup", at, writeId: wid() }));
+		for (const track of LOCAL_LEADS[code] ?? []) {
+			await db.prepare("INSERT INTO selection_leads (member_id, season, track, assigned_at, assigned_by) VALUES (?1, ?2, ?3, ?4, 'setup')").bind(memberId, season, track, at).run();
+		}
 	}
 }
 const [command = "start", ...args] = process.argv.slice(2);

@@ -103,7 +103,7 @@ async function http(db, req, deps = { verifyTurnstile: verifier() }) {
 
 test("0002 leaves the members tables (0001) exactly as they were", () => {
 	const objects = (raw) => raw.prepare("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name").all().map((r) => ({ ...r }));
-	const before = objects(openRaw(":memory:", 1)), after = objects(openRaw());
+	const before = objects(openRaw(":memory:", 1)), after = objects(openRaw(":memory:", 2)); // 0001 + 0002 only (0003 is checked in recruit-selection.test.mjs)
 	const names = new Set(before.map((r) => r.name));
 	assert.deepEqual(after.filter((r) => names.has(r.name)), before);
 	assert.deepEqual(after.filter((r) => !names.has(r.name)).map((r) => r.name).sort(), [

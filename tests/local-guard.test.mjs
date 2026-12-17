@@ -99,6 +99,8 @@ test("recruitment test config: local, 127.0.0.1 only, its own Worker and state, 
 	assert.ok(loopback > 0 && adminRoute > loopback, "admin route only after the loopback check");
 	assert.match(localWorker, /return code === "NONE" \? null : `\$\{code\.toLowerCase\(\)\}@example\.test`;/);
 	assert.match(readFileSync("d1/recruit_dev.mjs", "utf8"), /email: `\$\{code\.toLowerCase\(\)\}@example\.test`/);
+	// Admin-2: the made-up track leads go into the local test database only, through the same seed.
+	assert.match(readFileSync("d1/recruit_dev.mjs", "utf8"), /INSERT INTO selection_leads \(member_id, season, track, assigned_at, assigned_by\) VALUES \(\?1, \?2, \?3, \?4, 'setup'\)/);
 	assert.ok(!/recruit/.test(readFileSync("wrangler.jsonc", "utf8")));
 	assert.ok(!/recruit/.test(readFileSync("worker/index.js", "utf8")), "the live Worker has no /api/recruit route");
 });

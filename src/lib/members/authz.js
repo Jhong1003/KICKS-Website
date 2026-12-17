@@ -48,6 +48,13 @@ export const ACTIONS = Object.freeze({
 	"evaluations.finalize": { roles: ["H", "V"] },
 	"selection.finalize": { roles: ["H"] },
 	"selection.contact_log.write": { roles: BOARD, assignment: "contact" },
+	// Recruitment Admin-2 (PM-B): proposals come from the president and the track's lead
+	// board member (selection_leads, checked in src/lib/application/selection.js), whom the
+	// president or vice president names; the applicant's answer is recorded by EB or the
+	// contact person for that application.
+	"selection.propose": { roles: ["H"] },
+	"selection.leads.manage": { roles: ["H", "V"] },
+	"selection.response.write": { roles: BOARD, assignment: "contact" },
 	"members.register": { roles: ["H", "V"] },
 	"members.assign": { roles: ["H", "V"] },
 	"members.purge": { roles: ["H"] },
