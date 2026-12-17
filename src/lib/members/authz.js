@@ -55,6 +55,8 @@ export const ACTIONS = Object.freeze({
 	"selection.propose": { roles: ["H"] },
 	"selection.leads.manage": { roles: ["H", "V"] },
 	"selection.response.write": { roles: BOARD, assignment: "contact" },
+	// Recruitment Admin-3 (§9): the selection end date and the retention list are the president's.
+	"recruitment.retention.manage": { roles: ["H"] },
 	"members.register": { roles: ["H", "V"] },
 	"members.assign": { roles: ["H", "V"] },
 	"members.purge": { roles: ["H"] },

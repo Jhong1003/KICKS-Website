@@ -270,7 +270,7 @@ export async function submitApplication(db, body, deps = {}) {
 
 // ---- Deleting ----
 
-function deletionStatements(db, id) {
+function deletionStatements(db, id, { reapply = false } = {}) {
 	return [
 		db.prepare("INSERT OR IGNORE INTO application_deletions (submission_id) VALUES (?1)").bind(id),
 		db.prepare("DELETE FROM email_outbox WHERE submission_id = ?1").bind(id),
@@ -281,6 +281,16 @@ function deletionStatements(db, id) {
 		db.prepare("DELETE FROM evaluations WHERE submission_id = ?1").bind(id),
 		db.prepare("DELETE FROM contact_log WHERE submission_id = ?1").bind(id),
 		db.prepare("DELETE FROM selection_records WHERE submission_id = ?1").bind(id),
+		// Admin-3 records (0004). A live duplicate link pointing at this application stops a
+		// normal delete (trigger submissions_keep_linked_primary: undo the link first, so no
+		// duplicate wakes up unseen); re-applying a kept deletion after a restore removes those
+		// links too, as the live database had already done.
+		db.prepare("DELETE FROM intake_records WHERE submission_id = ?1").bind(id),
+		db.prepare("DELETE FROM answer_corrections WHERE submission_id = ?1").bind(id),
+		db.prepare("DELETE FROM withdrawals WHERE submission_id = ?1").bind(id),
+		reapply
+			? db.prepare("DELETE FROM submission_links WHERE duplicate_id = ?1 OR primary_id = ?1").bind(id)
+			: db.prepare("DELETE FROM submission_links WHERE duplicate_id = ?1 OR (primary_id = ?1 AND unlinked_at IS NOT NULL)").bind(id),
 		db.prepare("UPDATE submission_requests SET state = 'gone', payload_hash = NULL, submission_id = NULL WHERE submission_id = ?1").bind(id),
 		db.prepare("DELETE FROM submissions WHERE submission_id = ?1").bind(id),
 	];
@@ -289,17 +299,25 @@ function deletionStatements(db, id) {
 /**
  * Deletes one application and everything tied to it, in one batch: its id goes into
  * application_deletions (the id only), the pending receipt e-mail, the tracks and its
- * evaluations, contact and selection records (0003) go,
+ * evaluations, contact and selection records (0003), its intake record, corrections,
+ * withdrawal and duplicate links (0004) go,
  * its request key turns "gone" (no fingerprint, no link), and the row itself goes.
  * Server function only (no route); who may call it is the Admin page's job.
- * Returns "deleted" | "no_change" (already deleted) | "not_found" | "invalid".
+ * Returns "deleted" | "no_change" (already deleted) | "not_found" | "invalid" |
+ * "has_duplicates" (live duplicates point at it: nothing was deleted).
  */
 export async function deleteSubmission(db, submissionId) {
 	if (!ID_RE.test(submissionId ?? "")) return "invalid";
 	const row = await db.prepare(`SELECT EXISTS (SELECT 1 FROM submissions WHERE submission_id = ?1) AS live,
 		EXISTS (SELECT 1 FROM application_deletions WHERE submission_id = ?1) AS done`).bind(submissionId).first();
 	if (!row.live && !row.done) return "not_found";
-	await db.batch(deletionStatements(db, submissionId));
+	try {
+		await db.batch(deletionStatements(db, submissionId));
+	} catch (e) {
+		const linked = await db.prepare("SELECT 1 AS x FROM submission_links WHERE primary_id = ?1 AND unlinked_at IS NULL").bind(submissionId).first();
+		if (linked) return "has_duplicates";
+		throw e;
+	}
 	return row.live ? "deleted" : "no_change";
 }
 
@@ -316,7 +334,147 @@ export async function exportDeletions(db) {
 export async function reapplyDeletions(db, ids) {
 	if (!Array.isArray(ids) || !ids.every((id) => ID_RE.test(id))) throw new Error("ids");
 	for (let i = 0; i < ids.length; i += 20) {
-		await db.batch(ids.slice(i, i + 20).flatMap((id) => deletionStatements(db, id)));
+		await db.batch(ids.slice(i, i + 20).flatMap((id) => deletionStatements(db, id, { reapply: true })));
 	}
 	return { applied: ids.length };
+}
+
+// ---- Applications entered by staff (Admin-3) ----
+//
+// An approved exception (R05) or a response moved over from the backup Google Form (R06),
+// entered by H/V or a person with an intake task (checked by the caller). The general
+// switches are not touched and not consulted: a staff entry is taken while a form is
+// closed or paused; the version the screen showed must still be the active one. The same
+// request key rules as a submission (same key + same content = the same receipt; other
+// content 409; deleted 410), the same tracks and pending receipt row, and one batch with
+// the intake record. A backup response id is taken once per semester. Nothing is guessed:
+// questions the backup form did not collect are listed as such and left empty; the
+// applicant's own sending time and the form's label are kept only when known.
+
+const INTAKE_KEYS = ["idempotencyKey", "season", "form", "version", "answers", "source", "reason", "applicantConfirmed",
+	"sourceResponseId", "sourceSubmittedAt", "sourceFormLabel", "notCollected"];
+const INTAKE_FP_PREFIX = "kicks-intake-fp-v1\n";
+const NEVER_NOT_COLLECTED = new Set(["korean_name", "english_name", "email", "preferred_teams"]);
+const PRINTABLE = /^[\x20-\x7e]+$/;
+const isShortText = (v, max) => typeof v === "string" && v.trim().length > 0 && [...v].length <= max;
+
+/** null when an intake body has the right shape, otherwise a short reason. */
+export function intakeShapeProblem(body) {
+	if (!isPlainObject(body)) return "body";
+	if (Object.keys(body).some((k) => !INTAKE_KEYS.includes(k))) return "field";
+	if (typeof body.idempotencyKey !== "string" || !KEY_RE.test(body.idempotencyKey)) return "key";
+	if (typeof body.season !== "string" || !SEASON_RE.test(body.season)) return "season";
+	if (typeof body.form !== "string" || !FORM_TRACK[body.form]) return "form";
+	if (!Number.isInteger(body.version) || body.version < 1) return "version";
+	if (!isPlainObject(body.answers) || Object.keys(body.answers).length > MAX_QUESTIONS || !Object.values(body.answers).every((v) => okAnswerValue(v, 2))) return "answers";
+	if (!["exception", "backup_form"].includes(body.source)) return "source";
+	if (!isShortText(body.reason, 500)) return "reason";
+	if (typeof body.applicantConfirmed !== "boolean") return "confirmed";
+	const backup = body.source === "backup_form";
+	if (backup) {
+		if (typeof body.sourceResponseId !== "string" || body.sourceResponseId.length > 200 || !PRINTABLE.test(body.sourceResponseId)) return "response_id";
+		if (body.sourceSubmittedAt != null && (typeof body.sourceSubmittedAt !== "string" || Number.isNaN(Date.parse(body.sourceSubmittedAt)) || body.sourceSubmittedAt.length > 40)) return "submitted_at";
+		if (body.sourceFormLabel != null && !isShortText(body.sourceFormLabel, 100)) return "form_label";
+		if (body.notCollected != null && (!Array.isArray(body.notCollected) || body.notCollected.length > MAX_QUESTIONS || !body.notCollected.every((q) => typeof q === "string" && q.length <= 48))) return "not_collected";
+	} else if (body.sourceResponseId != null || body.sourceSubmittedAt != null || body.sourceFormLabel != null || (body.notCollected != null && body.notCollected.length)) {
+		return "backup_fields";
+	}
+	return null;
+}
+
+/**
+ * Save an application entered by staff. deps.actor (member id) is recorded as the person
+ * who entered it (and confirmed it, when applicantConfirmed). Returns { status, body,
+ * outcome } like submitApplication; body may carry { reference }.
+ */
+export async function submitStaffApplication(db, body, deps = {}) {
+	const random = deps.random ?? randomBytes;
+	const now = deps.now ?? (() => new Date().toISOString());
+	const by = deps.actor;
+	if (typeof by !== "string" || !by) return UNAVAILABLE("no_actor");
+	const problem = intakeShapeProblem(body);
+	if (problem) return answer(400, { ok: false, code: "bad_request", field: problem }, "bad_request");
+	const backup = body.source === "backup_form";
+
+	const keyHash = await sha256hex(body.idempotencyKey);
+	const { idempotencyKey, ...rest } = body;
+	const fp = await sha256hex(INTAKE_FP_PREFIX + canonicalJson(rest));
+	const lookup = async () => keyAnswer(await db.prepare(KEY_SQL).bind(keyHash).first(), fp);
+	const earlier = await lookup();
+	if (earlier) return earlier;
+
+	const snap = await readSnapshot(db, body.season, body.form);
+	if (!snap?.definition_json) return answer(404, { ok: false, code: "not_found" }, "not_found");
+	if (body.version !== snap.version) return CHANGED();
+	const def = JSON.parse(snap.definition_json);
+
+	// Questions the backup form did not collect: known ids, never name/e-mail/teams, and no answer given.
+	const notCollected = backup ? [...new Set(body.notCollected ?? [])] : [];
+	const ids = new Set(def.questions.map((q) => q.id));
+	if (notCollected.some((q) => !ids.has(q) || NEVER_NOT_COLLECTED.has(q) || body.answers[q] !== undefined)) {
+		return answer(422, { ok: false, code: "invalid", errors: [{ id: null, code: "not_collected_invalid" }] }, "invalid");
+	}
+	// Left out of the check altogether: some types (graduation term) are always answered on the live form.
+	const checkDef = notCollected.length ? { ...def, questions: def.questions.filter((q) => !notCollected.includes(q.id)) } : def;
+	const status = statusOf(snap);
+	const checked = validateWithDefinition(checkDef, body.answers, { season: body.season, phase: snap.open_field_phase, status });
+	if (!checked.ok) return answer(422, { ok: false, code: "invalid", errors: checked.errors.map(({ id, code, max }) => (max === undefined ? { id, code } : { id, code, max })) }, "invalid");
+	const answers = checked.data.answers;
+	const tracks = def.track === "player" ? ["player"] : TEAM_CODES.filter((t) => answers.preferred_teams?.choices?.includes(t));
+	if (!tracks.length) return answer(500, { ok: false, code: "unavailable" }, "definition_invalid");
+	if (deps.mayEnter && !deps.mayEnter(tracks)) return answer(403, { ok: false, code: "no_permission" }, "no_permission");
+
+	const split = { general: {}, contact: {}, academic: {}, opinion: {} };
+	for (const [id, value] of Object.entries(answers)) split[BUCKET[def.questions.find((q) => q.id === id).access]][id] = value;
+	const at = now();
+	const row = {
+		season: body.season, form: body.form, version: body.version, rev: snap.rev, keyHash, fp,
+		phase: checked.data.openFieldPhase ?? null, at,
+		answers: Object.fromEntries(Object.entries(split).map(([k, v]) => [k, JSON.stringify(v)])),
+	};
+	const intake = [body.source, body.reason.trim(), at, by, body.applicantConfirmed ? at : null, body.applicantConfirmed ? by : null,
+		backup ? body.sourceResponseId : null, backup ? body.sourceSubmittedAt ?? null : null, backup ? body.sourceFormLabel?.trim() ?? null : null,
+		JSON.stringify(notCollected)];
+	for (let attempt = 0; attempt < (deps.referenceTries ?? 3); attempt++) {
+		row.submissionId = hex(random(16));
+		row.outboxId = hex(random(16));
+		row.reference = makeReference(body.season, random);
+		const exists = "EXISTS (SELECT 1 FROM submissions WHERE submission_id = ?1)";
+		let threw = false;
+		try {
+			await db.batch([
+				db.prepare(`INSERT INTO submissions (submission_id, reference, season, form_code, version, rev, open_field_phase, submitted_at,
+					answers_general, answers_contact, answers_academic, answers_opinion)
+					SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12
+					WHERE (SELECT version FROM form_active WHERE season = ?3 AND form_code = ?4) = ?5
+					AND NOT EXISTS (SELECT 1 FROM submissions WHERE reference = ?2)
+					AND NOT EXISTS (SELECT 1 FROM application_deletions WHERE submission_id = ?1)`)
+					.bind(row.submissionId, row.reference, row.season, row.form, row.version, row.rev, row.phase, row.at,
+						row.answers.general, row.answers.contact, row.answers.academic, row.answers.opinion),
+				db.prepare(`INSERT INTO submission_requests (key_hash, state, payload_hash, submission_id) SELECT ?2, 'done', ?3, ?1 WHERE ${exists}`)
+					.bind(row.submissionId, keyHash, fp),
+				...tracks.map((track) => db.prepare(`INSERT INTO selection_tracks (submission_id, track) SELECT ?1, ?2 WHERE ${exists}`).bind(row.submissionId, track)),
+				db.prepare(`INSERT INTO email_outbox (outbox_id, submission_id, kind) SELECT ?2, ?1, 'receipt' WHERE ${exists}`).bind(row.submissionId, row.outboxId),
+				db.prepare(`INSERT INTO intake_records (submission_id, season, source, reason, entered_at, entered_by, confirmed_at, confirmed_by,
+					source_response_id, source_submitted_at, source_form_label, not_collected_json)
+					SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12 WHERE ${exists}`)
+					.bind(row.submissionId, row.season, ...intake),
+			]);
+		} catch {
+			threw = true; // the key, the backup response id or the reference was taken meanwhile — or the answer was lost
+		}
+		const mine = await db.prepare("SELECT reference FROM submissions WHERE submission_id = ?1").bind(row.submissionId).first();
+		if (mine) return answer(200, { ok: true, reference: mine.reference }, "saved");
+		const other = await lookup();
+		if (other) return other;
+		if (backup) {
+			const imported = await db.prepare(`SELECT s.reference FROM intake_records i JOIN submissions s ON s.submission_id = i.submission_id
+				WHERE i.season = ?1 AND i.source_response_id = ?2`).bind(body.season, body.sourceResponseId).first();
+			if (imported) return answer(409, { ok: false, code: "already_imported", reference: imported.reference }, "already_imported");
+		}
+		const current = await readSnapshot(db, body.season, body.form);
+		if (!current || current.version !== body.version) return CHANGED();
+		if (threw) return UNAVAILABLE("d1_failed");
+	}
+	return UNAVAILABLE("reference_exhausted");
 }

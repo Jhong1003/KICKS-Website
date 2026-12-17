@@ -368,7 +368,7 @@ test("0003 adds only its own tables and leaves 0001/0002 and taking applications
 		for (const f of files.slice(0, upTo)) raw.exec(readFileSync(new URL(f, MIGRATIONS), "utf8"));
 		return raw.prepare("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name").all().map((r) => ({ ...r }));
 	};
-	assert.deepEqual(files, ["0001_members_core.sql", "0002_recruitment.sql", "0003_selection.sql"]);
+	assert.deepEqual(files.slice(0, 3), ["0001_members_core.sql", "0002_recruitment.sql", "0003_selection.sql"]); // later migrations (0004 …) are checked in their own tests
 	const before = objects(2), after = objects(3);
 	const names = new Set(before.map((r) => r.name));
 	assert.deepEqual(after.filter((r) => names.has(r.name)), before);

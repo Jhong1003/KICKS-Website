@@ -22,6 +22,17 @@
 //   POST /api/recruit/admin/contact     { season, id, track, kind, status }
 // None of these return answers, and never returning players' opinions.
 //
+// Admin-3 (src/lib/application/intake.js; submitStaffApplication in submit.js):
+//   GET  /api/recruit/admin/intake/form?season=SP27&form=…    the active form for a staff entry
+//   POST /api/recruit/admin/intake      { season, form, version, idempotencyKey, answers, source, reason, applicantConfirmed, … }
+//   POST /api/recruit/admin/intake/confirm  { season, id }                             (H, V, intake task)
+//   POST /api/recruit/admin/correct     { season, id, questionId, value, reason }         (H, V)
+//   POST /api/recruit/admin/link        { season, duplicateId, primaryId, reason }        (H, V)
+//   POST /api/recruit/admin/unlink      { season, duplicateId, reason }                   (H, V)
+//   POST /api/recruit/admin/withdraw    { season, id, channel, identityVerified }         (H, V, withdrawal task)
+//   GET  /api/recruit/admin/retention?season=SP27              read-only list         (H)
+//   POST /api/recruit/admin/retention/end  { season, date }    selection end, once    (H)
+//
 // NOT CONNECTED: worker/index.js does not import this file; it runs only behind
 // d1/recruit_local_worker.mjs on this computer, against a local test database.
 //
@@ -47,6 +58,11 @@ import {
 	readSelection, recordSelection, addContact, readLeads,
 } from "../../src/lib/application/selection.js";
 import { ITEMS, KINDS, CRITERIA_VERSION, ANCHORS_STATUS } from "../../src/lib/application/criteria.js";
+import { submitStaffApplication } from "../../src/lib/application/submit.js";
+import {
+	mayIntake, mayEnter, intakeForm, possibleDuplicates, confirmApplicant, correctAnswer, linkDuplicate, unlinkDuplicate, withdraw,
+	setSelectionEnd, retentionList, chicagoToday,
+} from "../../src/lib/application/intake.js";
 
 const HEADERS = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 const json = (body, status = 200) => Response.json(body, { status, headers: HEADERS });
@@ -67,11 +83,15 @@ const OUTCOME = {
 	forbidden: [403, "no_permission"], invalid: [400, "bad_request"], not_found: [404, "not_found"],
 	stale: [409, "stale"], locked: [409, "locked"], not_submitted: [409, "not_submitted"], not_accepted: [409, "not_accepted"],
 	incomplete: [422, "incomplete"], not_board: [422, "not_board"], not_staff: [422, "not_staff"],
+	withdrawn: [409, "withdrawn"], merged: [409, "merged"], not_staff_entry: [409, "not_staff_entry"],
+	invalid_value: [422, "invalid_value"], self: [422, "self"], different_kind: [422, "different_kind"], conflict: [409, "conflict"],
+	already_set: [409, "already_set"],
 };
 function outcome(r) {
 	const result = typeof r === "string" ? { status: r } : r;
 	const [status, code] = OUTCOME[result.status] ?? [503, "unavailable"];
 	if (!code) return json({ ok: true, ...result, result: result.status });
+	if (result.errors) return json({ ok: false, code, errors: result.errors }, status);
 	return refuse(status, code);
 }
 const BODY_KEYS = {
@@ -82,6 +102,12 @@ const BODY_KEYS = {
 	"evaluation/finalize": ["season", "evaluationId", "rev"],
 	selection: ["season", "id", "track", "kind", "value", "seen"],
 	contact: ["season", "id", "track", "kind", "status"],
+	"intake/confirm": ["season", "id"],
+	correct: ["season", "id", "questionId", "value", "reason"],
+	link: ["season", "duplicateId", "primaryId", "reason"],
+	unlink: ["season", "duplicateId", "reason"],
+	withdraw: ["season", "id", "channel", "identityVerified"],
+	"retention/end": ["season", "date"],
 };
 
 async function readJson(request) {
@@ -106,6 +132,8 @@ export async function handleRecruitAdmin(request, env, deps = {}) {
 		me: ["GET"], status: ["GET", "POST"], form: ["GET", "POST"], applications: ["GET"], application: ["GET"], delete: ["POST"],
 		staff: ["GET"], lead: ["POST"], evaluator: ["POST"], evaluations: ["GET"], evaluation: ["POST"], "evaluation/correct": ["POST"],
 		"evaluation/finalize": ["POST"], selection: ["GET", "POST"], contact: ["POST"],
+		"intake/form": ["GET"], intake: ["POST"], "intake/confirm": ["POST"], correct: ["POST"], link: ["POST"], unlink: ["POST"],
+		withdraw: ["POST"], retention: ["GET"], "retention/end": ["POST"],
 	};
 	if (!route || !Object.hasOwn(routes, route)) return refuse(404, "not_found");
 	if (!routes[route].includes(request.method)) return refuse(405, "method");
@@ -154,7 +182,13 @@ export async function handleRecruitAdmin(request, env, deps = {}) {
 			};
 			const evaluating = actor.assignments.filter((a) => a.kind === "evaluator").map((a) => a.scope);
 			const leadOf = Object.keys(leads).filter((t) => leads[t].includes(actor.memberId));
-			return json({ ok: true, season, seasons, roleSeason, memberId: actor.memberId, roles: [...actor.roles].sort(), can: permissionsOf(actor), selectionCan, evaluating, leadOf,
+			const intakeCan = {
+				intake: mayIntake(actor),
+				correctMerge: decide(actor, "applications.correct_merge").allow,
+				withdraw: decide(actor, "applications.withdraw").allow || (actor.active && actor.assignments.some((a) => a.kind === "withdrawal")),
+				retention: decide(actor, "recruitment.retention.manage").allow,
+			};
+			return json({ ok: true, season, seasons, roleSeason, memberId: actor.memberId, roles: [...actor.roles].sort(), can: permissionsOf(actor), selectionCan, intakeCan, evaluating, leadOf,
 				criteria: { version: CRITERIA_VERSION, anchors: ANCHORS_STATUS, kinds: KINDS, items: ITEMS } });
 		}
 
@@ -180,6 +214,32 @@ export async function handleRecruitAdmin(request, env, deps = {}) {
 			return r.status === "ok" ? json({ ok: true, ...r, status: undefined }) : outcome(r);
 		}
 		if (route === "selection") return outcome(await recordSelection(db, { ...ctx, submissionId: body.id, track: body.track, kind: body.kind, value: body.value, seen: body.seen }));
+		if (route === "intake/form") {
+			if (!mayIntake(actor)) return refuse(403, "no_permission");
+			const r = await intakeForm(db, season, url.searchParams.get("form"));
+			return r ? json({ ok: true, ...r }) : refuse(404, "not_found");
+		}
+		if (route === "intake") {
+			if (!mayIntake(actor)) return refuse(403, "no_permission");
+			const r = await submitStaffApplication(db, body, { actor: actor.memberId, mayEnter: (tracks) => mayEnter(actor, tracks) });
+			if (r.status !== 200) return json(r.body, r.status);
+			// A possible duplicate (same e-mail, same kind of form) is only pointed out, never merged here.
+			const saved = await db.prepare("SELECT submission_id FROM submissions WHERE reference = ?1").bind(r.body.reference).first();
+			const dupes = saved ? await possibleDuplicates(db, season, saved.submission_id) : [];
+			const hv = decide(actor, "applications.correct_merge").allow;
+			return json({ ok: true, reference: r.body.reference, possibleDuplicates: hv ? dupes.map((d) => d.reference) : dupes.length });
+		}
+		if (route === "intake/confirm") return outcome(await confirmApplicant(db, { ...ctx, submissionId: body.id }));
+		if (route === "correct") return outcome(await correctAnswer(db, { ...ctx, submissionId: body.id, questionId: body.questionId, value: body.value, reason: body.reason }));
+		if (route === "link") return outcome(await linkDuplicate(db, { ...ctx, duplicateId: body.duplicateId, primaryId: body.primaryId, reason: body.reason }));
+		if (route === "unlink") return outcome(await unlinkDuplicate(db, { ...ctx, duplicateId: body.duplicateId, reason: body.reason }));
+		if (route === "withdraw") return outcome(await withdraw(db, { ...ctx, submissionId: body.id, channel: body.channel, identityVerified: body.identityVerified }));
+		const today = deps.today ?? chicagoToday();
+		if (route === "retention") {
+			const r = await retentionList(db, { ...ctx, today });
+			return r.status === "ok" ? json({ ok: true, ...r, status: undefined }) : outcome(r);
+		}
+		if (route === "retention/end") return outcome(await setSelectionEnd(db, { ...ctx, date: body.date, today }));
 		if (route === "contact") return outcome(await addContact(db, { ...ctx, submissionId: body.id, track: body.track ?? null, kind: body.kind, status: body.status }));
 
 		if (route === "status" && request.method === "GET") return json({ ok: true, ...(await readStatus(db, season)) });
@@ -232,6 +292,7 @@ export async function handleRecruitAdmin(request, env, deps = {}) {
 		if (Object.keys(body).some((k) => !["season", "id"].includes(k))) return refuse(400, "bad_request");
 		const r = await removeApplication(db, season, body.id);
 		if (r === "deleted" || r === "no_change") return json({ ok: true, result: r });
+		if (r === "has_duplicates") return refuse(409, "has_duplicates");
 		return refuse(r === "invalid" ? 400 : 404, r === "invalid" ? "bad_request" : "not_found");
 	} catch {
 		return refuse(503, "unavailable");

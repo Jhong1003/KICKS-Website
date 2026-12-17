@@ -23,6 +23,7 @@ import { ACCESS } from "./forms.js";
 import { FORM_TRACK, TEAM_CODES, formTracks, validateDefinition, checkDefinitionChange } from "./definition.js";
 import { deleteSubmission } from "./submit.js";
 import { loadActor, decide } from "../members/authz.js";
+import { correctedAnswers, applicationState } from "./intake.js";
 
 export const SEASON_RE = /^(SP|FA)\d\d$/;
 const ID_RE = /^[0-9a-f]{32}$/;
@@ -197,7 +198,13 @@ const nameOf = (general) => {
 export async function listApplications(db, season, form = null) {
 	if (form !== null && !FORM_TRACK[form]) return null;
 	const rows = (await db.prepare(`SELECT s.submission_id, s.reference, s.form_code, s.version, s.submitted_at, s.answers_general,
-		(SELECT group_concat(track) FROM (SELECT track FROM selection_tracks t WHERE t.submission_id = s.submission_id ORDER BY track)) AS tracks
+		(SELECT group_concat(track) FROM (SELECT track FROM selection_tracks t WHERE t.submission_id = s.submission_id ORDER BY track)) AS tracks,
+		(SELECT json_group_object(question_id, json(value_json)) FROM (SELECT question_id, value_json FROM answer_corrections c
+			WHERE c.submission_id = s.submission_id AND c.question_id IN ('korean_name', 'english_name') ORDER BY c.correction_id)) AS name_fixes,
+		EXISTS (SELECT 1 FROM withdrawals w WHERE w.submission_id = s.submission_id) AS withdrawn,
+		(SELECT p.reference FROM submission_links l JOIN submissions p ON p.submission_id = l.primary_id
+			WHERE l.duplicate_id = s.submission_id AND l.unlinked_at IS NULL) AS merged_into,
+		(SELECT source FROM intake_records i WHERE i.submission_id = s.submission_id) AS intake
 		FROM submissions s WHERE s.season = ?1 AND (?2 IS NULL OR s.form_code = ?2) ORDER BY s.submitted_at DESC, s.reference`).bind(season, form).all()).results;
 	return rows.map((r) => ({
 		id: r.submission_id,
@@ -206,7 +213,10 @@ export async function listApplications(db, season, form = null) {
 		version: r.version,
 		submittedAt: r.submitted_at,
 		tracks: r.tracks ? r.tracks.split(",") : [],
-		name: nameOf(JSON.parse(r.answers_general)),
+		name: nameOf({ ...JSON.parse(r.answers_general), ...JSON.parse(r.name_fixes ?? "{}") }), // the latest corrected name counts
+		withdrawn: r.withdrawn === 1,
+		mergedInto: r.merged_into ?? null,
+		intake: r.intake ?? null,
 	}));
 }
 
@@ -229,9 +239,8 @@ export async function readApplication(db, season, id, actor) {
 	if (perms.academic) allowed.add(ACCESS.ACADEMIC);
 	if (perms.opinions) allowed.add(ACCESS.RETURNING_OPINION);
 	if (canReadContacts(actor, id, tracks)) allowed.add(ACCESS.CONTACT);
-	const column = { [ACCESS.GENERAL]: row.answers_general, [ACCESS.CONTACT]: row.answers_contact, [ACCESS.ACADEMIC]: row.answers_academic, [ACCESS.RETURNING_OPINION]: row.answers_opinion };
-	const answers = {};
-	for (const access of allowed) Object.assign(answers, JSON.parse(column[access]));
+	// Admin-3: the latest corrections, only for questions this person may read (originals and history with them).
+	const { answers, corrections } = await correctedAnswers(db, row, allowed);
 	const def = JSON.parse(row.definition_json);
 	const questions = def.questions.filter((q) => allowed.has(q.access));
 	const lists = new Set(questions.flatMap((q) => [q.options, q.phases?.before?.options, q.phases?.after?.options]).filter(Boolean));
@@ -247,6 +256,8 @@ export async function readApplication(db, season, id, actor) {
 		parts: [...allowed],
 		definition: { ...def, options, questions },
 		answers,
+		corrections,
+		state: await applicationState(db, { actor, season, submissionId: id }),
 	};
 }
 

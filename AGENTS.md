@@ -587,6 +587,47 @@ Same page and API, same sign-in and isolation as Admin-1 — **only on this comp
 - Tests: `node --test tests/recruit-selection.test.mjs`; `PLAYWRIGHT_MODULE=<playwright
   index.mjs> node tests/recruit-selection.browser.mjs` (wipes its state).
 
+### Staff intake, corrections, duplicates, withdrawals, retention (local only, Recruitment Admin-3)
+
+Same page and API, same sign-in and isolation as Admin-1 — **only on this computer**.
+No real Google Forms is read and no e-mail is sent.
+
+- Tables [migrations-members/0004_intake.sql](migrations-members/0004_intake.sql)
+  (0001–0003 unchanged): `intake_records` (an application entered by staff: `exception`
+  or `backup_form`, reason, who/when entered, applicant confirmation only when it happened,
+  and for a backup the response id — once per semester —, the applicant's own time and
+  form name when known, and the questions the old form did not ask), `answer_corrections`
+  (added, never changed; the original answers stay as they were), `submission_links`
+  (duplicate → kept application; only ever unlinked, never edited), `withdrawals` (channel
+  kakao/email after an identity check; never changed or undone), `selection_periods`
+  (the semester's selection end date, set once). A trigger refuses deleting an application
+  that a live duplicate points at; deleting removes its 0004 rows in the same batch, and
+  `reapplyDeletions` does the same (links included) after a restore.
+- Rules [src/lib/application/intake.js](src/lib/application/intake.js) and
+  `submitStaffApplication` in submit.js. Intake: H, V or the intake task for its tracks;
+  the active form version and its checks, no open/paused check, the recruiting switches
+  untouched, same request-key rules as a normal submission; nothing is filled in for a
+  question the backup form did not ask (name, e-mail and teams always needed). The same
+  e-mail on the same kind of form (player or manager) is only pointed out, never merged.
+  Corrections and links: H/V (`applications.correct_merge`), with a reason; corrections use
+  the question's own rules and the reader's access (an opinion stays EB-only); preferred
+  teams can't be corrected. Links: same semester and kind, never itself, no chains. A
+  withdrawn or linked duplicate application takes no new evaluation or selection record
+  (checked again inside the SQL); earlier records stay. Withdrawal: H, V or the withdrawal
+  task. Retention: H only (`recruitment.retention.manage`) records the selection end once;
+  the list (read-only, references only) shows not-accepted/withdrawn applications and
+  every application's evaluation/contact records once today is past end + 6 calendar
+  months (month end kept: Aug 31 → Feb 28/29). Accepted originals wait for the membership
+  step. No automatic or batch deletion, no export.
+- Routes: `intake/form`, `intake`, `intake/confirm`, `correct`, `link`, `unlink`,
+  `withdraw`, `retention`, `retention/end` (see the top of recruit-admin.js).
+- Page: a 수동 접수 tab (H/V/intake task); an application's panel shows the entry,
+  confirmation, withdrawal and link facts with their buttons, and 정정 with the original
+  and history; 모집 상태 gets 보존 기한 for H. `node d1/recruit_dev.mjs` adds `IN`
+  (intake task, player) and `WD` (withdrawal task, player).
+- Tests: `node --test tests/recruit-intake.test.mjs`; `PLAYWRIGHT_MODULE=<playwright
+  index.mjs> node tests/recruit-intake.browser.mjs` (wipes its state).
+
 ### Google Sheets → Python → JSON pipeline
 
 The League pages (standings, match results/fixtures, player leaderboard)

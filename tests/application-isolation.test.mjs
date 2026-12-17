@@ -47,6 +47,14 @@ const ADMIN2_FILES = [
 	"tests/application-submit.test.mjs",
 ];
 
+/** Recruitment Admin-3: staff intake, corrections, links, withdrawals, retention dates (local only). */
+const ADMIN3_FILES = [
+	"migrations-members/0004_intake.sql",
+	"src/lib/application/intake.js",
+	"tests/recruit-intake.test.mjs",
+	"tests/recruit-intake.browser.mjs",
+];
+
 /** Application B-1: the server side, run only by the local-only Worker and the tests. */
 const B1_FILES = [
 	"migrations-members/0002_recruitment.sql",
@@ -133,14 +141,14 @@ test("the recruiting admin page and API stay local: dev-only page, no route on t
 	assert.match(page, /<style is:inline>/, "bundled styles would leave a stray CSS file in dist/");
 	const api = read("functions/api/recruit-admin.js");
 	assert.doesNotMatch(api, /\bfetch\s*\(|console\.|process\.env|localStorage|kicks-local-as|example\.test/);
-	for (const f of ["src/lib/application/admin.js", "src/lib/application/selection.js", "src/lib/application/criteria.js"]) assert.doesNotMatch(read(f), /\bfetch\s*\(|console\.|process\.env/, f);
+	for (const f of ["src/lib/application/admin.js", "src/lib/application/selection.js", "src/lib/application/criteria.js", "src/lib/application/intake.js"]) assert.doesNotMatch(read(f), /\bfetch\s*\(|console\.|process\.env/, f);
 	assert.doesNotMatch(read("worker/index.js"), /recruit/);
 	const authz = execFileSync("git", ["diff", "--unified=0", base ?? "HEAD", "--", "src/lib/members/authz.js"], { cwd: root, encoding: "utf8" });
 	const added = authz.split("\n").filter((l) => l.startsWith("+") && !l.startsWith("+++")).map((l) => l.slice(1).trim()).filter((l) => l && !l.startsWith("//"));
 	const removed = authz.split("\n").filter((l) => l.startsWith("-") && !l.startsWith("---"));
 	assert.deepEqual(removed, [], "no existing permission changed");
-	// Since main (Admin-1 merged): Admin-2's three actions only.
-	assert.deepEqual(added, ['"selection.propose": { roles: ["H"] },', '"selection.leads.manage": { roles: ["H", "V"] },', '"selection.response.write": { roles: BOARD, assignment: "contact" },']);
+	// Since main (Admin-2 merged): Admin-3's one action only.
+	assert.deepEqual(added, ['"recruitment.retention.manage": { roles: ["H"] },']);
 });
 
 test("BaseLayout keeps analytics on by default", () => {
@@ -161,7 +169,8 @@ test("production build: no preview page, form text or form code", { skip: !exist
 		"/api/recruit", "X-Kicks-Recruit", "submission_requests", "kicks-recruit-fp-v1",
 		"data-turnstile", "kicks-application-mode", "turnstile/v0/api.js", "1x00000000000000000000AA", "XXXX.DUMMY.TOKEN.XXXX",
 		"X-Kicks-Recruit-Admin", "kicks-local-as", "모집 관리", "ra-publish", "recruitment.form.edit",
-		"evaluation/finalize", "selection_leads", "기준 문구 (검토용)", "PI01", "selection.propose"];
+		"evaluation/finalize", "selection_leads", "기준 문구 (검토용)", "PI01", "selection.propose",
+		"intake_records", "answer_corrections", "submission_links", "kicks-intake-fp-v1", "recruitment.retention.manage", "이전 양식 미수집"];
 	for (const f of files.filter((f) => /\.(html|js|css|xml|json|txt)$/.test(f))) {
 		const text = readFileSync(f, "utf8");
 		for (const m of markers) assert.equal(text.includes(m), false, `${m} in ${f}`);
@@ -195,13 +204,14 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 	];
 	// B-1 adds one file in functions/ and one in migrations-members/; Admin-1 one in functions/,
 	// one page under src/pages/admin/recruitment/ and two actions in authz.js; nothing else there changes.
-	const excluded = ["functions/api/recruit.js", "migrations-members/0002_recruitment.sql", "migrations-members/0003_selection.sql", "functions/api/recruit-admin.js",
+	// Admin-3 adds one migration and one action in authz.js.
+	const excluded = ["functions/api/recruit.js", "migrations-members/0002_recruitment.sql", "migrations-members/0003_selection.sql", "migrations-members/0004_intake.sql", "functions/api/recruit-admin.js",
 		"src/pages/admin/recruitment/[...page].astro", "src/lib/members/authz.js"].map((f) => `:(exclude)${f}`);
 	const changed = execFileSync("git", ["diff", "--name-only", base, "--", ...untouched, ...excluded], { cwd: root, encoding: "utf8" }).trim();
 	assert.equal(changed, "", `changed: ${changed}`);
 	const all = execFileSync("git", ["diff", "--name-only", base], { cwd: root, encoding: "utf8" }).trim().split("\n").filter(Boolean);
 	const untracked = execFileSync("git", ["ls-files", "--others", "--exclude-standard"], { cwd: root, encoding: "utf8" }).trim().split("\n").filter(Boolean);
-	const allowed = new Set([...APP_FILES, ...B1_FILES, ...B2_FILES, ...B2_REMOVED, ...ADMIN1_FILES, ...ADMIN2_FILES, "src/layouts/BaseLayout.astro", "AGENTS.md", "tests/application-forms.test.mjs", "tests/application-isolation.test.mjs", "tests/application.browser.mjs"]);
+	const allowed = new Set([...APP_FILES, ...B1_FILES, ...B2_FILES, ...B2_REMOVED, ...ADMIN1_FILES, ...ADMIN2_FILES, ...ADMIN3_FILES, "src/layouts/BaseLayout.astro", "AGENTS.md", "tests/application-forms.test.mjs", "tests/application-isolation.test.mjs", "tests/application.browser.mjs"]);
 	for (const f of [...all, ...untracked]) assert.ok(allowed.has(f), `outside the approved files: ${f}`);
 	const deleted = execFileSync("git", ["diff", "--name-only", "--diff-filter=D", base], { cwd: root, encoding: "utf8" }).trim().split("\n").filter(Boolean);
 	assert.deepEqual(deleted.filter((f) => !B2_REMOVED.includes(f)), [], "no other file removed");
