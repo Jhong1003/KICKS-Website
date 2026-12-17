@@ -450,19 +450,20 @@ app, no deploy variable, no live members database.
   registrations at once in `node d1/recruit_concurrency_test.mjs`. Not checked: real
   Access, the live D1, session revocation.
 
-### Members test environment (code only, nothing created yet)
+### Members test environment (resources made, nothing deployed yet)
 
-The code for a test environment at `members-test.kicksuiuc.com`: **no test resource
-exists yet** (no Worker, D1, Access app, Turnstile widget or DNS record), and nothing
-here changes the live site — Workers Builds deploys only wrangler.jsonc, and the live
+A test environment at `members-test.kicksuiuc.com`. Made so far: the test D1, five
+test Access apps (staff, recruiting, recovery, and stand-ins for the league and finance
+apps) and a Turnstile widget, all on that host only; **no Worker, DNS record or data
+yet**. Nothing here changes the live site — Workers Builds deploys only wrangler.jsonc, and the live
 `npm run build` makes the same dist/ as before. The owner runs every command by hand,
 each step approved on its own, made-up data only.
 
 - [wrangler.members-test-remote.jsonc](wrangler.members-test-remote.jsonc): Worker
-  `kicks-members-test`, one test database `kicks-members-test` (`MEMBERS_DB`, placeholder
-  id until it is created), the custom domain above, the test build as static files,
-  `workers_dev` / `preview_urls` off, no `keep_vars`. Access audiences, team domain and
-  the Turnstile site key are filled in later; `TURNSTILE_SECRET` only through `wrangler
+  `kicks-members-test`, one test database `kicks-members-test` (`MEMBERS_DB`), the custom domain above, the test build as static files,
+  `workers_dev` / `preview_urls` off, no `keep_vars`. The test resources' ids, the
+  club's Access team, the three test audiences and the public site key are in the file
+  (none is a secret); `TURNSTILE_SECRET` only through `wrangler
   secret put`; `MEMBERS_RECOVERY_UNTIL` never in the file (one deploy's `--var`).
 - [d1/members_test_worker.mjs](d1/members_test_worker.mjs): the recruiting, members and
   recovery APIs and the test screens on that host only, everything else 404, every answer

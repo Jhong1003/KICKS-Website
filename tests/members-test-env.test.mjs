@@ -24,10 +24,19 @@ const filled = () => {
 	return c;
 };
 
-test("guard: the committed config is fine except for the id still to fill in", () => {
-	assert.deepEqual(remoteTestProblems(config(), live, { allowPlaceholder: true }), []);
-	assert.equal(config().d1_databases[0].database_id, PLACEHOLDER_ID);
-	assert.match(remoteTestProblems(config(), live).join("\n"), /placeholder/);
+test("guard: the committed config passes as it is: test values filled in, none of them live", () => {
+	const c = config();
+	assert.deepEqual(remoteTestProblems(c, live), []);
+	assert.notEqual(c.d1_databases[0].database_id, PLACEHOLDER_ID);
+	assert.equal(c.vars.ACCESS_TEAM_DOMAIN, live.vars.ACCESS_TEAM_DOMAIN, "the club's one Access team");
+	const auds = ["STAFF_ACCESS_AUD", "RECRUIT_ACCESS_AUD", "RECOVERY_ACCESS_AUD"].map((k) => c.vars[k]);
+	for (const a of auds) assert.match(a, /^[0-9a-f]{64}$/);
+	assert.equal(new Set(auds).size, 3, "three different test apps");
+	for (const a of auds) assert.ok(!Object.values(live.vars).includes(a), "not a live app's audience");
+	assert.match(c.vars.TURNSTILE_SITEKEY, /^0x[0-9A-Za-z_-]+$/, "a real site key, not the always-passing test key");
+	const placeholder = config();
+	placeholder.d1_databases[0].database_id = PLACEHOLDER_ID;
+	assert.match(remoteTestProblems(placeholder, live).join("\n"), /placeholder/);
 	assert.deepEqual(remoteTestProblems(filled(), live), []);
 	const own = filled();
 	own.vars.ACCESS_TEAM_DOMAIN = live.vars.ACCESS_TEAM_DOMAIN;
@@ -86,11 +95,11 @@ const guard = (args, extraEnv = {}) => {
 	catch (e) { return { code: e.status, out: String(e.stderr) }; }
 };
 
-test("guard: the command line stops on a bad config and on unknown options", () => {
-	const plain = guard([]);
-	assert.equal(plain.code, 1);
-	assert.match(plain.out, /placeholder/);
-	assert.match(guard(["--remote"]).out, /unknown option --remote/);
+test("guard: the command line passes the committed config and stops on unknown options", () => {
+	assert.deepEqual(guard([]), { code: 0, out: "ok\n" });
+	const unknown = guard(["--remote"]);
+	assert.equal(unknown.code, 1);
+	assert.match(unknown.out, /unknown option --remote/);
 });
 
 test("guard --built: checks the folder it deploys; a missing, empty, wrong or stand-in build fails, a clean one passes", () => {
@@ -99,7 +108,7 @@ test("guard --built: checks the folder it deploys; a missing, empty, wrong or st
 	const dir = mkdtempSync(join(tmpdir(), "members-test-guard-"));
 	const out = join(dir, "dist-members-test");
 	const put = (page, text) => { mkdirSync(join(out, page, ".."), { recursive: true }); writeFileSync(join(out, page), text); };
-	const fakeLive = { name: "kicks-website", vars: { ACCESS_TEAM_DOMAIN: "https://club.cloudflareaccess.com", ACCESS_AUD: "b".repeat(64) },
+	const fakeLive = { name: "kicks-website", vars: { ACCESS_TEAM_DOMAIN: filled().vars.ACCESS_TEAM_DOMAIN, ACCESS_AUD: "b".repeat(64) },
 		d1_databases: [{ binding: "LEAGUE_DB", database_name: "kicks-league", database_id: "11111111-2222-4333-8444-555555555555" }] };
 	writeFileSync(join(dir, "wrangler.jsonc"), JSON.stringify(fakeLive));
 	writeFileSync(join(dir, REMOTE_CONFIG), JSON.stringify(filled()));
