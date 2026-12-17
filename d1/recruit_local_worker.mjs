@@ -20,8 +20,13 @@
 // people d1/recruit_dev.mjs puts in the local test database — <code>@example.test — and
 // "NONE" means signed out. No cookie = the made-up president. The semester whose roles
 // count is the recruiting semester in src/data/recruitment.json.
+//
+// The president's staff operations (/api/members/admin/*, functions/api/members-admin.js)
+// and the address check (/api/recruit/admin/whoami) run here the same way, with the same
+// stand-in sign-in.
 import { handleRecruit } from "../functions/api/recruit.js";
 import { handleRecruitAdmin } from "../functions/api/recruit-admin.js";
+import { handleMembersAdmin, handleWhoami } from "../functions/api/members-admin.js";
 import recruitment from "../src/data/recruitment.json";
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
@@ -51,6 +56,8 @@ export default {
 	async fetch(request, env) {
 		const url = new URL(request.url);
 		if (!LOOPBACK.has(url.hostname)) return new Response("local test only", { status: 403 });
+		if (url.pathname.startsWith("/api/members/admin/")) return handleMembersAdmin(request, env, { signedInEmail: localSignIn, roleSeason: recruitment.season });
+		if (url.pathname === "/api/recruit/admin/whoami") return handleWhoami(request, env, { signedInEmail: localSignIn });
 		if (url.pathname.startsWith("/api/recruit/admin/")) return handleRecruitAdmin(request, env, { signedInEmail: localSignIn, roleSeason: recruitment.season });
 		if (url.pathname.startsWith("/api/recruit/")) return handleRecruit(request, env, { verifyTurnstile: standInTurnstile });
 		if (request.method !== "GET" && request.method !== "HEAD") return new Response("not here", { status: 405 });

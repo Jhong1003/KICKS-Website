@@ -24,9 +24,11 @@ if (!existsSync(WRANGLER)) { console.error("node_modules/.bin/wrangler is missin
 if (!existsSync("dist")) { console.error("dist/ is missing: run npm run build first"); process.exit(2); }
 
 /** Files that must never be part of the live Worker. */
-export const FORBIDDEN_INPUTS = [/^functions\/api\/recruit\.js$/, /^src\/lib\/application\//, /^d1\//];
+export const FORBIDDEN_INPUTS = [/^functions\/api\/recruit\.js$/, /^functions\/api\/recruit-admin\.js$/, /^functions\/api\/members-admin\.js$/,
+	/^src\/lib\/application\//, /^src\/lib\/members\//, /^d1\//];
 /** Strings found only in that code. */
-export const FORBIDDEN_TEXT = ["X-Kicks-Recruit", "/api/recruit", "submission_requests", "application_deletions", "standInTurnstile", "kicks-recruit-fp-v1", "recruit_local_worker"];
+export const FORBIDDEN_TEXT = ["X-Kicks-Recruit", "/api/recruit", "submission_requests", "application_deletions", "standInTurnstile", "kicks-recruit-fp-v1", "recruit_local_worker",
+	"X-Kicks-Members-Admin", "/api/members/admin", "staff_operations", "op_guards", "members.ops"];
 /** Live API files that must be there (shows the metafile is the real one). */
 const CONTROL_INPUTS = ["worker/index.js", "functions/api/league.js", "functions/api/finance.js"];
 

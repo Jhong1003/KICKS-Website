@@ -25,7 +25,7 @@
 // evaluation, the last record id for a track's selection records).
 import { BOARD, STAFF, decide } from "../members/authz.js";
 import { ITEMS, KINDS, CRITERIA_VERSION, EVIDENCE_MAX, OVERALL_MAX, itemIds } from "./criteria.js";
-import { assign, unassign } from "../members/writes.js";
+import { assign, unassign, holdsRoleSql } from "../members/writes.js";
 
 const APP_RE = /^[0-9a-f]{32}$/;
 const MEMBER_RE = /^M_[0-9A-Z]{16}$/;
@@ -117,7 +117,8 @@ export async function setLead(db, { actor, roleSeason, memberId, track, on }) {
 	const at = nowIso(), w = newWriteId();
 	const change = on
 		? db.prepare(`INSERT INTO selection_leads (member_id, season, track, assigned_at, assigned_by, write_id)
-			SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE NOT EXISTS (SELECT 1 FROM selection_leads WHERE member_id = ?1 AND season = ?2 AND track = ?3 AND revoked_at IS NULL)`)
+			SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE NOT EXISTS (SELECT 1 FROM selection_leads WHERE member_id = ?1 AND season = ?2 AND track = ?3 AND revoked_at IS NULL)
+			  AND ${holdsRoleSql(BOARD)}`)
 			.bind(memberId, roleSeason, track, at, actor.memberId, w)
 		: db.prepare("UPDATE selection_leads SET revoked_at = ?4, revoked_by = ?5, write_id = ?6 WHERE member_id = ?1 AND season = ?2 AND track = ?3 AND revoked_at IS NULL")
 			.bind(memberId, roleSeason, track, at, actor.memberId, w);
@@ -138,7 +139,11 @@ export async function setEvaluator(db, { actor, roleSeason, season, submissionId
 	if (!(await applicationTracks(db, season, submissionId))) return "not_found";
 	if (on && !(await staffRoles(db, roleSeason, memberId)).some((r) => STAFF.includes(r))) return "not_staff";
 	const at = nowIso(), writeId = newWriteId();
-	const pairs = (on ? assign : unassign)({ memberId, season: roleSeason, kind: "evaluator", scope: `app:${submissionId}`, by: actor.memberId, at, writeId });
+	// The board / staff check is repeated inside the write: a lead or an evaluator task never
+	// lands on someone taken off the staff after the look above.
+	const pairs = on
+		? assign({ memberId, season: roleSeason, kind: "evaluator", scope: `app:${submissionId}`, by: actor.memberId, at, writeId, onlyTo: STAFF })
+		: unassign({ memberId, season: roleSeason, kind: "evaluator", scope: `app:${submissionId}`, by: actor.memberId, at, writeId });
 	const r = await db.batch(pairs.map(([sql, params]) => db.prepare(sql).bind(...params)));
 	return r[1].meta?.changes === 1 ? "applied" : "no_change";
 }

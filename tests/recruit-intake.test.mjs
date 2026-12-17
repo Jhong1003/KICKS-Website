@@ -124,7 +124,8 @@ test("0004 adds only its own objects; 0001–0003 stay as they were", () => {
 		for (const f of files.slice(0, upTo)) raw.exec(readFileSync(new URL(f, MIGRATIONS), "utf8"));
 		return raw.prepare("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name").all().map((r) => ({ ...r }));
 	};
-	assert.deepEqual(files, ["0001_members_core.sql", "0002_recruitment.sql", "0003_selection.sql", "0004_intake.sql"]);
+	// Later migrations (0005 staff operations) are checked by their own tests.
+	assert.deepEqual(files.slice(0, 4), ["0001_members_core.sql", "0002_recruitment.sql", "0003_selection.sql", "0004_intake.sql"]);
 	const before = objects(3), after = objects(4);
 	const names = new Set(before.map((r) => r.name));
 	assert.deepEqual(after.filter((r) => names.has(r.name)), before);
