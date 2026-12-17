@@ -9,6 +9,19 @@
 //   GET  /api/recruit/admin/application?season=SP27&id=…       one, cut to what this person may read
 //   POST /api/recruit/admin/delete   { season, id }                                        (H)
 //
+// Admin-2 (src/lib/application/selection.js decides who may do each one):
+//   GET  /api/recruit/admin/staff?season=SP27                 staff and track leads (H, V)
+//   POST /api/recruit/admin/lead        { season, memberId, track, on }               (H, V)
+//   POST /api/recruit/admin/evaluator   { season, id, memberId, on }                  (H, V)
+//   GET  /api/recruit/admin/evaluations?season=SP27&id=…      H/V all; an evaluator their own
+//   POST /api/recruit/admin/evaluation  { season, id, track, kind, scores, overall, submit, rev }   (the evaluator)
+//   POST /api/recruit/admin/evaluation/correct  { season, evaluationId, scores, overall, reason, rev } (H, V)
+//   POST /api/recruit/admin/evaluation/finalize { season, evaluationId, rev }          (H, V)
+//   GET  /api/recruit/admin/selection?season=SP27&id=…        proposals/final/answers, contacts
+//   POST /api/recruit/admin/selection   { season, id, track, kind, value, seen }
+//   POST /api/recruit/admin/contact     { season, id, track, kind, status }
+// None of these return answers, and never returning players' opinions.
+//
 // NOT CONNECTED: worker/index.js does not import this file; it runs only behind
 // d1/recruit_local_worker.mjs on this computer, against a local test database.
 //
@@ -29,6 +42,11 @@ import {
 	listApplications, readApplication, removeApplication,
 } from "../../src/lib/application/admin.js";
 import { decide } from "../../src/lib/members/authz.js";
+import {
+	listStaff, setLead, setEvaluator, readEvaluations, saveOwnEvaluation, correctEvaluation, finalizeEvaluation,
+	readSelection, recordSelection, addContact, readLeads,
+} from "../../src/lib/application/selection.js";
+import { ITEMS, KINDS, CRITERIA_VERSION, ANCHORS_STATUS } from "../../src/lib/application/criteria.js";
 
 const HEADERS = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 const json = (body, status = 200) => Response.json(body, { status, headers: HEADERS });
@@ -42,6 +60,29 @@ const PREFIX = "/api/recruit/admin/";
 const accessOnly = (request, env) => accessEmail(request, { ...env, ACCESS_AUD: env?.RECRUIT_ACCESS_AUD }, null);
 
 const STATUS_FOR = { no_member: 403, inactive: 403, no_permission: 403, unknown_action: 403, lookup_failed: 503 };
+
+/** HTTP answer for a selection.js result. */
+const OUTCOME = {
+	saved: [200, null], applied: [200, null], no_change: [200, null],
+	forbidden: [403, "no_permission"], invalid: [400, "bad_request"], not_found: [404, "not_found"],
+	stale: [409, "stale"], locked: [409, "locked"], not_submitted: [409, "not_submitted"], not_accepted: [409, "not_accepted"],
+	incomplete: [422, "incomplete"], not_board: [422, "not_board"], not_staff: [422, "not_staff"],
+};
+function outcome(r) {
+	const result = typeof r === "string" ? { status: r } : r;
+	const [status, code] = OUTCOME[result.status] ?? [503, "unavailable"];
+	if (!code) return json({ ok: true, ...result, result: result.status });
+	return refuse(status, code);
+}
+const BODY_KEYS = {
+	lead: ["season", "memberId", "track", "on"],
+	evaluator: ["season", "id", "memberId", "on"],
+	evaluation: ["season", "id", "track", "kind", "scores", "overall", "submit", "rev"],
+	"evaluation/correct": ["season", "evaluationId", "scores", "overall", "reason", "rev"],
+	"evaluation/finalize": ["season", "evaluationId", "rev"],
+	selection: ["season", "id", "track", "kind", "value", "seen"],
+	contact: ["season", "id", "track", "kind", "status"],
+};
 
 async function readJson(request) {
 	if (!/^application\/json(\s*;|$)/i.test(request.headers.get("Content-Type") ?? "")) return { error: refuse(415, "bad_request") };
@@ -61,7 +102,11 @@ async function readJson(request) {
 export async function handleRecruitAdmin(request, env, deps = {}) {
 	const url = new URL(request.url);
 	const route = url.pathname.startsWith(PREFIX) ? url.pathname.slice(PREFIX.length) : null;
-	const routes = { me: ["GET"], status: ["GET", "POST"], form: ["GET", "POST"], applications: ["GET"], application: ["GET"], delete: ["POST"] };
+	const routes = {
+		me: ["GET"], status: ["GET", "POST"], form: ["GET", "POST"], applications: ["GET"], application: ["GET"], delete: ["POST"],
+		staff: ["GET"], lead: ["POST"], evaluator: ["POST"], evaluations: ["GET"], evaluation: ["POST"], "evaluation/correct": ["POST"],
+		"evaluation/finalize": ["POST"], selection: ["GET", "POST"], contact: ["POST"],
+	};
 	if (!route || !Object.hasOwn(routes, route)) return refuse(404, "not_found");
 	if (!routes[route].includes(request.method)) return refuse(405, "method");
 	try {
@@ -99,7 +144,43 @@ export async function handleRecruitAdmin(request, env, deps = {}) {
 		const seasons = await listSeasons(db);
 		if (!seasons.includes(season)) return refuse(404, "not_found");
 
-		if (route === "me") return json({ ok: true, season, seasons, roleSeason, roles: [...actor.roles].sort(), can: permissionsOf(actor) });
+		if (route === "me") {
+			const leads = await readLeads(db, roleSeason);
+			const selectionCan = {
+				assignEvaluators: decide(actor, "evaluations.assign").allow,
+				manageLeads: decide(actor, "selection.leads.manage").allow,
+				correctEvaluations: decide(actor, "evaluations.correct").allow,
+				finalizeSelection: decide(actor, "selection.finalize").allow,
+			};
+			const evaluating = actor.assignments.filter((a) => a.kind === "evaluator").map((a) => a.scope);
+			const leadOf = Object.keys(leads).filter((t) => leads[t].includes(actor.memberId));
+			return json({ ok: true, season, seasons, roleSeason, memberId: actor.memberId, roles: [...actor.roles].sort(), can: permissionsOf(actor), selectionCan, evaluating, leadOf,
+				criteria: { version: CRITERIA_VERSION, anchors: ANCHORS_STATUS, kinds: KINDS, items: ITEMS } });
+		}
+
+		if (body && Object.hasOwn(BODY_KEYS, route) && Object.keys(body).some((k) => !BODY_KEYS[route].includes(k))) return refuse(400, "bad_request");
+		const ctx = { actor, roleSeason, season };
+		if (route === "staff") {
+			if (!decide(actor, "evaluations.assign").allow && !decide(actor, "selection.leads.manage").allow) return refuse(403, "no_permission");
+			return json({ ok: true, staff: await listStaff(db, roleSeason) });
+		}
+		if (route === "lead") return outcome(await setLead(db, { ...ctx, memberId: body.memberId, track: body.track, on: body.on }));
+		if (route === "evaluator") return outcome(await setEvaluator(db, { ...ctx, submissionId: body.id, memberId: body.memberId, on: body.on }));
+		if (route === "evaluations") {
+			const r = await readEvaluations(db, { ...ctx, submissionId: url.searchParams.get("id") });
+			return r.status === "ok" ? json({ ok: true, ...r, status: undefined }) : outcome(r);
+		}
+		if (route === "evaluation") {
+			return outcome(await saveOwnEvaluation(db, { ...ctx, submissionId: body.id, track: body.track, kind: body.kind, scores: body.scores, overall: body.overall, submit: body.submit ?? false, rev: body.rev ?? null }));
+		}
+		if (route === "evaluation/correct") return outcome(await correctEvaluation(db, { ...ctx, evaluationId: body.evaluationId, scores: body.scores, overall: body.overall, reason: body.reason, rev: body.rev }));
+		if (route === "evaluation/finalize") return outcome(await finalizeEvaluation(db, { ...ctx, evaluationId: body.evaluationId, rev: body.rev }));
+		if (route === "selection" && request.method === "GET") {
+			const r = await readSelection(db, { ...ctx, submissionId: url.searchParams.get("id") });
+			return r.status === "ok" ? json({ ok: true, ...r, status: undefined }) : outcome(r);
+		}
+		if (route === "selection") return outcome(await recordSelection(db, { ...ctx, submissionId: body.id, track: body.track, kind: body.kind, value: body.value, seen: body.seen }));
+		if (route === "contact") return outcome(await addContact(db, { ...ctx, submissionId: body.id, track: body.track ?? null, kind: body.kind, status: body.status }));
 
 		if (route === "status" && request.method === "GET") return json({ ok: true, ...(await readStatus(db, season)) });
 
@@ -134,7 +215,10 @@ export async function handleRecruitAdmin(request, env, deps = {}) {
 		if (route === "applications") {
 			const form = url.searchParams.get("form") || null;
 			const list = await listApplications(db, season, form);
-			return list ? json({ ok: true, season, applications: list }) : refuse(400, "bad_request");
+			if (!list) return refuse(400, "bad_request");
+			const mine = new Set(actor.assignments.filter((a) => a.kind === "evaluator").map((a) => a.scope));
+			for (const a of list) a.evaluating = mine.has(`app:${a.id}`) || mine.has("*");
+			return json({ ok: true, season, applications: list });
 		}
 
 		if (route === "application") {

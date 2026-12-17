@@ -275,6 +275,12 @@ function deletionStatements(db, id) {
 		db.prepare("INSERT OR IGNORE INTO application_deletions (submission_id) VALUES (?1)").bind(id),
 		db.prepare("DELETE FROM email_outbox WHERE submission_id = ?1").bind(id),
 		db.prepare("DELETE FROM selection_tracks WHERE submission_id = ?1").bind(id),
+		// Admin-2 records (0003) go with their application, in the same batch.
+		db.prepare("DELETE FROM evaluation_scores WHERE evaluation_id IN (SELECT evaluation_id FROM evaluations WHERE submission_id = ?1)").bind(id),
+		db.prepare("DELETE FROM evaluation_corrections WHERE evaluation_id IN (SELECT evaluation_id FROM evaluations WHERE submission_id = ?1)").bind(id),
+		db.prepare("DELETE FROM evaluations WHERE submission_id = ?1").bind(id),
+		db.prepare("DELETE FROM contact_log WHERE submission_id = ?1").bind(id),
+		db.prepare("DELETE FROM selection_records WHERE submission_id = ?1").bind(id),
 		db.prepare("UPDATE submission_requests SET state = 'gone', payload_hash = NULL, submission_id = NULL WHERE submission_id = ?1").bind(id),
 		db.prepare("DELETE FROM submissions WHERE submission_id = ?1").bind(id),
 	];
@@ -282,7 +288,8 @@ function deletionStatements(db, id) {
 
 /**
  * Deletes one application and everything tied to it, in one batch: its id goes into
- * application_deletions (the id only), the pending receipt e-mail and the tracks go,
+ * application_deletions (the id only), the pending receipt e-mail, the tracks and its
+ * evaluations, contact and selection records (0003) go,
  * its request key turns "gone" (no fingerprint, no link), and the row itself goes.
  * Server function only (no route); who may call it is the Admin page's job.
  * Returns "deleted" | "no_change" (already deleted) | "not_found" | "invalid".

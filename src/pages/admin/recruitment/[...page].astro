@@ -24,10 +24,11 @@ export function getStaticPaths() {
 			<select id="ra-as">
 				<option value="H">회장 (H)</option>
 				<option value="V">부회장 (V)</option>
-				<option value="MD">보드 (MD)</option>
+				<option value="MD">보드 (MD) · 선수·Club 담당 보드</option>
 				<option value="TR">보드 (TR)</option>
 				<option value="PR">PR 매니저</option>
 				<option value="CT">Club 매니저 · Club 연락 담당</option>
+				<option value="EV">Match 매니저 (평가자 지정용)</option>
 				<option value="MEMBER">일반 회원</option>
 				<option value="OLD">이번 학기 비활동 회원</option>
 				<option value="NONE">로그아웃</option>
@@ -52,6 +53,8 @@ export function getStaticPaths() {
 				<div id="ra-status"></div>
 				<p class="ra-msg" id="ra-status-msg" role="status"></p>
 				<button type="button" class="k-btn" id="ra-status-save" hidden>저장</button>
+				<div id="ra-leads"></div>
+				<p class="ra-msg" id="ra-leads-msg" role="status"></p>
 			</section>
 
 			<section data-pane="apps" hidden>
@@ -231,6 +234,8 @@ export function getStaticPaths() {
 	    }));
 	    $("ra-status").replaceChildren(el("div", { class: "ra-grid" }, ...rows, phase), paused, el("h2", { text: "양식" }), forms);
 	    $("ra-status-save").hidden = !can;
+	    if (me.selectionCan.manageLeads) drawLeads();
+	    else $("ra-leads").replaceChildren();
 	  }
 	  $("ra-status-save").addEventListener("click", async () => {
 	    const windows = {};
@@ -276,7 +281,7 @@ export function getStaticPaths() {
 	      "button",
 	      { type: "button", class: "ra-row", "data-app": a.id, onclick: () => openApp(a.id) },
 	      el("span", { class: "ra-ref", text: a.reference }),
-	      el("span", { class: "ra-name", text: a.name ?? "(이름 없음)" }),
+	      el("span", { class: "ra-name", text: `${a.name ?? "(이름 없음)"}${a.evaluating ? " · 내 평가 대상" : ""}` }),
 	      el("span", { class: "ra-sub", text: `${FORM_LABEL[a.form]} · ${a.tracks.map((t) => TRACK_LABEL[t]).join(", ")} · ${new Date(a.submittedAt).toLocaleString("ko-KR")}` })
 	    )));
 	  }
@@ -295,6 +300,226 @@ export function getStaticPaths() {
 	    if (q.type === "multi") return value.choices.map((c) => optionLabel(def, listName, c)).join(", ") + other;
 	    return JSON.stringify(value);
 	  }
+	  // ---- Admin-2: evaluations, selection and contact records ----
+	  // The server decides who sees and does what (selection.js); a section the server
+	  // refuses is simply not drawn. Scores are shown item by item, never added up.
+	  const BOARD_ROLES = ["H", "V", "MD", "TR", "TD"];
+	  const KIND_LABEL = { player_interview: "선수 면접", open_field: "Open Field", manager_interview: "매니저 면접" };
+	  const STATE_TEXT = { draft: "작성 중", submitted: "제출됨", finalized: "확정됨" };
+	  const VALUE_LABEL = { accept: "합격", reject: "불합격", waitlist: "대기", accepted: "수락", declined: "거절", no_response: "미응답" };
+	  const CONTACT_KIND = { interview: "면접 일정", open_field: "Open Field", result: "결과" };
+	  const CONTACT_STATUS = { contacted: "연락함", confirmed: "확인됨", no_response: "응답 없음" };
+	  const SEL_TEXT = {
+	    incomplete: "모든 항목에 점수 또는 N/A를 넣어야 제출할 수 있습니다.",
+	    not_submitted: "제출된 평가만 확정할 수 있습니다.",
+	    not_accepted: "최종 합격으로 확정된 뒤에만 응답을 기록할 수 있습니다.",
+	    not_board: "담당 보드는 Executive Board만 지정할 수 있습니다.",
+	    not_staff: "평가자는 이번 학기 운영진만 지정할 수 있습니다.",
+	  };
+	  const selMsg = (code) => SEL_TEXT[code] ?? msgFor(code);
+	  const when = (iso) => new Date(iso).toLocaleString("ko-KR");
+	  let staffCache = null;
+	  async function loadStaff(fresh = false) {
+	    if (staffCache && !fresh) return staffCache;
+	    const r = await api(`staff?season=${encodeURIComponent(season)}`);
+	    staffCache = r.body.ok ? r.body.staff : [];
+	    return staffCache;
+	  }
+	  const staffName = (id) => staffCache?.find((s) => s.memberId === id)?.name ?? id;
+
+	  // Track leads (status tab, president and vice president).
+	  async function drawLeads() {
+	    const box = $("ra-leads");
+	    if (!box) return;
+	    const staff = await loadStaff(true);
+	    const board = staff.filter((s) => s.roles.some((r) => BOARD_ROLES.includes(r)));
+	    const out = el("p", { class: "ra-msg", role: "status" });
+	    const rows = Object.keys(TRACK_LABEL).map((track) => {
+	      const current = staff.filter((s) => s.leads.includes(track));
+	      const pick = el("select", { "aria-label": `${TRACK_LABEL[track]} 담당 보드` }, ...board.map((s) => el("option", { value: s.memberId, text: `${s.name} (${s.roles.join(", ")})` })));
+	      const set = async (memberId, on) => {
+	        const r = await api("lead", { season, memberId, track, on });
+	        if (!r.body.ok) { out.textContent = selMsg(r.body.code); return; }
+	        await drawLeads();
+	        $("ra-leads-msg").textContent = on ? "담당 보드를 지정했습니다." : "담당 보드를 해제했습니다.";
+	      };
+	      return el("div", { class: "ra-lead" },
+	        el("strong", { text: TRACK_LABEL[track] }),
+	        el("span", { text: current.length ? current.map((s) => s.name).join(", ") : "지정 없음" }),
+	        ...current.map((s) => el("button", { type: "button", class: "ra-small-btn", text: `${s.name} 해제`, onclick: () => set(s.memberId, false) })),
+	        pick,
+	        el("button", { type: "button", class: "ra-small-btn", text: "지정", onclick: () => set(pick.value, true) }));
+	    });
+	    box.replaceChildren(el("h2", { text: "선발 담당 보드" }), el("p", { class: "ra-note", text: "트랙별 선발 제안은 회장과 지정된 담당 보드가 합니다. 최종 확정은 회장만 합니다." }), ...rows, out);
+	  }
+
+	  /** One evaluation form: 1–5 or N/A per item, observation notes, overall comment. */
+	  function scoreForm(kind, scores = {}, overall = "", key = "") {
+	    const items = me.criteria.items[kind];
+	    const rows = items.map((item) => {
+	      const now = scores[item.id] ?? {};
+	      const name = `ra-s-${key}-${item.id}`;
+	      const choice = (value, label) => el("label", { class: "ra-pick" },
+	        el("input", { type: "radio", name, value, checked: value === "na" ? now.na === true : now.score === Number(value) }), label);
+	      const anchors = el("details", { class: "ra-anchors" }, el("summary", { text: "기준 문구 (검토용)" }),
+	        el("ol", {}, ...item.anchors.map((t) => el("li", { text: t }))));
+	      const evidence = el("textarea", { rows: 2, "data-evidence": item.id, "aria-label": `${item.id} 관찰 근거`, placeholder: "관찰한 행동을 적습니다 (인격 단정·소문·민감정보 금지)" });
+	      evidence.value = now.evidence ?? "";
+	      return el("div", { class: "ra-item", "data-item": item.id },
+	        el("p", { class: "ra-qhead", text: `${item.id} ${item.ko}` }),
+	        el("div", { class: "ra-picks", role: "radiogroup", "aria-label": `${item.id} 점수` }, ...["1", "2", "3", "4", "5"].map((v) => choice(v, v)), choice("na", "N/A (미관찰)")),
+	        anchors, evidence);
+	    });
+	    const comment = el("textarea", { rows: 3, "aria-label": "종합 의견", placeholder: "종합 의견" });
+	    comment.value = overall ?? "";
+	    const node = el("div", { class: "ra-form" }, ...rows, el("label", { class: "ra-small", text: "종합 의견" }), comment);
+	    const collect = () => {
+	      const out = {};
+	      for (const item of items) {
+	        const row = node.querySelector(`[data-item="${item.id}"]`);
+	        const picked = row.querySelector("input[type=radio]:checked")?.value;
+	        const evidence = row.querySelector("textarea").value.trim();
+	        if (!picked && !evidence) continue;
+	        out[item.id] = { ...(picked === "na" ? { na: true } : picked ? { score: Number(picked) } : {}), ...(evidence ? { evidence } : {}) };
+	      }
+	      return { scores: out, overall: comment.value.trim() || null };
+	    };
+	    return { node, collect };
+	  }
+
+	  function evaluationView(a, e, ev) {
+	    const items = me.criteria.items[e.kind];
+	    const out = el("p", { class: "ra-msg", role: "status" });
+	    const lines = items.map((item) => {
+	      const s = e.scores[item.id];
+	      const value = !s ? "—" : s.na ? "N/A (미관찰)" : s.score ?? "—";
+	      return el("div", { class: "ra-qa" }, el("dt", { text: `${item.id} ${item.ko}` }), el("dd", { text: `${value}${s?.evidence ? ` · ${s.evidence}` : ""}` }));
+	    });
+	    const box = el("div", { class: "ra-eval" },
+	      el("p", { class: "ra-qhead", text: `${TRACK_LABEL[e.track]} · ${KIND_LABEL[e.kind]} · ${e.evaluatorName} · ${STATE_TEXT[e.state]}` }),
+	      el("dl", {}, ...lines),
+	      e.overall ? el("p", { class: "ra-overall", text: `종합 의견: ${e.overall}` }) : null,
+	      ...e.corrections.map((c) => el("p", { class: "ra-note", text: `정정 ${when(c.at)} · ${staffName(c.by)} · 사유: ${c.reason}` })));
+	    if (ev.canFinalize && e.state === "submitted") {
+	      box.append(el("button", { type: "button", class: "k-btn k-btn--line", text: "평가 확정", onclick: async () => {
+	        const r = await api("evaluation/finalize", { season, evaluationId: e.id, rev: e.rev });
+	        if (!r.body.ok) { out.textContent = selMsg(r.body.code); return; }
+	        await drawEvaluation(a, "평가를 확정했습니다.");
+	      } }));
+	    }
+	    if (ev.canCorrect) {
+	      const open = el("button", { type: "button", class: "k-btn k-btn--line", text: "예외 정정" });
+	      open.addEventListener("click", () => {
+	        open.hidden = true;
+	        const form = scoreForm(e.kind, e.scores, e.overall, `fix-${e.id}`);
+	        const reason = el("input", { type: "text", "aria-label": "정정 사유", placeholder: "정정 사유 (필수)" });
+	        const save = el("button", { type: "button", class: "k-btn", text: "정정 저장", onclick: async () => {
+	          const { scores, overall } = form.collect();
+	          const r = await api("evaluation/correct", { season, evaluationId: e.id, scores, overall, reason: reason.value, rev: e.rev });
+	          if (!r.body.ok) { out.textContent = r.body.code === "bad_request" && !reason.value.trim() ? "정정 사유를 적어 주세요." : selMsg(r.body.code); return; }
+	          await drawEvaluation(a, "정정했습니다. 이전 값은 기록에 남습니다.");
+	        } });
+	        box.append(el("div", { class: "ra-fix" }, form.node, reason, save));
+	      });
+	      box.append(open);
+	    }
+	    box.append(out);
+	    return box;
+	  }
+
+	  function evaluationForm(a, track, kind, own) {
+	    const out = el("p", { class: "ra-msg", role: "status" });
+	    const form = scoreForm(kind, own?.scores, own?.overall, `${track}-${kind}`);
+	    const send = async (submit) => {
+	      const { scores, overall } = form.collect();
+	      const r = await api("evaluation", { season, id: a.id, track, kind, scores, overall, submit, rev: own?.rev ?? null });
+	      if (!r.body.ok) { out.textContent = selMsg(r.body.code); return; }
+	      await drawEvaluation(a, submit ? "평가를 제출했습니다. 이후 수정은 회장·부회장의 정정으로만 가능합니다." : "임시 저장했습니다.");
+	    };
+	    return el("div", { class: "ra-eval ra-eval-mine" },
+	      el("p", { class: "ra-qhead", text: `내 평가 · ${TRACK_LABEL[track]} · ${KIND_LABEL[kind]}${own ? " · 작성 중" : ""}` }),
+	      form.node,
+	      el("button", { type: "button", class: "k-btn k-btn--line", text: "임시 저장", onclick: () => send(false) }),
+	      el("button", { type: "button", class: "k-btn", text: "제출", onclick: () => send(true) }),
+	      out);
+	  }
+
+	  async function evaluatorBlock(a, ev) {
+	    const staff = await loadStaff();
+	    const out = el("p", { class: "ra-msg", role: "status" });
+	    const set = async (memberId, on) => {
+	      const r = await api("evaluator", { season, id: a.id, memberId, on });
+	      if (!r.body.ok) { out.textContent = selMsg(r.body.code); return; }
+	      await drawEvaluation(a, on ? "평가자를 지정했습니다." : "평가자 배정을 회수했습니다.");
+	    };
+	    const pick = el("select", { "aria-label": "평가자" }, ...staff.filter((s) => !ev.evaluators.includes(s.memberId)).map((s) => el("option", { value: s.memberId, text: `${s.name} (${s.roles.join(", ")})` })));
+	    return el("div", { class: "ra-assign" },
+	      el("p", { class: "ra-qhead", text: `평가자: ${ev.evaluators.length ? ev.evaluators.map(staffName).join(", ") : "없음"}` }),
+	      ...ev.evaluators.map((id) => el("button", { type: "button", class: "ra-small-btn", text: `${staffName(id)} 회수`, onclick: () => set(id, false) })),
+	      pick,
+	      el("button", { type: "button", class: "ra-small-btn", text: "평가자 지정", onclick: () => set(pick.value, true) }),
+	      out);
+	  }
+
+	  async function drawEvaluation(a, note = "") {
+	    const box = $("ra-eval-box");
+	    if (!box) return;
+	    const r = await api(`evaluations?season=${encodeURIComponent(season)}&id=${a.id}`);
+	    if (!r.body.ok) { box.replaceChildren(); return; }
+	    const ev = r.body;
+	    const parts = [el("h3", { text: "평가" }),
+	      el("p", { class: "ra-note", text: `기준 ${me.criteria.version} · 기준 문구는 검토용입니다. 점수는 항목별로만 보고, 합산·평균·순위·자동 합불은 없습니다. 미관찰 항목은 N/A입니다.` })];
+	    if (me.selectionCan.assignEvaluators) parts.push(await evaluatorBlock(a, ev));
+	    for (const e of ev.evaluations) if (!(e.evaluator === me.memberId && e.state === "draft" && ev.canWrite)) parts.push(evaluationView(a, e, ev));
+	    if (ev.canWrite) {
+	      for (const track of ev.tracks) for (const kind of ev.kinds[track]) {
+	        const own = ev.evaluations.find((e) => e.evaluator === me.memberId && e.track === track && e.kind === kind);
+	        if (!own || own.state === "draft") parts.push(evaluationForm(a, track, kind, own));
+	      }
+	    }
+	    parts.push(el("p", { class: "ra-msg", role: "status", text: note }));
+	    box.replaceChildren(...parts);
+	  }
+
+	  async function drawSelection(a, note = "") {
+	    const box = $("ra-sel-box");
+	    if (!box) return;
+	    const r = await api(`selection?season=${encodeURIComponent(season)}&id=${a.id}`);
+	    if (!r.body.ok) { box.replaceChildren(); return; }
+	    const s = r.body;
+	    const out = el("p", { class: "ra-msg", role: "status", text: note });
+	    const record = async (track, kind, value, seen) => {
+	      const res = await api("selection", { season, id: a.id, track, kind, value, seen });
+	      if (!res.body.ok) { await drawSelection(a, selMsg(res.body.code)); return; }
+	      await drawSelection(a, "기록했습니다.");
+	    };
+	    const parts = [el("h3", { text: "선발" })];
+	    for (const [track, t] of Object.entries(s.tracks)) {
+	      const lines = [el("p", { class: "ra-qhead", text: TRACK_LABEL[track] })];
+	      if (t.proposals) lines.push(el("p", { class: "ra-note", text: `제안: ${t.proposals.length ? t.proposals.map((p) => `${p.byName ?? p.by} ${VALUE_LABEL[p.value]}`).join(" · ") : "없음"}` }));
+	      lines.push(el("p", { class: "ra-note", text: `최종: ${t.final ? `${VALUE_LABEL[t.final.value]} (${when(t.final.at)})` : "미정"} · 응답: ${t.response ? VALUE_LABEL[t.response.value] : "—"}` }));
+	      const buttons = (kind, values, label) => el("div", { class: "ra-decide" }, el("span", { class: "ra-small", text: label }),
+	        ...values.map((v) => el("button", { type: "button", class: "ra-small-btn", text: VALUE_LABEL[v], "data-sel": `${track}:${kind}:${v}`, onclick: () => record(track, kind, v, t.lastRecord) })));
+	      if (t.canPropose) lines.push(buttons("proposal", ["accept", "reject", "waitlist"], "제안"));
+	      if (t.canFinalize) lines.push(buttons("final", ["accept", "reject", "waitlist"], "최종 확정 (회장)"));
+	      if (t.canRespond && t.final?.value === "accept") lines.push(buttons("response", ["accepted", "declined", "no_response"], "지원자 응답"));
+	      parts.push(el("div", { class: "ra-track" }, ...lines));
+	    }
+	    if (s.contacts) {
+	      const kind = el("select", { "aria-label": "연락 유형" }, ...Object.keys(CONTACT_KIND).map((k) => el("option", { value: k, text: CONTACT_KIND[k] })));
+	      const status = el("select", { "aria-label": "연락 상태" }, ...Object.keys(CONTACT_STATUS).map((k) => el("option", { value: k, text: CONTACT_STATUS[k] })));
+	      const track = el("select", { "aria-label": "연락 트랙" }, el("option", { value: "", text: "전체" }), ...a.tracks.map((t) => el("option", { value: t, text: TRACK_LABEL[t] })));
+	      parts.push(el("h3", { text: "연락 기록" }),
+	        el("p", { class: "ra-note", text: "시각·담당자·유형·상태만 남깁니다. 연락 내용은 적지 않습니다." }),
+	        el("ul", { class: "ra-forms" }, ...s.contacts.map((c) => el("li", { text: `${when(c.at)} · ${c.byName ?? c.by} · ${CONTACT_KIND[c.kind]}${c.track ? ` (${TRACK_LABEL[c.track]})` : ""} · ${CONTACT_STATUS[c.status]}` }))),
+	        el("div", { class: "ra-decide" }, track, kind, status, el("button", { type: "button", class: "ra-small-btn", text: "연락 기록", onclick: async () => {
+	          const res = await api("contact", { season, id: a.id, track: track.value || null, kind: kind.value, status: status.value });
+	          await drawSelection(a, res.body.ok ? "연락 기록을 남겼습니다." : selMsg(res.body.code));
+	        } })));
+	    }
+	    parts.push(out);
+	    box.replaceChildren(...parts);
+	  }
 	  async function openApp(id) {
 	    const r = await api(`application?season=${encodeURIComponent(season)}&id=${id}`);
 	    const box = $("ra-detail");
@@ -305,7 +530,8 @@ export function getStaticPaths() {
 	    }
 	    const a = r.body.application;
 	    const phase = a.openFieldPhase ?? "before";
-	    const items = a.definition.questions.map((q) => {
+	    const opinionQs = a.definition.questions.filter((q) => q.access === "returning_opinion");
+	    const items = a.definition.questions.filter((q) => q.access !== "returning_opinion").map((q) => {
 	      const label = q.phases ? q.phases[phase]?.ko ?? q.ko : q.ko;
 	      return el("div", { class: "ra-qa" }, el("dt", { text: label }), el("dd", { text: answerText(a.definition, q, a.answers[q.id], phase) }));
 	    });
@@ -319,7 +545,15 @@ export function getStaticPaths() {
 	    );
 	    const meta = el("p", { class: "ra-note", text: `${FORM_LABEL[a.form]} · 양식 버전 ${a.version} · ${a.tracks.map((t) => TRACK_LABEL[t]).join(", ")} · ${new Date(a.submittedAt).toLocaleString("ko-KR")} · 보이는 항목: ${a.parts.map((p) => ACCESS_LABEL[p]).join(", ")}` });
 	    const del = me.can.delete ? deleteBlock(a) : null;
-	    box.replaceChildren(head, meta, el("dl", {}, ...items), del);
+	    const opinions = opinionQs.length ? el(
+	      "div",
+	      { class: "ra-opinions" },
+	      el("p", { class: "ra-qhead", text: "기존 선수 의견 (Executive Board 전용 · 선발과 평가에 쓰지 않습니다)" }),
+	      el("dl", {}, ...opinionQs.map((q) => el("div", { class: "ra-qa" }, el("dt", { text: q.ko }), el("dd", { text: answerText(a.definition, q, a.answers[q.id], phase) }))))
+	    ) : null;
+	    box.replaceChildren(...[head, meta, el("dl", {}, ...items), opinions, del, el("div", { id: "ra-eval-box" }), el("div", { id: "ra-sel-box" })].filter(Boolean));
+	    drawEvaluation(a);
+	    drawSelection(a);
 	    box.scrollIntoView({ block: "nearest" });
 	  }
 	  function deleteBlock(a) {
@@ -506,7 +740,7 @@ export function getStaticPaths() {
 	})();
 </script>
 
-<style is:global>
+<style is:inline>
 	.ra { max-width: 860px; margin: 0 auto; padding: 16px 16px 96px; }
 	.ra [hidden] { display: none !important; }
 	.ra-banner { margin: 0 0 10px; padding: 10px 14px; background: #fff4d6; border: 1px solid #e2c36b; font-size: 0.88rem; font-weight: 600; }
@@ -550,4 +784,22 @@ export function getStaticPaths() {
 	.ra-opt { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; }
 	.ra-json { margin: 14px 0; }
 	.ra-errors { color: #8a1f1f; font-size: 0.9rem; }
+	.ra h3 { margin: 20px 0 6px; font-size: 1rem; }
+	.ra-opinions { margin: 12px 0; padding: 10px 12px; border: 1px dashed var(--k-line); background: #fafafa; }
+	.ra-eval, .ra-track { display: grid; gap: 6px; margin: 0 0 10px; padding: 12px; border: 1px solid var(--k-line); }
+	.ra-assign { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 10px; padding: 12px; border: 1px solid var(--k-line); }
+	.ra-assign .ra-qhead, .ra-assign .ra-msg { flex-basis: 100%; }
+	.ra-eval > .k-btn { justify-self: start; }
+	.ra-eval-mine { border-color: var(--k-olive); }
+	.ra-item { display: grid; gap: 4px; padding: 8px 0; border-top: 1px solid var(--k-line); }
+	.ra-picks { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+	.ra-pick { display: inline-flex; align-items: center; gap: 4px; font-size: 0.9rem; }
+	.ra-anchors { font-size: 0.82rem; color: var(--k-muted); }
+	.ra-anchors ol { margin: 4px 0; padding-left: 20px; }
+	.ra-form textarea, .ra-fix textarea { width: 100%; }
+	.ra-overall { margin: 0; font-size: 0.9rem; white-space: pre-wrap; }
+	.ra-decide, .ra-lead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+	.ra-lead { padding: 8px 0; border-top: 1px solid var(--k-line); }
+	.ra-small-btn { min-height: 32px; padding: 2px 10px; border: 1px solid var(--k-line); background: #fff; font: inherit; font-size: 0.85rem; cursor: pointer; }
+	.ra .k-btn + .k-btn { margin-left: 6px; }
 </style>

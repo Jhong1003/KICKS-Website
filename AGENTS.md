@@ -534,8 +534,8 @@ database, no Access app for it yet.
   `deleteSubmission` (one batch, id only in `application_deletions`, no who/when/why, the
   pending receipt e-mail removed, the request key "gone").
 - Page [src/pages/admin/recruitment/[...page].astro](src/pages/admin/recruitment/[...page].astro):
-  `astro dev` only, Korean only, noindex, no analytics; its script is `is:inline` plain
-  JavaScript (a bundled script would leave a stray file in dist/). Text set as text,
+  `astro dev` only, Korean only, noindex, no analytics; its script and styles are
+  `is:inline` (bundled ones would leave a stray JS or CSS file in dist/). Text set as text,
   nothing in storage. Tabs 모집 상태 / 지원서 / 양식 편집 (president), delete with one
   confirm, a JSON box for anything the editor doesn't cover. The "시험 로그인" switcher sets
   the cookie `kicks-local-as`, which only the local Worker reads.
@@ -547,6 +547,45 @@ database, no Access app for it yet.
   re-applying it after a restore, HTTP checks); `PLAYWRIGHT_MODULE=<playwright index.mjs>
   node tests/recruit-admin.browser.mjs` (local D1 + Worker + astro dev + Chrome; wipes its
   state). Not checked: real Access, the live D1.
+
+### Evaluations and selection (local only, Recruitment Admin-2)
+
+Same page and API, same sign-in and isolation as Admin-1 — **only on this computer**.
+
+- Tables [migrations-members/0003_selection.sql](migrations-members/0003_selection.sql)
+  (0001/0002 unchanged): `selection_leads` (a track's lead board member, named by H/V),
+  `evaluations` + `evaluation_scores` (1–5 or N/A per item: `na` = 1 with no score, never 0
+  or 3), `evaluation_corrections` (reason + the values before, never changed),
+  `contact_log` (when, who, kind, status — no text column), `selection_records`
+  (proposal / final / response rows, added and never changed; the latest counts). Deleting
+  an application removes all of these in the same batch (`deletionStatements` in submit.js),
+  and `reapplyDeletions` does the same after a restore.
+- Rules [src/lib/application/selection.js](src/lib/application/selection.js), items and
+  anchors [src/lib/application/criteria.js](src/lib/application/criteria.js) (SP27-v2:
+  6 / 6 / 8 items; the 100 anchors are marked for review, not settled wording). Evaluators:
+  H/V name them per application (`assignments` evaluator, `app:<id>`, staff of this
+  semester only); an evaluator writes only their own evaluation, only as a draft, and sees
+  only their own; submitting needs every item scored or N/A. H/V see all, correct with a
+  reason (any state) and finalize submitted ones. Proposals: H or the track's lead (a board
+  member with a live `selection_leads` row); final: H only; the applicant's answer: EB or
+  the contact person covering the application, only after a final "accept". No member is
+  registered (Foundation B). Nothing adds, averages, weights or ranks scores; the waiting
+  list has no order; returning players' opinions are never read here (the page shows them
+  apart, EB only, marked as not used for selection). Every write is one batch with a
+  claimed write_id and an ids-only audit row; evaluation writes carry `rev`, selection
+  writes the track's last record id, and the evaluator task / lead is checked again inside
+  the SQL.
+- Routes: `staff`, `lead`, `evaluator`, `evaluations`, `evaluation`, `evaluation/correct`,
+  `evaluation/finalize`, `selection` GET/POST, `contact` (see the top of recruit-admin.js).
+  New actions in authz.js: `selection.propose` (H), `selection.leads.manage` (H, V),
+  `selection.response.write` (EB, contact task).
+- Page: an application's panel gets 평가 (evaluator assignment for H/V, forms for the
+  evaluator, cards with 예외 정정 / 평가 확정 for H/V) and 선발 (proposal / final / answer
+  buttons as allowed, contact records); 모집 상태 gets 선발 담당 보드 for H/V.
+  `node d1/recruit_dev.mjs` adds `EV` (a match manager to name as evaluator) and makes `MD`
+  the player and Club lead.
+- Tests: `node --test tests/recruit-selection.test.mjs`; `PLAYWRIGHT_MODULE=<playwright
+  index.mjs> node tests/recruit-selection.browser.mjs` (wipes its state).
 
 ### Google Sheets → Python → JSON pipeline
 
