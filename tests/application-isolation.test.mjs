@@ -81,6 +81,15 @@ const RECORDS_FILES = [
 	"migrations-members/0008_record_deletions.sql",
 	"tests/recruit-records.test.mjs",
 ];
+// Applying the kept deletion lists again after a restore: a library and a command-line
+// tool that write SQL files (never run against anything here), and the backup check.
+const RESTORE_FILES = [
+	"src/lib/members/restore.js",
+	"d1/members_restore.mjs",
+	"scripts/backup/verify_restore.py",
+	"tests/members-restore.test.mjs",
+	"tests/test_backup_scripts.py",
+];
 
 /** Application B-1: the server side, run only by the local-only Worker and the tests. */
 const B1_FILES = [
@@ -268,8 +277,9 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 	// Admin-3 adds one migration and one action in authz.js. Staff operations add one file in
 	// functions/, one migration, ops.js and the later-semester guard in writes.js, and one action.
 	// Recovery adds one file in functions/, one migration, recovery.js and one dev-only page,
-	// and no action in authz.js: no role opens it. Record removal adds one migration.
-	const excluded = [...RECORDS_FILES.filter((f) => !f.startsWith("tests/")), ...STAFF_OPS_FILES.filter((f) => !f.startsWith("tests/")), ...RECOVERY_FILES.filter((f) => !f.startsWith("tests/")), "functions/api/recruit.js", "migrations-members/0002_recruitment.sql", "migrations-members/0003_selection.sql", "migrations-members/0004_intake.sql", "functions/api/recruit-admin.js",
+	// and no action in authz.js: no role opens it. Record removal adds one migration. The
+	// restore tool adds restore.js under src/lib/members (imported by nothing on the site).
+	const excluded = ["src/lib/members/restore.js", ...RECORDS_FILES.filter((f) => !f.startsWith("tests/")), ...STAFF_OPS_FILES.filter((f) => !f.startsWith("tests/")), ...RECOVERY_FILES.filter((f) => !f.startsWith("tests/")), "functions/api/recruit.js", "migrations-members/0002_recruitment.sql", "migrations-members/0003_selection.sql", "migrations-members/0004_intake.sql", "functions/api/recruit-admin.js",
 		"src/pages/admin/recruitment/[...page].astro", "src/lib/members/authz.js"].map((f) => `:(exclude)${f}`);
 	// The pull request check (.github/workflows/ci.yml) may be added; once it is on main,
 	// changing or removing it is caught like any other file here.
@@ -283,7 +293,7 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 	const deleted = execFileSync("git", ["diff", "--name-only", "--diff-filter=D", base], { cwd: root, encoding: "utf8" }).trim().split("\n").filter(Boolean);
 	// The approved-files list holds only for a branch that changes the recruiting code itself
 	// (its tests alone don't count): other work, such as fixing an unrelated test, is not bound by it.
-	const recruitFiles = [...APP_FILES, ...B1_FILES, ...B2_FILES, ...B2_REMOVED, ...ADMIN1_FILES, ...ADMIN2_FILES, ...ADMIN3_FILES, ...STAFF_OPS_FILES, ...RECOVERY_FILES, ...RECORDS_FILES];
+	const recruitFiles = [...APP_FILES, ...B1_FILES, ...B2_FILES, ...B2_REMOVED, ...ADMIN1_FILES, ...ADMIN2_FILES, ...ADMIN3_FILES, ...STAFF_OPS_FILES, ...RECOVERY_FILES, ...RECORDS_FILES, ...RESTORE_FILES];
 	const recruitCode = new Set(recruitFiles.filter((f) => !f.startsWith("tests/")));
 	if (![...all, ...untracked].some((f) => recruitCode.has(f))) return;
 	const allowed = new Set([...recruitFiles, "src/layouts/BaseLayout.astro", "AGENTS.md", "tests/application-forms.test.mjs", "tests/application-isolation.test.mjs", "tests/application.browser.mjs"]);

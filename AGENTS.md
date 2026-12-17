@@ -375,6 +375,26 @@ keeps the original `done_at`/`done_by` and records the reapply in the audit log)
   inactive, removing the last address and purge do nothing then. `removeEmail` and
   `purgeMember` take the current semester from the server, so an old semester's
   grants never block clean-up. This is the database side only; Access is separate.
+- After restoring an older copy: [src/lib/members/restore.js](src/lib/members/restore.js)
+  and [d1/members_restore.mjs](d1/members_restore.mjs) apply the three kept lists again —
+  `deletion_ledger` (members), `application_deletions` (whole applications) and
+  `record_deletions` (evaluation/contact records), always in that order, so nothing removed
+  comes back. ids, times and codes only; a list with anything else is refused before
+  anything runs. The tool never runs wrangler and never writes inside the repo: `export`
+  (lists from a `wrangler d1 export` .sql or a .sqlite, taken before restoring), `sql` (one
+  SQL file per entry, `--by` the president's member id), `rehearse` (runs the files twice on
+  a copy in memory and checks), `check` (after the live run). The president runs the files
+  with wrangler themself. D1 does not document a whole file as one transaction, so every
+  step of every file can be repeated on its own: if one stops partway, run `sql` again into
+  a new folder (fresh write ids) and run every new file; the audit row a stopped file missed
+  is then written once, under the write id that file left. Member files use their own
+  repeat-safe steps (`memberStatements`), not `reapplyEntry`. A reapply never skips an
+  approved removal, even of the copy's last president: `check --season SP27` prints the
+  semester's usable presidents (`usableH`; 0 = recovery's grant_h). A .sql export is run
+  under SQLite's authorizer (no ATTACH, DETACH, load_extension, other PRAGMAs) after a text
+  scan that also refuses VACUUM; paths and database errors are never printed.
+  `verify_restore.py` checks the members tables and all 26 triggers.
+  Tests: `node --test tests/members-restore.test.mjs`.
 - Local test D1 only: [wrangler.members-test.jsonc](wrangler.members-test.jsonc)
   (placeholder id, `MEMBERS_DB` only), checked by `d1/local_guard.mjs`
   (`MEMBERS_TARGET`). Tests: `node --test tests/members-authz.test.mjs` (made-up

@@ -424,17 +424,30 @@ export async function exportRecordDeletions(db) {
 export async function reapplyRecordDeletions(db, entries, { by }) {
 	let applied = 0, skipped = 0;
 	for (const e of entries) {
-		if (!APP_RE.test(e?.submissionId ?? "") || typeof e.doneAt !== "string" || typeof e.doneBy !== "string") throw new Error("bad record deletion entry");
-		const at = nowIso(), w = newWriteId();
-		const r = await db.batch([
-			claim(db, w, at),
-			db.prepare(`INSERT INTO record_deletions (submission_id, done_at, done_by, write_id) SELECT ?1, ?2, ?3, ?4
-				WHERE EXISTS (SELECT 1 FROM submissions WHERE submission_id = ?1)
-				  AND NOT EXISTS (SELECT 1 FROM record_deletions WHERE submission_id = ?1)`).bind(e.submissionId, e.doneAt, e.doneBy, w),
-			...recordDeletionStatements(db, e.submissionId),
-			audit(db, w, at, by, "applications.records.reapply", e.submissionId, "record_deletions"),
-		]);
+		const r = await db.batch(recordReapplyStatements(db, e, { by, at: nowIso(), w: newWriteId() }));
 		if (r[1].meta?.changes === 1) applied++; else skipped++;
 	}
 	return { applied, skipped };
+}
+
+/**
+ * One kept record removal as one batch (statement 1 is the record_deletions INSERT):
+ * also rendered as SQL by src/lib/members/restore.js, one file per entry, so every
+ * statement can be repeated on its own. Throws on a malformed entry.
+ */
+export function recordReapplyStatements(db, e, { by, at, w }) {
+	if (!APP_RE.test(e?.submissionId ?? "") || typeof e.doneAt !== "string" || typeof e.doneBy !== "string") throw new Error("bad record deletion entry");
+	return [
+		claim(db, w, at),
+		db.prepare(`INSERT INTO record_deletions (submission_id, done_at, done_by, write_id) SELECT ?1, ?2, ?3, ?4
+			WHERE EXISTS (SELECT 1 FROM submissions WHERE submission_id = ?1)
+			  AND NOT EXISTS (SELECT 1 FROM record_deletions WHERE submission_id = ?1)`).bind(e.submissionId, e.doneAt, e.doneBy, w),
+		...recordDeletionStatements(db, e.submissionId),
+		// Under the write id on the record_deletions row, once: this run's, or an earlier
+		// file's that stopped before reaching this row. A row kept from before the restore
+		// already has its own audit row, so nothing is added for it.
+		db.prepare(`INSERT INTO audit_log (at, actor, action, target_type, target_id, write_id)
+			SELECT ?1, ?2, 'applications.records.reapply', 'application', ?3, rd.write_id FROM record_deletions rd
+			WHERE rd.submission_id = ?3 AND NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.write_id = rd.write_id)`).bind(at, by, e.submissionId),
+	];
 }
