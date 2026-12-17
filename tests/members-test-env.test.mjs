@@ -216,6 +216,19 @@ test("test build: the screens are there, without the local switches", { skip: !e
 	assert.doesNotMatch(readFileSync("dist-members-test/apply-preview/new-player/index.html", "utf8"), /미리보기 전환/);
 });
 
+test("test build: every application page says it is the test environment, never a local preview", { skip: !existsSync("dist-members-test") && "no dist-members-test/ (npx astro build --config astro.members-test.config.mjs --mode members-test)" }, () => {
+	for (const slug of ["new-player", "new-manager", "returning-player", "returning-manager"]) {
+		const page = readFileSync(`dist-members-test/apply-preview/${slug}/index.html`, "utf8");
+		assert.match(page, /data-banner="test"/, slug);
+		assert.match(page, /시험 환경 — 가상 데이터만 입력하세요\. 동아리 시험용 데이터베이스에만 저장되며, 시험이 끝나면 모두 삭제됩니다\./, slug);
+		assert.match(page, /Test environment — made-up data only\. Saved only in the club(&#39;|')s test database, and deleted when testing ends\./, slug);
+		assert.match(page, /<title>[^<]* · test environment<\/title>/, slug);
+		// The local banners are not drawn at all (the page script only names them), and their texts are gone.
+		assert.doesNotMatch(page, /<p[^>]*data-banner="(preview|server)"/, slug);
+		assert.doesNotMatch(page, /로컬 미리보기 — |로컬 시험 — |Local preview — |Local test — |this computer|이 컴퓨터/, slug);
+	}
+});
+
 test("test build config: refuses to build in any other mode", () => {
 	const text = readFileSync("astro.members-test.config.mjs", "utf8");
 	assert.match(text, /outDir: '\.\/dist-members-test'/);

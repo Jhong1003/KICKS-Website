@@ -251,7 +251,8 @@ test("production build: no preview page, form text or form code", { skip: !exist
 		"evaluation/finalize", "selection_leads", "기준 문구 (검토용)", "PI01", "selection.propose",
 		"intake_records", "answer_corrections", "submission_links", "kicks-intake-fp-v1", "recruitment.retention.manage", "이전 양식 미수집",
 		"X-Kicks-Members-Admin", "/api/members/admin", "운영진 등록", "staff_operations", "members.ops", "whoami",
-		"X-Kicks-Members-Recovery", "/api/members/recovery", "recovery_state", "kicks-local-recovery-until", "최초 회장 등록", "signin-check", "ra-claim"];
+		"X-Kicks-Members-Recovery", "/api/members/recovery", "recovery_state", "kicks-local-recovery-until", "최초 회장 등록", "signin-check", "ra-claim",
+		"동아리 시험용 데이터베이스", "club's test database"];
 	for (const f of files.filter((f) => /\.(html|js|css|xml|json|txt)$/.test(f))) {
 		const text = readFileSync(f, "utf8");
 		for (const m of markers) assert.equal(text.includes(m), false, `${m} in ${f}`);
