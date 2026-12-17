@@ -2,7 +2,9 @@
 // (scripts/make_forecasts.mjs). Run: node --test tests/forecasts.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 
 const root = new URL('../', import.meta.url);
@@ -49,5 +51,28 @@ test('script: a replayed week is reproducible (seeded) and probabilities are san
 });
 
 test('script: refuses to forecast a week whose previous week is not scored', () => {
-  assert.throws(() => run('--league', 'FA26-L2', '--week', '3', '--dry-run'), /aren't fully scored|Expected/);
+  // Real leagues move on (FA26-L2 week 3 is scored now), so the script runs on a
+  // throwaway copy with a made-up league whose week 1 still has an open match.
+  const dir = mkdtempSync(join(tmpdir(), 'kicks-forecast-'));
+  try {
+    mkdirSync(join(dir, 'scripts'));
+    mkdirSync(join(dir, 'src/lib'), { recursive: true });
+    mkdirSync(join(dir, 'src/data'));
+    cpSync(new URL('scripts/make_forecasts.mjs', root), join(dir, 'scripts/make_forecasts.mjs'));
+    for (const f of ['championship-simulator.ts', 'poisson-model.ts', 'standings.ts']) cpSync(new URL(`src/lib/${f}`, root), join(dir, 'src/lib', f));
+    const rules = { weeks: 4, matches_per_week: 3 };
+    writeFileSync(join(dir, 'src/data/leagues.json'), JSON.stringify([{ id: 'ZZ99-L1', rules, teams: [] }]));
+    const match = (n, status) => ({ league: 'ZZ99-L1', week: 1, match_id: `ZZ99-L1-W01-M0${n}`, status });
+    writeFileSync(join(dir, 'src/data/matches.json'), JSON.stringify([match(1, 'completed'), match(2, 'completed'), match(3, 'scheduled')]));
+    const script = join(dir, 'scripts/make_forecasts.mjs');
+    let out = '';
+    try {
+      execFileSync(process.execPath, [script, '--league', 'ZZ99-L1', '--week', '2', '--dry-run'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (error) {
+      out = String(error.stderr);
+    }
+    assert.match(out, /Weeks before 2 aren't fully scored yet \(1 matches\)/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
