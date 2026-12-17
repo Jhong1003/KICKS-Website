@@ -218,6 +218,7 @@ try {
 		await page.click("#ra-in-send");
 		await waitMsg(page, "ra-in-msg", "접수했습니다");
 		const row = sql("SELECT * FROM intake_records WHERE source = 'backup_form'")[0];
+		refs.backup = sql("SELECT s.reference FROM submissions s JOIN intake_records i USING (submission_id) WHERE i.source = 'backup_form'")[0].reference;
 		assert.equal(row.source_submitted_at, "2027-01-12T15:04:00-06:00");
 		assert.equal(row.source_form_label, null, "unknown label left empty");
 		assert.equal(JSON.parse(row.not_collected_json).length, 10);
@@ -324,16 +325,37 @@ try {
 		const { context, page } = await as("H");
 		await page.waitForSelector("#ra-retention h2");
 		assert.match(await page.locator("#ra-retention").innerText(), /선발 종료일이 아직 기록되지 않아/);
-		const today = new Date(Date.now() - 86400000).toLocaleDateString("en-CA", { timeZone: "America/Chicago" });
-		await page.fill('#ra-retention input[type=date]', today);
+		// Made-up expired data: a selection end more than six calendar months ago, an accepted
+		// application with a contact record. Listing only; nothing is deleted.
+		assert.equal(await direct(page, "selection", { season: SEASON, id: ids.new_manager, track: "club", kind: "final", value: "accept", seen: 0 }), 200);
+		assert.equal(await direct(page, "contact", { season: SEASON, id: ids.new_manager, kind: "interview", status: "contacted" }), 200);
+		const old = new Date(); old.setMonth(old.getMonth() - 7);
+		const ended = old.toLocaleDateString("en-CA", { timeZone: "America/Chicago" });
+		await page.fill('#ra-retention input[type=date]', ended);
 		await page.click("text=선발 종료일 기록 (한 번만)");
 		await page.waitForFunction(() => document.getElementById("ra-retention").innerText.includes("다음 날부터 만료"));
-		assert.match(await page.locator("#ra-retention").innerText(), /만료 0건[\s\S]*만료 0건/);
+		const text = await page.locator("#ra-retention").innerText();
+		assert.match(text, new RegExp(`선발 종료일 ${ended}`));
+		assert.match(text, /불합격·철회 지원서 \(만료 4건\)/);
+		for (const r of [refs.new_player, refs.returning_player, refs.backup]) assert.match(text, new RegExp(`${r} · [^\n]*불합격·미선발`), r);
+		assert.match(text, new RegExp(`${refs.manual} · [^\n]*철회`));
+		assert.doesNotMatch(text, new RegExp(`${refs.new_manager} · [^\n]*불합격`), "an accepted application is not listed as expired");
+		assert.match(text, /평가·연락 기록 \(만료 1건\)/);
+		assert.match(text, new RegExp(`${refs.new_manager} · 평가 0건 · 연락 1건 · 합격 지원서: 원본은 보존`));
+		for (const secret of ["테스트지원", "Test Applicant", "Manual Entry", "Backup Person", "example.com"]) assert.ok(!text.includes(secret), `no ${secret}`);
 		assert.equal(count("selection_periods"), 1);
+		assert.equal(count("submissions"), 5, "listing deletes nothing");
+		assert.equal(await page.locator("#ra-retention button").count(), 0, "no delete or export button; the date can't be set again");
 		await page.screenshot({ path: `${SHOTS}/05-retention.png`, fullPage: true });
 		await context.close();
 	}
-	ok("president records the selection end once; nothing listed before six months");
+	{
+		const { context, page } = await as("V");
+		assert.equal(await direct(page, `retention?season=${SEASON}`), 403);
+		assert.equal(await direct(page, "retention/end", { season: SEASON, date: "2026-01-01" }), 403);
+		await context.close();
+	}
+	ok("president records an old selection end once; the read-only list fills with made-up expired applications and records, references only; vice-president refused");
 
 	// ── Deleting: kept application refused while a duplicate points at it ──────────
 	{
