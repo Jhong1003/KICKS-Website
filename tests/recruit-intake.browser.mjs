@@ -341,12 +341,34 @@ try {
 		assert.match(text, new RegExp(`${refs.manual} · [^\n]*철회`));
 		assert.doesNotMatch(text, new RegExp(`${refs.new_manager} · [^\n]*불합격`), "an accepted application is not listed as expired");
 		assert.match(text, /평가·연락 기록 \(만료 1건\)/);
-		assert.match(text, new RegExp(`${refs.new_manager} · 평가 0건 · 연락 1건 · 합격 지원서: 원본은 보존`));
+		assert.match(text, new RegExp(`${refs.new_manager} · 평가 0건 · 연락 1건 · 업무 연결 0건 · 합격 지원서: 원본은 보존`));
 		for (const secret of ["테스트지원", "Test Applicant", "Manual Entry", "Backup Person", "example.com"]) assert.ok(!text.includes(secret), `no ${secret}`);
 		assert.equal(count("selection_periods"), 1);
 		assert.equal(count("submissions"), 5, "listing deletes nothing");
-		assert.equal(await page.locator("#ra-retention button").count(), 0, "no delete or export button; the date can't be set again");
+		assert.deepEqual(await page.locator("#ra-retention button").allInnerTexts(), ["기록 삭제"], "one record-removal button; no bulk delete or export; the date can't be set again");
 		await page.screenshot({ path: `${SHOTS}/05-retention.png`, fullPage: true });
+		await context.close();
+	}
+	{
+		const { context, page } = await as("V");
+		assert.equal(await direct(page, "records/delete", { season: SEASON, id: ids.new_manager }), 403, "vice-president can't remove records");
+		await context.close();
+	}
+	{
+		// Removing the expired records: two taps; the application and its final decision stay.
+		const { context, page } = await as("H");
+		await page.waitForSelector("#ra-retention h2");
+		await page.click("#ra-retention >> text=기록 삭제");
+		await page.waitForFunction(() => document.getElementById("ra-retention").innerText.includes("한 번 더 누르면 삭제"));
+		assert.equal(count("contact_log", `submission_id = '${ids.new_manager}'`), 1, "one tap removes nothing");
+		await page.click("#ra-retention >> text=한 번 더 누르면 삭제");
+		await page.waitForFunction(() => document.getElementById("ra-retention").innerText.includes("평가·연락 기록 (만료 0건)"));
+		assert.equal(count("contact_log", `submission_id = '${ids.new_manager}'`), 0);
+		assert.equal(count("record_deletions", `submission_id = '${ids.new_manager}'`), 1);
+		assert.equal(count("submissions", `submission_id = '${ids.new_manager}'`), 1, "the accepted application stays");
+		assert.equal(count("selection_records", `submission_id = '${ids.new_manager}' AND kind = 'final'`), 1, "the final decision stays");
+		assert.equal(await direct(page, "contact", { season: SEASON, id: ids.new_manager, kind: "result", status: "contacted" }), 409, "no new contact record afterwards");
+		await page.screenshot({ path: `${SHOTS}/05b-records-removed.png`, fullPage: true });
 		await context.close();
 	}
 	{
@@ -355,7 +377,7 @@ try {
 		assert.equal(await direct(page, "retention/end", { season: SEASON, date: "2026-01-01" }), 403);
 		await context.close();
 	}
-	ok("president records an old selection end once; the read-only list fills with made-up expired applications and records, references only; vice-president refused");
+	ok("president records an old selection end once; the list fills with made-up expired applications and records, references only; records removed with two taps, application kept; vice-president refused");
 
 	// ── Deleting: kept application refused while a duplicate points at it ──────────
 	{

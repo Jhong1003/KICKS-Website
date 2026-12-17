@@ -74,6 +74,13 @@ const RECOVERY_FILES = [
 	"tests/members-recovery.test.mjs",
 	"tests/members-recovery.browser.mjs",
 ];
+// Removing evaluation and contact records after the retention date: one migration, its
+// tests, and one president-only action in authz.js (the code goes into intake.js,
+// selection.js, submit.js, recruit-admin.js and the recruiting page, already listed).
+const RECORDS_FILES = [
+	"migrations-members/0008_record_deletions.sql",
+	"tests/recruit-records.test.mjs",
+];
 
 /** Application B-1: the server side, run only by the local-only Worker and the tests. */
 const B1_FILES = [
@@ -170,8 +177,9 @@ test("the recruiting admin page and API stay local: dev-only page, no route on t
 	const removed = authz.split("\n").filter((l) => l.startsWith("-") && !l.startsWith("---"));
 	assert.deepEqual(removed, [], "no existing permission changed");
 	// Staff operations' one action is on main now (as Admin-3's is): a branch adds no
-	// permission without updating this test.
-	assert.deepEqual(added, [], "no new permission since main");
+	// permission without updating this test. Record removal adds one, president-only.
+	assert.deepEqual(added.filter((l) => l !== '"applications.records.delete": { roles: ["H"] },'), [], "no other new permission since main");
+	assert.match(read("src/lib/members/authz.js"), /^\s*"applications\.records\.delete": \{ roles: \["H"\] \},$/m, "record removal stays president-only");
 	assert.match(read("src/lib/members/authz.js"), /^\s*"members\.ops": \{ roles: \["H"\] \},$/m, "staff operations stay president-only");
 	assert.match(read("src/lib/members/authz.js"), /^\s*"recruitment\.retention\.manage": \{ roles: \["H"\] \},$/m, "retention stays president-only");
 });
@@ -260,8 +268,8 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 	// Admin-3 adds one migration and one action in authz.js. Staff operations add one file in
 	// functions/, one migration, ops.js and the later-semester guard in writes.js, and one action.
 	// Recovery adds one file in functions/, one migration, recovery.js and one dev-only page,
-	// and no action in authz.js: no role opens it.
-	const excluded = [...STAFF_OPS_FILES.filter((f) => !f.startsWith("tests/")), ...RECOVERY_FILES.filter((f) => !f.startsWith("tests/")), "functions/api/recruit.js", "migrations-members/0002_recruitment.sql", "migrations-members/0003_selection.sql", "migrations-members/0004_intake.sql", "functions/api/recruit-admin.js",
+	// and no action in authz.js: no role opens it. Record removal adds one migration.
+	const excluded = [...RECORDS_FILES.filter((f) => !f.startsWith("tests/")), ...STAFF_OPS_FILES.filter((f) => !f.startsWith("tests/")), ...RECOVERY_FILES.filter((f) => !f.startsWith("tests/")), "functions/api/recruit.js", "migrations-members/0002_recruitment.sql", "migrations-members/0003_selection.sql", "migrations-members/0004_intake.sql", "functions/api/recruit-admin.js",
 		"src/pages/admin/recruitment/[...page].astro", "src/lib/members/authz.js"].map((f) => `:(exclude)${f}`);
 	// The pull request check (.github/workflows/ci.yml) may be added; once it is on main,
 	// changing or removing it is caught like any other file here.
@@ -275,7 +283,7 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 	const deleted = execFileSync("git", ["diff", "--name-only", "--diff-filter=D", base], { cwd: root, encoding: "utf8" }).trim().split("\n").filter(Boolean);
 	// The approved-files list holds only for a branch that changes the recruiting code itself
 	// (its tests alone don't count): other work, such as fixing an unrelated test, is not bound by it.
-	const recruitFiles = [...APP_FILES, ...B1_FILES, ...B2_FILES, ...B2_REMOVED, ...ADMIN1_FILES, ...ADMIN2_FILES, ...ADMIN3_FILES, ...STAFF_OPS_FILES, ...RECOVERY_FILES];
+	const recruitFiles = [...APP_FILES, ...B1_FILES, ...B2_FILES, ...B2_REMOVED, ...ADMIN1_FILES, ...ADMIN2_FILES, ...ADMIN3_FILES, ...STAFF_OPS_FILES, ...RECOVERY_FILES, ...RECORDS_FILES];
 	const recruitCode = new Set(recruitFiles.filter((f) => !f.startsWith("tests/")));
 	if (![...all, ...untracked].some((f) => recruitCode.has(f))) return;
 	const allowed = new Set([...recruitFiles, "src/layouts/BaseLayout.astro", "AGENTS.md", "tests/application-forms.test.mjs", "tests/application-isolation.test.mjs", "tests/application.browser.mjs"]);

@@ -23,6 +23,8 @@
 // if they are the same JSON. A resend is the same body sent again; anything else with
 // the same key is a conflict. The answers kept are normalised separately (validate.js).
 import { ACCESS } from "./forms.js";
+import { usableH } from "../members/writes.js";
+import { normalizeEmail } from "../members/authz.js";
 import { definitionAvailability, validateWithDefinition } from "./validate.js";
 import { KEY_MAX, TOKEN_MAX, MAX_QUESTIONS, TEAM_CODES, FORM_TRACK, formTracks } from "./definition.js";
 
@@ -270,6 +272,30 @@ export async function submitApplication(db, body, deps = {}) {
 
 // ---- Deleting ----
 
+/**
+ * Checked again inside a president-only batch (`signedIn` = { memberId, email, roleSeason }):
+ * still a usable president of the club's current semester, signed in with an address
+ * that is still theirs (not one replaced since the request began), and no recovery
+ * needed. `first` goes at the start of the batch: a false condition breaks op_guards'
+ * CHECK (ok = 1) and the whole batch is rolled back. `last` empties op_guards again in
+ * the same batch. `holds()` reads the same condition, to tell a refused batch from a failure.
+ */
+export function presidentGuard(db, { memberId, email, roleSeason }) {
+	const tag = `pg-${crypto.randomUUID()}`;
+	const condition = `${usableH("= ?2", "?3")}
+		AND EXISTS (SELECT 1 FROM member_emails WHERE member_id = ?2 AND email = ?4 AND removed_at IS NULL)
+		AND NOT EXISTS (SELECT 1 FROM recovery_state WHERE needs_recovery_since IS NOT NULL)`;
+	const params = [tag, memberId, roleSeason, normalizeEmail(email ?? "")];
+	const holds = async () => !!(await db.prepare(`SELECT 1 AS x WHERE ${condition.replaceAll("?2", "?1").replaceAll("?3", "?2").replaceAll("?4", "?3")}`).bind(memberId, roleSeason, normalizeEmail(email ?? "")).first());
+	return {
+		first: db.prepare(`INSERT INTO op_guards (op_id, step, ok) SELECT ?1, 'president', CASE WHEN ${condition} THEN 1 ELSE 0 END`).bind(...params),
+		last: db.prepare("DELETE FROM op_guards WHERE op_id = ?1").bind(tag),
+		// The guard's own CHECK (ok = 1) failing, or the condition false when read again.
+		refused: async (e) => /CHECK constraint failed: ok = 1/i.test(String(e?.message ?? "")) || !(await holds()),
+		holds,
+	};
+}
+
 function deletionStatements(db, id, { reapply = false } = {}) {
 	return [
 		db.prepare("INSERT OR IGNORE INTO application_deletions (submission_id) VALUES (?1)").bind(id),
@@ -291,6 +317,9 @@ function deletionStatements(db, id, { reapply = false } = {}) {
 		reapply
 			? db.prepare("DELETE FROM submission_links WHERE duplicate_id = ?1 OR primary_id = ?1").bind(id)
 			: db.prepare("DELETE FROM submission_links WHERE duplicate_id = ?1 OR (primary_id = ?1 AND unlinked_at IS NOT NULL)").bind(id),
+		// Its tasks (evaluator, contact, withdrawal with scope 'app:<id>'), live or taken
+		// back: a link between a staff member and an application that no longer exists.
+		db.prepare("DELETE FROM assignments WHERE scope = 'app:' || ?1").bind(id),
 		db.prepare("UPDATE submission_requests SET state = 'gone', payload_hash = NULL, submission_id = NULL WHERE submission_id = ?1").bind(id),
 		db.prepare("DELETE FROM submissions WHERE submission_id = ?1").bind(id),
 	];
@@ -300,20 +329,23 @@ function deletionStatements(db, id, { reapply = false } = {}) {
  * Deletes one application and everything tied to it, in one batch: its id goes into
  * application_deletions (the id only), the pending receipt e-mail, the tracks and its
  * evaluations, contact and selection records (0003), its intake record, corrections,
- * withdrawal and duplicate links (0004) go,
+ * withdrawal and duplicate links (0004) and its 'app:<id>' tasks go,
  * its request key turns "gone" (no fingerprint, no link), and the row itself goes.
- * Server function only (no route); who may call it is the Admin page's job.
+ * Who may call it is the Admin page's job; the admin route passes `signedIn`, so the
+ * president, their signed-in address and "no recovery" are checked again in the batch.
  * Returns "deleted" | "no_change" (already deleted) | "not_found" | "invalid" |
  * "has_duplicates" (live duplicates point at it: nothing was deleted).
  */
-export async function deleteSubmission(db, submissionId) {
+export async function deleteSubmission(db, submissionId, { signedIn = null } = {}) {
 	if (!ID_RE.test(submissionId ?? "")) return "invalid";
 	const row = await db.prepare(`SELECT EXISTS (SELECT 1 FROM submissions WHERE submission_id = ?1) AS live,
 		EXISTS (SELECT 1 FROM application_deletions WHERE submission_id = ?1) AS done`).bind(submissionId).first();
 	if (!row.live && !row.done) return "not_found";
+	const guard = signedIn ? presidentGuard(db, signedIn) : null;
 	try {
-		await db.batch(deletionStatements(db, submissionId));
+		await db.batch(guard ? [guard.first, ...deletionStatements(db, submissionId), guard.last] : deletionStatements(db, submissionId));
 	} catch (e) {
+		if (guard && await guard.refused(e)) return "stale";
 		const linked = await db.prepare("SELECT 1 AS x FROM submission_links WHERE primary_id = ?1 AND unlinked_at IS NULL").bind(submissionId).first();
 		if (linked) return "has_duplicates";
 		throw e;

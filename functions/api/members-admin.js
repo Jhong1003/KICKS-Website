@@ -51,7 +51,7 @@ const OUTCOME = {
 	invalid: [400, "bad_request"], not_found: [404, "not_found"], conflict: [409, "conflict"], stale: [409, "stale"],
 	email_taken: [409, "email_taken"], inactive: [409, "inactive"], already: [409, "already"], not_held: [409, "not_held"],
 	not_inactive: [409, "not_inactive"], no_change: [409, "no_change"], last_president: [409, "last_president"],
-	not_staff: [422, "not_staff"], no_application: [422, "no_application"],
+	not_staff: [422, "not_staff"], no_application: [422, "no_application"], records_deleted: [409, "records_deleted"],
 };
 
 const staffAccess = (request, env) => accessEmail(request, { ...env, ACCESS_AUD: env?.STAFF_ACCESS_AUD }, null);
