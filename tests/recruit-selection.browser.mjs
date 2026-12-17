@@ -156,6 +156,34 @@ try {
 	}
 	ok("president names an evaluator for one application");
 
+	// ── An assignment the server didn't apply is never shown as done ─────────────
+	// (the person left the staff between the check and the write: the server answers
+	// ok with result "no_change"; that answer is stood in for here.)
+	{
+		const { context, page } = await as("H");
+		const noChange = (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, status: "no_change", result: "no_change" }) });
+		await openApp(page, refs.new_player);
+		const before = count("assignments", "revoked_at IS NULL");
+		await page.route("**/api/recruit/admin/evaluator", noChange);
+		await page.selectOption('select[aria-label="평가자"]', id("MD"));
+		await page.click('#ra-eval-box button:text("평가자 지정")');
+		await waitMsg(page, "ra-eval-box", "지정되지 않았습니다");
+		assert.ok(!(await evalText(page)).includes("평가자를 지정했습니다"));
+		assert.equal(count("assignments", "revoked_at IS NULL"), before);
+		await page.reload();
+		await page.waitForSelector("#ra-leads .ra-lead");
+		const leadsBefore = count("selection_leads", "revoked_at IS NULL");
+		await page.route("**/api/recruit/admin/lead", noChange);
+		const prRow = page.locator(".ra-lead").filter({ hasText: "PR 매니저" });
+		await prRow.locator("select").selectOption(id("V"));
+		await prRow.locator("button:text('지정')").click();
+		await waitMsg(page, "ra-leads-msg", "지정되지 않았습니다");
+		assert.ok(!(await page.locator("#ra-leads-msg").innerText()).includes("지정했습니다"));
+		assert.equal(count("selection_leads", "revoked_at IS NULL"), leadsBefore);
+		await context.close();
+	}
+	ok("an evaluator or lead assignment the server didn't apply says so, not 'done'");
+
 	// ── The evaluator: own forms only, N/A, draft, submit, then locked ─────────────
 	{
 		const { context, page } = await as("EV");

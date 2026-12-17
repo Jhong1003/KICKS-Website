@@ -83,7 +83,10 @@ console.log("Part 0: what a child process of this script can see");
 await check("a child gets only the allowed variables (no GitHub, cloud or session sign-ins)", async () => {
 	const keys = JSON.parse(execFileSync(process.execPath, ["-e", "process.stdout.write(JSON.stringify(Object.keys(process.env)))"], { encoding: "utf8", env: RECRUIT_ENV }));
 	const allowed = new Set([...RECRUIT_ENV_ALLOW, "WRANGLER_SEND_METRICS", "CLOUDFLARE_CF_FETCH_ENABLED"]);
-	assert.deepEqual(keys.filter((k) => !allowed.has(k)), []);
+	// macOS adds its text-encoding setting to every new process, even one started with an
+	// empty environment; it holds no sign-in. Allowed in the child on macOS only.
+	const childAllowed = new Set([...allowed, ...(process.platform === "darwin" ? ["__CF_USER_TEXT_ENCODING"] : [])]);
+	assert.deepEqual(keys.filter((k) => !childAllowed.has(k)), []);
 	assert.deepEqual(Object.keys(process.env).filter((k) => !allowed.has(k)), [], "this process too");
 });
 
@@ -209,11 +212,22 @@ function sql(command) {
 		{ encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: RECRUIT_ENV });
 	return JSON.parse(out).flatMap((r) => r.results ?? []);
 }
-/** Local addresses listening on PORT (from /proc/net/tcp and tcp6). */
+/** Addresses listening on PORT, as text ("127.0.0.1", or anything else, which fails the check). */
 function listeners() {
+	if (process.platform === "darwin") {
+		// macOS has no /proc: ask lsof (the system's own copy) for the listening sockets.
+		let out = "";
+		try {
+			out = execFileSync("/usr/sbin/lsof", ["-nP", `-iTCP:${PORT}`, "-sTCP:LISTEN", "-Fn"], { encoding: "utf8" });
+		} catch (e) {
+			if (e.status !== 1) throw e; // 1 = nothing listening; anything else is an error
+		}
+		return out.split("\n").filter((l) => l.startsWith("n")).map((l) => l.slice(1).replace(/:\d+$/, ""));
+	}
 	const hexPort = PORT.toString(16).toUpperCase().padStart(4, "0");
 	return ["/proc/net/tcp", "/proc/net/tcp6"].filter(existsSync).flatMap((f) => readFileSync(f, "utf8").split("\n").slice(1)
-		.map((l) => l.trim().split(/\s+/)).filter((c) => c[1]?.endsWith(`:${hexPort}`) && c[3] === "0A").map((c) => c[1].split(":")[0]));
+		.map((l) => l.trim().split(/\s+/)).filter((c) => c[1]?.endsWith(`:${hexPort}`) && c[3] === "0A").map((c) => c[1].split(":")[0]))
+		.map((hex) => hex === "0100007F" ? "127.0.0.1" : `hex:${hex}`);
 }
 async function waitForServer(child) {
 	for (let i = 0; i < 90; i++) {
@@ -238,7 +252,7 @@ try {
 	await check("listening on 127.0.0.1 only", async () => {
 		const addrs = listeners();
 		assert.ok(addrs.length > 0, "found the listener");
-		assert.ok(addrs.every((a) => a === "0100007F"), `listening on ${addrs.join(", ")}`);
+		assert.ok(addrs.every((a) => a === "127.0.0.1"), `listening on ${addrs.join(", ")}`);
 	});
 	const current = () => sql(`SELECT rev FROM recruitment_settings WHERE season = '${S}'`)[0].rev;
 	await check("GET form works and shows no applications", async () => {

@@ -23,6 +23,8 @@
 // proposals.
 // Admin-3: IN may enter player applications by hand (intake task); WD may record a
 // player applicant's withdrawal (withdrawal task).
+// Staff operations (the president's 운영진 tab): NH is active next semester with H only,
+// for trying a handover; the president registers anyone else from the tab.
 import { spawn, execFileSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { checkLocalOnly, RECRUIT_TARGET, RECRUIT_ENV, RECRUIT_LOCAL_ARGS, recruitDevArgs } from "./local_guard.mjs";
@@ -49,6 +51,7 @@ const LOCAL_PEOPLE = Object.freeze({
 	IN: { roles: ["CL"], task: ["intake", "player"] },
 	WD: { roles: ["MM"], task: ["withdrawal", "player"] },
 	MEMBER: { roles: [] },
+	NH: { roles: ["H"], next: true },
 	OLD: { roles: ["V"], inactive: true },
 });
 /** Admin-2: the board member leading each track's proposals (named by H/V on the page too). */
@@ -57,14 +60,16 @@ const LOCAL_LEADS = Object.freeze({ MD: ["player", "club"] });
 /** Puts LOCAL_PEOPLE in the members tables (skips anyone already there). */
 async function seedLocalPeople(db, season) {
 	const { createMember, grantRole, assign, setTerm } = await import("../src/lib/members/writes.js");
+	const { nextSeason } = await import("../src/lib/members/ops.js");
 	const at = new Date().toISOString();
 	const run = (pairs) => db.batch(pairs.map(([sql, params]) => db.prepare(sql).bind(...params)));
 	const wid = () => `local-${crypto.randomUUID()}`;
 	for (const [code, p] of Object.entries(LOCAL_PEOPLE)) {
 		const memberId = `M_TEST${code.padEnd(12, "0")}`;
 		if (await db.prepare("SELECT 1 AS x FROM members WHERE member_id = ?1").bind(memberId).first()) continue;
-		await run(createMember({ memberId, displayName: `Test ${code}`, email: `${code.toLowerCase()}@example.test`, season, by: "setup", at, writeId: wid() }));
-		for (const role of p.roles) await run(grantRole({ memberId, season, role, by: "setup", at, writeId: wid() }));
+		const s = p.next ? nextSeason(season) : season;
+		await run(createMember({ memberId, displayName: `Test ${code}`, email: `${code.toLowerCase()}@example.test`, season: s, by: "setup", at, writeId: wid() }));
+		for (const role of p.roles) await run(grantRole({ memberId, season: s, role, by: "setup", at, writeId: wid() }));
 		if (p.contact) await run(assign({ memberId, season, kind: "contact", scope: p.contact, by: "setup", at, writeId: wid() }));
 		if (p.task) await run(assign({ memberId, season, kind: p.task[0], scope: p.task[1], by: "setup", at, writeId: wid() }));
 		if (p.inactive) await run(setTerm({ memberId, season, status: "inactive", from: "active", by: "setup", at, writeId: wid() }));

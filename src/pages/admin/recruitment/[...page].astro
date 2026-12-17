@@ -32,6 +32,7 @@ export function getStaticPaths() {
 				<option value="IN">Club 매니저 · 수동 접수 담당 (선수)</option>
 				<option value="WD">Match 매니저 · 지원 철회 담당 (선수)</option>
 				<option value="MEMBER">일반 회원</option>
+				<option value="NH">다음 학기 회장 (NH)</option>
 				<option value="OLD">이번 학기 비활동 회원</option>
 				<option value="NONE">로그아웃</option>
 			</select>
@@ -50,6 +51,7 @@ export function getStaticPaths() {
 				<button type="button" role="tab" data-tab="apps" aria-selected="false">지원서</button>
 				<button type="button" role="tab" data-tab="intake" aria-selected="false" id="ra-tab-intake" hidden>수동 접수</button>
 				<button type="button" role="tab" data-tab="edit" aria-selected="false" id="ra-tab-edit" hidden>양식 편집</button>
+				<button type="button" role="tab" data-tab="staffops" aria-selected="false" id="ra-tab-staffops" hidden>운영진</button>
 			</div>
 
 			<section data-pane="status">
@@ -126,6 +128,41 @@ export function getStaticPaths() {
 				<ul class="ra-errors" id="ra-edit-errors"></ul>
 				<p class="ra-msg" id="ra-edit-msg" role="status"></p>
 				<button type="button" class="k-btn" id="ra-publish">새 버전으로 게시</button>
+			</section>
+
+			<section data-pane="staffops" hidden>
+				<p class="ra-note">회장만 쓰는 화면입니다. 회원 DB만 바뀌고, Cloudflare Access 허용 목록과 세션은 Zero Trust 대시보드에서 따로 바꿔야 합니다.</p>
+				<div class="ra-grid">
+					<div class="ra-field">
+						<label for="so-season">학기</label>
+						<select id="so-season"></select>
+					</div>
+				</div>
+				<p class="ra-note" id="so-presidents"></p>
+				<p class="ra-msg" id="so-msg" role="status"></p>
+				<div id="so-list"></div>
+
+				<h3>운영진 등록</h3>
+				<p class="ra-note">순서: 실제 사람·역할·이메일 확인 → Access 허용 목록에 이메일 추가 → 그 사람이 /api/recruit/admin/whoami 에 로그인해 보여 주는 이메일 확인 → 여기서 등록.</p>
+				<div class="ra-grid">
+					<div class="ra-field"><label for="so-name">이름</label><input type="text" id="so-name" maxlength="50" /></div>
+					<div class="ra-field"><label for="so-email">로그인 이메일</label><input type="email" id="so-email" maxlength="254" /></div>
+					<div class="ra-field">
+						<label for="so-reg-reason">사유</label>
+						<select id="so-reg-reason"><option value="new_staff">새 운영진</option><option value="handover">인계</option></select>
+					</div>
+				</div>
+				<div class="ra-picks" id="so-reg-roles"></div>
+				<div class="ra-field">
+					<label for="so-reg-tasks">업무 (한 줄에 하나: 종류 범위, 예: contact club · evaluator app:&lt;지원서 id&gt;)</label>
+					<textarea id="so-reg-tasks" rows="2"></textarea>
+				</div>
+				<label class="ra-check"><input type="checkbox" id="so-identity" />이 사람이 확인 주소에 로그인해 보여 준 이메일이 위 이메일과 같은 것을 직접 확인했습니다</label>
+				<p class="ra-msg" id="so-reg-msg" role="status"></p>
+				<button type="button" class="k-btn" id="so-register">등록</button>
+
+				<h3>최근 작업</h3>
+				<div id="so-ops"></div>
 			</section>
 		</div>
 	</main>
@@ -238,6 +275,7 @@ export function getStaticPaths() {
 	    ].filter(Boolean).join(", ")}`;
 	    $("ra-tab-edit").hidden = !me.can.formEdit;
 	    $("ra-tab-intake").hidden = !me.intakeCan.intake;
+	    document.dispatchEvent(new CustomEvent("ra-signed-in", { detail: { roles: me.roles } }));
 	    const inForm = $("ra-in-form");
 	    if (!inForm.options.length) inForm.append(...FORMS.map((f) => el("option", { value: f, text: FORM_LABEL[f] })));
 	    const filter = $("ra-filter");
@@ -370,6 +408,12 @@ export function getStaticPaths() {
 	    not_board: "담당 보드는 Executive Board만 지정할 수 있습니다.",
 	    not_staff: "평가자는 이번 학기 운영진만 지정할 수 있습니다.",
 	  };
+	  // The server answered but changed nothing (already so, or the person left the staff in
+	  // between): never reported as done.
+	  const NOT_APPLIED = {
+	    true: "지정되지 않았습니다. 이미 지정돼 있거나 그 사이 운영진에서 빠졌을 수 있습니다. 목록을 확인해 주세요.",
+	    false: "바뀐 것이 없습니다. 이미 해제돼 있습니다. 목록을 확인해 주세요.",
+	  };
 	  const selMsg = (code) => SEL_TEXT[code] ?? msgFor(code);
 	  const when = (iso) => new Date(iso).toLocaleString("ko-KR");
 	  let staffCache = null;
@@ -395,7 +439,7 @@ export function getStaticPaths() {
 	        const r = await api("lead", { season, memberId, track, on });
 	        if (!r.body.ok) { out.textContent = selMsg(r.body.code); return; }
 	        await drawLeads();
-	        $("ra-leads-msg").textContent = on ? "담당 보드를 지정했습니다." : "담당 보드를 해제했습니다.";
+	        $("ra-leads-msg").textContent = r.body.result === "no_change" ? NOT_APPLIED[on] : on ? "담당 보드를 지정했습니다." : "담당 보드를 해제했습니다.";
 	      };
 	      return el("div", { class: "ra-lead" },
 	        el("strong", { text: TRACK_LABEL[track] }),
@@ -504,7 +548,7 @@ export function getStaticPaths() {
 	    const set = async (memberId, on) => {
 	      const r = await api("evaluator", { season, id: a.id, memberId, on });
 	      if (!r.body.ok) { out.textContent = selMsg(r.body.code); return; }
-	      await drawEvaluation(a, on ? "평가자를 지정했습니다." : "평가자 배정을 회수했습니다.");
+	      await drawEvaluation(a, r.body.result === "no_change" ? NOT_APPLIED[on] : on ? "평가자를 지정했습니다." : "평가자 배정을 회수했습니다.");
 	    };
 	    const pick = el("select", { "aria-label": "평가자" }, ...staff.filter((s) => !ev.evaluators.includes(s.memberId)).map((s) => el("option", { value: s.memberId, text: `${s.name} (${s.roles.join(", ")})` })));
 	    return el("div", { class: "ra-assign" },
@@ -1039,6 +1083,238 @@ export function getStaticPaths() {
 	  $("ra-in-source").addEventListener("change", () => intake && drawIntake());
 	  $("ra-in-send").addEventListener("click", sendIntake);
 	  start();
+	})();
+</script>
+<script is:inline>
+	// The president's staff tab (/api/members/admin/*, functions/api/members-admin.js).
+	// Shown only when the server says this person may run staff operations; the server
+	// checks again on every request. Text set as text, nothing kept in the browser. An
+	// operation keeps its id while the same request is sent again after a lost answer,
+	// so a resend never runs it twice.
+	(() => {
+	  const MEMBERS_API = "/api/members/admin/";
+	  const ROLE_LABEL = { H: "회장", V: "부회장", MD: "MD", TR: "TR", TD: "TD", PR: "PR 매니저", CL: "Club 매니저", MM: "Match 매니저" };
+	  const ROLES = Object.keys(ROLE_LABEL);
+	  const TASK_LABEL = { evaluator: "평가자", contact: "연락", intake: "수동 접수", withdrawal: "철회" };
+	  const TERM_LABEL = { active: "활동", inactive: "비활동" };
+	  const REASONS = {
+	    grant: [["role_change", "역할 변경"], ["handover", "인계"], ["correction", "정정"]],
+	    revoke: [["role_change", "역할 변경"], ["handover", "인계"], ["correction", "정정"]],
+	    offboard: [["left", "운영진에서 나감"], ["handover", "인계"], ["correction", "정정"]],
+	    reactivate: [["returning", "복귀"], ["correction", "정정"]]
+	  };
+	  const KIND_LABEL = { register: "등록", grant: "추가", revoke: "회수", offboard: "비활동 처리", reactivate: "다시 활동" };
+	  const CODE_TEXT = {
+	    signed_out: "로그인이 필요합니다.",
+	    no_permission: "회장만 할 수 있습니다.",
+	    bad_request: "입력이 올바르지 않습니다. 이메일 형식, 업무 범위(전체 * 불가), 역할을 확인해 주세요.",
+	    not_found: "찾을 수 없습니다.",
+	    conflict: "같은 작업 번호로 다른 내용이 이미 처리되었습니다. 새로고침 후 다시 해 주세요.",
+	    stale: "그사이 다른 곳에서 바뀌어 아무것도 저장되지 않았습니다. 최신 상태를 불러왔습니다.",
+	    email_taken: "이미 다른 회원이 쓰는 이메일입니다.",
+	    inactive: "이 학기에 비활동 상태입니다. 먼저 '다시 활동'으로 바꿔 주세요.",
+	    already: "이미 가진 역할이나 업무입니다.",
+	    not_held: "가지고 있지 않은 역할이나 업무입니다.",
+	    not_inactive: "비활동 상태가 아닙니다.",
+	    no_change: "바꿀 것이 없습니다.",
+	    last_president: "이 학기(또는 이후 학기)에 쓸 수 있는 마지막 회장이라 회수할 수 없습니다. 다음 회장을 먼저 등록해 주세요.",
+	    not_staff: "업무는 그 학기 운영진 역할이 있는 사람에게만 줄 수 있습니다.",
+	    no_application: "그 학기에 없는 지원서입니다.",
+	    too_large: "요청이 너무 큽니다.",
+	    unavailable: "서버에 연결할 수 없습니다. 같은 버튼을 다시 누르면 같은 작업으로 다시 보냅니다."
+	  };
+	  const $ = (id) => document.getElementById(id);
+	  function el(tag, props = {}, ...kids) {
+	    const node = document.createElement(tag);
+	    for (const [k, v] of Object.entries(props)) {
+	      if (k === "text") node.textContent = v;
+	      else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+	      else if (k in node) node[k] = v;
+	      else node.setAttribute(k, v);
+	    }
+	    for (const kid of kids) if (kid) node.append(kid);
+	    return node;
+	  }
+	  // A person's card can be redrawn (another semester) while their operation is on its way:
+	  // its answer then goes to the tab's own message line, never nowhere.
+	  const say = (id, code, ok) => {
+	    const node = $(id) ?? $("so-msg");
+	    node.textContent = ok ? code : (CODE_TEXT[code] ?? `오류가 났습니다 (${code}).`);
+	  };
+	  async function call(path, body) {
+	    const init = body === void 0 ? {} : {
+	      method: "POST",
+	      headers: { "Content-Type": "application/json", "X-Kicks-Members-Admin": "1" },
+	      body: JSON.stringify(body)
+	    };
+	    let res;
+	    try {
+	      res = await fetch(MEMBERS_API + path, { ...init, credentials: "same-origin", cache: "no-store" });
+	    } catch {
+	      return { status: 0, body: { ok: false, code: "unavailable" } };
+	    }
+	    // An answer that can't be read is an unknown outcome (status 0), whatever its HTTP code.
+	    if (!(res.headers.get("Content-Type") ?? "").includes("application/json")) return { status: 0, body: { ok: false, code: "unavailable" } };
+	    try {
+	      return { status: res.status, body: await res.json() };
+	    } catch {
+	      return { status: 0, body: { ok: false, code: "unavailable" } };
+	    }
+	  }
+	  const newOpId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+	  // A request whose answer never came keeps its operation id, per content, until a clear
+	  // answer arrives: pressing the same button again sends the same operation. One
+	  // operation at a time.
+	  const unsent = new Map();
+	  let busy = false;
+	  async function runOp(payload, msgId) {
+	    if (busy) return say(msgId, "처리 중인 작업이 있습니다. 끝난 뒤 다시 눌러 주세요.", true), false;
+	    if (payload.kind !== "offboard" && (!season || payload.season !== season)) return say(msgId, "학기를 불러오는 중입니다. 잠시 후 다시 눌러 주세요.", true), false;
+	    const key = JSON.stringify(payload);
+	    const opId = unsent.get(key) ?? newOpId();
+	    unsent.set(key, opId);
+	    busy = true;
+	    let r;
+	    try {
+	      r = await call("op", { ...payload, opId });
+	    } finally {
+	      busy = false;
+	    }
+	    if (r.status === 0 || r.status >= 500) {
+	      say(msgId, "unavailable");
+	      return false;
+	    }
+	    unsent.delete(key);
+	    if (!r.body.ok) {
+	      say(msgId, r.body.code);
+	      if (r.body.code === "stale") await load();
+	      return false;
+	    }
+	    say(msgId, r.body.result === "done_before" ? "이미 처리된 작업입니다(같은 작업을 다시 보냄)." : "저장했습니다.", true);
+	    await load();
+	    return true;
+	  }
+	  let info = null;
+	  let season = null;
+	  const reasonSelect = (kind) => el("select", { "aria-label": "사유" }, ...REASONS[kind].map(([v, t]) => el("option", { value: v, text: t })));
+	  function parseTasks(text) {
+	    const tasks = [];
+	    for (const line of text.split("\n").map((l) => l.trim()).filter(Boolean)) {
+	      const [kind, scope, extra] = line.split(/\s+/);
+	      if (!kind || !scope || extra) return null;
+	      tasks.push({ kind, scope });
+	    }
+	    return tasks;
+	  }
+	  function roleBoxes(container, prefix) {
+	    container.replaceChildren(...ROLES.map((r) => el("label", { class: "ra-pick" }, el("input", { type: "checkbox", value: r, name: prefix }), ROLE_LABEL[r])));
+	  }
+	  const checkedRoles = (container) => [...container.querySelectorAll("input:checked")].map((i) => i.value);
+	  function personCard(p) {
+	    // Bound to the semester it was drawn for; runOp refuses it once another one is shown.
+	    const cardSeason = season;
+	    const s = p.seasons[cardSeason];
+	    const card = el("div", { class: "ra-track" });
+	    card.append(el("p", { class: "ra-qhead", text: `${p.name} · ${p.emails.join(", ") || "로그인 이메일 없음"} · ${s.term ? TERM_LABEL[s.term] : "이 학기 기록 없음"}` }));
+	    const msgId = `so-msg-${p.memberId}`;
+	    const msg = el("p", { class: "ra-msg", id: msgId, role: "status" });
+	    const revokeReason = reasonSelect("revoke");
+	    const chips = el("div", { class: "ra-decide" });
+	    for (const r of s.roles) {
+	      chips.append(el("button", { type: "button", class: "ra-small-btn", text: `${ROLE_LABEL[r]} ✕`, onclick: () => runOp({ kind: "revoke", season: cardSeason, memberId: p.memberId, roles: [r], tasks: [], reason: revokeReason.value }, msgId) }));
+	    }
+	    for (const t of s.tasks) {
+	      chips.append(el("button", { type: "button", class: "ra-small-btn", text: `${TASK_LABEL[t.kind] ?? t.kind} ${t.scope} ✕`, onclick: () => runOp({ kind: "revoke", season: cardSeason, memberId: p.memberId, roles: [], tasks: [t], reason: revokeReason.value }, msgId) }));
+	    }
+	    for (const l of s.leads) chips.append(el("span", { class: "ra-note", text: `선발 담당 보드: ${l}` }));
+	    if (s.roles.length || s.tasks.length) card.append(chips, el("label", { class: "ra-pick" }, "회수 사유 ", revokeReason));
+	    if (s.term !== "inactive") {
+	      const box = el("div", { class: "ra-picks" });
+	      roleBoxes(box, `so-add-${p.memberId}`);
+	      const tasks = el("textarea", { rows: 1, "aria-label": "추가할 업무" });
+	      const reason = reasonSelect("grant");
+	      card.append(el("details", {}, el("summary", { text: "역할·업무 추가" }), box,
+	        el("div", { class: "ra-field" }, el("label", { text: "업무 (한 줄에 하나: 종류 범위)" }), tasks), reason,
+	        el("button", { type: "button", class: "ra-small-btn", text: "추가", onclick: () => {
+	          const parsed = parseTasks(tasks.value);
+	          if (!parsed) return say(msgId, "bad_request");
+	          runOp({ kind: "grant", season: cardSeason, memberId: p.memberId, roles: checkedRoles(box), tasks: parsed, reason: reason.value }, msgId);
+	        } })));
+	    }
+	    const hasAny = Object.values(p.seasons).some((x) => x.term === "active" || x.roles.length || x.tasks.length || x.leads.length);
+	    if (hasAny) {
+	      const reason = reasonSelect("offboard");
+	      let armed = false;
+	      const btn = el("button", { type: "button", class: "ra-small-btn", "data-act": "offboard", text: "비활동 처리 (이번·이후 학기 권한 모두 회수)", onclick: async () => {
+	        if (!armed) { armed = true; btn.textContent = "한 번 더 누르면 회수합니다"; return; }
+	        armed = false;
+	        if (await runOp({ kind: "offboard", memberId: p.memberId, reason: reason.value }, msgId)) {
+	          say("so-msg", "회수했습니다. Access 허용 목록에서 이메일을 빼고, Zero Trust에서 이 사람의 세션도 취소해 주세요(이미 받은 로그인은 만료 전까지 남습니다).", true);
+	        }
+	      } });
+	      card.append(el("div", { class: "ra-decide" }, reason, btn));
+	    }
+	    if (s.term === "inactive") {
+	      const reason = reasonSelect("reactivate");
+	      card.append(el("div", { class: "ra-decide" }, reason, el("button", { type: "button", class: "ra-small-btn", text: "다시 활동 (권한은 되살아나지 않음)",
+	        onclick: () => runOp({ kind: "reactivate", season: cardSeason, memberId: p.memberId, reason: reason.value }, msgId) })));
+	    }
+	    card.append(msg);
+	    return card;
+	  }
+	  // `season` is the semester whose rows are on screen; it is empty while another one
+	  // loads, and an older answer that arrives late is dropped.
+	  let loadSeq = 0;
+	  async function load() {
+	    const seq = ++loadSeq;
+	    const pick = $("so-season");
+	    const wanted = pick.value || null;
+	    season = null;
+	    $("so-register").disabled = true;
+	    if (wanted) $("so-list").replaceChildren(el("p", { class: "ra-note", text: "불러오는 중…" }));
+	    const r = await call("staff");
+	    if (seq !== loadSeq) return;
+	    if (!r.body.ok) return say("so-msg", r.body.code);
+	    info = { ...info, ...r.body };
+	    if (!pick.options.length) pick.append(...r.body.seasons.map((x, i) => el("option", { value: x, text: `${x} (${i ? "다음 학기" : "이번 학기"})` })));
+	    if (wanted && pick.value !== wanted) return;
+	    season = pick.value;
+	    $("so-register").disabled = false;
+	    $("so-presidents").textContent = r.body.seasons.map((x) => `${x} 쓸 수 있는 회장 ${r.body.presidents[x]}명`).join(" · ");
+	    const people = r.body.people.filter((p) => { const s = p.seasons[season]; return s.term || s.roles.length || s.tasks.length || s.leads.length; });
+	    const others = r.body.people.filter((p) => !people.includes(p));
+	    $("so-list").replaceChildren(...people.map(personCard), ...(others.length ? [el("details", {}, el("summary", { text: `이 학기 기록이 없는 회원 ${others.length}명` }), ...others.map(personCard))] : []));
+	    const ops = await call("operations");
+	    if (ops.body.ok) {
+	      $("so-ops").replaceChildren(...ops.body.operations.map((o) => el("p", { class: "ra-note", text: `${o.at} · ${KIND_LABEL[o.kind] ?? o.kind} · ${o.season} · 대상 ${o.member} · 사유 ${o.reason} · ${o.steps}단계${o.identityCheckedAt ? " · 본인 확인함" : ""}` })));
+	    }
+	  }
+	  $("so-season").addEventListener("change", () => load());
+	  $("so-register").addEventListener("click", async () => {
+	    const tasks = parseTasks($("so-reg-tasks").value);
+	    if (!tasks) return say("so-reg-msg", "bad_request");
+	    const done = await runOp({
+	      kind: "register", season, name: $("so-name").value, email: $("so-email").value, roles: checkedRoles($("so-reg-roles")),
+	      tasks, reason: $("so-reg-reason").value, identityChecked: $("so-identity").checked
+	    }, "so-reg-msg");
+	    if (done) {
+	      for (const id of ["so-name", "so-email", "so-reg-tasks"]) $(id).value = "";
+	      $("so-identity").checked = false;
+	      for (const i of $("so-reg-roles").querySelectorAll("input")) i.checked = false;
+	    }
+	  });
+	  roleBoxes($("so-reg-roles"), "so-reg-role");
+	  $("ra-tab-staffops").addEventListener("click", () => load());
+	  // Asked only once the recruiting page says this person is a president this semester
+	  // (no needless refused request for everyone else); the server decides again.
+	  document.addEventListener("ra-signed-in", async (e) => {
+	    $("ra-tab-staffops").hidden = true;
+	    if (!e.detail.roles.includes("H")) return;
+	    const r = await call("me");
+	    if (!r.body.ok) return;
+	    info = r.body;
+	    $("ra-tab-staffops").hidden = false;
+	  });
 	})();
 </script>
 
