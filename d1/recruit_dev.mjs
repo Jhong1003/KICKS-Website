@@ -25,6 +25,11 @@
 // player applicant's withdrawal (withdrawal task).
 // Staff operations (the president's 운영진 tab): NH is active next semester with H only,
 // for trying a handover; the president registers anyone else from the tab.
+// Recovery (/admin/recovery/): OP is the made-up recovery operator. The made-up staff
+// above are put in directly, not by a first registration, so the local database is
+// marked as set up with OP as the operator (the first registration itself is tried by
+// tests/members-recovery.test.mjs and tests/members-recovery.browser.mjs on an empty
+// database). Open the path with the page's "시험: 복구 경로 열기".
 import { spawn, execFileSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { checkLocalOnly, RECRUIT_TARGET, RECRUIT_ENV, RECRUIT_LOCAL_ARGS, recruitDevArgs } from "./local_guard.mjs";
@@ -53,6 +58,7 @@ const LOCAL_PEOPLE = Object.freeze({
 	MEMBER: { roles: [] },
 	NH: { roles: ["H"], next: true },
 	OLD: { roles: ["V"], inactive: true },
+	OP: { roles: [] },
 });
 /** Admin-2: the board member leading each track's proposals (named by H/V on the page too). */
 const LOCAL_LEADS = Object.freeze({ MD: ["player", "club"] });
@@ -77,6 +83,9 @@ async function seedLocalPeople(db, season) {
 			await db.prepare("INSERT INTO selection_leads (member_id, season, track, assigned_at, assigned_by) VALUES (?1, ?2, ?3, ?4, 'setup')").bind(memberId, season, track, at).run();
 		}
 	}
+	// Marked as set up, OP the recovery operator (made-up; see the top of this file).
+	await db.prepare("INSERT INTO recovery_state (id, initialized_at, operator_member) SELECT 1, ?1, ?2 WHERE NOT EXISTS (SELECT 1 FROM recovery_state)")
+		.bind(at, `M_TESTOP${"0".repeat(10)}`).run();
 }
 const [command = "start", ...args] = process.argv.slice(2);
 
@@ -133,6 +142,8 @@ if (command === "reset") {
 	for (const slug of ["new-player", "new-manager", "returning-player", "returning-manager"]) console.log(`    http://127.0.0.1:${WORKER_PORT}/apply-preview/${slug}/`);
 	console.log(`\n  Recruiting admin (sign in as a made-up person with the switcher at the top):`);
 	console.log(`    http://127.0.0.1:${WORKER_PORT}/admin/recruitment/`);
+	console.log(`\n  Recovery (sign in as OP, open the path with the page's test switch):`);
+	console.log(`    http://127.0.0.1:${WORKER_PORT}/admin/recovery/`);
 	console.log("\n  Made-up answers only. Ctrl-C stops both servers.\n");
 	await new Promise(() => {});
 } else {

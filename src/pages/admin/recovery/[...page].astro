@@ -1,0 +1,327 @@
+---
+// LOCAL ONLY: the recovery operator's page — the first president (once) and recovery
+// (giving or taking back H, an emergency lockout, replacing a member's sign-in address,
+// and reopening the staff pages). Exists only under `astro dev` on this computer:
+// getStaticPaths gives no page in a build, so nothing here reaches dist/ or the live
+// site. Everything goes through /api/members/recovery/* (functions/api/
+// members-recovery.js), served only by the local recruitment Worker (node
+// d1/recruit_dev.mjs → http://127.0.0.1:8798/admin/recovery/). The server decides
+// everything; hiding a button here is only for convenience. Korean only, made-up data
+// only, for a phone first. Text set as text, nothing kept in the browser but the two
+// local test cookies.
+import BaseLayout from "../../../layouts/BaseLayout.astro";
+
+export function getStaticPaths() {
+	if (!import.meta.env.DEV) return [];
+	return [{ params: { page: undefined } }];
+}
+---
+
+<BaseLayout title="복구 (로컬) | KICKS" description="KICKS 복구" noindex analytics={false} defaultLang="ko">
+	<main class="rc">
+		<p class="rc-banner" role="note">로컬 시험 전용 화면입니다. 가상 데이터만 사용합니다.</p>
+		<div class="rc-local">
+			<label for="rc-as">시험 로그인</label>
+			<select id="rc-as">
+				<option value="OP">복구 담당자 (OP)</option>
+				<option value="H">회장 (H)</option>
+				<option value="V">부회장 (V)</option>
+				<option value="MEMBER">일반 회원</option>
+				<option value="NONE">로그아웃</option>
+			</select>
+			<label for="rc-open">시험: 복구 경로 열기 (실제로는 배포 변수)</label>
+			<select id="rc-open">
+				<option value="">닫힘</option>
+				<option value="2">2시간 열기</option>
+				<option value="25">25시간 열기 (24시간 초과: 닫힘)</option>
+			</select>
+		</div>
+		<h1>복구</h1>
+		<p class="rc-error" id="rc-error" role="alert" hidden></p>
+
+		<section id="rc-first" hidden>
+			<h2>최초 회장 등록</h2>
+			<p>지금 로그인한 이메일로 나 자신을 이번 학기 회장으로 등록합니다. 처음 한 번만 할 수 있고, 그 뒤로는 복구로만 처리합니다.</p>
+			<p>로그인한 이메일: <strong id="rc-first-email"></strong></p>
+			<label for="rc-first-name">이름</label>
+			<input id="rc-first-name" maxlength="50" autocomplete="off" />
+			<button type="button" id="rc-first-go">최초 회장 등록</button>
+			<p class="rc-msg" id="rc-first-msg" role="status"></p>
+		</section>
+
+		<section id="rc-main" hidden>
+			<dl class="rc-state">
+				<dt>학기</dt><dd id="rc-season"></dd>
+				<dt>쓸 수 있는 회장</dt><dd id="rc-presidents"></dd>
+				<dt>상태</dt><dd id="rc-needs"></dd>
+				<dt>복구 후 회장 로그인 확인</dt><dd id="rc-signin"></dd>
+			</dl>
+
+			<h2>작업</h2>
+			<label for="rc-kind">종류</label>
+			<select id="rc-kind">
+				<option value="grant_h">회장(H) 주기</option>
+				<option value="revoke_h">회장(H) 회수 (다른 회장이 남을 때)</option>
+				<option value="lockout">긴급 차단 (마지막 회장도 회수)</option>
+				<option value="email">이메일 복구 (같은 사람, 새 이메일)</option>
+				<option value="resume">복구 완료 (운영진 화면 다시 열기)</option>
+			</select>
+			<div id="rc-target-box">
+				<label for="rc-target">대상</label>
+				<select id="rc-target"></select>
+				<label for="rc-reason">사유</label>
+				<select id="rc-reason">
+					<option value="unreachable">연락 두절</option>
+					<option value="lost_email">이메일 분실</option>
+					<option value="compromised">계정 탈취 의심</option>
+					<option value="no_successor">정상 승계 불가</option>
+				</select>
+				<fieldset>
+					<legend>본인 확인 근거 (이메일 복구는 서로 다른 근거 2개)</legend>
+					<label><input type="checkbox" name="rc-ev" value="in_person" /> 대면 확인</label>
+					<label><input type="checkbox" name="rc-ev" value="video_call" /> 영상 통화</label>
+					<label><input type="checkbox" name="rc-ev" value="club_channel" /> 동아리 공식 채널</label>
+					<label><input type="checkbox" name="rc-ev" value="staff_confirm" /> 다른 운영진 확인</label>
+				</fieldset>
+			</div>
+			<div id="rc-email-box" hidden>
+				<label for="rc-email">새 이메일 (그 사람이 먼저 새 이메일로 로그인해 확인해야 함)</label>
+				<input id="rc-email" type="email" maxlength="254" autocomplete="off" />
+			</div>
+			<p class="rc-note" id="rc-confirm-note"></p>
+			<button type="button" id="rc-go">실행</button>
+			<p class="rc-msg" id="rc-msg" role="status"></p>
+
+			<h2>사람</h2>
+			<ul class="rc-people" id="rc-people"></ul>
+			<h2>복구 기록</h2>
+			<ul class="rc-ops" id="rc-ops"></ul>
+		</section>
+	</main>
+
+	<script is:inline>
+	(() => {
+	  const API = "/api/members/recovery/";
+	  const KIND_LABEL = { bootstrap: "최초 회장 등록", grant_h: "H 주기", revoke_h: "H 회수", lockout: "긴급 차단", email: "이메일 복구", resume: "복구 완료" };
+	  const REASON_LABEL = { initial: "최초", unreachable: "연락 두절", lost_email: "이메일 분실", compromised: "계정 탈취 의심", no_successor: "정상 승계 불가", resolved: "복구 완료" };
+	  const EVIDENCE_LABEL = { in_person: "대면", video_call: "영상 통화", club_channel: "공식 채널", staff_confirm: "운영진 확인" };
+	  const CODE_TEXT = {
+	    not_found: "복구 경로가 닫혀 있습니다. 배포 변수로 연 동안(최대 24시간)만 쓸 수 있습니다.",
+	    signed_out: "로그인이 필요합니다.",
+	    no_permission: "복구 담당자만 쓸 수 있습니다.",
+	    bad_request: "입력이 올바르지 않습니다. 사유와 근거(이메일 복구는 2개)를 확인해 주세요.",
+	    conflict: "같은 작업 번호로 다른 내용이 이미 처리되었습니다. 새로고침 후 다시 해 주세요.",
+	    stale: "그사이 다른 곳에서 바뀌어 아무것도 저장되지 않았습니다. 최신 상태를 불러왔습니다.",
+	    initialized: "이미 최초 등록을 마쳤습니다. 이제는 복구로만 처리합니다.",
+	    presidents_exist: "이미 회장 기록이 있는 데이터베이스라 최초 등록을 할 수 없습니다.",
+	    not_initialized: "최초 회장 등록부터 해야 합니다.",
+	    email_taken: "이미 다른 회원이 쓰는 이메일입니다.",
+	    already: "이미 이번 학기 회장입니다.",
+	    not_held: "이번 학기 회장이 아닙니다.",
+	    inactive: "이번 학기에 활동 중인 회원에게만 줄 수 있습니다.",
+	    no_email: "로그인할 이메일이 없는 회원입니다. 먼저 이메일 복구를 해 주세요.",
+	    last_president: "마지막 회장이라 회수할 수 없습니다. 꼭 필요하면 '긴급 차단'을 쓰세요.",
+	    self: "복구 담당자 본인에게는 할 수 없습니다.",
+	    no_claim: "그 사람이 30분 안에 새 이메일로 로그인해 '복구용 새 이메일 확인'을 누른 기록이 없습니다.",
+	    not_needed: "복구가 필요한 상태가 아닙니다.",
+	    no_president: "이번 학기에 쓸 수 있는 회장이 없습니다. 먼저 'H 주기'를 해 주세요.",
+	    no_signin: "차단 뒤에 회장이 운영진 화면에서 '로그인 확인 보내기'를 누른 기록이 없습니다.",
+	    too_large: "요청이 너무 큽니다.",
+	    unavailable: "서버에 연결할 수 없습니다. 같은 버튼을 다시 누르면 같은 작업으로 다시 보냅니다.",
+	    no_server: "로컬 서버가 실행 중이 아닙니다. node d1/recruit_dev.mjs로 시작한 주소에서 열어 주세요."
+	  };
+	  const $ = (id) => document.getElementById(id);
+	  function el(tag, props = {}, ...kids) {
+	    const node = document.createElement(tag);
+	    for (const [k, v] of Object.entries(props)) {
+	      if (k === "text") node.textContent = v;
+	      else if (k in node) node[k] = v;
+	      else node.setAttribute(k, v);
+	    }
+	    for (const kid of kids) if (kid) node.append(kid);
+	    return node;
+	  }
+	  const text = (code) => CODE_TEXT[code] ?? `오류가 났습니다 (${code}).`;
+	  async function api(path, body) {
+	    const init = body === void 0 ? {} : {
+	      method: "POST",
+	      headers: { "Content-Type": "application/json", "X-Kicks-Members-Recovery": "1" },
+	      body: JSON.stringify(body)
+	    };
+	    let res;
+	    try {
+	      res = await fetch(API + path, { ...init, credentials: "same-origin", cache: "no-store" });
+	    } catch {
+	      return { status: 0, body: { ok: false, code: "unavailable" } };
+	    }
+	    if (!(res.headers.get("Content-Type") ?? "").includes("application/json")) return { status: 0, body: { ok: false, code: res.status === 502 ? "no_server" : "unavailable" } };
+	    try {
+	      return { status: res.status, body: await res.json() };
+	    } catch {
+	      return { status: 0, body: { ok: false, code: "unavailable" } };
+	    }
+	  }
+
+	  // Local test cookies only (the live sign-in and the opening are Access and a deploy variable).
+	  const asSelect = $("rc-as");
+	  asSelect.value = /(?:^|;\s*)kicks-local-as=([A-Z]+)/.exec(document.cookie)?.[1] ?? "H";
+	  asSelect.addEventListener("change", () => {
+	    document.cookie = `kicks-local-as=${asSelect.value}; path=/; SameSite=Strict`;
+	    location.reload();
+	  });
+	  const openSelect = $("rc-open");
+	  const until = /(?:^|;\s*)kicks-local-recovery-until=([0-9T:.\-Z]+)/.exec(document.cookie)?.[1];
+	  openSelect.value = until && Date.parse(until) > Date.now() ? (Date.parse(until) - Date.now() > 24 * 3600 * 1000 ? "25" : "2") : "";
+	  openSelect.addEventListener("change", () => {
+	    const hours = Number(openSelect.value);
+	    document.cookie = hours
+	      ? `kicks-local-recovery-until=${new Date(Date.now() + hours * 3600 * 1000).toISOString()}; path=/; SameSite=Strict`
+	      : "kicks-local-recovery-until=; path=/; SameSite=Strict; max-age=0";
+	    location.reload();
+	  });
+
+	  const newOpId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+	  // A request whose answer never came keeps its operation id, per content, so pressing
+	  // the same button again sends the same operation. One at a time; every operation
+	  // needs a second tap to confirm.
+	  const unsent = new Map();
+	  let busy = false;
+	  let armed = null;
+	  async function send(payload, msg) {
+	    if (busy) { msg.textContent = "처리 중입니다."; return null; }
+	    const key = JSON.stringify(payload);
+	    const opId = unsent.get(key) ?? newOpId();
+	    unsent.set(key, opId);
+	    busy = true;
+	    msg.textContent = "보내는 중…";
+	    const r = await api("op", { opId, ...payload });
+	    busy = false;
+	    if (r.status !== 0) unsent.delete(key);
+	    msg.textContent = r.body.ok ? (r.body.result === "done_before" ? "이미 처리된 작업입니다." : "완료했습니다.") : text(r.body.code);
+	    return r;
+	  }
+
+	  let view = null;
+	  async function load() {
+	    const r = await api("state");
+	    const err = $("rc-error");
+	    err.hidden = r.body.ok;
+	    err.textContent = r.body.ok ? "" : text(r.body.code);
+	    $("rc-first").hidden = !(r.body.ok && !r.body.initialized);
+	    $("rc-main").hidden = !(r.body.ok && r.body.initialized);
+	    if (!r.body.ok) return;
+	    if (!r.body.initialized) { $("rc-first-email").textContent = r.body.email; return; }
+	    view = r.body;
+	    draw();
+	  }
+	  const nameOf = (id) => view.people.find((p) => p.memberId === id)?.name ?? id;
+	  function draw() {
+	    $("rc-season").textContent = view.current;
+	    $("rc-presidents").textContent = `${view.presidents}명`;
+	    $("rc-needs").textContent = view.needsRecoverySince ? `복구 필요 (${view.needsRecoverySince}부터, 운영진·모집 화면 잠김)` : "정상";
+	    $("rc-signin").textContent = view.needsRecoverySince ? (view.lastSignin ? `있음 (${view.lastSignin})` : "없음") : "-";
+	    const target = $("rc-target");
+	    const keep = target.value;
+	    target.replaceChildren(...view.people.map((p) => el("option", {
+	      value: p.memberId,
+	      text: `${p.name} · ${p.roles.join(", ") || "역할 없음"}${p.term === "active" ? "" : " · 비활동"}${p.memberId === view.operatorMember ? " · 복구 담당자" : ""}`
+	    })));
+	    if (keep && view.people.some((p) => p.memberId === keep)) target.value = keep;
+	    $("rc-people").replaceChildren(...view.people.map((p) => el("li", {},
+	      el("strong", { text: p.name }),
+	      el("span", { text: ` ${p.roles.join(", ") || "역할 없음"} · ${p.term === "active" ? "활동" : p.term === "inactive" ? "비활동" : "학기 기록 없음"}` }),
+	      el("div", { className: "rc-small", text: p.emails.join(", ") || "로그인 이메일 없음" })
+	    )));
+	    $("rc-ops").replaceChildren(...view.operations.map((o) => el("li", {},
+	      el("strong", { text: KIND_LABEL[o.kind] ?? o.kind }),
+	      el("span", { text: ` ${nameOf(o.member)} · ${REASON_LABEL[o.reason] ?? o.reason}${o.evidence.length ? ` · 근거: ${o.evidence.map((c) => EVIDENCE_LABEL[c] ?? c).join(", ")}` : ""}` }),
+	      el("div", { className: "rc-small", text: `${o.at} · 이후 회장 ${o.presidentsAfter}명` })
+	    )));
+	    shape();
+	  }
+	  function shape() {
+	    const kind = $("rc-kind").value;
+	    $("rc-target-box").hidden = kind === "resume";
+	    $("rc-email-box").hidden = kind !== "email";
+	    disarm();
+	  }
+	  function disarm() {
+	    armed = null;
+	    $("rc-go").textContent = "실행";
+	    $("rc-confirm-note").textContent = "";
+	  }
+	  function payload() {
+	    const kind = $("rc-kind").value;
+	    if (kind === "resume") return { kind };
+	    const p = {
+	      kind,
+	      memberId: $("rc-target").value,
+	      reason: $("rc-reason").value,
+	      evidence: [...document.querySelectorAll('input[name="rc-ev"]:checked')].map((i) => i.value)
+	    };
+	    if (kind === "email") p.newEmail = $("rc-email").value.trim();
+	    return p;
+	  }
+	  for (const id of ["rc-kind"]) $(id).addEventListener("change", shape);
+	  for (const id of ["rc-target", "rc-reason", "rc-email"]) $(id).addEventListener("input", disarm);
+	  for (const box of document.querySelectorAll('input[name="rc-ev"]')) box.addEventListener("change", disarm);
+	  $("rc-go").addEventListener("click", async () => {
+	    const p = payload();
+	    const key = JSON.stringify(p);
+	    if (armed !== key) {
+	      armed = key;
+	      $("rc-go").textContent = "한 번 더 눌러 실행";
+	      $("rc-confirm-note").textContent = p.kind === "resume"
+	        ? "운영진·모집 화면을 다시 엽니다."
+	        : `${KIND_LABEL[p.kind]}: ${nameOf(p.memberId)}${p.newEmail ? ` → ${p.newEmail}` : ""} (${REASON_LABEL[p.reason]})`;
+	      return;
+	    }
+	    disarm();
+	    const r = await send(p, $("rc-msg"));
+	    if (r && (r.body.ok || r.body.code === "stale")) {
+	      const note = $("rc-msg").textContent;
+	      await load();
+	      $("rc-msg").textContent = note;
+	    }
+	  });
+	  let firstArmed = false;
+	  $("rc-first-go").addEventListener("click", async () => {
+	    const name = $("rc-first-name").value.trim();
+	    if (!name) { $("rc-first-msg").textContent = "이름을 적어 주세요."; return; }
+	    if (!firstArmed) {
+	      firstArmed = true;
+	      $("rc-first-go").textContent = "한 번 더 눌러 등록 (되돌릴 수 없음)";
+	      return;
+	    }
+	    firstArmed = false;
+	    $("rc-first-go").textContent = "최초 회장 등록";
+	    const r = await send({ kind: "bootstrap", name }, $("rc-first-msg"));
+	    if (r?.body.ok) await load();
+	  });
+	  $("rc-first-name").addEventListener("input", () => { firstArmed = false; $("rc-first-go").textContent = "최초 회장 등록"; });
+	  load();
+	})();
+	</script>
+
+	<style is:inline>
+	.rc { max-width: 640px; margin: 0 auto; padding: 16px; }
+	.rc-banner { margin: 0 0 12px; padding: 8px 12px; background: #fff7d6; border: 1px solid #e6d28a; font-size: 0.9rem; }
+	.rc-local { display: grid; gap: 6px; margin-bottom: 16px; font-size: 0.9rem; }
+	.rc h1 { margin: 8px 0 12px; }
+	.rc h2 { margin: 24px 0 8px; font-size: 1.1rem; }
+	.rc label { display: block; margin-top: 10px; font-weight: 600; }
+	.rc fieldset label { display: flex; gap: 8px; align-items: center; min-height: 40px; margin: 0; font-weight: 400; }
+	.rc select, .rc input:not([type="checkbox"]) { width: 100%; min-height: 44px; box-sizing: border-box; font: inherit; }
+	.rc button { width: 100%; min-height: 48px; margin-top: 14px; font: inherit; font-weight: 600; }
+	.rc fieldset { margin: 12px 0 0; border: 1px solid var(--k-line, #ddd); }
+	.rc-error { margin: 12px 0; padding: 12px; border: 1px solid #e0b4b4; background: #fff6f6; color: #8a1f1f; }
+	.rc-msg { min-height: 1.2em; }
+	.rc-note { min-height: 1.2em; margin: 10px 0 0; font-size: 0.9rem; }
+	.rc-state { display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; margin: 0; }
+	.rc-state dt { font-weight: 600; }
+	.rc-state dd { margin: 0; }
+	.rc-people, .rc-ops { padding-left: 18px; }
+	.rc-people li, .rc-ops li { margin: 6px 0; }
+	.rc-small { font-size: 0.85rem; color: var(--k-muted, #666); word-break: break-all; }
+	</style>
+</BaseLayout>

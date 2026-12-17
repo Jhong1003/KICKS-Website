@@ -33,6 +33,9 @@
 //   GET  /api/recruit/admin/retention?season=SP27              read-only list         (H)
 //   POST /api/recruit/admin/retention/end  { season, date }    selection end, once    (H)
 //
+// While recovery is needed (recovery_state.needs_recovery_since, see src/lib/members/
+// recovery.js) every route answers 503 recovery_needed, for every role.
+//
 // NOT CONNECTED: worker/index.js does not import this file; it runs only behind
 // d1/recruit_local_worker.mjs on this computer, against a local test database.
 //
@@ -53,6 +56,7 @@ import {
 	listApplications, readApplication, removeApplication,
 } from "../../src/lib/application/admin.js";
 import { decide } from "../../src/lib/members/authz.js";
+import { recoveryNeeded } from "../../src/lib/members/recovery.js";
 import {
 	listStaff, setLead, setEvaluator, readEvaluations, saveOwnEvaluation, correctEvaluation, finalizeEvaluation,
 	readSelection, recordSelection, addContact, readLeads,
@@ -153,6 +157,7 @@ export async function handleRecruitAdmin(request, env, deps = {}) {
 
 		const email = await (deps.signedInEmail ?? accessOnly)(request, env);
 		if (!email) return refuse(401, "signed_out");
+		if (await recoveryNeeded(db)) return refuse(503, "recovery_needed");
 		let actor;
 		try {
 			actor = await loadAdminActor(db, email, roleSeason);

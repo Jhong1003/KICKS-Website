@@ -342,6 +342,8 @@ export function buildBatch(op, plan, { actor, actorEmail, current, hash }) {
 	const writeIds = steps.map((pairs) => pairs[0][1][0]);
 	const list = [
 		guard(op.opId, "actor", usableH("= ?2", "?3"), [actor.memberId, current]),
+		// Nothing runs while recovery is needed, even a request let in just before the lockout.
+		guard(op.opId, "not_recovering", "NOT EXISTS (SELECT 1 FROM recovery_state WHERE needs_recovery_since IS NOT NULL)"),
 		guard(op.opId, "actor_address", "EXISTS (SELECT 1 FROM member_emails WHERE member_id = ?2 AND email = ?3 AND removed_at IS NULL)",
 			[actor.memberId, normalizeEmail(actorEmail)]),
 		...(seen == null ? [] : [guard(op.opId, "fresh",

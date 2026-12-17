@@ -5,6 +5,13 @@
 //   GET  /api/members/admin/operations   the operations so far (ids and codes only)
 //   GET  /api/members/admin/audit        the audit log (readAudit in audit.js)
 //   POST /api/members/admin/op           { opId, kind, … }  one operation, one batch
+//   POST /api/members/admin/signin-check  {}  a usable president signing in through this
+//                                        app while recovery is needed (what "resume" on
+//                                        the recovery path waits for); grants nothing
+//
+// While recovery is needed (recovery_state.needs_recovery_since, set by an emergency
+// lockout on /api/members/recovery/*) every route but signin-check answers 503
+// recovery_needed, and so does /api/recruit/admin/*.
 //
 // And, for the person being registered, an address check with no database at all:
 //   GET  /api/recruit/admin/whoami       the e-mail address in this sign-in, nothing else
@@ -28,6 +35,7 @@ import { loadAdminActor, rowsOf } from "../../src/lib/application/admin.js";
 import { decide } from "../../src/lib/members/authz.js";
 import { readAudit } from "../../src/lib/members/audit.js";
 import { SEASON_RE, nextSeason, readStaff, readOperations, runOp } from "../../src/lib/members/ops.js";
+import { recoveryNeeded, recordSignin } from "../../src/lib/members/recovery.js";
 
 const HEADERS = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 const json = (body, status = 200) => Response.json(body, { status, headers: HEADERS });
@@ -62,7 +70,7 @@ export async function handleWhoami(request, env, deps = {}) {
 export async function handleMembersAdmin(request, env, deps = {}) {
 	const url = new URL(request.url);
 	const route = url.pathname.startsWith(PREFIX) ? url.pathname.slice(PREFIX.length) : null;
-	const routes = { me: ["GET"], staff: ["GET"], operations: ["GET"], audit: ["GET"], op: ["POST"] };
+	const routes = { me: ["GET"], staff: ["GET"], operations: ["GET"], audit: ["GET"], op: ["POST"], "signin-check": ["POST"] };
 	if (!route || !Object.hasOwn(routes, route)) return refuse(404, "not_found");
 	if (!routes[route].includes(request.method)) return refuse(405, "method");
 	try {
@@ -84,6 +92,8 @@ export async function handleMembersAdmin(request, env, deps = {}) {
 
 		const email = await (deps.signedInEmail ?? staffAccess)(request, env);
 		if (!email) return refuse(401, "signed_out");
+		const blocked = await recoveryNeeded(db);
+		if (blocked && route !== "signin-check") return refuse(503, "recovery_needed");
 		let actor;
 		try {
 			actor = await loadAdminActor(db, email, current);
@@ -92,6 +102,11 @@ export async function handleMembersAdmin(request, env, deps = {}) {
 		}
 		const d = decide(actor, "members.ops");
 		if (!d.allow) return refuse(STATUS_FOR[d.status] ?? 403, d.status === "lookup_failed" ? "unavailable" : "no_permission");
+
+		if (route === "signin-check") {
+			if (Object.keys(body).length) return refuse(400, "bad_request");
+			return json({ ok: true, recorded: await recordSignin(db, actor.memberId, email, current) });
+		}
 
 		if (route === "me") return json({ ok: true, memberId: actor.memberId, current, next: nextSeason(current) });
 		if (route === "staff") return json({ ok: true, ...(await readStaff(db, current)) });
