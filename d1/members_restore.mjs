@@ -18,6 +18,9 @@
 //   node d1/members_restore.mjs check    <export.sql|.sqlite> <lists.json> [--season SP27]
 //        after the live run (a fresh export): is anything on the lists back?
 //        --season (the club's current semester) also counts its usable presidents
+//   node d1/members_restore.mjs schema   <export.sql|.sqlite>
+//        are the tables, indexes and triggers exactly those of migrations-members/,
+//        letter for letter? (after the emergency recovery procedure, or any repair)
 //
 // Output is counts only: no name, address or answer is printed, and errors are fixed
 // messages (never a database error's text, which could quote a row).
@@ -28,7 +31,7 @@
 // while it runs, and before that a scan of the text outside quotes and comments refuses
 // those words and VACUUM. Foreign keys are checked once everything is in.
 import { DatabaseSync, constants as SQL } from "node:sqlite";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkLists, checkRestored, exportLists, renderSqlFiles } from "../src/lib/members/restore.js";
@@ -90,7 +93,7 @@ function wrap(raw) {
 /** Copies a .sqlite file's tables, then its indexes and triggers, into the database in memory (read only). */
 function loadSqlite(raw, path) {
 	raw.exec(`ATTACH DATABASE 'file:${encodeURI(resolve(path)).replaceAll("'", "''").replaceAll("?", "%3F").replaceAll("#", "%23")}?mode=ro' AS src`);
-	const objects = raw.prepare("SELECT type, name, sql FROM src.sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'").all();
+	const objects = raw.prepare("SELECT type, name, sql FROM src.sqlite_master WHERE sql IS NOT NULL AND substr(name, 1, 7) <> 'sqlite_'").all();
 	for (const o of objects.filter((x) => x.type === "table")) raw.exec(o.sql);
 	for (const o of objects.filter((x) => x.type === "table")) raw.exec(`INSERT INTO main."${o.name.replaceAll('"', '""')}" SELECT * FROM src."${o.name.replaceAll('"', '""')}"`);
 	for (const o of objects.filter((x) => x.type !== "table")) raw.exec(o.sql);
@@ -153,6 +156,34 @@ function option(args, name) {
 	const v = args[i + 1];
 	args.splice(i, 2);
 	return v;
+}
+
+/** D1's own tables (and their indexes), named one by one. */
+const D1_TABLES = new Set(["_cf_KV", "_cf_METADATA", "d1_migrations"]);
+
+/**
+ * Tables, indexes and triggers by name. Left out: SQLite's own objects, and D1's own
+ * tables and their indexes. A trigger is always compared, whatever its name or table.
+ */
+export function schemaObjects(raw) {
+	const rows = raw.prepare("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY type, name").all();
+	const own = (r) => r.type !== "trigger" && (/^sqlite_/.test(r.name) || D1_TABLES.has(r.tbl_name));
+	return new Map(rows.filter((r) => !own(r)).map((r) => [`${r.type} ${r.name}`, `${r.tbl_name}\n${r.sql}`]));
+}
+
+/** The schema migrations-members/ makes, applied in name order as wrangler does. */
+export function migrationSchema(dir = resolve(REPO, "migrations-members")) {
+	const raw = new DatabaseSync(":memory:");
+	for (const f of readdirSync(dir).filter((n) => /^\d{4}_[\w-]+\.sql$/.test(n)).sort()) raw.exec(readFileSync(resolve(dir, f), "utf8"));
+	return schemaObjects(raw);
+}
+
+/** Names that differ between a database and the migrations: missing, extra, changed. */
+export function compareSchema(actual, expected) {
+	const missing = [...expected.keys()].filter((k) => !actual.has(k));
+	const extra = [...actual.keys()].filter((k) => !expected.has(k));
+	const changed = [...expected.keys()].filter((k) => actual.has(k) && actual.get(k) !== expected.get(k));
+	return { missing, extra, changed, same: expected.size - missing.length - changed.length, ok: !missing.length && !extra.length && !changed.length };
 }
 
 function printCheck(result) {
@@ -221,7 +252,21 @@ export async function main(argv) {
 		if (!result.ok) process.exitCode = 2;
 		return;
 	}
-	fail("commands: export, sql, rehearse, check (see the top of this file)");
+	if (command === "schema") {
+		const [dbPath] = args;
+		if (!dbPath || args.length !== 1) fail("usage: schema <export.sql|.sqlite>");
+		const r = compareSchema(schemaObjects(loadDatabase(dbPath).raw), migrationSchema());
+		// Names of tables, indexes and triggers only (from the migrations), never a row.
+		const count = (type) => [...migrationSchema().keys()].filter((k) => k.startsWith(`${type} `)).length;
+		console.log(`Migrations: ${count("table")} tables, ${count("index")} indexes, ${count("trigger")} triggers. Same as the migrations: ${r.same}.`);
+		for (const k of r.missing) console.log(`  MISSING ${k}`);
+		for (const k of r.changed) console.log(`  CHANGED ${k}`);
+		for (const k of r.extra) console.log(`  EXTRA   ${k}`);
+		console.log(r.ok ? "The schema is exactly the migrations'." : "NOT THE SAME: see the lines above.");
+		if (!r.ok) process.exitCode = 2;
+		return;
+	}
+	fail("commands: export, sql, rehearse, check, schema (see the top of this file)");
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -12,15 +12,19 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 import T from "../../components/T.astro";
 import { FORMS, UI } from "../../lib/application/forms.js";
 import recruitment from "../../data/recruitment.json";
+import { MEMBERS_TEST_BUILD, MEMBERS_TEST_SITEKEY } from "../../lib/members/test-build.js";
 
 export function getStaticPaths() {
-	if (!import.meta.env.DEV) return [];
+	if (!import.meta.env.DEV && !MEMBERS_TEST_BUILD) return [];
 	return Object.values(FORMS).map((f) => ({ params: { form: f.slug }, props: { formCode: f.code } }));
 }
 
-// Loaded only in dev: a static import would put the form's script and styles into
+// Loaded only in dev and the members test build: a static import would put the form's script and styles into
 // the production build even though no page is made.
-const ApplicationForm = import.meta.env.DEV ? (await import("../../components/application/ApplicationForm.astro")).default : null;
+// The condition is written out here, not taken from test-build.js: the bundler drops the
+// import only when it can see the whole condition is a constant false (the live build).
+/* global __KICKS_MEMBERS_TEST__ */
+const ApplicationForm = import.meta.env.DEV || (import.meta.env.MODE === "members-test" && typeof __KICKS_MEMBERS_TEST__ !== "undefined") ? (await import("../../components/application/ApplicationForm.astro")).default : null;
 const { formCode } = Astro.props;
 /** Cloudflare's public Turnstile test site key (always passes). Never a real key here. */
 const TURNSTILE_TEST_SITEKEY = "1x00000000000000000000AA";
@@ -40,7 +44,7 @@ const states = [
 	<main class="k-page apply-preview">
 		<p class="preview-banner" role="note" data-banner="preview"><T en={UI.previewBanner.en} ko={UI.previewBanner.ko} /></p>
 		<p class="preview-banner" role="note" data-banner="server" hidden><T en={UI.localServerBanner.en} ko={UI.localServerBanner.ko} /></p>
-		<details class="preview-tools">
+		{!MEMBERS_TEST_BUILD && <details class="preview-tools">
 			<summary>미리보기 전환 (로컬 전용)</summary>
 			<p>양식:
 				{Object.values(FORMS).map((f) => <a href={`/apply-preview/${f.slug}/`} aria-current={f.code === formCode ? "page" : undefined}>{f.ko}</a>)}
@@ -48,9 +52,9 @@ const states = [
 			<p data-preview-states>상태:
 				{states.map(([label, query]) => <a href={`/apply-preview/${form.slug}/${query}`}>{label}</a>)}
 			</p>
-		</details>
+		</details>}
 		<h1 class="k-h1 apply-title"><T en={form.en} ko={form.ko} /></h1>
-		{ApplicationForm && <ApplicationForm formCode={formCode} season={recruitment.season} turnstileSitekey={TURNSTILE_TEST_SITEKEY} />}
+		{ApplicationForm && <ApplicationForm formCode={formCode} season={recruitment.season} turnstileSitekey={MEMBERS_TEST_SITEKEY ?? TURNSTILE_TEST_SITEKEY} />}
 	</main>
 </BaseLayout>
 
@@ -60,7 +64,8 @@ const states = [
 		if ((e as CustomEvent).detail !== "server") return;
 		document.querySelector<HTMLElement>('[data-banner="preview"]')!.hidden = true;
 		document.querySelector<HTMLElement>('[data-banner="server"]')!.hidden = false;
-		document.querySelector<HTMLElement>("[data-preview-states]")!.hidden = true;
+		const states = document.querySelector<HTMLElement>("[data-preview-states]");
+		if (states) states.hidden = true;
 	});
 </script>
 

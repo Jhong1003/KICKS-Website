@@ -10,32 +10,58 @@
 // only, for a phone first. Text set as text, nothing kept in the browser but the two
 // local test cookies.
 import BaseLayout from "../../../layouts/BaseLayout.astro";
+import { MEMBERS_TEST_BUILD } from "../../../lib/members/test-build.js";
 
 export function getStaticPaths() {
-	if (!import.meta.env.DEV) return [];
+	if (!import.meta.env.DEV && !MEMBERS_TEST_BUILD) return [];
 	return [{ params: { page: undefined } }];
 }
 ---
 
-<BaseLayout title="복구 (로컬) | KICKS" description="KICKS 복구" noindex analytics={false} defaultLang="ko">
+<BaseLayout title={MEMBERS_TEST_BUILD ? "복구 (시험) | KICKS" : "복구 (로컬) | KICKS"} description="KICKS 복구" noindex analytics={false} defaultLang="ko">
 	<main class="rc">
-		<p class="rc-banner" role="note">로컬 시험 전용 화면입니다. 가상 데이터만 사용합니다.</p>
-		<div class="rc-local">
-			<label for="rc-as">시험 로그인</label>
-			<select id="rc-as">
-				<option value="OP">복구 담당자 (OP)</option>
-				<option value="H">회장 (H)</option>
-				<option value="V">부회장 (V)</option>
-				<option value="MEMBER">일반 회원</option>
-				<option value="NONE">로그아웃</option>
-			</select>
-			<label for="rc-open">시험: 복구 경로 열기 (실제로는 배포 변수)</label>
-			<select id="rc-open">
-				<option value="">닫힘</option>
-				<option value="2">2시간 열기</option>
-				<option value="25">25시간 열기 (24시간 초과: 닫힘)</option>
-			</select>
-		</div>
+		<p class="rc-banner" role="note">{MEMBERS_TEST_BUILD ? "시험 환경 전용 화면입니다." : "로컬 시험 전용 화면입니다."} 가상 데이터만 사용합니다.</p>
+		{!MEMBERS_TEST_BUILD && (
+			<Fragment>
+			<div class="rc-local">
+				<label for="rc-as">시험 로그인</label>
+				<select id="rc-as">
+					<option value="OP">복구 담당자 (OP)</option>
+					<option value="H">회장 (H)</option>
+					<option value="V">부회장 (V)</option>
+					<option value="MEMBER">일반 회원</option>
+					<option value="NONE">로그아웃</option>
+				</select>
+				<label for="rc-open">시험: 복구 경로 열기 (실제로는 배포 변수)</label>
+				<select id="rc-open">
+					<option value="">닫힘</option>
+					<option value="2">2시간 열기</option>
+					<option value="25">25시간 열기 (24시간 초과: 닫힘)</option>
+				</select>
+			</div>
+			<script is:inline>
+			  // The test build has neither switch: real Access sign-in and the deploy variable only.
+			  (() => {
+			  const asSelect = document.getElementById("rc-as");
+			  asSelect.value = /(?:^|;\s*)kicks-local-as=([A-Z]+)/.exec(document.cookie)?.[1] ?? "H";
+			  asSelect.addEventListener("change", () => {
+			    document.cookie = `kicks-local-as=${asSelect.value}; path=/; SameSite=Strict`;
+			    location.reload();
+			  });
+			  const openSelect = document.getElementById("rc-open");
+			  const until = /(?:^|;\s*)kicks-local-recovery-until=([0-9T:.\-Z]+)/.exec(document.cookie)?.[1];
+			  openSelect.value = until && Date.parse(until) > Date.now() ? (Date.parse(until) - Date.now() > 24 * 3600 * 1000 ? "25" : "2") : "";
+			  openSelect.addEventListener("change", () => {
+			    const hours = Number(openSelect.value);
+			    document.cookie = hours
+			      ? `kicks-local-recovery-until=${new Date(Date.now() + hours * 3600 * 1000).toISOString()}; path=/; SameSite=Strict`
+			      : "kicks-local-recovery-until=; path=/; SameSite=Strict; max-age=0";
+			    location.reload();
+			  });
+			  })();
+			</script>
+			</Fragment>
+		)}
 		<h1>복구</h1>
 		<p class="rc-error" id="rc-error" role="alert" hidden></p>
 
@@ -161,24 +187,6 @@ export function getStaticPaths() {
 	      return { status: 0, body: { ok: false, code: "unavailable" } };
 	    }
 	  }
-
-	  // Local test cookies only (the live sign-in and the opening are Access and a deploy variable).
-	  const asSelect = $("rc-as");
-	  asSelect.value = /(?:^|;\s*)kicks-local-as=([A-Z]+)/.exec(document.cookie)?.[1] ?? "H";
-	  asSelect.addEventListener("change", () => {
-	    document.cookie = `kicks-local-as=${asSelect.value}; path=/; SameSite=Strict`;
-	    location.reload();
-	  });
-	  const openSelect = $("rc-open");
-	  const until = /(?:^|;\s*)kicks-local-recovery-until=([0-9T:.\-Z]+)/.exec(document.cookie)?.[1];
-	  openSelect.value = until && Date.parse(until) > Date.now() ? (Date.parse(until) - Date.now() > 24 * 3600 * 1000 ? "25" : "2") : "";
-	  openSelect.addEventListener("change", () => {
-	    const hours = Number(openSelect.value);
-	    document.cookie = hours
-	      ? `kicks-local-recovery-until=${new Date(Date.now() + hours * 3600 * 1000).toISOString()}; path=/; SameSite=Strict`
-	      : "kicks-local-recovery-until=; path=/; SameSite=Strict; max-age=0";
-	    location.reload();
-	  });
 
 	  const newOpId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
 	  // A request whose answer never came keeps its operation id, per content, so pressing
