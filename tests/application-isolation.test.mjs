@@ -90,6 +90,22 @@ const RESTORE_FILES = [
 	"tests/members-restore.test.mjs",
 	"tests/test_backup_scripts.py",
 ];
+// The members test environment (members-test.kicksuiuc.com): its own Worker config and
+// entry point, a guard run before every command, a second Astro config that builds the
+// dev-only screens into dist-members-test/, and the flag those screens read. The live
+// Worker, wrangler.jsonc, astro.config.mjs and dist/ stay as they are.
+const TEST_ENV_FILES = [
+	"wrangler.members-test-remote.jsonc",
+	"d1/members_test_worker.mjs",
+	"d1/remote_test_guard.mjs",
+	"astro.members-test.config.mjs",
+	"src/lib/members/test-build.js",
+	"src/pages/apply-preview/[form].astro",
+	"src/pages/admin/recovery/[...page].astro",
+	"src/pages/admin/recruitment/[...page].astro",
+	".gitignore",
+	"tests/members-test-env.test.mjs",
+];
 
 /** Application B-1: the server side, run only by the local-only Worker and the tests. */
 const B1_FILES = [
@@ -116,8 +132,10 @@ function walk(dir) {
 
 test("the preview page exists only under astro dev", () => {
 	const page = read("src/pages/apply-preview/[form].astro");
-	assert.match(page, /export function getStaticPaths\(\) \{\s*if \(!import\.meta\.env\.DEV\) return \[\];/);
-	assert.match(page, /import\.meta\.env\.DEV \? \(await import\("\.\.\/\.\.\/components\/application\/ApplicationForm\.astro"\)\)\.default : null/);
+	assert.match(page, /export function getStaticPaths\(\) \{\s*if \(!import\.meta\.env\.DEV && !MEMBERS_TEST_BUILD\) return \[\];/);
+	assert.match(page, /import \{ MEMBERS_TEST_BUILD[^}]*\} from "(\.\.\/)+lib\/members\/test-build\.js";/, "only the test-build flag opens it besides astro dev");
+	// The condition is written out in the page, so the live build can drop the import.
+	assert.match(page, /import\.meta\.env\.DEV \|\| \(import\.meta\.env\.MODE === "members-test" && typeof __KICKS_MEMBERS_TEST__ !== "undefined"\) \? \(await import\("\.\.\/\.\.\/components\/application\/ApplicationForm\.astro"\)\)\.default : null/);
 	assert.doesNotMatch(page, /^import ApplicationForm/m, "no static import (it would ship the form's script and styles)");
 	assert.match(page, /noindex/);
 	assert.match(page, /analytics=\{false\}/);
@@ -168,7 +186,8 @@ test("B-1 server code: no route on the live Worker, no built-in Turnstile, no di
 
 test("the recruiting admin page and API stay local: dev-only page, no route on the live Worker, no stand-in sign-in in the API", () => {
 	const page = read("src/pages/admin/recruitment/[...page].astro");
-	assert.match(page, /export function getStaticPaths\(\) \{\s*if \(!import\.meta\.env\.DEV\) return \[\];/);
+	assert.match(page, /export function getStaticPaths\(\) \{\s*if \(!import\.meta\.env\.DEV && !MEMBERS_TEST_BUILD\) return \[\];/);
+	assert.match(page, /import \{ MEMBERS_TEST_BUILD[^}]*\} from "(\.\.\/)+lib\/members\/test-build\.js";/, "only the test-build flag opens it besides astro dev");
 	assert.match(page, /noindex analytics=\{false\}/);
 	assert.doesNotMatch(page, /localStorage|sessionStorage|console\.|innerHTML/, "nothing kept in the browser, text set as text");
 	assert.deepEqual([...page.matchAll(/\bfetch\(([^,]+),/g)].map((m) => m[1].trim()), ["API + path", "MEMBERS_API + path"], "its only requests: its own two APIs");
@@ -195,7 +214,8 @@ test("the recruiting admin page and API stay local: dev-only page, no route on t
 
 test("the recovery page and API stay local: dev-only page, its own API only, closed by default, no role opens it", () => {
 	const page = read("src/pages/admin/recovery/[...page].astro");
-	assert.match(page, /export function getStaticPaths\(\) \{\s*if \(!import\.meta\.env\.DEV\) return \[\];/);
+	assert.match(page, /export function getStaticPaths\(\) \{\s*if \(!import\.meta\.env\.DEV && !MEMBERS_TEST_BUILD\) return \[\];/);
+	assert.match(page, /import \{ MEMBERS_TEST_BUILD[^}]*\} from "(\.\.\/)+lib\/members\/test-build\.js";/, "only the test-build flag opens it besides astro dev");
 	assert.match(page, /noindex analytics=\{false\}/);
 	assert.doesNotMatch(page, /localStorage|sessionStorage|console\.|innerHTML/, "nothing kept in the browser but the local test cookies, text set as text");
 	assert.deepEqual([...page.matchAll(/\bfetch\(([^,]+),/g)].map((m) => m[1].trim()), ["API + path"], "its only requests: its own API");
@@ -278,8 +298,10 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 	// functions/, one migration, ops.js and the later-semester guard in writes.js, and one action.
 	// Recovery adds one file in functions/, one migration, recovery.js and one dev-only page,
 	// and no action in authz.js: no role opens it. Record removal adds one migration. The
-	// restore tool adds restore.js under src/lib/members (imported by nothing on the site).
-	const excluded = ["src/lib/members/restore.js", ...RECORDS_FILES.filter((f) => !f.startsWith("tests/")), ...STAFF_OPS_FILES.filter((f) => !f.startsWith("tests/")), ...RECOVERY_FILES.filter((f) => !f.startsWith("tests/")), "functions/api/recruit.js", "migrations-members/0002_recruitment.sql", "migrations-members/0003_selection.sql", "migrations-members/0004_intake.sql", "functions/api/recruit-admin.js",
+	// restore tool adds restore.js under src/lib/members (imported by nothing on the site). The
+	// test environment adds test-build.js there (a flag that is false in the live build) and
+	// hides the local stand-in switches in the two admin screens in its build.
+	const excluded = ["src/lib/members/restore.js", "src/lib/members/test-build.js", "src/pages/admin/recovery/[...page].astro", ...RECORDS_FILES.filter((f) => !f.startsWith("tests/")), ...STAFF_OPS_FILES.filter((f) => !f.startsWith("tests/")), ...RECOVERY_FILES.filter((f) => !f.startsWith("tests/")), "functions/api/recruit.js", "migrations-members/0002_recruitment.sql", "migrations-members/0003_selection.sql", "migrations-members/0004_intake.sql", "functions/api/recruit-admin.js",
 		"src/pages/admin/recruitment/[...page].astro", "src/lib/members/authz.js"].map((f) => `:(exclude)${f}`);
 	// The pull request check (.github/workflows/ci.yml) may be added; once it is on main,
 	// changing or removing it is caught like any other file here.
@@ -293,7 +315,7 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 	const deleted = execFileSync("git", ["diff", "--name-only", "--diff-filter=D", base], { cwd: root, encoding: "utf8" }).trim().split("\n").filter(Boolean);
 	// The approved-files list holds only for a branch that changes the recruiting code itself
 	// (its tests alone don't count): other work, such as fixing an unrelated test, is not bound by it.
-	const recruitFiles = [...APP_FILES, ...B1_FILES, ...B2_FILES, ...B2_REMOVED, ...ADMIN1_FILES, ...ADMIN2_FILES, ...ADMIN3_FILES, ...STAFF_OPS_FILES, ...RECOVERY_FILES, ...RECORDS_FILES, ...RESTORE_FILES];
+	const recruitFiles = [...APP_FILES, ...B1_FILES, ...B2_FILES, ...B2_REMOVED, ...ADMIN1_FILES, ...ADMIN2_FILES, ...ADMIN3_FILES, ...STAFF_OPS_FILES, ...RECOVERY_FILES, ...RECORDS_FILES, ...RESTORE_FILES, ...TEST_ENV_FILES];
 	const recruitCode = new Set(recruitFiles.filter((f) => !f.startsWith("tests/")));
 	if (![...all, ...untracked].some((f) => recruitCode.has(f))) return;
 	const allowed = new Set([...recruitFiles, "src/layouts/BaseLayout.astro", "AGENTS.md", "tests/application-forms.test.mjs", "tests/application-isolation.test.mjs", "tests/application.browser.mjs"]);

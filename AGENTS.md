@@ -450,6 +450,41 @@ app, no deploy variable, no live members database.
   registrations at once in `node d1/recruit_concurrency_test.mjs`. Not checked: real
   Access, the live D1, session revocation.
 
+### Members test environment (code only, nothing created yet)
+
+The code for a test environment at `members-test.kicksuiuc.com`: **no test resource
+exists yet** (no Worker, D1, Access app, Turnstile widget or DNS record), and nothing
+here changes the live site — Workers Builds deploys only wrangler.jsonc, and the live
+`npm run build` makes the same dist/ as before. The owner runs every command by hand,
+each step approved on its own, made-up data only.
+
+- [wrangler.members-test-remote.jsonc](wrangler.members-test-remote.jsonc): Worker
+  `kicks-members-test`, one test database `kicks-members-test` (`MEMBERS_DB`, placeholder
+  id until it is created), the custom domain above, the test build as static files,
+  `workers_dev` / `preview_urls` off, no `keep_vars`. Access audiences, team domain and
+  the Turnstile site key are filled in later; `TURNSTILE_SECRET` only through `wrangler
+  secret put`; `MEMBERS_RECOVERY_UNTIL` never in the file (one deploy's `--var`).
+- [d1/members_test_worker.mjs](d1/members_test_worker.mjs): the recruiting, members and
+  recovery APIs and the test screens on that host only, everything else 404, every answer
+  noindex. **No stand-ins**: real Access tokens, real Siteverify (no secret = nothing
+  accepted), recovery closed unless the deploy variable is set.
+- [d1/remote_test_guard.mjs](d1/remote_test_guard.mjs) (run first, `--built` before a
+  deploy): stops on the live Worker name, a live database name or id, a live host, a live
+  Access audience, any other binding, workers.dev or previews, the recovery opening in the
+  file, a placeholder id, or stand-in code in the test build.
+- [astro.members-test.config.mjs](astro.members-test.config.mjs): `npx astro build --config
+  astro.members-test.config.mjs --mode members-test` builds the dev-only screens
+  (application forms, recruiting admin, recovery) into `dist-members-test/` (not committed)
+  without the local "시험 로그인" / recovery-opening switches. The flag
+  ([src/lib/members/test-build.js](src/lib/members/test-build.js)) is a build-time constant
+  false in the live build; the form's dynamic import keeps its condition written out in
+  the page, or the bundler would keep the form's script in dist/.
+- `node d1/members_restore.mjs schema <export.sql|.sqlite>`: are the tables, indexes and
+  triggers exactly those of migrations-members/ (applied in name order), letter for
+  letter? Read-only; used after any repair of the members database.
+- Tests: `node --test tests/members-test-env.test.mjs` (the build check needs a fresh
+  test build).
+
 ### SP27 application forms (local preview only, Application A)
 
 The four application forms (new / returning × player / manager, 18+1 / 14+1 / 12 / 14

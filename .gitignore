@@ -34,3 +34,6 @@ d1/out/
 
 # local Worker secrets for wrangler dev (never committed)
 .dev.vars*
+
+# The members test build (astro.members-test.config.mjs), deployed by hand only.
+dist-members-test/

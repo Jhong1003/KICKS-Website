@@ -9,34 +9,51 @@
 // only for convenience. Korean only, like /admin/. Made-up data only.
 import BaseLayout from "../../../layouts/BaseLayout.astro";
 import recruitment from "../../../data/recruitment.json";
+import { MEMBERS_TEST_BUILD } from "../../../lib/members/test-build.js";
 
 export function getStaticPaths() {
-	if (!import.meta.env.DEV) return [];
+	if (!import.meta.env.DEV && !MEMBERS_TEST_BUILD) return [];
 	return [{ params: { page: undefined } }];
 }
 ---
 
-<BaseLayout title="모집 관리 (로컬) | KICKS" description="KICKS 모집 관리" noindex analytics={false} defaultLang="ko">
+<BaseLayout title={MEMBERS_TEST_BUILD ? "모집 관리 (시험) | KICKS" : "모집 관리 (로컬) | KICKS"} description="KICKS 모집 관리" noindex analytics={false} defaultLang="ko">
 	<main class="ra" data-season={recruitment.season}>
-		<p class="ra-banner" role="note">로컬 시험 전용 화면입니다. 가상 데이터만 사용합니다.</p>
-		<div class="ra-local">
-			<label for="ra-as">시험 로그인</label>
-			<select id="ra-as">
-				<option value="H">회장 (H)</option>
-				<option value="V">부회장 (V)</option>
-				<option value="MD">보드 (MD) · 선수·Club 담당 보드</option>
-				<option value="TR">보드 (TR)</option>
-				<option value="PR">PR 매니저</option>
-				<option value="CT">Club 매니저 · Club 연락 담당</option>
-				<option value="EV">Match 매니저 (평가자 지정용)</option>
-				<option value="IN">Club 매니저 · 수동 접수 담당 (선수)</option>
-				<option value="WD">Match 매니저 · 지원 철회 담당 (선수)</option>
-				<option value="MEMBER">일반 회원</option>
-				<option value="NH">다음 학기 회장 (NH)</option>
-				<option value="OLD">이번 학기 비활동 회원</option>
-				<option value="NONE">로그아웃</option>
-			</select>
-		</div>
+		<p class="ra-banner" role="note">{MEMBERS_TEST_BUILD ? "시험 환경 전용 화면입니다." : "로컬 시험 전용 화면입니다."} 가상 데이터만 사용합니다.</p>
+		{!MEMBERS_TEST_BUILD && (
+			<Fragment>
+			<div class="ra-local">
+				<label for="ra-as">시험 로그인</label>
+				<select id="ra-as">
+					<option value="H">회장 (H)</option>
+					<option value="V">부회장 (V)</option>
+					<option value="MD">보드 (MD) · 선수·Club 담당 보드</option>
+					<option value="TR">보드 (TR)</option>
+					<option value="PR">PR 매니저</option>
+					<option value="CT">Club 매니저 · Club 연락 담당</option>
+					<option value="EV">Match 매니저 (평가자 지정용)</option>
+					<option value="IN">Club 매니저 · 수동 접수 담당 (선수)</option>
+					<option value="WD">Match 매니저 · 지원 철회 담당 (선수)</option>
+					<option value="MEMBER">일반 회원</option>
+					<option value="NH">다음 학기 회장 (NH)</option>
+					<option value="OLD">이번 학기 비활동 회원</option>
+					<option value="NONE">로그아웃</option>
+				</select>
+			</div>
+			<script is:inline>
+			  // Local Worker only: which made-up person the page is signed in as. The test
+			  // build has no such switch (real Access sign-in only).
+			  (() => {
+			    const asSelect = document.getElementById("ra-as");
+			    asSelect.value = /(?:^|;\s*)kicks-local-as=([A-Z]+)/.exec(document.cookie)?.[1] ?? "H";
+			    asSelect.addEventListener("change", () => {
+			      document.cookie = `kicks-local-as=${asSelect.value}; path=/; SameSite=Strict`;
+			      location.reload();
+			    });
+			  })();
+			</script>
+			</Fragment>
+		)}
 
 		<div class="ra-top">
 			<h1>모집 관리</h1>
@@ -254,12 +271,6 @@ export function getStaticPaths() {
 	    box.hidden = !code;
 	    box.textContent = code ? msgFor(code) : "";
 	  }
-	  const asSelect = $("ra-as");
-	  asSelect.value = /(?:^|;\s*)kicks-local-as=([A-Z]+)/.exec(document.cookie)?.[1] ?? "H";
-	  asSelect.addEventListener("change", () => {
-	    document.cookie = `kicks-local-as=${asSelect.value}; path=/; SameSite=Strict`;
-	    location.reload();
-	  });
 	  function selectTab(name) {
 	    for (const b of document.querySelectorAll("[data-tab]")) b.setAttribute("aria-selected", String(b.dataset.tab === name));
 	    for (const p of document.querySelectorAll("[data-pane]")) p.hidden = p.dataset.pane !== name;
