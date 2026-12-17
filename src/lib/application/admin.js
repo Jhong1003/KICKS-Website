@@ -262,12 +262,12 @@ export async function readApplication(db, season, id, actor) {
 }
 
 /** Delete one application of this semester (president only — checked by the caller). */
-export async function removeApplication(db, season, id) {
+export async function removeApplication(db, season, id, signedIn = null) {
 	if (!ID_RE.test(id ?? "")) return "invalid";
 	const row = await db.prepare(`SELECT
 		EXISTS (SELECT 1 FROM submissions WHERE submission_id = ?1 AND season = ?2) AS here,
 		EXISTS (SELECT 1 FROM submissions WHERE submission_id = ?1) AS live,
 		EXISTS (SELECT 1 FROM application_deletions WHERE submission_id = ?1) AS done`).bind(id, season).first();
 	if (row.live && !row.here) return "not_found"; // another semester's application
-	return deleteSubmission(db, id);
+	return deleteSubmission(db, id, { signedIn });
 }

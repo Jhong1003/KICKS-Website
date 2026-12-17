@@ -32,6 +32,9 @@
 //   POST /api/recruit/admin/withdraw    { season, id, channel, identityVerified }         (H, V, withdrawal task)
 //   GET  /api/recruit/admin/retention?season=SP27              read-only list         (H)
 //   POST /api/recruit/admin/retention/end  { season, date }    selection end, once    (H)
+//   POST /api/recruit/admin/records/delete { season, id }      an application's evaluation and
+//        contact records (and its evaluator / contact tasks) after selection end + 6 months;
+//        the application and its selection records stay                              (H)
 //
 // While recovery is needed (recovery_state.needs_recovery_since, see src/lib/members/
 // recovery.js) every route answers 503 recovery_needed, for every role.
@@ -65,7 +68,7 @@ import { ITEMS, KINDS, CRITERIA_VERSION, ANCHORS_STATUS } from "../../src/lib/ap
 import { submitStaffApplication } from "../../src/lib/application/submit.js";
 import {
 	mayIntake, mayEnter, intakeForm, possibleDuplicates, confirmApplicant, correctAnswer, linkDuplicate, unlinkDuplicate, withdraw,
-	setSelectionEnd, retentionList, chicagoToday,
+	setSelectionEnd, retentionList, chicagoToday, deleteRecords,
 } from "../../src/lib/application/intake.js";
 
 const HEADERS = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
@@ -90,6 +93,7 @@ const OUTCOME = {
 	withdrawn: [409, "withdrawn"], merged: [409, "merged"], not_staff_entry: [409, "not_staff_entry"],
 	invalid_value: [422, "invalid_value"], self: [422, "self"], different_kind: [422, "different_kind"], conflict: [409, "conflict"],
 	already_set: [409, "already_set"],
+	deleted: [200, null], records_deleted: [409, "records_deleted"], no_end_date: [409, "no_end_date"], not_due: [409, "not_due"],
 };
 function outcome(r) {
 	const result = typeof r === "string" ? { status: r } : r;
@@ -112,6 +116,7 @@ const BODY_KEYS = {
 	unlink: ["season", "duplicateId", "reason"],
 	withdraw: ["season", "id", "channel", "identityVerified"],
 	"retention/end": ["season", "date"],
+	"records/delete": ["season", "id"],
 };
 
 async function readJson(request) {
@@ -137,7 +142,7 @@ export async function handleRecruitAdmin(request, env, deps = {}) {
 		staff: ["GET"], lead: ["POST"], evaluator: ["POST"], evaluations: ["GET"], evaluation: ["POST"], "evaluation/correct": ["POST"],
 		"evaluation/finalize": ["POST"], selection: ["GET", "POST"], contact: ["POST"],
 		"intake/form": ["GET"], intake: ["POST"], "intake/confirm": ["POST"], correct: ["POST"], link: ["POST"], unlink: ["POST"],
-		withdraw: ["POST"], retention: ["GET"], "retention/end": ["POST"],
+		withdraw: ["POST"], retention: ["GET"], "retention/end": ["POST"], "records/delete": ["POST"],
 	};
 	if (!route || !Object.hasOwn(routes, route)) return refuse(404, "not_found");
 	if (!routes[route].includes(request.method)) return refuse(405, "method");
@@ -244,7 +249,8 @@ export async function handleRecruitAdmin(request, env, deps = {}) {
 			const r = await retentionList(db, { ...ctx, today });
 			return r.status === "ok" ? json({ ok: true, ...r, status: undefined }) : outcome(r);
 		}
-		if (route === "retention/end") return outcome(await setSelectionEnd(db, { ...ctx, date: body.date, today }));
+		if (route === "retention/end") return outcome(await setSelectionEnd(db, { ...ctx, actorEmail: email, date: body.date, today }));
+		if (route === "records/delete") return outcome(await deleteRecords(db, { ...ctx, actorEmail: email, submissionId: body.id, today }));
 		if (route === "contact") return outcome(await addContact(db, { ...ctx, submissionId: body.id, track: body.track ?? null, kind: body.kind, status: body.status }));
 
 		if (route === "status" && request.method === "GET") return json({ ok: true, ...(await readStatus(db, season)) });
@@ -295,11 +301,15 @@ export async function handleRecruitAdmin(request, env, deps = {}) {
 		const denied = gate("applications.delete");
 		if (denied) return denied;
 		if (Object.keys(body).some((k) => !["season", "id"].includes(k))) return refuse(400, "bad_request");
-		const r = await removeApplication(db, season, body.id);
+		const r = await removeApplication(db, season, body.id, { memberId: actor.memberId, email, roleSeason });
 		if (r === "deleted" || r === "no_change") return json({ ok: true, result: r });
+		if (r === "stale") return refuse(409, "stale");
 		if (r === "has_duplicates") return refuse(409, "has_duplicates");
 		return refuse(r === "invalid" ? 400 : 404, r === "invalid" ? "bad_request" : "not_found");
-	} catch {
+	} catch (e) {
+		// A write that passed its check just before the application's records were removed
+		// is stopped by a 0008 trigger: say so instead of "unavailable".
+		if (String(e?.message ?? "").includes("records_deleted")) return refuse(409, "records_deleted");
 		return refuse(503, "unavailable");
 	}
 }

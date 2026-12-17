@@ -44,6 +44,8 @@ const claim = (db, writeId, at) => db.prepare("INSERT INTO write_claims (write_i
 const audit = (db, writeId, at, actor, action, targetType, targetId, table) => db.prepare(
 	`INSERT INTO audit_log (at, actor, action, target_type, target_id, write_id)
 	 SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE EXISTS (SELECT 1 FROM ${table} WHERE write_id = ?6)`).bind(at, actor, action, targetType, targetId, writeId);
+/** Were this application's evaluation and contact records removed after the retention date (0008)? */
+const recordsGone = async (db, submissionId) => !!(await db.prepare("SELECT 1 AS x FROM record_deletions WHERE submission_id = ?1").bind(submissionId).first());
 const isH = (actor) => actor?.active && actor.roles.has("H");
 const can = (actor, action, target) => decide(actor, action, target).allow;
 
@@ -137,6 +139,7 @@ export async function setEvaluator(db, { actor, roleSeason, season, submissionId
 	if (!can(actor, "evaluations.assign")) return "forbidden";
 	if (!MEMBER_RE.test(memberId ?? "") || typeof on !== "boolean") return "invalid";
 	if (!(await applicationTracks(db, season, submissionId))) return "not_found";
+	if (on && await recordsGone(db, submissionId)) return "records_deleted";
 	if (on && !(await staffRoles(db, roleSeason, memberId)).some((r) => STAFF.includes(r))) return "not_staff";
 	const at = nowIso(), writeId = newWriteId();
 	// The board / staff check is repeated inside the write: a lead or an evaluator task never
@@ -248,6 +251,7 @@ export async function saveOwnEvaluation(db, { actor, roleSeason, season, submiss
 	if (submit && !clean.complete) return { status: "incomplete" };
 	const closed = await closedReason(db, submissionId);
 	if (closed) return { status: closed };
+	if (await recordsGone(db, submissionId)) return { status: "records_deleted" };
 	const existing = await db.prepare("SELECT evaluation_id, state, rev FROM evaluations WHERE submission_id = ?1 AND track = ?2 AND kind = ?3 AND evaluator = ?4")
 		.bind(submissionId, track, kind, actor.memberId).first();
 	if (existing && existing.state !== "draft") return { status: "locked" };
@@ -331,6 +335,7 @@ export async function addContact(db, { actor, roleSeason, season, submissionId, 
 	if (!app) return { status: "not_found" };
 	if (!coversContact(actor, "selection.contact_log.write", submissionId, app.tracks)) return { status: "forbidden" };
 	if ((track !== null && !app.tracks.includes(track)) || !CONTACT_KINDS.includes(kind) || !CONTACT_STATUSES.includes(status)) return { status: "invalid" };
+	if (await recordsGone(db, submissionId)) return { status: "records_deleted" };
 	const at = nowIso(), w = newWriteId();
 	const r = await db.batch([
 		claim(db, w, at),

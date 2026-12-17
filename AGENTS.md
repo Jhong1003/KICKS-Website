@@ -669,6 +669,22 @@ No real Google Forms is read and no e-mail is sent.
   every application's evaluation/contact records once today is past end + 6 calendar
   months (month end kept: Aug 31 → Feb 28/29). Accepted originals wait for the membership
   step. No automatic or batch deletion, no export.
+- Removing records after that date ([migrations-members/0008_record_deletions.sql](migrations-members/0008_record_deletions.sql),
+  `deleteRecords` in intake.js, route `records/delete`, H only: `applications.records.delete`):
+  one application at a time, two taps on its line in the retention list. One batch removes
+  its evaluations (scores, evidence, overall note), corrections (reason, values before),
+  contact records and its evaluator / contact tasks (`app:<id>`); the application, its
+  answers and selection records stay. The batch's first INSERT (`record_deletions`: id,
+  when, who, nothing else, never changed) re-checks a usable president, no recovery, the
+  same selection end and nothing removed yet; every DELETE and the ids-only audit row hang
+  on it. Triggers then refuse a new evaluation, contact record or evaluator / contact task
+  for that application (`records_deleted`). After a restore, `exportRecordDeletions` →
+  `reapplyRecordDeletions` (original when / who kept, one `applications.records.reapply`
+  audit row). Deleting a whole application also removes its `app:<id>` tasks, live or
+  taken back. Deleting a whole application and recording the selection end also re-check,
+  inside their batch, a usable president signed in with an address still theirs and no
+  recovery (`presidentGuard` in submit.js, through `op_guards`; refused = 409 `stale`).
+  Tests: `node --test tests/recruit-records.test.mjs`.
 - Routes: `intake/form`, `intake`, `intake/confirm`, `correct`, `link`, `unlink`,
   `withdraw`, `retention`, `retention/end` (see the top of recruit-admin.js).
 - Page: a 수동 접수 tab (H/V/intake task); an application's panel shows the entry,

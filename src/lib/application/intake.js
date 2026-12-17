@@ -9,16 +9,20 @@
 //   * answer corrections, duplicate links and unlinking: H and V;
 //   * withdrawal: H, V and a person with a withdrawal task covering the application,
 //     after a KakaoTalk or e-mail request and an identity check;
-//   * the selection end date (once) and the retention list: the president.
+//   * the selection end date (once) and the retention list: the president;
+//   * removing an application's evaluation and contact records after the retention date
+//     (selection end + 6 months), the application itself kept: the president (0008).
 // Originals are never changed: corrections are added rows (the latest counts), a link is
 // undone by marking it, a withdrawal is a row of its own. Every write is one batch with a
 // claimed write_id and an ids-only audit row (no reasons, answers or names in the audit
 // log). A withdrawn application or a live duplicate takes no new evaluation or selection
 // record (selection.js checks this inside its SQL too).
-import { decide } from "../members/authz.js";
+import { decide, normalizeEmail } from "../members/authz.js";
 import { validateWithDefinition } from "./validate.js";
 import { FORM_TRACK } from "./definition.js";
 import { ACCESS } from "./forms.js";
+import { usableH } from "../members/writes.js";
+import { presidentGuard } from "./submit.js";
 
 const APP_RE = /^[0-9a-f]{32}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -280,19 +284,29 @@ const validDate = (s) => DATE_RE.test(s ?? "") && addMonths(s, 0) === s;
 export const chicagoToday = (now = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 
 /** The president records the day a semester's selection ended — once, never later than today. */
-export async function setSelectionEnd(db, { actor, season, date, today }) {
+export async function setSelectionEnd(db, { actor, actorEmail, roleSeason, season, date, today }) {
 	if (!can(actor, "recruitment.retention.manage")) return { status: "forbidden" };
-	if (!validDate(date) || date > today) return { status: "invalid" };
+	if (!validDate(date) || date > today || typeof actorEmail !== "string") return { status: "invalid" };
 	const at = nowIso(), w = newWriteId();
-	const r = await db.batch([
+	// President, signed-in address and "no recovery" checked again inside the batch.
+	const guard = presidentGuard(db, { memberId: actor.memberId, email: actorEmail, roleSeason });
+	let r;
+	try {
+		r = await db.batch([
+		guard.first,
 		claim(db, w, at),
 		db.prepare(`INSERT INTO selection_periods (season, selection_ended_on, set_at, set_by, write_id) SELECT ?1, ?2, ?3, ?4, ?5
 			WHERE EXISTS (SELECT 1 FROM recruitment_settings WHERE season = ?1) AND NOT EXISTS (SELECT 1 FROM selection_periods WHERE season = ?1)`)
 			.bind(season, date, at, actor.memberId, w),
 		db.prepare(`INSERT INTO audit_log (at, actor, action, target_type, target_id, write_id)
 			SELECT ?1, ?2, 'retention.selection_end', 'season', ?3, ?4 WHERE EXISTS (SELECT 1 FROM selection_periods WHERE write_id = ?4)`).bind(at, actor.memberId, season, w),
-	]);
-	return r[1].meta?.changes === 1 ? { status: "saved" } : { status: "already_set" };
+		guard.last,
+		]);
+	} catch (e) {
+		if (await guard.refused(e)) return { status: "stale" };
+		throw e;
+	}
+	return r[2].meta?.changes === 1 ? { status: "saved" } : { status: "already_set" };
 }
 
 /**
@@ -316,11 +330,111 @@ export async function retentionList(db, { actor, season, today }) {
 		EXISTS (SELECT 1 FROM selection_tracks t WHERE t.submission_id = s.submission_id AND
 			(SELECT value FROM selection_records r WHERE r.submission_id = s.submission_id AND r.track = t.track AND r.kind = 'final' ORDER BY record_id DESC LIMIT 1) = 'accept') AS accepted,
 		(SELECT COUNT(*) FROM evaluations e WHERE e.submission_id = s.submission_id) AS evaluations,
-		(SELECT COUNT(*) FROM contact_log c WHERE c.submission_id = s.submission_id) AS contacts
+		(SELECT COUNT(*) FROM contact_log c WHERE c.submission_id = s.submission_id) AS contacts,
+		(SELECT COUNT(*) FROM assignments a WHERE a.scope = 'app:' || s.submission_id AND a.kind IN ('evaluator', 'contact')) AS tasks
 		FROM submissions s WHERE s.season = ?1 ORDER BY s.submitted_at`).bind(season).all()).results;
 	return {
 		...base,
 		applications: rows.filter((r) => r.withdrawn || !r.accepted).map((r) => ({ id: r.submission_id, reference: r.reference, form: r.form_code, category: r.withdrawn ? "withdrawn" : "not_accepted" })),
-		records: rows.filter((r) => r.evaluations || r.contacts).map((r) => ({ reference: r.reference, form: r.form_code, evaluations: r.evaluations, contacts: r.contacts, accepted: !!r.accepted && !r.withdrawn })),
+		// An application whose only trace is an evaluator or contact task (live or taken back)
+		// is listed too: removing its records removes those tasks.
+		records: rows.filter((r) => r.evaluations || r.contacts || r.tasks).map((r) => ({ id: r.submission_id, reference: r.reference, form: r.form_code, evaluations: r.evaluations, contacts: r.contacts, tasks: r.tasks, accepted: !!r.accepted && !r.withdrawn })),
 	};
+}
+
+// ---- Removing evaluation and contact records (president, 0008) ----
+
+/**
+ * The statements that remove one application's evaluation and contact records: scores
+ * (with their written evidence), corrections (reason and the values before), the
+ * evaluations (overall note), contact records, and the application's evaluator and
+ * contact tasks. Each runs only once a record_deletions row for the application exists,
+ * so a batch whose first INSERT was refused removes nothing. Selection records and the
+ * application stay. Also used to apply a kept removal again after a restore.
+ */
+export function recordDeletionStatements(db, id) {
+	const done = "EXISTS (SELECT 1 FROM record_deletions WHERE submission_id = ?1)";
+	return [
+		db.prepare(`DELETE FROM evaluation_scores WHERE evaluation_id IN (SELECT evaluation_id FROM evaluations WHERE submission_id = ?1) AND ${done}`).bind(id),
+		db.prepare(`DELETE FROM evaluation_corrections WHERE evaluation_id IN (SELECT evaluation_id FROM evaluations WHERE submission_id = ?1) AND ${done}`).bind(id),
+		db.prepare(`DELETE FROM evaluations WHERE submission_id = ?1 AND ${done}`).bind(id),
+		db.prepare(`DELETE FROM contact_log WHERE submission_id = ?1 AND ${done}`).bind(id),
+		db.prepare(`DELETE FROM assignments WHERE scope = 'app:' || ?1 AND kind IN ('evaluator', 'contact') AND ${done}`).bind(id),
+	];
+}
+
+/** Has this application's evaluation and contact records already been removed? */
+export async function recordsDeleted(db, submissionId) {
+	return !!(await db.prepare("SELECT 1 AS x FROM record_deletions WHERE submission_id = ?1").bind(submissionId).first());
+}
+
+/**
+ * The president removes one application's evaluation and contact records once today is
+ * past its semester's selection end + 6 months. One batch: the record_deletions row goes
+ * in only if, inside the INSERT itself, the application is still there, the selection end
+ * is the one checked here, the actor is still a usable president of the club's current
+ * semester, signed in with an address that is still theirs (`actorEmail`), no recovery
+ * is needed and nothing was removed yet; every removal and the
+ * ids-only audit row hang on that row. Returns { status: "deleted" | "no_change" |
+ * "forbidden" | "invalid" | "not_found" | "no_end_date" | "not_due" | "stale" }.
+ */
+export async function deleteRecords(db, { actor, actorEmail, roleSeason, season, submissionId, today }) {
+	if (!can(actor, "applications.records.delete")) return { status: "forbidden" };
+	if (!APP_RE.test(submissionId ?? "") || !validDate(today) || typeof actorEmail !== "string") return { status: "invalid" };
+	const row = await db.prepare(`SELECT p.selection_ended_on AS ended,
+		EXISTS (SELECT 1 FROM record_deletions r WHERE r.submission_id = s.submission_id) AS done
+		FROM submissions s LEFT JOIN selection_periods p ON p.season = s.season
+		WHERE s.submission_id = ?1 AND s.season = ?2`).bind(submissionId, season).first();
+	if (!row) return { status: "not_found" };
+	if (row.done) return { status: "no_change" };
+	if (!row.ended) return { status: "no_end_date" };
+	if (today <= addMonths(row.ended, 6)) return { status: "not_due" };
+	const at = nowIso(), w = newWriteId();
+	const r = await db.batch([
+		claim(db, w, at),
+		db.prepare(`INSERT INTO record_deletions (submission_id, done_at, done_by, write_id) SELECT ?1, ?2, ?3, ?4
+			WHERE EXISTS (SELECT 1 FROM submissions WHERE submission_id = ?1 AND season = ?5)
+			  AND EXISTS (SELECT 1 FROM selection_periods WHERE season = ?5 AND selection_ended_on = ?6)
+			  AND ${usableH("= ?3", "?7")}
+			  AND EXISTS (SELECT 1 FROM member_emails WHERE member_id = ?3 AND email = ?8 AND removed_at IS NULL)
+			  AND NOT EXISTS (SELECT 1 FROM recovery_state WHERE needs_recovery_since IS NOT NULL)
+			  AND NOT EXISTS (SELECT 1 FROM record_deletions WHERE submission_id = ?1)`)
+			.bind(submissionId, at, actor.memberId, w, season, row.ended, roleSeason, normalizeEmail(actorEmail)),
+		...recordDeletionStatements(db, submissionId),
+		audit(db, w, at, actor.memberId, "applications.records.delete", submissionId, "record_deletions"),
+	]);
+	if (r[1].meta?.changes === 1) return { status: "deleted" };
+	if (await recordsDeleted(db, submissionId)) return { status: "no_change" };
+	return { status: "stale" };
+}
+
+/** Every kept removal, sorted: ids, when and by whom — the list to keep with the backups. */
+export async function exportRecordDeletions(db) {
+	return (await db.prepare("SELECT submission_id, done_at, done_by FROM record_deletions ORDER BY submission_id").all()).results
+		.map((r) => ({ submissionId: r.submission_id, doneAt: r.done_at, doneBy: r.done_by }));
+}
+
+/**
+ * After restoring an older copy: applies every kept removal again (the list from
+ * exportRecordDeletions, taken before the restore). The original when and by whom stay;
+ * a new ids-only audit row ('applications.records.reapply', actor `by`) says it was
+ * applied again. An application that no longer exists is skipped (its own deletion is
+ * re-applied with reapplyDeletions). Returns { applied, skipped }.
+ */
+export async function reapplyRecordDeletions(db, entries, { by }) {
+	let applied = 0, skipped = 0;
+	for (const e of entries) {
+		if (!APP_RE.test(e?.submissionId ?? "") || typeof e.doneAt !== "string" || typeof e.doneBy !== "string") throw new Error("bad record deletion entry");
+		const at = nowIso(), w = newWriteId();
+		const r = await db.batch([
+			claim(db, w, at),
+			db.prepare(`INSERT INTO record_deletions (submission_id, done_at, done_by, write_id) SELECT ?1, ?2, ?3, ?4
+				WHERE EXISTS (SELECT 1 FROM submissions WHERE submission_id = ?1)
+				  AND NOT EXISTS (SELECT 1 FROM record_deletions WHERE submission_id = ?1)`).bind(e.submissionId, e.doneAt, e.doneBy, w),
+			...recordDeletionStatements(db, e.submissionId),
+			audit(db, w, at, by, "applications.records.reapply", e.submissionId, "record_deletions"),
+		]);
+		if (r[1].meta?.changes === 1) applied++; else skipped++;
+	}
+	return { applied, skipped };
 }

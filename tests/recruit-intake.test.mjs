@@ -387,7 +387,7 @@ test("retention: the president sets the selection end once; the list is read-onl
 	assert.deepEqual(byRef, { [rejected.reference]: "not_accepted", [waiting.reference]: "not_accepted", [none.reference]: "not_accepted", [withdrawn.reference]: "withdrawn" });
 	assert.equal(byRef[dupe.reference], undefined, "a linked duplicate goes by its own state (accepted), never by the link");
 	assert.equal(byRef[accepted.reference], undefined, "an accepted application waits for the membership step");
-	assert.deepEqual(after.body.records, [{ reference: accepted.reference, form: "new_player", evaluations: 0, contacts: 2, accepted: true }]);
+	assert.deepEqual(after.body.records, [{ id: accepted.id, reference: accepted.reference, form: "new_player", evaluations: 0, contacts: 2, tasks: 0, accepted: true }]);
 	assert.ok(!after.text.includes("테스트지원") && !after.text.includes("example.com"), "no names or contacts");
 	assert.equal(count(db, "submissions"), 6, "listing deletes nothing");
 });

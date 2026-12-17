@@ -272,6 +272,11 @@ export async function planOp(db, op, { actor, current }) {
 		for (const t of op.tasks.filter((x) => x.scope.startsWith("app:"))) {
 			const app = await first(db, "SELECT 1 AS x FROM submissions WHERE submission_id = ?1 AND season = ?2", t.scope.slice(4), op.season);
 			if (!app) return { refuse: "no_application" };
+			// Its evaluation and contact records were removed after the retention date (0008):
+			// no new evaluator or contact task for it (a trigger refuses it too).
+			if (["evaluator", "contact"].includes(t.kind) && await first(db, "SELECT 1 AS x FROM record_deletions WHERE submission_id = ?1", t.scope.slice(4))) {
+				return { refuse: "records_deleted" };
+			}
 		}
 		if (op.kind === "register") {
 			step(createMember({ memberId, displayName: op.name, email: op.email, season: op.season, by, at, writeId: newWriteId() }));
@@ -398,6 +403,8 @@ export async function runOp(db, body, { actor, actorEmail, current }) {
 		// a 503, and the page keeps the operation id for the same request.
 		const now = await earlier();
 		if (now) return now;
+		// Records removed after the retention date in the meantime (0008 trigger): no retry helps.
+		if (/records_deleted/.test(String(e?.message ?? ""))) return { status: "records_deleted" };
 		if (/constraint failed/i.test(String(e?.message ?? ""))) return { status: "stale" };
 		throw e;
 	}
