@@ -1555,9 +1555,13 @@ approves it:
    verified, nothing else.
 3. **Merging needs its own approval, and merging is deploying**: Cloudflare
    Workers Builds deploys every push to `main` to the live site, and there is
-   no branch protection or PR CI. Say so when asking. Right before merging,
+   no branch protection. Say so when asking. Right before merging,
    check that the PR's head is exactly the code that was approved and that
-   the tests and `npm run build` pass on it. Then squash-merge
+   the tests and `npm run build` pass on it. The "PR checks" CI
+   (.github/workflows/ci.yml) must have passed for that head against the
+   current `main` (if `main` moved since, a re-run is not enough, as it tests
+   the old `main`: update the branch from `main` so the check runs again); it
+   is not enforced by GitHub, so confirm it before merging. Then squash-merge
    (`gh pr merge --squash` with an explicit subject and body), so GitHub signs
    the squash commit and `main` gets one Verified commit merged by Jhong1003.
    Delete the branch afterwards.

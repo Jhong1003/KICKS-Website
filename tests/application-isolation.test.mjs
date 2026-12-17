@@ -159,9 +159,10 @@ test("the recruiting admin page and API stay local: dev-only page, no route on t
 	const added = authz.split("\n").filter((l) => l.startsWith("+") && !l.startsWith("+++")).map((l) => l.slice(1).trim()).filter((l) => l && !l.startsWith("//"));
 	const removed = authz.split("\n").filter((l) => l.startsWith("-") && !l.startsWith("---"));
 	assert.deepEqual(removed, [], "no existing permission changed");
-	// Admin-3's one action is on main now; staff operations add one, the president's only.
-	// A branch adds no other permission without updating this test.
-	assert.deepEqual(added, ['"members.ops": { roles: ["H"] },'], "one new permission since main: staff operations, H only");
+	// Staff operations' one action is on main now (as Admin-3's is): a branch adds no
+	// permission without updating this test.
+	assert.deepEqual(added, [], "no new permission since main");
+	assert.match(read("src/lib/members/authz.js"), /^\s*"members\.ops": \{ roles: \["H"\] \},$/m, "staff operations stay president-only");
 	assert.match(read("src/lib/members/authz.js"), /^\s*"recruitment\.retention\.manage": \{ roles: \["H"\] \},$/m, "retention stays president-only");
 });
 
@@ -202,14 +203,23 @@ test("live Worker bundle: no recruitment code (wrangler deploy --dry-run)", { sk
 	assert.doesNotMatch(out, /FAIL/);
 });
 
+// The local main, or origin/main where there is none (a pull request's checkout on CI).
 function mainRef() {
-	try {
-		return execFileSync("git", ["merge-base", "HEAD", "main"], { cwd: root, encoding: "utf8" }).trim();
-	} catch {
-		return null;
+	for (const ref of ["main", "origin/main"]) {
+		try {
+			return execFileSync("git", ["merge-base", "HEAD", ref], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+		} catch {
+			// try the next one
+		}
 	}
+	return null;
 }
 const base = mainRef();
+// On GitHub Actions the comparison with main must happen: a missing merge base fails there
+// instead of skipping (a local run without main still skips).
+test("CI compares with main", { skip: process.env.GITHUB_ACTIONS !== "true" && "not on GitHub Actions" }, () => {
+	assert.ok(base, "no merge base with main or origin/main (check out with full history)");
+});
 test("live recruiting, APIs, settings and other systems unchanged since main", { skip: !base && "no git main" }, () => {
 	const untouched = [
 		"src/pages/join.astro", "src/data/recruitment.json", "worker", "functions", "wrangler.jsonc", "wrangler.league-test.jsonc",
@@ -223,7 +233,12 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 	// functions/, one migration, ops.js and the later-semester guard in writes.js, and one action.
 	const excluded = [...STAFF_OPS_FILES.filter((f) => !f.startsWith("tests/")), "functions/api/recruit.js", "migrations-members/0002_recruitment.sql", "migrations-members/0003_selection.sql", "migrations-members/0004_intake.sql", "functions/api/recruit-admin.js",
 		"src/pages/admin/recruitment/[...page].astro", "src/lib/members/authz.js"].map((f) => `:(exclude)${f}`);
-	const changed = execFileSync("git", ["diff", "--name-only", base, "--", ...untouched, ...excluded], { cwd: root, encoding: "utf8" }).trim();
+	// The pull request check (.github/workflows/ci.yml) may be added; once it is on main,
+	// changing or removing it is caught like any other file here.
+	// --no-renames: a workflow renamed to ci.yml shows as the old file removed, never as an addition.
+	const ciAdded = execFileSync("git", ["diff", "--no-renames", "--name-only", "--diff-filter=A", base, "--", ".github/workflows/ci.yml"], { cwd: root, encoding: "utf8" }).trim();
+	const changed = execFileSync("git", ["diff", "--no-renames", "--name-only", base, "--", ...untouched, ...excluded], { cwd: root, encoding: "utf8" }).trim()
+		.split("\n").filter((f) => f && f !== ciAdded).join("\n");
 	assert.equal(changed, "", `changed: ${changed}`);
 	const all = execFileSync("git", ["diff", "--name-only", base], { cwd: root, encoding: "utf8" }).trim().split("\n").filter(Boolean);
 	const untracked = execFileSync("git", ["ls-files", "--others", "--exclude-standard"], { cwd: root, encoding: "utf8" }).trim().split("\n").filter(Boolean);
