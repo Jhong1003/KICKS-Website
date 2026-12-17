@@ -83,7 +83,9 @@ test("recruitment test config: local, 127.0.0.1 only, its own Worker and state, 
 	assert.deepEqual(Object.keys(env).sort(), ["CLOUDFLARE_CF_FETCH_ENABLED", "HOME", "LANG", "PATH", "WRANGLER_SEND_METRICS"]);
 	const seen = JSON.parse(execFileSync(process.execPath, ["-e", "process.stdout.write(JSON.stringify(process.env))"], { encoding: "utf8", env }));
 	assert.ok(!Object.values(seen).some((v) => String(v).startsWith("made-up") || String(v).includes("http://made-up")), "no made-up sign-in in the child");
-	assert.deepEqual(Object.keys(seen).filter((k) => !RECRUIT_ENV_ALLOW.includes(k) && !["WRANGLER_SEND_METRICS", "CLOUDFLARE_CF_FETCH_ENABLED"].includes(k)), []);
+	// macOS adds __CF_USER_TEXT_ENCODING to every process it starts (a text-encoding hint, not a sign-in).
+	const osAdded = process.platform === "darwin" ? ["__CF_USER_TEXT_ENCODING"] : [];
+	assert.deepEqual(Object.keys(seen).filter((k) => !RECRUIT_ENV_ALLOW.includes(k) && !["WRANGLER_SEND_METRICS", "CLOUDFLARE_CF_FETCH_ENABLED", ...osAdded].includes(k)), []);
 	assert.deepEqual(RECRUIT_ENV_ALLOW, ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "TZ"], "named one by one, no prefixes");
 	assert.ok(Object.isFrozen(RECRUIT_ENV));
 	assert.ok(Object.keys(RECRUIT_ENV).every((k) => RECRUIT_ENV_ALLOW.includes(k) || ["WRANGLER_SEND_METRICS", "CLOUDFLARE_CF_FETCH_ENABLED"].includes(k)));

@@ -83,10 +83,16 @@ async function payOut(call, book, body) {
 let n = 0;
 const cid = () => `client-${String(++n).padStart(6, "0")}`;
 
+/**
+ * The accounts' start day, fixed so the dated cases below never depend on the day the tests run
+ * (left out, an account opens on the day it is created and nothing earlier goes in).
+ */
+const OPENED = "2026-12-01";
+
 async function setup() {
 	const env = { FINANCE_DB: financeDb(), RECEIPTS: bucket(), ASSETS: { fetch() { throw Error("no assets"); } } };
 	const treas = as(env, "treas@x.com"), pres = as(env, "Pres@X.com");
-	const r = await treas("book/create", { book: B, defaultDues: 3000, accounts: [{ name: "개인 계좌", opening: 100000 }, { name: "RSO 계좌", opening: 20000, kind: "bank" }] });
+	const r = await treas("book/create", { book: B, defaultDues: 3000, accounts: [{ name: "개인 계좌", opening: 100000, openingOn: OPENED }, { name: "RSO 계좌", opening: 20000, kind: "bank", openingOn: OPENED }] });
 	assert.equal(r.data.status, "saved");
 	const book = async () => (await pres(`book?book=${B}`)).data;
 	const acct = (await book()).accounts;
@@ -468,6 +474,9 @@ test("books: one per semester, a second create is refused, settings and opening 
 	assert.equal((await treas("book/create", { book: B, defaultDues: 3000, accounts: [{ name: "a", opening: 0 }] })).status, 409);
 	assert.equal((await treas("book/create", { book: "FA27", defaultDues: 3500, accounts: [{ name: "개인 계좌", opening: 0 }] })).data.status, "saved");
 	assert.deepEqual((await treas("me")).data.books.sort(), ["FA27", "SP27"]);
+	// No start day given: the account opens on the day it is created (UTC).
+	const created = new Date().toISOString().slice(0, 10);
+	assert.deepEqual((await treas("book?book=FA27")).data.accounts.map((a) => a.opening_on), [created]);
 	const rev = (await book()).book.revision;
 	assert.equal((await treas("account/opening", { book: B, accountId: personal, opening: 90000, seen: 100000, reason: "통장 확인" })).data.status, "saved");
 	assert.equal((await treas("account/opening", { book: B, accountId: personal, opening: 80000, seen: 100000, reason: "x" })).data.status, "changed_elsewhere");

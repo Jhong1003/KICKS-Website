@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { DUO_MIN_GOALS, DUO_MIN_TEAM_GOALS, teamDuos } from "../src/lib/duos.ts";
+import { DUO_LIMIT, DUO_MIN_GOALS, DUO_MIN_TEAM_GOALS, teamDuos } from "../src/lib/duos.ts";
 
 const goal = (scorer, assist, extra = {}) => ({
 	league: "X",
@@ -81,10 +81,25 @@ test("FA26-L1 was recorded as weekly totals, so it has no duos", () => {
 	assert.deepEqual(teamDuos(events, "FA26-L1", "T1"), []);
 });
 
-test("FA26-L2 is still inside the minimum sample, so nothing is claimed yet", () => {
+test("FA26-L2 real goals: a team claims duos only past the minimum sample, each counted both ways", () => {
 	const events = JSON.parse(readFileSync(new URL("../src/data/goal_events.json", import.meta.url), "utf8"));
-	// Week 1 gave every team fewer than DUO_MIN_TEAM_GOALS assisted goals.
-	for (const teamId of ["T1", "T2", "T3"]) {
-		assert.deepEqual(teamDuos(events, "FA26-L2", teamId), []);
+	const own = events.filter((row) => row.league === "FA26-L2");
+	const teams = [...new Set(own.map((row) => row.team_id))];
+	assert.ok(teams.length > 0, "FA26-L2 has goal_events rows");
+	for (const teamId of teams) {
+		// Counted here on its own, not through duos.ts.
+		const assisted = own.filter((row) => row.team_id === teamId && !row.own_goal && row.scorer_id && row.assist_id && row.assist_id !== row.scorer_id);
+		const duos = teamDuos(events, "FA26-L2", teamId);
+		if (assisted.length < DUO_MIN_TEAM_GOALS) {
+			assert.deepEqual(duos, [], `${teamId}: inside the minimum sample, nothing claimed`);
+			continue;
+		}
+		assert.ok(duos.length <= DUO_LIMIT, teamId);
+		for (const duo of duos) {
+			const [a, b] = duo.playerIds;
+			const together = assisted.filter((row) => (row.scorer_id === a && row.assist_id === b) || (row.scorer_id === b && row.assist_id === a)).length;
+			assert.equal(duo.goals, together, `${teamId} ${a}+${b}: both directions counted once each`);
+			assert.ok(duo.goals >= DUO_MIN_GOALS, `${teamId} ${a}+${b}: at least DUO_MIN_GOALS together`);
+		}
 	}
 });
