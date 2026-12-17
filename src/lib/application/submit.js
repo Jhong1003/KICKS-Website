@@ -358,6 +358,9 @@ export async function exportDeletions(db) {
 	return (await db.prepare("SELECT submission_id FROM application_deletions ORDER BY submission_id").all()).results.map((r) => r.submission_id);
 }
 
+/** The statements reapplyDeletions runs for one kept id (also rendered as SQL by src/lib/members/restore.js). */
+export const deletionReapplyStatements = (db, id) => deletionStatements(db, id, { reapply: true });
+
 /**
  * Applies a kept deletion list again, e.g. after restoring an older copy of the
  * database: the same steps as deleteSubmission for every id, whether or not the row
@@ -366,7 +369,7 @@ export async function exportDeletions(db) {
 export async function reapplyDeletions(db, ids) {
 	if (!Array.isArray(ids) || !ids.every((id) => ID_RE.test(id))) throw new Error("ids");
 	for (let i = 0; i < ids.length; i += 20) {
-		await db.batch(ids.slice(i, i + 20).flatMap((id) => deletionStatements(db, id, { reapply: true })));
+		await db.batch(ids.slice(i, i + 20).flatMap((id) => deletionReapplyStatements(db, id)));
 	}
 	return { applied: ids.length };
 }

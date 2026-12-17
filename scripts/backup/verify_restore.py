@@ -17,7 +17,8 @@ In order, each step stopping the run when it fails:
      loaded file is deleted, and only the error's kind is printed (the full message
      stays in WORK_DIR/<db>.err);
   5. integrity_check, foreign_key_check, and the tables the repo's migrations create
-     (read from wrangler.jsonc's migrations_dir) are all there;
+     (read from wrangler.jsonc's migrations_dir, plus kicks-members from NOT_YET_BOUND)
+     are all there; for kicks-members also every trigger its migrations create;
   6. row counts against the manifest's `pre` counts: they must match where the manifest
      says "MATCH"; otherwise (visits, which keeps changing) they are printed and compared
      for reference only, since the manifest's numbers came from live queries, not from
@@ -85,11 +86,44 @@ def parse_jsonc(text):
     return json.loads(re.sub(r",(\s*[}\]])", r"\1", "".join(out)))
 
 
-def expected_tables(repo=REPO):
-    """{database_name: set of table names its migrations create}, from wrangler.jsonc."""
+# Databases whose migrations are in the repo but which are not in wrangler.jsonc yet (no
+# live binding). Once one is bound there, wrangler.jsonc's entry is used instead.
+NOT_YET_BOUND = {"kicks-members": "migrations-members"}
+# Databases whose triggers must all be back after a restore: the members database's
+# triggers keep deletions, the president rule and kept records from being undone.
+TRIGGERS_REQUIRED = {"kicks-members"}
+
+
+def _databases(repo):
     cfg = parse_jsonc((repo / "wrangler.jsonc").read_text())
+    dbs = [{"database_name": d["database_name"], "migrations_dir": d["migrations_dir"]} for d in cfg.get("d1_databases", [])]
+    bound = {d["database_name"] for d in dbs}
+    return dbs + [{"database_name": n, "migrations_dir": m} for n, m in NOT_YET_BOUND.items() if n not in bound]
+
+
+def expected_triggers(repo=REPO):
+    """{database_name: set of trigger names its migrations create}, for TRIGGERS_REQUIRED only."""
+    out = {}
+    for d in _databases(repo):
+        if d["database_name"] not in TRIGGERS_REQUIRED:
+            continue
+        names = set()
+        for sql in sorted((repo / d["migrations_dir"]).glob("*.sql")):
+            text = re.sub(r"--[^\n]*", "", sql.read_text())
+            for create, drop in re.findall(
+                    r'CREATE\s+TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?"?(\w+)|DROP\s+TRIGGER\s+(?:IF\s+EXISTS\s+)?"?(\w+)', text, re.I):
+                if create:
+                    names.add(create.lower())
+                else:
+                    names.discard(drop.lower())
+        out[d["database_name"]] = names
+    return out
+
+
+def expected_tables(repo=REPO):
+    """{database_name: set of table names its migrations create}, from wrangler.jsonc (and NOT_YET_BOUND)."""
     tables = {}
-    for d in cfg.get("d1_databases", []):
+    for d in _databases(repo):
         names = set()
         for sql in sorted((repo / d["migrations_dir"]).glob("*.sql")):
             text = re.sub(r"--[^\n]*", "", sql.read_text())
@@ -203,6 +237,7 @@ def main(argv=None):
 
     # 5–6. structure and counts
     want_tables = expected_tables()
+    want_triggers = expected_triggers()
     conns = {}
     for name, db_path in restored.items():
         c = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
@@ -220,6 +255,15 @@ def main(argv=None):
             fail(name + " foreign keys")
         if missing_t:
             fail(name + " tables missing")
+        if name in want_triggers and not want_triggers[name]:
+            print(name, "triggers: no list from the migrations")
+            fail(name + " trigger list missing")
+        elif name in want_triggers:
+            have_tr = {r[0].lower() for r in c.execute("SELECT name FROM sqlite_master WHERE type='trigger'")}
+            missing_tr = sorted(want_triggers[name] - have_tr)
+            print(name, "triggers", len(have_tr), "missing", missing_tr)
+            if missing_tr:
+                fail(name + " triggers missing")
 
         ref = (dbs[name].get("pre") or [{}])[0]
         got, unchecked = {}, []

@@ -20,7 +20,8 @@ ROOT = Path(__file__).resolve().parents[1]
 CHECK_TAR = ROOT / "scripts" / "backup" / "check_tar.py"
 VERIFY = ROOT / "scripts" / "backup" / "verify_restore.py"
 BID = "20990101-0000"
-DATABASES = {"kicks-league": "migrations-league", "kicks-finance": "migrations-finance", "kicks-visits": "migrations"}
+DATABASES = {"kicks-league": "migrations-league", "kicks-finance": "migrations-finance", "kicks-visits": "migrations",
+             "kicks-members": "migrations-members"}
 JPEG = b"\xff\xd8\xff" + b"made-up receipt bytes"
 
 
@@ -239,3 +240,49 @@ class VerifyRestoreTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MembersRestoreTest(unittest.TestCase):
+    """kicks-members is not bound in wrangler.jsonc yet; its tables and triggers are still checked."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.b = Backup(self.tmp)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def add_members(self, extra_sql=""):
+        sql = export_sql("kicks-members", extra_sql)
+        data = sql.encode()
+        (self.b.dir / "db" / "kicks-members.sql").write_bytes(data)
+        pre = [counts(sql, ["deletion_ledger", "application_deletions", "record_deletions"])]
+        self.b.manifest["db"]["kicks-members"] = {"file": "db/kicks-members.sql", "bytes": len(data), "sha256": sha(data),
+                                                  "pre": pre, "post": pre, "consistency": "MATCH"}
+        self.b.save()
+
+    def test_a_members_export_with_every_table_and_trigger_passes(self):
+        self.add_members()
+        (rc, out), _ = self.b.verify()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("kicks-members triggers", out)
+        self.assertIn("kicks-members counts vs manifest", out)
+
+    def test_a_members_export_missing_a_trigger_fails(self):
+        self.add_members("DROP TRIGGER record_deletions_kept;")
+        (rc, out), _ = self.b.verify()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("kicks-members triggers missing", out)
+        self.assertIn("record_deletions_kept", out)
+
+    def test_no_trigger_list_is_a_failure_not_a_pass(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("verify_restore", VERIFY)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        empty = Path(self.tmp) / "repo"
+        empty.mkdir()
+        (empty / "wrangler.jsonc").write_text("{}")
+        self.assertEqual(mod.expected_triggers(empty), {"kicks-members": set()})
+        self.assertEqual(len(mod.expected_triggers()["kicks-members"]), 26)
+
