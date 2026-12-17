@@ -4,10 +4,11 @@
 // (that deploys wrangler.jsonc); the owner runs every command by hand, always with
 // `-c wrangler.members-test-remote.jsonc`, after `node d1/remote_test_guard.mjs` says ok.
 //
-// To fill in later, each in its own small change: database_id (after `wrangler d1
-// create kicks-members-test`), the three Access audiences and the team domain (after
-// the test Access apps exist), and TURNSTILE_SITEKEY (the test widget's public site
-// key). Secrets never go here: TURNSTILE_SECRET only through `wrangler secret put`.
+// The values below are the test resources' (none is a secret): the test database's
+// id, the club's Access team, the audiences of the test Access apps for the staff,
+// recruiting and recovery paths (the test apps standing in for league and finance need
+// none here), and the test Turnstile widget's public site key. Secrets never go here:
+// TURNSTILE_SECRET only through `wrangler secret put`.
 // MEMBERS_RECOVERY_UNTIL never goes here either: it is passed on one deploy with
 // `--var`, and the next plain deploy closes the path again (no keep_vars).
 {
@@ -25,18 +26,18 @@
     "run_worker_first": true
   },
   "vars": {
-    "ACCESS_TEAM_DOMAIN": "",
-    "STAFF_ACCESS_AUD": "",
-    "RECRUIT_ACCESS_AUD": "",
-    "RECOVERY_ACCESS_AUD": "",
+    "ACCESS_TEAM_DOMAIN": "https://rapid-thunder-4c50.cloudflareaccess.com",
+    "STAFF_ACCESS_AUD": "dd08b48a4a50a14e670e9a1a2604cd0535265b74a152a4533a20e40e97c9b48e",
+    "RECRUIT_ACCESS_AUD": "c456d3f963aea70dda0694ee6eb62673ea9adf0390d63226bea3f440a60806db",
+    "RECOVERY_ACCESS_AUD": "62cda64cb46646fbc1c5dc72f2bdfbbcadd119002d009f716cc0e89d7770655a",
     "KICKS_CURRENT_SEASON": "SP27",
-    "TURNSTILE_SITEKEY": ""
+    "TURNSTILE_SITEKEY": "0x4AAAAAAG0OxJkrJ_vLrfq6"
   },
   "d1_databases": [
     {
       "binding": "MEMBERS_DB",
       "database_name": "kicks-members-test",
-      "database_id": "00000000-0000-4000-8000-000000000000",
+      "database_id": "72c6f23a-0c77-4f55-b994-00106e5fcc16",
       "migrations_dir": "migrations-members"
     }
   ]
