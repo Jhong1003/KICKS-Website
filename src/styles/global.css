@@ -1,3 +1,9 @@
+html {
+	/* iPhone Safari enlarges text in blocks it thinks are too wide; the sizes here are meant as set. */
+	-webkit-text-size-adjust: 100%;
+	text-size-adjust: 100%;
+}
+
 :root {
 
 	--color-background: #f7f6f2;

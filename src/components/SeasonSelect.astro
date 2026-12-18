@@ -11,10 +11,14 @@ interface Props {
 	current?: string;
 	/** Where each season opens; seasons without a link are listed but not selectable. */
 	hrefs?: Record<string, string>;
+	/** The seasons to list, newest first (default: from the league ids). */
+	list?: string[];
+	/** Every season is on this page: picking one shows its [data-season-panel]. */
+	local?: boolean;
 }
 
-const { current = currentSeason, hrefs = {} } = Astro.props;
-const seasons = [...new Set(leagues.map((league) => league.id.split("-")[0]))].reverse();
+const { current = currentSeason, hrefs = {}, list, local = false } = Astro.props;
+const seasons = list ? [...list] : [...new Set(leagues.map((league) => league.id.split("-")[0]))].reverse();
 if (!seasons.includes(current)) seasons.unshift(current);
 ---
 
@@ -23,7 +27,7 @@ if (!seasons.includes(current)) seasons.unshift(current);
 	<select data-season-select>
 		{
 			seasons.map((season) => (
-				<option value={hrefs[season] ?? ""} selected={season === current} disabled={season !== current && !hrefs[season]}>
+				<option value={local ? `#${season}` : (hrefs[season] ?? "")} selected={season === current} disabled={!local && season !== current && !hrefs[season]}>
 					{season}
 				</option>
 			))
@@ -34,7 +38,10 @@ if (!seasons.includes(current)) seasons.unshift(current);
 <script>
 	document.querySelectorAll<HTMLSelectElement>("[data-season-select]").forEach((select) =>
 		select.addEventListener("change", () => {
-			if (select.value) location.href = select.value;
+			if (select.value.startsWith("#")) {
+				const season = select.value.slice(1);
+				document.querySelectorAll<HTMLElement>("[data-season-panel]").forEach((panel) => (panel.hidden = panel.dataset.seasonPanel !== season));
+			} else if (select.value) location.href = select.value;
 		}),
 	);
 </script>

@@ -4,19 +4,43 @@ import { pageOgImage } from "../lib/og";
 import ScheduleCalendar from "../components/ScheduleCalendar.astro";
 import SeasonSelect from "../components/SeasonSelect.astro";
 import T from "../components/T.astro";
-import type { ScheduleEvent } from "../lib/schedule";
+import { todayIso, type ScheduleEvent } from "../lib/schedule";
+import { seasonOf, openSeason } from "../lib/season";
 import scheduleData from "../data/schedule.json";
 import { currentSeason } from "../lib/leagues";
 
 const events = scheduleData as ScheduleEvent[];
+// One calendar per semester (by date: Aug–Dec fall, Jan–Jul spring), oldest first.
+const dated = events.filter((event) => event.date).sort((a, b) => a.date!.localeCompare(b.date!));
+const seasons = [...new Set(dated.map((event) => seasonOf(event.date!)))];
+const opened = openSeason(seasons, todayIso()) ?? currentSeason;
 ---
 
 <BaseLayout ogImage={pageOgImage("schedule")} title="Schedule | KICKS" description={`KICKS ${currentSeason} season schedule: league days, events, friendlies, and the awards ceremony.`}>
 	<main class="k-page">
 		<div class="k-page-head">
 			<h1 class="k-h1"><T en="Schedule" ko="일정" /></h1>
-			<SeasonSelect />
+			<SeasonSelect current={opened} list={[...seasons].reverse()} local />
 		</div>
-		<ScheduleCalendar events={events} />
+		{
+			seasons.map((season) => (
+				<div data-season-panel={season} hidden={season !== opened}>
+					<ScheduleCalendar events={dated.filter((event) => seasonOf(event.date!) === season)} />
+				</div>
+			))
+		}
 	</main>
 </BaseLayout>
+
+<script>
+	import { todayIso } from "../lib/schedule";
+	import { openSeason } from "../lib/season";
+
+	// The season was picked on the build date; pick it again for today.
+	const panels = [...document.querySelectorAll<HTMLElement>("[data-season-panel]")];
+	const season = openSeason(panels.map((panel) => panel.dataset.seasonPanel!), todayIso());
+	if (season) {
+		panels.forEach((panel) => (panel.hidden = panel.dataset.seasonPanel !== season));
+		document.querySelectorAll<HTMLSelectElement>("[data-season-select]").forEach((select) => (select.value = `#${season}`));
+	}
+</script>
