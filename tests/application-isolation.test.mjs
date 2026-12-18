@@ -152,6 +152,10 @@ const LOGIN_FILES = [
 	"functions/api/recruit-admin.js",
 	"src/lib/members/audit.js",
 	"tests/members-authz.test.mjs",
+	// Finance takes the session: rights from the members rows (H, V, TR), void the president's.
+	"functions/api/finance.js",
+	"src/pages/admin/finance.astro",
+	"tests/finance-api.test.mjs",
 	"tests/recruit-records.test.mjs",
 	"tests/receipt-mail.test.mjs",
 	"tests/test_backup_scripts.py",

@@ -5,11 +5,18 @@
 // Sign-in is the same Cloudflare Access app as /admin, checked here on every
 // request (accessEmail in league.js), but who may do what comes only from
 // this database's `people` table: being a league manager gives no access here.
-//   president / treasurer  the whole ledger, the same rights (the club chose
+//   president / treasurer  the whole ledger, the same rights except cancelling an entry (president only; the club chose
 //                          not to split them)
 //   staff                  sends reimbursement requests, sees only their own
 //                          requests and the receipts they uploaded
 // Nobody is asked for bank or card numbers, and none are stored.
+//
+// Own sign-in (Google session, src/lib/members/login.js) is taken first. Then the
+// rights come from the kicks-members rows for the club's current semester, not from
+// `people`: H = president; V or TR = treasurer (the whole ledger); anyone else has no
+// access at all (the club decided only 회장·부회장·재무장 use this page). The session's
+// address is what the books record as `by`. Without a session, Access and `people` as above.
+// Cancelling a ledger entry (entry/void) is the president's alone, either way.
 //
 // Every change is one D1 batch with a fresh write_id. The `changes` row and
 // the book's revision bump run only where a row carries that write_id, so a
@@ -25,6 +32,8 @@
 //   POST receipt                  (raw image body, JPEG/PNG/WebP, up to 2 MB) -> { key }
 //   POST <action>                 JSON body; actions are listed in ACTIONS below
 import { accessEmail } from "./league.js";
+import { staffSignIn, rows } from "../../src/lib/members/login.js";
+import { loadActorById } from "../../src/lib/members/authz.js";
 
 const NO_STORE = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
 const respond = (body, status = 200) => Response.json(body, { status, headers: NO_STORE });
@@ -1100,7 +1109,7 @@ const ACTIONS_MORE = {
 		// The president or treasurer may enter a request for someone else on the people list (money a staff
 		// member spent, typed in for them); it is then that person's request, and the log shows who typed it.
 		let who = { email: me.email, name: me.name };
-		const forOther = (body.forEmail != null && body.forEmail !== me.email) || body.forPerson != null;
+		const forOther = (body.forEmail != null && !me.isMe(body.forEmail)) || body.forPerson != null;
 		if (forOther) {
 			if (!["president", "treasurer"].includes(me.role)) return { error: "forbidden", code: 403 };
 			const p = body.forPerson != null
@@ -1118,7 +1127,7 @@ const ACTIONS_MORE = {
 					w.book, body.clientId, who.email, who.name, body.purchaseDate, merchant, purpose, category, amount, body.receiptKey ?? null, w.at, w.id,
 					body.receiptKey ?? null, body.receiptKey ?? null),
 				...logged(w, did, [body.clientId, w.id], { table: "reimbursements", key: body.clientId, action: "insert",
-					after: { requester: who.email, ...(who.email !== me.email ? { entered_for: true } : {}), purchase_date: body.purchaseDate, merchant, purpose, category, cents: amount } }),
+					after: { requester: who.email, ...(!me.isMe(who.email) ? { entered_for: true } : {}), purchase_date: body.purchaseDate, merchant, purpose, category, cents: amount } }),
 			],
 			// Nothing is filed if the photo was cleaned up meanwhile (upload again).
 			check: async () => ((await one(db, "SELECT 1 AS x FROM reimbursements WHERE client_id = ?", body.clientId)) ? "saved" : "no_receipt"),
@@ -1172,13 +1181,14 @@ const ACTIONS_MORE = {
 			if (!it) return { error: "bad_request" };
 			grant = it.grant_id;
 		}
-		const own = (await one(db, "SELECT requester_email FROM reimbursements WHERE req_id = ? AND book_id = ?", req, w.book))?.requester_email === me.email;
+		const requester = (await one(db, "SELECT requester_email FROM reimbursements WHERE req_id = ? AND book_id = ?", req, w.book))?.requester_email ?? null;
+		const own = me.isMe(requester);
 		const did = "EXISTS (SELECT 1 FROM reimbursements WHERE req_id = ? AND write_id = ?)";
 		return {
 			statements: [
 				S(`UPDATE reimbursements SET status = 'approved', grant_id = ?, grant_item_id = ?, event_id = ?, decided_by = ?, decided_at = ?, write_id = ?
-					WHERE req_id = ? AND book_id = ? AND status = 'review' AND ${links(w, grant, event)[0]}`,
-					grant, item, event, w.by, w.at, w.id, req, w.book, ...links(w, grant, event)[1]),
+					WHERE req_id = ? AND book_id = ? AND status = 'review' AND requester_email = ? AND ${links(w, grant, event)[0]}`,
+					grant, item, event, w.by, w.at, w.id, req, w.book, requester, ...links(w, grant, event)[1]),
 				...logged(w, did, [req, w.id], { table: "reimbursements", key: req, action: "update", before: { status: "review" }, after: { status: "approved", grant_id: grant, grant_item_id: item, event_id: event, ...(own ? { self_approved: true } : {}) } }),
 			],
 			check: async () => ((await one(db, "SELECT write_id FROM reimbursements WHERE req_id = ?", req))?.write_id === w.id ? "saved" : "unchanged"),
@@ -1417,6 +1427,28 @@ const PEOPLE_ACTIONS = {
 
 // Staff (not president / treasurer) may only send and withdraw their own requests.
 const STAFF_ACTIONS = new Set(["reimb", "reimb/withdraw"]);
+/** Cancelling anything booked in the ledger (an entry, a dues or a payout record): the president only (the club's decision). */
+const PRESIDENT_ACTIONS = new Set(["entry/void", "dues/unpay", "reimb/unpay"]);
+
+/**
+ * Finance rights for a Google session's member, from the kicks-members rows of the
+ * server's current semester: H → president, V or TR → treasurer, anyone else none.
+ * `title` is the Korean name of the role shown on the page.
+ */
+async function sessionPerson(env, memberId) {
+	const season = env.KICKS_CURRENT_SEASON;
+	if (!/^(SP|FA)\d\d$/.test(season ?? "")) return null;
+	const actor = await loadActorById(rows(env.MEMBERS_DB), memberId, season);
+	if (!actor?.active) return null;
+	const role = actor.roles.has("H") ? "president" : actor.roles.has("V") || actor.roles.has("TR") ? "treasurer" : null;
+	if (!role) return null;
+	const m = await env.MEMBERS_DB.prepare("SELECT display_name FROM members WHERE member_id = ?1").bind(memberId).first();
+	// Every address this member has had: a request filed under an older one is still theirs —
+	// except one that is now someone else's live address.
+	const own = await rows(env.MEMBERS_DB).all(`SELECT e.email FROM member_emails e WHERE e.member_id = ?1
+		AND NOT EXISTS (SELECT 1 FROM member_emails o WHERE o.email = e.email AND o.member_id <> ?1 AND o.removed_at IS NULL)`, memberId);
+	return { name: m?.display_name ?? "", role, title: actor.roles.has("H") ? "회장" : actor.roles.has("V") ? "부회장" : "재무장", aliases: own.map((r) => r.email) };
+}
 
 // ---------------------------------------------------------------------------
 // Receipts (private R2)
@@ -1522,11 +1554,20 @@ export async function onRequest({ request, env }) {
 	// Its own Access app ("KICKS finance", anyone with a verified email may sign in), so its own
 	// audience tag: a sign-in for the league app never opens this one, nor the other way round.
 	// Who may see anything is decided only by the people table below.
-	const email = await accessEmail(request, { ...env, ACCESS_AUD: env.FINANCE_ACCESS_AUD }, env.FINANCE_DEV_EMAIL);
-	if (!email) return respond({ error: "sign_in" }, 401);
-	const person = await one(db, "SELECT name, role FROM people WHERE email = ? AND disabled_at IS NULL", email);
+	let who, person;
+	try {
+		who = await staffSignIn(request, env, (r, e) => accessEmail(r, { ...e, ACCESS_AUD: e.FINANCE_ACCESS_AUD }, e.FINANCE_DEV_EMAIL));
+		if (!who) return respond({ error: "sign_in" }, 401);
+		person = who.memberId ? await sessionPerson(env, who.memberId) : await one(db, "SELECT name, role FROM people WHERE email = ? AND disabled_at IS NULL", who.email);
+	} catch {
+		return respond({ unavailable: true }, 503);
+	}
 	if (!person) return respond({ error: "not_finance" }, 403);
-	const me = { email, name: person.name, role: person.role };
+	const email = who.email;
+	const me = { email, name: person.name, role: person.role, ...(person.title ? { title: person.title } : {}) };
+	// The addresses that are this same person (a session: all of the member's; Access: the one).
+	const mine = new Set([email, ...(person.aliases ?? [])].map((x) => String(x).toLowerCase()));
+	Object.defineProperty(me, "isMe", { value: (x) => typeof x === "string" && mine.has(x.toLowerCase()) });
 	const full = FULL.has(me.role);
 
 	if (request.method === "GET") {
@@ -1563,7 +1604,7 @@ export async function onRequest({ request, env }) {
 			// Only the president, who keeps the list, sees the emails; the treasurer gets names, roles and a
 			// row number to pick someone by when typing a request in for them.
 			const rows = await all(db, "SELECT rowid AS person_id, email, name, role, added_at, disabled_at FROM people ORDER BY disabled_at IS NOT NULL, role, name");
-			const tag = (p) => ({ is_me: p.email === me.email, name_only: p.email.startsWith(NO_EMAIL) });
+			const tag = (p) => ({ is_me: me.isMe(p.email), name_only: p.email.startsWith(NO_EMAIL) });
 			if (me.role === "president") return respond({ people: rows.map((p) => ({ ...p, ...tag(p) })) });
 			return respond({ people: rows.map(({ email, ...p }) => ({ ...p, ...tag({ email }) })) });
 		}
@@ -1690,7 +1731,7 @@ export async function onRequest({ request, env }) {
 	const action = ACTIONS[route] ?? PEOPLE_ACTIONS[route];
 	if (!action) return respond({ error: "not_found" }, 404);
 	if (!full && !STAFF_ACTIONS.has(route)) return respond({ error: "forbidden" }, 403);
-	if (PEOPLE_ACTIONS[route] && me.role !== "president") return respond({ error: "president_only" }, 403);
+	if ((PEOPLE_ACTIONS[route] || PRESIDENT_ACTIONS.has(route)) && me.role !== "president") return respond({ error: "president_only" }, 403);
 	const text0 = await request.text();
 	if (text0.length > 20_000) return respond({ error: "body" }, 413);
 	let body;

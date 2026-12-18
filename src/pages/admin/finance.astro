@@ -278,7 +278,7 @@ const players = (profiles as any[])
 			$("fin-error").hidden = false;
 			return;
 		}
-		$("fin-me").textContent = `운영진 전용 · ${me.name} (${ROLE[me.role]})`;
+		$("fin-me").textContent = `운영진 전용 · ${me.name} (${me.title ?? ROLE[me.role]})`;
 		const saved = (() => { try { return localStorage.getItem(BKEY); } catch { return null; } })();
 		book = me.books.includes(saved) ? saved : me.books[0] ?? null;
 		const pick = $("fin-book");
@@ -575,7 +575,7 @@ const players = (profiles as any[])
 		openDialog("거래 고치기", f,
 			el("div", { class: "fin-dialog-more" },
 				direct ? btn("같은 내용으로 새로 적기 (복사)", () => copyEntry(e), "is-quiet") : null,
-				btn("이 거래 취소", () => voidEntry(e), "is-danger-quiet")));
+				me.role === "president" ? btn("이 거래 취소", () => voidEntry(e), "is-danger-quiet") : null));
 	}
 	// One button per row: "열기" shows the entry with what can be done to it (fix, copy, cancel).
 	function copyEntry(e) { closeDialog(); ledgerPrefill = e; goTo("ledger"); flash("같은 내용을 위 입력칸에 채웠습니다. 날짜·금액·영수증을 확인하고 기록하세요."); }
@@ -587,7 +587,7 @@ const players = (profiles as any[])
 		if (e.voided_at) return el("span", { class: "fin-muted" }, `취소됨 · ${e.void_reason ?? ""}`);
 		if (isLocked(e.occurred_on)) return e.source === "direct" ? btn("복사", () => copyEntry(e), "is-quiet") : el("span", { class: "fin-muted" }, "마감됨");
 		if (SOURCE_TAB[e.source]) return btn(`${SOURCE[e.source]} 화면에서`, () => goTo(SOURCE_TAB[e.source]), "is-quiet");
-		if (e.source === "transfer") return btn("취소", () => voidEntry(e), "is-quiet");
+		if (e.source === "transfer") return me.role === "president" ? btn("취소", () => voidEntry(e), "is-quiet") : el("span", { class: "fin-muted" }, "계좌 이동");
 		return btn("고치기", () => editEntry(e));
 	}
 	function ledger() {
@@ -954,7 +954,7 @@ const players = (profiles as any[])
 		))));
 		const payEntry = new Map(B.entries.filter((e) => e.source === "dues" && !e.voided_at).map((e) => [e.dues_member_id, e]));
 		const paid = by("paid").map((d) => el("tr", {}, td(d.name), td(money(d.cents), "num"), td([d.paid_on, payEntry.get(d.member_id)?.pay_method ? ` · ${payEntry.get(d.member_id).pay_method}` : ""].join("")),
-			td(btn("확인 취소", () => askReason("납부 확인 취소", `${d.name} · ${money(d.cents)} · ${d.paid_on}`, "취소하는 이유 (예: 다른 사람으로 잘못 누름)",
+			td(me.role !== "president" ? "" : btn("확인 취소", () => askReason("납부 확인 취소", `${d.name} · ${money(d.cents)} · ${d.paid_on}`, "취소하는 이유 (예: 다른 사람으로 잘못 누름)",
 				(reason, b) => act("dues/unpay", { memberId: d.member_id, reason }, b)), "is-quiet"))));
 		const waived = by("waived").map((d) => el("tr", {}, td(d.name), td(btn("면제 해제", (ev) => act("dues/waive", { memberId: d.member_id, waived: false }, ev.currentTarget), "is-quiet"))));
 		const listed = new Set(list.map((d) => d.name));
@@ -1095,7 +1095,7 @@ const players = (profiles as any[])
 			btn(`${money(r.cents)} 송금 완료 기록`, (ev) => act("reimb/pay", { reqId: r.req_id, accountId: Number(acct.value), occurredOn: payDate.value, clientId: newId(), seenCents: r.cents, seenVersion: r.version }, ev.currentTarget), "is-primary"),
 			editReq(r), reject(r))));
 		const done = by("paid").map((r) => row(r, el("div", { class: "fin-acts" }, `송금 ${r.paid_on}`,
-			btn("송금 완료 취소", () => askReason("송금 완료 취소", "장부에서 '송금 완료'를 되돌려 송금 대기로 바꿉니다. 실제로 보낸 돈은 되돌리지 않습니다.", "취소하는 이유",
+			me.role !== "president" ? null : btn("송금 완료 취소", () => askReason("송금 완료 취소", "장부에서 '송금 완료'를 되돌려 송금 대기로 바꿉니다. 실제로 보낸 돈은 되돌리지 않습니다.", "취소하는 이유",
 				(reason, b) => act("reimb/unpay", { reqId: r.req_id, reason }, b)), "is-quiet"))));
 		const closed = B.requests.filter((r) => ["rejected", "withdrawn"].includes(r.stage)).sort(byPurchase).map((r) => row(r, `${STAGE[r.stage]}${r.decision_note ? ` · ${r.decision_note}` : ""}`));
 		const head = ["신청자", "결제일", "내용", "분류", "$금액", "영수증", "처리"];
