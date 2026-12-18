@@ -431,6 +431,13 @@ export async function submitStaffApplication(db, body, deps = {}) {
 	if (problem) return answer(400, { ok: false, code: "bad_request", field: problem }, "bad_request");
 	const backup = body.source === "backup_form";
 
+	// Checked before a resend's earlier receipt is handed back too: someone whose intake task
+	// no longer covers these tracks gets no reference. (Checked again below on the stored
+	// definition's own tracks.)
+	if (deps.mayEnter) {
+		const asked = FORM_TRACK[body.form] === "player" ? ["player"] : TEAM_CODES.filter((t) => Array.isArray(body.answers?.preferred_teams?.choices) && body.answers.preferred_teams.choices.includes(t));
+		if (!deps.mayEnter(asked)) return answer(403, { ok: false, code: "no_permission" }, "no_permission");
+	}
 	const keyHash = await sha256hex(body.idempotencyKey);
 	const { idempotencyKey, ...rest } = body;
 	const fp = await sha256hex(INTAKE_FP_PREFIX + canonicalJson(rest));

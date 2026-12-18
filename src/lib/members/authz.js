@@ -64,8 +64,7 @@ export const ACTIONS = Object.freeze({
 	// sends the test message to their own address and resumes sending after a stop.
 	"recruitment.mail.manage": { roles: ["H", "V"] },
 	"recruitment.mail.admin": { roles: ["H"] },
-	"members.register": { roles: ["H", "V"] },
-	"members.assign": { roles: ["H", "V"] },
+	// No route uses this yet: kept for the deletion-request removal (purgeMember in writes.js).
 	"members.purge": { roles: ["H"] },
 	// Staff operations (src/lib/members/ops.js): registering staff, roles and tasks given
 	// or taken back, offboarding — the president only (operator decision 2026-12-16).

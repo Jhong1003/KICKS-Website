@@ -126,7 +126,7 @@ test("staff operations are the president's alone; the vice president and every o
 	}
 	const v = await actorOf(db, "v");
 	for (const action of ["recruitment.window.manage", "evaluations.assign", "evaluations.read_all", "evaluations.correct", "evaluations.finalize",
-		"selection.leads.manage", "applications.manual_intake", "applications.correct_merge", "applications.withdraw", "members.register", "members.assign", "audit.read_manager"]) {
+		"selection.leads.manage", "applications.manual_intake", "applications.correct_merge", "applications.withdraw", "audit.read_manager"]) {
 		assert.equal(decide(v, action).allow, true, `V keeps ${action}`);
 	}
 	for (const action of ["recruitment.form.edit", "applications.delete", "selection.propose", "selection.finalize", "recruitment.retention.manage", "members.purge", "audit.read_all"]) {
