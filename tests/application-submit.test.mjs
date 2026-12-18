@@ -320,7 +320,9 @@ test("two copies of one request at once: one application, both get its receipt",
 	const gate = new Promise((r) => { release = r; });
 	const slow = verifier(async () => { await gate; return { ok: true }; });
 	const both = Promise.all([submit(db, b, { verifyTurnstile: slow }), submit(db, structuredClone(b), { verifyTurnstile: slow })]);
-	await new Promise((r) => setTimeout(r, 10));
+	// Wait for both to reach Turnstile (a fixed 10 ms sleep was too short on a busy machine
+	// with the whole suite running, and failed now and then).
+	for (const until = Date.now() + 5000; slow.calls.length < 2 && Date.now() < until;) await new Promise((r) => setTimeout(r, 5));
 	assert.equal(slow.calls.length, 2, "both passed the key lookup before either was saved");
 	release();
 	const [x, y] = await both;

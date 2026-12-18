@@ -122,7 +122,7 @@ test("recruitment permissions follow 15 §4", async () => {
 	assert.deepEqual(await allowed("evaluations.write_own", { track: "Player" }), ["ev"]);
 	assert.deepEqual(await allowed("evaluations.write_own", { track: "Club" }), []);
 	assert.deepEqual(await allowed("selection.finalize"), ["h"]);
-	assert.deepEqual(await allowed("members.register"), ["h", "v"]);
+	assert.deepEqual(await allowed("members.register"), [], "removed (members.ops covers staff registration): unknown actions are refused");
 	assert.deepEqual(await allowed("members.purge"), ["h"]);
 	assert.deepEqual(await allowed("audit.read_manager"), ["h", "v"]);
 	assert.deepEqual(await allowed("audit.read_all"), ["h"]);

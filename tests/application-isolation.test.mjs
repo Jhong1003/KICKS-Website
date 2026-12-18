@@ -291,7 +291,9 @@ test("the recruiting admin page and API: built without the local switch, no stan
 	// Only lines that grant an action count: a refactor of how rows are read adds none.
 	const added = authz.split("\n").filter((l) => l.startsWith("+") && !l.startsWith("+++")).map((l) => l.slice(1).trim())
 		.filter((l) => /^"[^"]+":\s*\{/.test(l) || /\broles\s*:/.test(l));
-	const removed = authz.split("\n").filter((l) => l.startsWith("-") && !l.startsWith("---"));
+	// Narrowing only: two grants no code used (staff registration is members.ops, H only).
+	const unusedRemoved = new Set(['-\t"members.register": { roles: ["H", "V"] },', '-\t"members.assign": { roles: ["H", "V"] },']);
+	const removed = authz.split("\n").filter((l) => l.startsWith("-") && !l.startsWith("---") && !unusedRemoved.has(l));
 	assert.deepEqual(removed, [], "no existing permission changed");
 	// Staff operations' one action is on main now (as Admin-3's is): a branch adds no
 	// permission without updating this test. Record removal adds one, president-only.

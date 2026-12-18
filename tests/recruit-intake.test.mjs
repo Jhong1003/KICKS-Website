@@ -16,8 +16,8 @@ import { submitApplication, updateRecruitment, exportDeletions, reapplyDeletions
 import { seedRecruitment } from "../src/lib/application/definition.js";
 import { recordSelection } from "../src/lib/application/selection.js";
 import { loadAdminActor } from "../src/lib/application/admin.js";
-import { addMonths } from "../src/lib/application/intake.js";
-import { createMember, grantRole, assign } from "../src/lib/members/writes.js";
+import { addMonths, mayEnter } from "../src/lib/application/intake.js";
+import { createMember, grantRole, assign, unassign } from "../src/lib/members/writes.js";
 
 const MIGRATIONS = new URL("../migrations-members/", import.meta.url);
 const files = readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql")).sort();
@@ -428,4 +428,36 @@ test("delete: an application kept by a live duplicate is refused; a duplicate's 
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
+});
+
+test("mayEnter: no tracks is never 'all covered' — only H/V, never a track-scoped intake task", async () => {
+	const db = await setup();
+	const as = (k) => loadAdminActor(db, mail(k), S);
+	const [h, v, intake, member] = await Promise.all(["h", "v", "in", "member"].map(as));
+	assert.equal(mayEnter(intake, ["player"]), true, "control: the task covers its track");
+	assert.equal(mayEnter({ ...intake, assignments: [...intake.assignments, { kind: "intake", scope: "*" }] }, []), false, "not even a task with scope *");
+	assert.equal(mayEnter(intake, ["club"]), false);
+	for (const empty of [[], undefined, null]) {
+		assert.equal(mayEnter(intake, empty), false, "an empty list used to pass every()");
+		assert.equal(mayEnter(member, empty), false);
+		assert.equal(mayEnter(h, empty), true);
+		assert.equal(mayEnter(v, empty), true);
+	}
+});
+
+test("a resend after the intake task moved to another track: no receipt, no reference", async () => {
+	const db = await setup();
+	const body = intakeBody(db, "new_player");
+	const first = await call(db, "in", "intake", body);
+	assert.equal(first.status, 200, JSON.stringify(first.body));
+	assert.ok(first.body.reference);
+	// Still an intake person, now for Club only: the player resend must not hand the receipt back.
+	for (const pairs of [unassign({ memberId: mid("in"), season: S, kind: "intake", scope: "player", by: mid("h"), at: AT, writeId: "w-unassign" }),
+		assign({ memberId: mid("in"), season: S, kind: "intake", scope: "club", by: mid("h"), at: AT, writeId: "w-club" })]) {
+		await db.batch(pairs.map(([sql, p]) => db.prepare(sql).bind(...p)));
+	}
+	const again = await call(db, "in", "intake", body);
+	assert.equal(again.status, 403);
+	assert.equal(again.body.reference, undefined);
+	assert.equal(count(db, "submissions"), 1);
 });

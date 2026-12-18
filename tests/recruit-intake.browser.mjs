@@ -113,6 +113,7 @@ async function as(code, viewport = { width: 1280, height: 900 }) {
 		return route.continue();
 	});
 	const page = await context.newPage();
+	track(page);
 	await page.addInitScript(() => document.addEventListener("DOMContentLoaded", () => {
 		const style = document.createElement("style");
 		style.textContent = "astro-dev-toolbar { display: none !important; }";
@@ -133,7 +134,30 @@ async function openApp(page, reference) {
 		page.waitForResponse((r) => r.url().includes("/api/recruit/admin/evaluations?")),
 		page.locator(".ra-row").filter({ has: page.locator(`.ra-ref:text-is("${reference}")`) }).click(),
 	]);
-	await page.waitForTimeout(150);
+	await settle(page);
+}
+/**
+ * Until the panel's follow-up requests (the evaluator list etc.) have all come back and
+ * been drawn: no /api/ request open for 200 ms (a follow-up starts within a tick of the
+ * answer before it), then a frame. Some roles see empty boxes, so no DOM condition here.
+ * A fixed 150 ms wait was too short now and then on a busy machine.
+ */
+const inflight = new WeakMap();
+function track(page) {
+	const n = { count: 0 };
+	inflight.set(page, n);
+	page.on("request", (r) => { if (r.url().includes("/api/")) n.count++; });
+	for (const ev of ["requestfinished", "requestfailed"]) page.on(ev, (r) => { if (r.url().includes("/api/")) n.count--; });
+}
+async function settle(page) {
+	const n = inflight.get(page);
+	let quiet = 0;
+	for (const until = Date.now() + 10000; quiet < 4 && Date.now() < until;) {
+		await page.waitForTimeout(50);
+		quiet = n && n.count > 0 ? 0 : quiet + 1;
+	}
+	if (quiet < 4) throw new Error("the panel's requests did not finish within 10 s");
+	await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
 }
 const detail = (page) => page.locator("#ra-detail").innerText();
 const qRow = (page, label) => page.locator("#ra-detail .ra-qa").filter({ has: page.locator(`dt:text-is("${label}")`) });

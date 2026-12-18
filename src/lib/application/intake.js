@@ -40,8 +40,14 @@ const audit = (db, w, at, actor, action, targetId, table) => db.prepare(
 	`INSERT INTO audit_log (at, actor, action, target_type, target_id, write_id)
 	 SELECT ?1, ?2, ?3, 'application', ?4, ?5 WHERE EXISTS (SELECT 1 FROM ${table} WHERE write_id = ?5)`).bind(at, actor, action, targetId, w);
 
-/** May this actor enter applications for all of these tracks (H/V, or an intake task covering each)? */
-export const mayEnter = (actor, tracks) => tracks.every((track) => can(actor, "applications.manual_intake", { track }));
+/**
+ * May this actor enter applications for all of these tracks (H/V, or an intake task covering
+ * each)? No tracks at all is not "every one covered": then only the H or V role allows it,
+ * never a task (not even one with scope `*`).
+ */
+export const mayEnter = (actor, tracks) => (Array.isArray(tracks) && tracks.length
+	? tracks.every((track) => can(actor, "applications.manual_intake", { track }))
+	: !!actor?.active && (actor.roles?.has?.("H") || actor.roles?.has?.("V")) && can(actor, "applications.manual_intake"));
 /** May this actor take staff entries at all (H/V or any intake task)? */
 export const mayIntake = (actor) => can(actor, "applications.manual_intake") || !!actor?.active && actor.assignments.some((a) => a.kind === "intake");
 
