@@ -1441,7 +1441,9 @@ export function getStaticPaths() {
 	.ra-msg { min-height: 1.2em; font-size: 0.9rem; }
 	.ra-recover { margin: 0 0 16px; padding: 14px; border: 1px solid var(--k-line); }
 	.ra-recover button { min-height: 44px; padding: 0 16px; font: inherit; }
-	.ra-recover a { display: inline-block; margin: 0 12px 8px 0; }
+	.ra-recover a { display: inline-flex; align-items: center; min-height: 44px; margin: 0 12px 8px 0; color: var(--k-olive); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+	.ra-recover a:hover { color: var(--k-olive-dark); }
+	.ra-recover a:focus-visible { outline: 2px solid var(--k-olive); outline-offset: 2px; }
 	.ra-tabs { position: sticky; top: 0; z-index: 5; display: flex; margin: 10px 0; border-bottom: 1px solid var(--k-line); background: #fff; }
 	.ra-tabs button { flex: 1; min-height: 46px; border: 0; border-bottom: 2px solid transparent; background: none; font: inherit; font-weight: 600; color: var(--k-muted); cursor: pointer; }
 	.ra-tabs button[aria-selected="true"] { border-bottom-color: var(--k-olive); color: var(--k-ink); }
