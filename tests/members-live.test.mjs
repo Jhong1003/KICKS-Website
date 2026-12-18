@@ -63,9 +63,12 @@ test("no request header, cookie or query signs anyone in or opens recovery", asy
 	assert.equal(rec.status, 404, "recovery state closed without the deploy variable");
 	const claim = await worker.fetch(new Request(`https://kicksuiuc.com/api/recruit/admin/claim${q}`, { method: "POST", headers: { ...headers, Origin: "https://kicksuiuc.com", "Content-Type": "application/json" }, body: "{}" }), env);
 	assert.equal(claim.status, 404, "claim closed without the deploy variable");
-	// Control: the same deadline as the deploy variable does open it (so the 404s above are the variable missing).
-	const open = await worker.fetch(new Request("https://kicksuiuc.com/api/members/recovery/state"), { ...env, MEMBERS_RECOVERY_UNTIL: soon });
-	assert.notEqual(open.status, 404);
+	// No web recovery on the live site at all: even the deploy variable opens nothing
+	// (the first president and recovery are SQL run with wrangler, d1/members_runbook.mjs).
+	for (const path of ["/api/members/recovery/state", "/api/recruit/admin/claim"]) {
+		const open = await worker.fetch(new Request(`https://kicksuiuc.com${path}`, { method: path.endsWith("claim") ? "POST" : "GET", headers: { Origin: "https://kicksuiuc.com" } }), { ...env, MEMBERS_RECOVERY_UNTIL: soon });
+		assert.equal(open.status, 404, path);
+	}
 });
 
 test("a team domain that isn't Cloudflare Access stops every members route", async () => {

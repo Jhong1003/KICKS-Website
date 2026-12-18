@@ -368,9 +368,9 @@ every window is still closed); the Google Forms are only a closed emergency back
   location; refused = 429, which the form treats as "send again"; a failing limiter
   refuses the send with 503 instead of letting it through). The live build stops if
   the site key in wrangler.jsonc is missing or malformed. Every answer noindex, no
-  framing. The recovery path stays 404 unless a deploy sets `MEMBERS_RECOVERY_UNTIL` (never in wrangler.jsonc; note `keep_vars` keeps
-  a variable across later deploys until it is removed, and it closes by itself once the
-  time passes).
+  framing. There is no web recovery on the live site: `/api/members/recovery/*`,
+  `/api/recruit/admin/claim` and `/admin/recovery/` are 404 whatever is set (the bundle check
+  keeps members-recovery.js out); see "First president and recovery".
 - The live build makes the screens (`MEMBERS_LIVE_BUILD` in
   [src/lib/members/test-build.js](src/lib/members/test-build.js), defined by
   astro.config.mjs with the live Turnstile site key from wrangler.jsonc): the four forms
@@ -487,8 +487,20 @@ is its own, apart from the receipt e-mail's.
 ### First president and recovery
 
 How the members database gets its first president, and what happens if no usable
-president is left. On the live Worker (see "Members on the live site"), closed: no deploy
-variable, and the recovery Access app lets no one in yet.
+president is left. **On the live site this is SQL the president runs with wrangler**:
+[d1/members_runbook.mjs](d1/members_runbook.mjs) (Korean steps: [docs/members-runbook.md](docs/members-runbook.md);
+tests `node --test tests/members-runbook.test.mjs`) — `check --season X` (one read-only
+SELECT: H ever granted, set up, usable presidents, recovery flag; run it before switching
+`KICKS_CURRENT_SEASON`), `first-president` (once: refused inside the SQL if an H was ever
+granted, the database is set up or the address is taken; also writes `recovery_state`) and
+`grant-h` (an existing member with a live address; made active for the semester when
+they have no row for it, an inactive row stops it; also fills in missing audit rows of the
+tool's own writes and `recovery_state`, so it finishes a stopped first-president file) and
+`clear-flag --current-season` (clears needs_recovery_since only while that semester has a
+usable president). Files only outside the repo, never overwritten;
+every statement guarded on its own, audit actor `setup`, ids only. The web recovery below
+(page, API, claim) is kept for the local and test sites only, until the test environment
+moves to the own sign-in.
 
 - Tables [migrations-members/0007_recovery.sql](migrations-members/0007_recovery.sql)
   (0001–0005 unchanged; 0006 is kept for the receipt e-mail): `recovery_state` (one row:
