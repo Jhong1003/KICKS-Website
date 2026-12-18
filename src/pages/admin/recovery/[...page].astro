@@ -1,27 +1,27 @@
 ---
-// LOCAL ONLY: the recovery operator's page — the first president (once) and recovery
+// the recovery operator's page — the first president (once) and recovery
 // (giving or taking back H, an emergency lockout, replacing a member's sign-in address,
-// and reopening the staff pages). Exists only under `astro dev` on this computer:
-// getStaticPaths gives no page in a build, so nothing here reaches dist/ or the live
-// site. Everything goes through /api/members/recovery/* (functions/api/
+// and reopening the staff pages). Built for the live site and the test environment
+// (src/lib/members/test-build.js) without the local switches, which exist only under
+// `astro dev`. Everything goes through /api/members/recovery/* (functions/api/
 // members-recovery.js), served only by the local recruitment Worker (node
 // d1/recruit_dev.mjs → http://127.0.0.1:8798/admin/recovery/). The server decides
 // everything; hiding a button here is only for convenience. Korean only, made-up data
 // only, for a phone first. Text set as text, nothing kept in the browser but the two
 // local test cookies.
 import BaseLayout from "../../../layouts/BaseLayout.astro";
-import { MEMBERS_TEST_BUILD } from "../../../lib/members/test-build.js";
+import { MEMBERS_TEST_BUILD, MEMBERS_SERVER_BUILD } from "../../../lib/members/test-build.js";
 
 export function getStaticPaths() {
-	if (!import.meta.env.DEV && !MEMBERS_TEST_BUILD) return [];
+	if (!import.meta.env.DEV && !MEMBERS_SERVER_BUILD) return [];
 	return [{ params: { page: undefined } }];
 }
 ---
 
-<BaseLayout title={MEMBERS_TEST_BUILD ? "복구 (시험) | KICKS" : "복구 (로컬) | KICKS"} description="KICKS 복구" noindex analytics={false} defaultLang="ko">
+<BaseLayout title={MEMBERS_TEST_BUILD ? "복구 (시험) | KICKS" : MEMBERS_SERVER_BUILD ? "복구 | KICKS" : "복구 (로컬) | KICKS"} description="KICKS 복구" noindex analytics={false} defaultLang="ko">
 	<main class="rc">
-		<p class="rc-banner" role="note">{MEMBERS_TEST_BUILD ? "시험 환경 전용 화면입니다." : "로컬 시험 전용 화면입니다."} 가상 데이터만 사용합니다.</p>
-		{!MEMBERS_TEST_BUILD && (
+		{(MEMBERS_TEST_BUILD || !MEMBERS_SERVER_BUILD) && <p class="rc-banner" role="note">{MEMBERS_TEST_BUILD ? "시험 환경 전용 화면입니다." : "로컬 시험 전용 화면입니다."} 가상 데이터만 사용합니다.</p>}
+		{!MEMBERS_SERVER_BUILD && (
 			<Fragment>
 			<div class="rc-local">
 				<label for="rc-as">시험 로그인</label>

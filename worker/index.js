@@ -6,6 +6,7 @@ import { onRequest as reactions } from '../functions/api/reactions.js';
 import { onRequest as ratings } from '../functions/api/ratings.js';
 import { onRequest as league } from '../functions/api/league.js';
 import { onRequest as finance } from '../functions/api/finance.js';
+import { handleMembers, isMembersPath } from './members.js';
 
 export default {
   fetch(request, env) {
@@ -30,6 +31,9 @@ export default {
     }
     if (pathname === '/api/finance' || pathname.startsWith('/api/finance/')) {
       return finance({ request, env });
+    }
+    if (isMembersPath(pathname)) {
+      return handleMembers(request, env);
     }
     if (pathname.startsWith('/api/perks/')) {
       return perks({ request, env });

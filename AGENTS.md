@@ -345,11 +345,44 @@ there unless `FINANCE_AI_LOCAL` is `"1"` (the tests set it, with a stand-in AI).
 `FINANCE_AI_LOCAL` to `wrangler dev` with wrangler.jsonc: that run would reach the real Workers AI.
 Tests: `node --test tests/finance-api.test.mjs`.
 
-### Members and permissions (local only, not live)
+### Members on the live site (launch step E)
 
-The base for recruitment and staff accounts. **Nothing on the site uses it yet**:
-no live database, no binding in wrangler.jsonc, not connected to the league or
-finance sign-in. Own database (later `kicks-members`, `migrations-members/`):
+The members, recruiting and recovery code below now runs on the live Worker too, but
+**nobody can use it yet**: the three Access apps let no one in until their allow lists
+are filled, and the live database `kicks-members` (`MEMBERS_DB`, migrations-members/
+0001–0005, 0007, 0008) has no rows until the first president (step F). /join still opens
+the Google Forms (the switch is step H).
+
+- [worker/members.js](worker/members.js): `/api/members/*` and `/api/recruit/*`, in the
+  same order and to the same handlers as the test Worker, with no stand-ins: real Access
+  tokens per app (`STAFF_ACCESS_AUD` /api/members/admin, `RECRUIT_ACCESS_AUD`
+  /admin/recruitment + /api/recruit/admin, `RECOVERY_ACCESS_AUD` /admin/recovery +
+  /api/members/recovery; the league app still covers the rest of /admin), roles for
+  `KICKS_CURRENT_SEASON`, real Siteverify for kicksuiuc.com or www (secret
+  `TURNSTILE_SECRET`, none = nothing accepted), at most 10 sends a minute per address
+  (`RECRUIT_SUBMIT_LIMIT`, Workers Rate Limiting, approximate and per Cloudflare
+  location; refused = 429, which the form treats as "send again"; a failing limiter
+  refuses the send with 503 instead of letting it through). The live build stops if
+  the site key in wrangler.jsonc is missing or malformed. Every answer noindex, no
+  framing. The recovery path stays 404 unless a deploy sets `MEMBERS_RECOVERY_UNTIL` (never in wrangler.jsonc; note `keep_vars` keeps
+  a variable across later deploys until it is removed, and it closes by itself once the
+  time passes).
+- The live build makes the screens (`MEMBERS_LIVE_BUILD` in
+  [src/lib/members/test-build.js](src/lib/members/test-build.js), defined by
+  astro.config.mjs with the live Turnstile site key from wrangler.jsonc): the four forms
+  at /apply-preview/<form>/, /admin/recruitment/ and /admin/recovery/, noindex, no
+  analytics, not in the sitemap, `Disallow` in robots.txt. The local switches (made-up
+  sign-in, recovery opening, preview states and the built-in preview fallback) exist
+  only under `astro dev`.
+- Tests: `node --test tests/members-live.test.mjs tests/worker.test.mjs
+  tests/application-isolation.test.mjs`; `npm run build && node d1/worker_bundle_check.mjs`
+  (the members APIs are in the bundle, no local stand-in or tool is).
+
+### Members and permissions
+
+The base for recruitment and staff accounts. Own database `kicks-members`
+(`migrations-members/`, binding `MEMBERS_DB`), not connected to the league or finance
+sign-in:
 `members` (one permanent `member_id`), `member_emails` (sign-in addresses, one
 live owner each), `member_terms` (active / inactive per semester), `role_grants`
 (H, V, MD, TR, TD, PR, CL, MM per semester), `assignments` (evaluator, contact,
@@ -402,11 +435,11 @@ keeps the original `done_at`/`done_by` and records the reapply in the audit log)
   (`MEMBERS_TARGET`). Tests: `node --test tests/members-authz.test.mjs` (made-up
   people only).
 
-### First president and recovery (local only, not live)
+### First president and recovery
 
 How the members database gets its first president, and what happens if no usable
-president is left. **Only on this computer**: no route on the live Worker, no Access
-app, no deploy variable, no live members database.
+president is left. On the live Worker (see "Members on the live site"), closed: no deploy
+variable, and the recovery Access app lets no one in yet.
 
 - Tables [migrations-members/0007_recovery.sql](migrations-members/0007_recovery.sql)
   (0001–0005 unchanged; 0006 is kept for the receipt e-mail): `recovery_state` (one row:
@@ -445,7 +478,7 @@ app, no deploy variable, no live members database.
   open) and `whoami` (reads nothing, shows the caller's own address). A recruiting write
   already past its check when a lockout lands is not stopped inside its batch.
 - Page [src/pages/admin/recovery/[...page].astro](src/pages/admin/recovery/[...page].astro):
-  `astro dev` only, Korean, for a phone, every action on a second tap. `node
+  built for the live and test sites without the local switches, Korean, for a phone, every action on a second tap. `node
   d1/recruit_dev.mjs` adds `OP` as the operator (the made-up staff are put in directly,
   so the database is marked as set up); the page's test switch sets the cookie
   `kicks-local-recovery-until`, which only the local Worker reads.
@@ -454,14 +487,12 @@ app, no deploy variable, no live members database.
   registrations at once in `node d1/recruit_concurrency_test.mjs`. Not checked: real
   Access, the live D1, session revocation.
 
-### Members test environment (resources made, nothing deployed yet)
+### Members test environment
 
-A test environment at `members-test.kicksuiuc.com`. Made so far: the test D1, five
-test Access apps (staff, recruiting, recovery, and stand-ins for the league and finance
-apps) and a Turnstile widget, all on that host only; **no Worker, DNS record or data
-yet**. Nothing here changes the live site — Workers Builds deploys only wrangler.jsonc, and the live
-`npm run build` makes the same dist/ as before. The owner runs every command by hand,
-each step approved on its own, made-up data only.
+A test environment at `members-test.kicksuiuc.com`: the test D1, five test Access apps
+(staff, recruiting, recovery, and stand-ins for the league and finance apps), a Turnstile
+widget and the test Worker, all on that host only, made-up data only. Nothing here
+changes the live site — Workers Builds deploys only wrangler.jsonc.
 
 - [wrangler.members-test-remote.jsonc](wrangler.members-test-remote.jsonc): Worker
   `kicks-members-test`, one test database `kicks-members-test` (`MEMBERS_DB`), the custom domain above, the test build as static files,
@@ -480,21 +511,20 @@ each step approved on its own, made-up data only.
 - [astro.members-test.config.mjs](astro.members-test.config.mjs): `npx astro build --config
   astro.members-test.config.mjs --mode members-test` builds the dev-only screens
   (application forms, recruiting admin, recovery) into `dist-members-test/` (not committed)
-  without the local "시험 로그인" / recovery-opening switches. The flag
-  ([src/lib/members/test-build.js](src/lib/members/test-build.js)) is a build-time constant
-  false in the live build; the form's dynamic import keeps its condition written out in
-  the page, or the bundler would keep the form's script in dist/.
+  without the local "시험 로그인" / recovery-opening switches, with the test banners and
+  the test widget's site key ([src/lib/members/test-build.js](src/lib/members/test-build.js);
+  the live build is the same without the test banners, see "Members on the live site").
 - `node d1/members_restore.mjs schema <export.sql|.sqlite>`: are the tables, indexes and
   triggers exactly those of migrations-members/ (applied in name order), letter for
   letter? Read-only; used after any repair of the members database.
 - Tests: `node --test tests/members-test-env.test.mjs` (the build check needs a fresh
   test build).
 
-### SP27 application forms (local preview only, Application A)
+### SP27 application forms (Application A)
 
 The four application forms (new / returning × player / manager, 18+1 / 14+1 / 12 / 14
-questions) exist **only as a local preview** — nothing on the live site, nothing sent
-or saved. /join and `recruitment.json` still use the Google Forms.
+questions). Built on the live site at /apply-preview/<form>/ (see "Members on the live
+site"), not linked yet: /join and `recruitment.json` still use the Google Forms.
 
 - [src/lib/application/forms.js](src/lib/application/forms.js): every question —
   id, Korean/English text (confirmed as `SP27-1`; change wording only, never meaning,
@@ -510,9 +540,9 @@ or saved. /join and `recruitment.json` still use the Google Forms.
   all closed = form closed).
 - Preview: `npm run dev` → `http://localhost:4321/apply-preview/new-player/` (also
   `new-manager`, `returning-player`, `returning-manager`); the "미리보기 전환" links switch
-  recruiting states by URL. [src/pages/apply-preview/[form].astro](src/pages/apply-preview/[form].astro)
-  makes pages only under `astro dev` and loads the form only there, so the build is
-  unchanged (no page, text or script in dist/). No analytics (`analytics={false}` on
+  recruiting states by URL (these links, the preview banners and the built-in fallback
+  exist only under `astro dev`; [src/pages/apply-preview/[form].astro](src/pages/apply-preview/[form].astro)
+  is built without them for the test and live sites). No analytics (`analytics={false}` on
   BaseLayout), noindex. The form has `method="dialog"`, stays hidden without
   JavaScript, keeps nothing in storage or the URL, and clears itself after the receipt
   and on back/forward. Under plain `astro dev` it sends nothing (LOCAL-TEST receipt);
@@ -531,11 +561,10 @@ or saved. /join and `recruitment.json` still use the Google Forms.
   "Other") carries `UI.sensitiveHelp`. Korean text names the board 임원진(Executive Board).
 - Before any real use: putting the server side (B-1) and the page (B-2) live — neither is yet.
 
-### SP27 application server (local only, Application B-1)
+### SP27 application server (Application B-1)
 
-Taking applications on the server — **not connected to anything live**: worker/index.js
-does not import it (no `/api/recruit` route on the site), wrangler.jsonc has no members
-database, the preview page above still sends nothing, /join still uses Google Forms.
+Taking applications on the server. Routed on the live Worker by worker/members.js (see
+"Members on the live site"); /join still uses Google Forms.
 
 - Tables: [migrations-members/0002_recruitment.sql](migrations-members/0002_recruitment.sql),
   in the members database next to 0001 (which it doesn't change). `recruitment_settings`
@@ -586,11 +615,11 @@ database, the preview page above still sends nothing, /join still uses Google Fo
 - Not checked yet: a real Turnstile round trip (Siteverify unreachable here), how the live
   D1 and edge behave (FK, triggers, request streams), Rate Limiting on the free plan.
 
-### SP27 application page on the server (local only, Application B-2)
+### SP27 application page on the server (Application B-2)
 
-The same /apply-preview page, now drawn from a definition in the browser and able to
-submit — still **only on this computer**: no page in the build, no route on the live
-Worker, /join still uses Google Forms.
+The same /apply-preview page, drawn from a definition in the browser and able to
+submit. Built on the live site (no preview fallback there: no server answer = an error
+message); /join still uses Google Forms.
 
 - [src/lib/application/render.js](src/lib/application/render.js) draws each question
   from the stored definition with Application A's markup and classes (text set as text,
@@ -625,11 +654,11 @@ Worker, /join still uses Google Forms.
   script is replaced by a stand-in in the browser; wipes its state); and the Application
   A browser test (preview mode) still passes unchanged.
 
-### Recruiting admin page (local only, Recruitment Admin-1)
+### Recruiting admin page (Recruitment Admin-1)
 
-The recruiting switches, the president's form editor and the applications — **only on
-this computer**: no page in the build, no route on the live Worker, no live members
-database, no Access app for it yet.
+The recruiting switches, the president's form editor and the applications. On the live
+site behind the "KICKS 모집" Access app (no one let in yet; see "Members on the live
+site").
 
 - API [functions/api/recruit-admin.js](functions/api/recruit-admin.js)
   (`/api/recruit/admin/*`: `me`, `status` GET/POST, `form` GET/POST, `applications`,
@@ -650,7 +679,7 @@ database, no Access app for it yet.
   `deleteSubmission` (one batch, id only in `application_deletions`, no who/when/why, the
   pending receipt e-mail removed, the request key "gone").
 - Page [src/pages/admin/recruitment/[...page].astro](src/pages/admin/recruitment/[...page].astro):
-  `astro dev` only, Korean only, noindex, no analytics; its script and styles are
+  built for the live and test sites without the "시험 로그인" switch, Korean only, noindex, no analytics; its script and styles are
   `is:inline` (bundled ones would leave a stray JS or CSS file in dist/). Text set as text,
   nothing in storage. Tabs 모집 상태 / 지원서 / 양식 편집 (president), delete with one
   confirm, a JSON box for anything the editor doesn't cover. The "시험 로그인" switcher sets
@@ -664,9 +693,9 @@ database, no Access app for it yet.
   node tests/recruit-admin.browser.mjs` (local D1 + Worker + astro dev + Chrome; wipes its
   state). Not checked: real Access, the live D1.
 
-### Evaluations and selection (local only, Recruitment Admin-2)
+### Evaluations and selection (Recruitment Admin-2)
 
-Same page and API, same sign-in and isolation as Admin-1 — **only on this computer**.
+Same page and API, same sign-in and isolation as Admin-1.
 
 - Tables [migrations-members/0003_selection.sql](migrations-members/0003_selection.sql)
   (0001/0002 unchanged): `selection_leads` (a track's lead board member, named by H/V),
@@ -703,10 +732,10 @@ Same page and API, same sign-in and isolation as Admin-1 — **only on this comp
 - Tests: `node --test tests/recruit-selection.test.mjs`; `PLAYWRIGHT_MODULE=<playwright
   index.mjs> node tests/recruit-selection.browser.mjs` (wipes its state).
 
-### Staff intake, corrections, duplicates, withdrawals, retention (local only, Recruitment Admin-3)
+### Staff intake, corrections, duplicates, withdrawals, retention (Recruitment Admin-3)
 
-Same page and API, same sign-in and isolation as Admin-1 — **only on this computer**.
-No real Google Forms is read and no e-mail is sent.
+Same page and API, same sign-in and isolation as Admin-1. No real Google Forms is read
+and no e-mail is sent.
 
 - Tables [migrations-members/0004_intake.sql](migrations-members/0004_intake.sql)
   (0001–0003 unchanged): `intake_records` (an application entered by staff: `exception`

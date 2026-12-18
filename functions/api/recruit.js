@@ -3,14 +3,14 @@
 //   GET  /api/recruit/form?season=SP27&form=new_player   the form to show (no personal data)
 //   POST /api/recruit/submit                             one application
 //
-// NOT CONNECTED: worker/index.js does not import this file, so the live site has no
-// such route. It runs only behind d1/recruit_local_worker.mjs on this computer, with
-// a stand-in Turnstile check, against a local test database.
+// Routed on the live site by worker/members.js (with the real Siteverify, see
+// makeSiteverify, and a per-address limit on sending), on the test host by
+// d1/members_test_worker.mjs, and on this computer by the local Worker with a stand-in
+// Turnstile check against a local test database.
 //
 // handleRecruit needs the database (env.MEMBERS_DB) and a Turnstile verifier passed
 // in as deps.verifyTurnstile; there is no built-in or default one, so without it
-// nothing is accepted (503). makeSiteverify builds the real one around fetch, for
-// when a live route is approved.
+// nothing is accepted (503). makeSiteverify builds the real one around fetch.
 //
 // POST checks before anything is read: same origin, X-Kicks-Recruit: 1, Sec-Fetch-Site
 // same-origin when sent (blocks cross-site forms/fetches, not a determined caller
@@ -64,7 +64,8 @@ export async function readLimited(request, limit = MAX_BODY_BYTES) {
  * collected). idempotencyKey (from submit.js, per request key and token) lets the
  * same token be checked again after a network failure. A Cloudflare test secret
  * always answers with hostname example.com, so expectedHostname can only be used
- * with a real key.
+ * with a real key. expectedHostname is one host or a list (the live site answers on
+ * kicksuiuc.com and www.kicksuiuc.com).
  */
 export function makeSiteverify({ secret, fetch: fetchImpl, timeoutMs = 5000, expectedHostname } = {}) {
 	if (typeof secret !== "string" || !secret || typeof fetchImpl !== "function") throw new Error("makeSiteverify needs a secret and fetch");
@@ -84,7 +85,7 @@ export function makeSiteverify({ secret, fetch: fetchImpl, timeoutMs = 5000, exp
 			clearTimeout(timer);
 		}
 		if (data?.success === true) {
-			if (expectedHostname && data.hostname !== expectedHostname) return { ok: false, code: "invalid" };
+			if (expectedHostname && ![].concat(expectedHostname).includes(data.hostname)) return { ok: false, code: "invalid" };
 			return { ok: true };
 		}
 		const codes = Array.isArray(data?.["error-codes"]) ? data["error-codes"] : [];

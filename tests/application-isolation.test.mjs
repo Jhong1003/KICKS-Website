@@ -1,7 +1,8 @@
-// Application A/B-2 (the application page) and B-1 (the server side) stay local:
-// nothing of either in the production build or the live Worker, no storage in the form
-// code and no network but its own /api/recruit and the Turnstile script, and the live
-// recruiting page and settings untouched.
+// The members, recruiting and recovery code on the live site (launch step E): the pages
+// are built for kicksuiuc.com without the local stand-in switches, the live Worker routes
+// the APIs through worker/members.js with no stand-ins, the live config names only the
+// live members database, no form code keeps anything in the browser or talks to anything
+// but its own API and the Turnstile script, and /join still opens the Google Forms.
 // The dist/ checks need a fresh `npm run build` first (skipped without dist/); the
 // Worker bundle check (d1/worker_bundle_check.mjs, wrangler deploy --dry-run, nothing
 // uploaded) runs with them unless RECRUIT_BUNDLE_CHECK=0.
@@ -107,6 +108,24 @@ const TEST_ENV_FILES = [
 	"tests/members-test-env.test.mjs",
 ];
 
+// Launch step E: the live Worker routes the members APIs (worker/members.js), the live
+// config names the live members database, Access audiences, Turnstile site key and a
+// submit rate limit, the live Astro config builds the screens, robots.txt keeps them out
+// of search. Nothing else outside the members code changes.
+const LIVE_CONNECT_FILES = [
+	"worker/index.js",
+	"worker/members.js",
+	"wrangler.jsonc",
+	"astro.config.mjs",
+	"public/robots.txt",
+	"d1/worker_bundle_check.mjs",
+	"tests/members-live.test.mjs",
+	"tests/members-test-env.test.mjs",
+	"tests/local-guard.test.mjs",
+	"tests/worker.test.mjs",
+	"src/components/application/ApplicationForm.astro",
+];
+
 /** Application B-1: the server side, run only by the local-only Worker and the tests. */
 const B1_FILES = [
 	"migrations-members/0002_recruitment.sql",
@@ -130,17 +149,25 @@ function walk(dir) {
 	});
 }
 
-test("the preview page exists only under astro dev", () => {
+test("the application pages: built for a server (test or live) or astro dev, preview tools only under astro dev", () => {
 	const page = read("src/pages/apply-preview/[form].astro");
-	assert.match(page, /export function getStaticPaths\(\) \{\s*if \(!import\.meta\.env\.DEV && !MEMBERS_TEST_BUILD\) return \[\];/);
-	assert.match(page, /import \{ MEMBERS_TEST_BUILD[^}]*\} from "(\.\.\/)+lib\/members\/test-build\.js";/, "only the test-build flag opens it besides astro dev");
-	// The condition is written out in the page, so the live build can drop the import.
-	assert.match(page, /import\.meta\.env\.DEV \|\| \(import\.meta\.env\.MODE === "members-test" && typeof __KICKS_MEMBERS_TEST__ !== "undefined"\) \? \(await import\("\.\.\/\.\.\/components\/application\/ApplicationForm\.astro"\)\)\.default : null/);
-	assert.doesNotMatch(page, /^import ApplicationForm/m, "no static import (it would ship the form's script and styles)");
+	assert.match(page, /export function getStaticPaths\(\) \{\s*if \(!import\.meta\.env\.DEV && !MEMBERS_SERVER_BUILD\) return \[\];/);
+	assert.match(page, /import \{ MEMBERS_TEST_BUILD, MEMBERS_SERVER_BUILD, MEMBERS_SITEKEY \} from "(\.\.\/)+lib\/members\/test-build\.js";/);
+	assert.match(page, /\{!MEMBERS_SERVER_BUILD && <details class="preview-tools">/, "state switches only under astro dev");
+	assert.match(page, /: !MEMBERS_SERVER_BUILD && <Fragment>/, "preview banners only under astro dev");
+	assert.match(page, /allowPreview=\{!MEMBERS_SERVER_BUILD\}/, "a built page never falls back to the built-in preview");
+	assert.match(page, /turnstileSitekey=\{MEMBERS_SITEKEY \?\? TURNSTILE_TEST_SITEKEY\}/);
+	assert.match(page, /if \(MEMBERS_SERVER_BUILD && !MEMBERS_SITEKEY\) throw new Error/, "a built page never uses the test key");
+	assert.match(read("astro.config.mjs"), /if \(typeof sitekey !== 'string' \|\| !\/\^0x\[0-9A-Za-z_-\]\{10,\}\$\/\.test\(sitekey\)\) throw new Error/, "the live build stops without a real site key");
 	assert.match(page, /noindex/);
 	assert.match(page, /analytics=\{false\}/);
+	const form = read("src/components/application/ApplicationForm.astro");
+	assert.match(form, /loaded\.kind === "absent" && root\.dataset\.allowPreview === "1"/);
+	assert.match(form, /\{allowPreview && <div data-local-receipt hidden>/);
+	const flags = read("src/lib/members/test-build.js");
+	assert.match(flags, /export const MEMBERS_LIVE_BUILD = !import\.meta\.env\.DEV && !MEMBERS_TEST_BUILD && typeof __KICKS_MEMBERS_LIVE__ !== "undefined" && __KICKS_MEMBERS_LIVE__ === true;/);
+	assert.match(flags, /export const MEMBERS_SERVER_BUILD = MEMBERS_TEST_BUILD \|\| MEMBERS_LIVE_BUILD;/);
 });
-
 test("the application page: no storage, no console, no real form submit; network only to /api/recruit and the Turnstile script", () => {
 	for (const f of APP_FILES) {
 		const src = read(f).replace(/^\s*(\/\/|\*).*$/gm, "");
@@ -168,9 +195,10 @@ test("the application page: no storage, no console, no real form submit; network
 	for (const f of B2_REMOVED) assert.equal(existsSync(join(root, f)), false, f);
 });
 
-test("B-1 server code: no route on the live Worker, no built-in Turnstile, no direct network, storage or logging", () => {
-	assert.doesNotMatch(read("worker/index.js"), /recruit|members/);
-	assert.doesNotMatch(read("wrangler.jsonc"), /recruit|MEMBERS_DB/);
+test("B-1 server code: routed only through worker/members.js, no built-in Turnstile, no direct network, storage or logging", () => {
+	const index = read("worker/index.js");
+	assert.match(index, /import \{ handleMembers, isMembersPath \} from '\.\/members\.js';/);
+	assert.doesNotMatch(index.replace(/^import .*$/gm, ""), /recruit/, "no recruiting handler in index.js itself");
 	for (const f of ["src/lib/application/definition.js", "src/lib/application/submit.js", "functions/api/recruit.js"]) {
 		const src = read(f).replace(/^\s*(\/\/|\*|\/\*\*).*$/gm, "");
 		assert.doesNotMatch(src, /\bfetch\s*\(|XMLHttpRequest|localStorage|sessionStorage|console\.|process\.env|TURNSTILE_SECRET|1x0000000000000000000000000000000AA/, f);
@@ -184,10 +212,23 @@ test("B-1 server code: no route on the live Worker, no built-in Turnstile, no di
 	assert.doesNotMatch(recruit, /delete/i, "the HTTP layer has no delete");
 });
 
-test("the recruiting admin page and API stay local: dev-only page, no route on the live Worker, no stand-in sign-in in the API", () => {
+test("the live members routes: same order as the test Worker, real Access and Siteverify, no stand-ins", () => {
+	const live = read("worker/members.js");
+	const order = (src) => [...src.matchAll(/^\s*if \(p(?: === "[^"]+"|\.startsWith\("[^"]+"\))\) return (handle\w+)\(/gm)].map((m) => m[0].trim());
+	const test = read("d1/members_test_worker.mjs");
+	assert.deepEqual(order(live), order(test).filter((l) => !l.includes('"/api/")')), "same routes, same order, same handlers");
+	assert.match(live, /expectedHostname: LIVE_HOSTS/);
+	assert.match(live, /export const LIVE_HOSTS = \["kicksuiuc\.com", "www\.kicksuiuc\.com"\];/);
+	assert.match(live, /if \(typeof env\.TURNSTILE_SECRET !== "string" \|\| !env\.TURNSTILE_SECRET\) return undefined;/, "no secret: nothing accepted");
+	assert.doesNotMatch(live.replace(/^\s*(\/\/|\*).*$/gm, ""), /kicks-local|LEAGUE_DEV_EMAIL|signedInEmail|recoveryUntil|roleSeason|DUMMY|1x0000|localhost|127\.0\.0\.1|console\.|process\.env|cookie/i, "no stand-in, no request-chosen identity or opening");
+	assert.match(live, /out\.headers\.set\("X-Robots-Tag", "noindex, nofollow"\);/);
+	const index = read("worker/index.js");
+	assert.ok(index.indexOf("isMembersPath(pathname)") > index.indexOf("/api/finance"), "existing routes first, unchanged");
+});
+test("the recruiting admin page and API: built without the local switch, no stand-in sign-in in the API", () => {
 	const page = read("src/pages/admin/recruitment/[...page].astro");
-	assert.match(page, /export function getStaticPaths\(\) \{\s*if \(!import\.meta\.env\.DEV && !MEMBERS_TEST_BUILD\) return \[\];/);
-	assert.match(page, /import \{ MEMBERS_TEST_BUILD[^}]*\} from "(\.\.\/)+lib\/members\/test-build\.js";/, "only the test-build flag opens it besides astro dev");
+	assert.match(page, /export function getStaticPaths\(\) \{\s*if \(!import\.meta\.env\.DEV && !MEMBERS_SERVER_BUILD\) return \[\];/);
+	assert.match(page, /\{!MEMBERS_SERVER_BUILD && \(\s*<Fragment>\s*<div class="ra-local">/, "the made-up sign-in switch only under astro dev");
 	assert.match(page, /noindex analytics=\{false\}/);
 	assert.doesNotMatch(page, /localStorage|sessionStorage|console\.|innerHTML/, "nothing kept in the browser, text set as text");
 	assert.deepEqual([...page.matchAll(/\bfetch\(([^,]+),/g)].map((m) => m[1].trim()), ["API + path", "MEMBERS_API + path"], "its only requests: its own two APIs");
@@ -199,7 +240,6 @@ test("the recruiting admin page and API stay local: dev-only page, no route on t
 		assert.doesNotMatch(read(f), /\bfetch\s*\(|console\.|process\.env|localStorage|kicks-local-as|example\.test/, f);
 	}
 	for (const f of ["src/lib/application/admin.js", "src/lib/application/selection.js", "src/lib/application/criteria.js", "src/lib/application/intake.js", "src/lib/members/ops.js", "src/lib/members/writes.js", "src/lib/members/recovery.js"]) assert.doesNotMatch(read(f), /\bfetch\s*\(|console\.|process\.env/, f);
-	assert.doesNotMatch(read("worker/index.js"), /recruit|members/);
 	const authz = execFileSync("git", ["diff", "--unified=0", base ?? "HEAD", "--", "src/lib/members/authz.js"], { cwd: root, encoding: "utf8" });
 	const added = authz.split("\n").filter((l) => l.startsWith("+") && !l.startsWith("+++")).map((l) => l.slice(1).trim()).filter((l) => l && !l.startsWith("//"));
 	const removed = authz.split("\n").filter((l) => l.startsWith("-") && !l.startsWith("---"));
@@ -212,10 +252,10 @@ test("the recruiting admin page and API stay local: dev-only page, no route on t
 	assert.match(read("src/lib/members/authz.js"), /^\s*"recruitment\.retention\.manage": \{ roles: \["H"\] \},$/m, "retention stays president-only");
 });
 
-test("the recovery page and API stay local: dev-only page, its own API only, closed by default, no role opens it", () => {
+test("the recovery page and API: built without the local switches, its own API only, closed by default, no role opens it", () => {
 	const page = read("src/pages/admin/recovery/[...page].astro");
-	assert.match(page, /export function getStaticPaths\(\) \{\s*if \(!import\.meta\.env\.DEV && !MEMBERS_TEST_BUILD\) return \[\];/);
-	assert.match(page, /import \{ MEMBERS_TEST_BUILD[^}]*\} from "(\.\.\/)+lib\/members\/test-build\.js";/, "only the test-build flag opens it besides astro dev");
+	assert.match(page, /export function getStaticPaths\(\) \{\s*if \(!import\.meta\.env\.DEV && !MEMBERS_SERVER_BUILD\) return \[\];/);
+	assert.match(page, /\{!MEMBERS_SERVER_BUILD && \(\s*<Fragment>\s*<div class="rc-local">/, "the made-up sign-in and opening switches only under astro dev");
 	assert.match(page, /noindex analytics=\{false\}/);
 	assert.doesNotMatch(page, /localStorage|sessionStorage|console\.|innerHTML/, "nothing kept in the browser but the local test cookies, text set as text");
 	assert.deepEqual([...page.matchAll(/\bfetch\(([^,]+),/g)].map((m) => m[1].trim()), ["API + path"], "its only requests: its own API");
@@ -226,7 +266,8 @@ test("the recovery page and API stay local: dev-only page, its own API only, clo
 	assert.match(api, /recoveryOpen\(/, "closed unless opened");
 	assert.match(api, /RECOVERY_ACCESS_AUD/, "its own Access app");
 	assert.doesNotMatch(read("src/lib/members/authz.js"), /recover/i, "no role-based recovery permission");
-	assert.doesNotMatch(read("wrangler.jsonc"), /MEMBERS_RECOVERY_UNTIL|RECOVERY_ACCESS_AUD|MEMBERS_DB/, "nothing set up for the live site");
+	const liveVars = JSON.parse(read("wrangler.jsonc").replace(/^\s*\/\/.*$/gm, "")).vars;
+	assert.equal("MEMBERS_RECOVERY_UNTIL" in liveVars, false, "the recovery path is never opened in the live config");
 });
 
 test("BaseLayout keeps analytics on by default", () => {
@@ -239,36 +280,39 @@ test("BaseLayout keeps analytics on by default", () => {
 });
 
 const dist = join(root, "dist");
-test("production build: no preview page, form text or form code", { skip: !existsSync(dist) && "no dist/ (run npm run build)" }, () => {
+test("production build: the members screens without local switches or test text; /join still on Google Forms", { skip: !existsSync(dist) && "no dist/ (run npm run build)" }, () => {
 	const files = walk(dist);
-	assert.equal(files.some((f) => f.includes("apply-preview")), false);
-	assert.equal(files.some((f) => f.includes("admin/recruitment")), false, "no admin recruiting page in the build");
-	assert.equal(files.some((f) => f.includes("admin/recovery")), false, "no recovery page in the build");
-	const markers = ["apply-preview", "data-application", "LOCAL-TEST", "Why would you like to join KICKS?", "KICKS에 지원하는 이유를 알려주세요", "open_field_absence_reason", "SP27-draft-1", '"SP27-1"', "선발 관련 연락에만", "contact you about selection", "Little to no experience",
-		"/api/recruit", "X-Kicks-Recruit", "submission_requests", "kicks-recruit-fp-v1",
-		"data-turnstile", "kicks-application-mode", "turnstile/v0/api.js", "1x00000000000000000000AA", "XXXX.DUMMY.TOKEN.XXXX",
-		"X-Kicks-Recruit-Admin", "kicks-local-as", "모집 관리", "ra-publish", "recruitment.form.edit",
-		"evaluation/finalize", "selection_leads", "기준 문구 (검토용)", "PI01", "selection.propose",
-		"intake_records", "answer_corrections", "submission_links", "kicks-intake-fp-v1", "recruitment.retention.manage", "이전 양식 미수집",
-		"X-Kicks-Members-Admin", "/api/members/admin", "운영진 등록", "staff_operations", "members.ops", "whoami",
-		"X-Kicks-Members-Recovery", "/api/members/recovery", "recovery_state", "kicks-local-recovery-until", "최초 회장 등록", "signin-check", "ra-claim",
-		"동아리 시험용 데이터베이스", "club's test database"];
+	for (const page of ["apply-preview/new-player/index.html", "apply-preview/new-manager/index.html", "apply-preview/returning-player/index.html", "apply-preview/returning-manager/index.html", "admin/recruitment/index.html", "admin/recovery/index.html"]) {
+		const html = readFileSync(join(dist, page), "utf8");
+		assert.match(html, /<meta name="robots" content="noindex/, `${page}: noindex`);
+		assert.doesNotMatch(html, /googletagmanager/, `${page}: no analytics`);
+	}
+	const apply = readFileSync(join(dist, "apply-preview/new-player/index.html"), "utf8");
+	assert.match(apply, /data-turnstile-sitekey="0x4AAAAAAG1k_JLoQwfkr6K1"/, "the live widget's site key");
+	assert.doesNotMatch(apply, /data-allow-preview|<div data-local-receipt|<details class="preview-tools|<p class="preview-banner/, "no preview fallback, receipt, tools or banners");
+	// Text only the local stand-ins, the local preview or the test environment use.
+	const markers = ["kicks-local-as", "kicks-local-recovery-until", "XXXX.DUMMY.TOKEN.XXXX", "1x00000000000000000000AA", "시험 로그인", "미리보기 전환", "로컬 시험 전용", "시험 환경 전용", "members-test.kicksuiuc.com", "0x4AAAAAAG0OxJkrJ_vLrfq6"];
+	const memberFiles = (f) => /apply-preview|admin\/recruitment|admin\/recovery|ApplicationForm|_form_/.test(f);
 	for (const f of files.filter((f) => /\.(html|js|css|xml|json|txt)$/.test(f))) {
 		const text = readFileSync(f, "utf8");
 		for (const m of markers) assert.equal(text.includes(m), false, `${m} in ${f}`);
+		if (!memberFiles(f)) for (const m of ["/api/recruit", "/api/members", "data-application", "turnstile/v0/api.js"]) assert.equal(text.includes(m), false, `${m} outside the members screens: ${f}`);
 	}
 	const sitemap = readFileSync(join(dist, "sitemap.xml"), "utf8");
-	assert.doesNotMatch(sitemap, /apply/);
+	assert.doesNotMatch(sitemap, /apply|admin/);
+	const robots = readFileSync(join(dist, "robots.txt"), "utf8");
+	assert.match(robots, /^Disallow: \/admin\/$/m);
+	assert.match(robots, /^Disallow: \/apply-preview\/$/m);
 	assert.match(readFileSync(join(dist, "index.html"), "utf8"), /googletagmanager\.com\/gtag\/js\?id=G-ZKK1G0QSJ8/, "live pages keep analytics");
-	assert.match(readFileSync(join(dist, "join/index.html"), "utf8"), /docs\.google\.com\/forms/, "Join still links the Google Forms");
+	const join_ = readFileSync(join(dist, "join/index.html"), "utf8");
+	assert.match(join_, /docs\.google\.com\/forms/, "Join still links the Google Forms");
+	assert.doesNotMatch(join_, /apply-preview/, "Join does not link the new forms yet (step H)");
 });
-
-test("live Worker bundle: no recruitment code (wrangler deploy --dry-run)", { skip: (!existsSync(dist) && "no dist/ (run npm run build)") || (process.env.RECRUIT_BUNDLE_CHECK === "0" && "RECRUIT_BUNDLE_CHECK=0"), timeout: 240000 }, () => {
+test("live Worker bundle: members code only through worker/members.js, no local stand-ins (wrangler deploy --dry-run)", { skip: (!existsSync(dist) && "no dist/ (run npm run build)") || (process.env.RECRUIT_BUNDLE_CHECK === "0" && "RECRUIT_BUNDLE_CHECK=0"), timeout: 240000 }, () => {
 	const out = execFileSync("node", ["d1/worker_bundle_check.mjs"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-	assert.match(out, /ok {3}no recruitment files among the inputs/);
+	assert.match(out, /ok {3}no local stand-in files among the inputs/);
 	assert.doesNotMatch(out, /FAIL/);
 });
-
 // The local main, or origin/main where there is none (a pull request's checkout on CI).
 function mainRef() {
 	for (const ref of ["main", "origin/main"]) {
@@ -302,7 +346,7 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 	// restore tool adds restore.js under src/lib/members (imported by nothing on the site). The
 	// test environment adds test-build.js there (a flag that is false in the live build) and
 	// hides the local stand-in switches in the two admin screens in its build.
-	const excluded = ["src/lib/members/restore.js", "src/lib/members/test-build.js", "src/pages/admin/recovery/[...page].astro", ...RECORDS_FILES.filter((f) => !f.startsWith("tests/")), ...STAFF_OPS_FILES.filter((f) => !f.startsWith("tests/")), ...RECOVERY_FILES.filter((f) => !f.startsWith("tests/")), "functions/api/recruit.js", "migrations-members/0002_recruitment.sql", "migrations-members/0003_selection.sql", "migrations-members/0004_intake.sql", "functions/api/recruit-admin.js",
+	const excluded = [...LIVE_CONNECT_FILES, "src/lib/members/restore.js", "src/lib/members/test-build.js", "src/pages/admin/recovery/[...page].astro", ...RECORDS_FILES.filter((f) => !f.startsWith("tests/")), ...STAFF_OPS_FILES.filter((f) => !f.startsWith("tests/")), ...RECOVERY_FILES.filter((f) => !f.startsWith("tests/")), "functions/api/recruit.js", "migrations-members/0002_recruitment.sql", "migrations-members/0003_selection.sql", "migrations-members/0004_intake.sql", "functions/api/recruit-admin.js",
 		"src/pages/admin/recruitment/[...page].astro", "src/lib/members/authz.js"].map((f) => `:(exclude)${f}`);
 	// The pull request check (.github/workflows/ci.yml) may be added; once it is on main,
 	// changing or removing it is caught like any other file here.
@@ -316,7 +360,7 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 	const deleted = execFileSync("git", ["diff", "--name-only", "--diff-filter=D", base], { cwd: root, encoding: "utf8" }).trim().split("\n").filter(Boolean);
 	// The approved-files list holds only for a branch that changes the recruiting code itself
 	// (its tests alone don't count): other work, such as fixing an unrelated test, is not bound by it.
-	const recruitFiles = [...APP_FILES, ...B1_FILES, ...B2_FILES, ...B2_REMOVED, ...ADMIN1_FILES, ...ADMIN2_FILES, ...ADMIN3_FILES, ...STAFF_OPS_FILES, ...RECOVERY_FILES, ...RECORDS_FILES, ...RESTORE_FILES, ...TEST_ENV_FILES];
+	const recruitFiles = [...LIVE_CONNECT_FILES, ...APP_FILES, ...B1_FILES, ...B2_FILES, ...B2_REMOVED, ...ADMIN1_FILES, ...ADMIN2_FILES, ...ADMIN3_FILES, ...STAFF_OPS_FILES, ...RECOVERY_FILES, ...RECORDS_FILES, ...RESTORE_FILES, ...TEST_ENV_FILES];
 	const recruitCode = new Set(recruitFiles.filter((f) => !f.startsWith("tests/")));
 	if (![...all, ...untracked].some((f) => recruitCode.has(f))) return;
 	const allowed = new Set([...recruitFiles, "src/layouts/BaseLayout.astro", "AGENTS.md", "tests/application-forms.test.mjs", "tests/application-isolation.test.mjs", "tests/application.browser.mjs"]);

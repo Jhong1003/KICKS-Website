@@ -405,7 +405,7 @@ export const UI = Object.freeze({
 		en: "Local test — made-up data only. Saved only in this computer's test database.",
 		ko: "로컬 시험 — 가상 데이터만 입력하세요. 이 컴퓨터의 시험용 데이터베이스에만 저장됩니다.",
 	},
-	// The members test environment (members-test.kicksuiuc.com): the only banner there.
+	// The members test environment (its own test host): the only banner there.
 	testEnvBanner: {
 		en: "Test environment — made-up data only. Saved only in the club's test database, and deleted when testing ends.",
 		ko: "시험 환경 — 가상 데이터만 입력하세요. 동아리 시험용 데이터베이스에만 저장되며, 시험이 끝나면 모두 삭제됩니다.",

@@ -1,10 +1,13 @@
 # kicksuiuc.com — everything public is open to search engines.
-# Member benefits, the managers' match log, staff tools and rating pages are link-only.
+# Member benefits, the managers' match log, staff tools, rating pages, the staff
+# admin pages and the application forms are link-only.
 User-agent: *
 Allow: /
 Disallow: /benefits/
 Disallow: /match-log/
 Disallow: /rate/
 Disallow: /staff/
+Disallow: /admin/
+Disallow: /apply-preview/
 
 Sitemap: https://kicksuiuc.com/sitemap.xml

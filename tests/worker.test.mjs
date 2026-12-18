@@ -10,7 +10,7 @@ test('existing Worker, assets, URLs and actual D1 binding configuration', () => 
   assert.equal(config.name, 'kicks-website');
   assert.equal(config.main, 'worker/index.js');
   assert.equal(config.assets.directory, './dist');
-  assert.deepEqual(config.assets.run_worker_first, ['/api/finance', '/api/finance/*', '/api/visits', '/api/perks/*', '/api/reactions', '/api/keeper', '/api/freekick', '/api/ratings', '/api/league', '/api/league/*']);
+  assert.deepEqual(config.assets.run_worker_first, ['/api/finance', '/api/finance/*', '/api/visits', '/api/perks/*', '/api/reactions', '/api/keeper', '/api/freekick', '/api/ratings', '/api/league', '/api/league/*', '/api/members/*', '/api/recruit/*']);
   assert.equal(config.workers_dev, false);
   assert.equal(config.preview_urls, false);
   assert.equal(config.keep_vars, true);
@@ -25,7 +25,34 @@ test('existing Worker, assets, URLs and actual D1 binding configuration', () => 
   }, {
     binding: 'FINANCE_DB', database_name: 'kicks-finance',
     database_id: 'edbdeee8-6bb7-49cd-996f-acf954e08370', migrations_dir: 'migrations-finance',
+  }, {
+    binding: 'MEMBERS_DB', database_name: 'kicks-members',
+    database_id: '65f25177-aa55-408c-8189-91cb7f080b3c', migrations_dir: 'migrations-members',
   }]);
+});
+
+test('members: the live Access audiences, semester, Turnstile site key and submit limit; never the secret or the recovery opening', () => {
+  const v = config.vars;
+  assert.equal(v.ACCESS_TEAM_DOMAIN, 'https://rapid-thunder-4c50.cloudflareaccess.com');
+  const auds = [v.ACCESS_AUD, v.FINANCE_ACCESS_AUD, v.STAFF_ACCESS_AUD, v.RECRUIT_ACCESS_AUD, v.RECOVERY_ACCESS_AUD];
+  for (const a of auds) assert.match(a, /^[0-9a-f]{64}$/);
+  assert.equal(new Set(auds).size, auds.length, 'every Access app has its own audience');
+  assert.equal(v.KICKS_CURRENT_SEASON, 'SP27');
+  assert.equal(v.TURNSTILE_SITEKEY, '0x4AAAAAAG1k_JLoQwfkr6K1');
+  for (const k of ['TURNSTILE_SECRET', 'MEMBERS_RECOVERY_UNTIL', 'LEAGUE_DEV_EMAIL', 'FINANCE_AI_LOCAL']) assert.equal(k in v, false, k);
+  assert.deepEqual(config.ratelimits, [{ name: 'RECRUIT_SUBMIT_LIMIT', namespace_id: '2701', simple: { limit: 10, period: 60 } }]);
+  const text = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
+  assert.doesNotMatch(text, /kicks-members-test|members-test\.kicksuiuc\.com|72c6f23a|0x4AAAAAAG0OxJkrJ_vLrfq6/, 'nothing of the test environment');
+});
+
+test('members paths go to the members handlers, never to the static files', async () => {
+  const env = { ASSETS: { fetch() { throw Error('members API must not fall through to assets'); } } };
+  for (const path of ['/api/recruit/form?season=SP27&form=new_player', '/api/recruit/submit', '/api/members/nothing', '/api/recruit/admin/me', '/api/members/admin/me', '/api/members/recovery/state']) {
+    const response = await worker.fetch(new Request(`https://kicksuiuc.com${path}`), env);
+    assert.equal(response.headers.get('X-Robots-Tag'), 'noindex, nofollow', path);
+    assert.equal(response.headers.get('X-Frame-Options'), 'DENY', path);
+    assert.ok(response.status >= 400, `${path}: ${response.status}`);
+  }
 });
 
 test('only exact API path uses existing visit handler (including query strings)', async () => {

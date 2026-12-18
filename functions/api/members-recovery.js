@@ -8,8 +8,9 @@
 // It sits under the recruiting admin path so the recruiting Access app (the one the new
 // address is added to) covers it; handleClaim below answers it.
 //
-// NOT CONNECTED: worker/index.js does not import this file; it runs only behind
-// d1/recruit_local_worker.mjs on this computer, against a local test database.
+// Routed on the live site by worker/members.js and on the test host by
+// d1/members_test_worker.mjs, neither with any stand-in; on this computer the local
+// Worker runs it against a local test database.
 //
 // Closed unless open: both answer 404 exactly like a path that doesn't exist unless the
 // deploy variable MEMBERS_RECOVERY_UNTIL (deps.recoveryUntil locally) names a time ahead

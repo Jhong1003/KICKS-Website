@@ -1,4 +1,6 @@
-// Checks that the live Worker bundle has no application-form server code in it.
+// Checks the live Worker bundle: the members, recruiting and recovery APIs are in it
+// (launch step E, through worker/members.js), and none of the local stand-ins or local
+// tools are.
 //
 //   npm run build && node d1/worker_bundle_check.mjs
 //
@@ -7,8 +9,8 @@
 // no sign-in of any kind in its environment. Then reads esbuild's list
 // of files that went into the bundle (--metafile) and the bundle text itself.
 // wrangler gets only the variables in RECRUIT_ENV_ALLOW (d1/local_guard.mjs).
-// Passes only if none of the recruitment files are inputs and none of their marker
-// strings are in the output, while the live API files (a control) are.
+// Passes only if none of the local-only files are inputs and none of the stand-ins'
+// marker strings are in the output, while the live API files (a control) are.
 //
 // If wrangler asks for a login or the build fails, it stops and says so: an
 // alternative bundler is NOT a substitute for this check.
@@ -23,15 +25,14 @@ const WRANGLER = "node_modules/.bin/wrangler";
 if (!existsSync(WRANGLER)) { console.error("node_modules/.bin/wrangler is missing"); process.exit(2); }
 if (!existsSync("dist")) { console.error("dist/ is missing: run npm run build first"); process.exit(2); }
 
-/** Files that must never be part of the live Worker. */
-export const FORBIDDEN_INPUTS = [/^functions\/api\/recruit\.js$/, /^functions\/api\/recruit-admin\.js$/, /^functions\/api\/members-admin\.js$/, /^functions\/api\/members-recovery\.js$/,
-	/^src\/lib\/application\//, /^src\/lib\/members\//, /^d1\//];
-/** Strings found only in that code. */
-export const FORBIDDEN_TEXT = ["X-Kicks-Recruit", "/api/recruit", "submission_requests", "application_deletions", "standInTurnstile", "kicks-recruit-fp-v1", "recruit_local_worker",
-	"X-Kicks-Members-Admin", "/api/members/admin", "staff_operations", "op_guards", "members.ops",
-	"X-Kicks-Members-Recovery", "/api/members/recovery", "recovery_state", "recovery_operations"];
-/** Live API files that must be there (shows the metafile is the real one). */
-const CONTROL_INPUTS = ["worker/index.js", "functions/api/league.js", "functions/api/finance.js"];
+/** Files that must never be part of the live Worker: local tools, the local and test Workers, the restore tool. */
+export const FORBIDDEN_INPUTS = [/^d1\//, /^src\/lib\/members\/restore\.js$/, /^src\/lib\/members\/test-build\.js$/, /^scripts\//, /^tests\//];
+/** Strings found only in the local stand-ins (made-up sign-in, test Turnstile, recovery opening by cookie). */
+export const FORBIDDEN_TEXT = ["standInTurnstile", "kicks-local-as", "kicks-local-recovery-until", "XXXX.DUMMY.TOKEN.XXXX",
+	"1x0000000000000000000000000000000AA", "@example.test", "members-test.kicksuiuc.com"];
+/** Live API files that must be there (shows the metafile is the real one, and the members APIs are routed). */
+const CONTROL_INPUTS = ["worker/index.js", "worker/members.js", "functions/api/league.js", "functions/api/finance.js",
+	"functions/api/recruit.js", "functions/api/recruit-admin.js", "functions/api/members-admin.js", "functions/api/members-recovery.js"];
 
 const out = mkdtempSync(join(tmpdir(), "kicks-worker-bundle-"));
 let failed = false;
@@ -59,7 +60,7 @@ try {
 	console.log(`Worker bundle (wrangler deploy --dry-run, wrangler.jsonc): ${inputs.length} input files, ${outputs.length} output files`);
 	for (const c of CONTROL_INPUTS) report(inputs.includes(c), `control: ${c} is in the bundle`);
 	const bad = inputs.filter((p) => FORBIDDEN_INPUTS.some((re) => re.test(p)));
-	report(bad.length === 0, `no recruitment files among the inputs${bad.length ? `: ${bad.join(", ")}` : ""}`);
+	report(bad.length === 0, `no local stand-in files among the inputs${bad.length ? `: ${bad.join(", ")}` : ""}`);
 	for (const m of FORBIDDEN_TEXT) report(!text.includes(m), `"${m}" not in the bundle`);
 } finally {
 	rmSync(out, { recursive: true, force: true });
