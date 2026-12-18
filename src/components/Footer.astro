@@ -24,6 +24,8 @@ const onLeaguePage = /^\/league(\/|$)/.test(Astro.url.pathname);
 				© {new Date().getFullYear()} KICKS
 				<span class="k-footer-sep" aria-hidden="true">·</span>
 				<a class="k-footer-link k-footer-link--quiet" href="/app/"><T en="Get the app" ko="앱 설치" /></a>
+				<span class="k-footer-sep" aria-hidden="true">·</span>
+				<a class="k-footer-link k-footer-link--quiet" href="/privacy/"><T en="Privacy" ko="개인정보처리방침" /></a>
 				{onLeaguePage && (
 					<>
 						<span class="k-footer-sep" aria-hidden="true">·</span>
