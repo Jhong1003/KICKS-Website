@@ -1,0 +1,85 @@
+---
+// /privacy — the site's privacy policy. Linked from the footer and named as the privacy
+// policy of the staff Google sign-in (Google Cloud project "kicks-login", consent screen
+// → Branding). Every line states what the code does; change a line only with what it
+// describes (login.js for the sign-in, forms.js PRIVACY for applications).
+import BaseLayout from "../layouts/BaseLayout.astro";
+import T from "../components/T.astro";
+import { CLUB_EMAIL } from "../lib/application/forms.js";
+
+const UPDATED = "2026-12-18";
+const sections = [
+	{
+		en: ["Staff sign-in with Google", [
+			"Only KICKS staff use it. It asks Google for basic sign-in only (your Google account ID and email address), nothing else from your Google account.",
+			"We use them only to check that the address is on this semester's staff list and to keep you signed in.",
+			"We keep the link between your Google account ID and your existing staff record, and a sign-in session for up to 14 days (only a scrambled form of it). We do not keep your name, photo, password or any Google access token.",
+			"Nothing from your Google account is shared, sold or used for advertising. KICKS's use of information received from Google APIs adheres to the Google API Services User Data Policy, including the Limited Use requirements.",
+			"You can sign out at any time, remove KICKS from your Google account's third-party access page, or ask us to remove the link.",
+		]],
+		ko: ["운영진 구글 로그인", [
+			"KICKS 운영진만 씁니다. 구글에는 기본 로그인 정보(구글 계정 ID와 이메일 주소)만 요청하고, 구글 계정의 다른 정보는 요청하지 않습니다.",
+			"이 정보는 그 주소가 이번 학기 운영진 명단에 있는지 확인하고 로그인 상태를 유지하는 데만 씁니다.",
+			"구글 계정 ID와 기존 운영진 기록의 연결, 그리고 최대 14일 동안의 로그인 세션(변환된 값만)을 보관합니다. 이름, 사진, 비밀번호, 구글 접근 토큰은 보관하지 않습니다.",
+			"구글 계정에서 받은 정보는 다른 곳에 제공하거나 팔지 않고 광고에 쓰지 않습니다. KICKS는 Google API에서 받은 정보를 Google API 서비스 사용자 데이터 정책(제한적 사용 요건 포함)에 따라 사용합니다.",
+			"언제든 로그아웃할 수 있고, 구글 계정의 서드파티 액세스 페이지에서 KICKS를 삭제하거나 연결 삭제를 요청할 수 있습니다.",
+		]],
+	},
+	{
+		en: ["Applications", [
+			"Each application form shows its own privacy notice: what it collects, who on the staff can see it, how long it is kept and how to ask for deletion.",
+		]],
+		ko: ["지원서", [
+			"지원서마다 개인정보 안내가 따로 있습니다. 받는 정보, 볼 수 있는 운영진, 보관 기간, 삭제 요청 방법은 그 안내를 따릅니다.",
+		]],
+	},
+	{
+		en: ["Visiting the site", [
+			"Public pages use Google Analytics to count visits, and the site keeps a daily visit count (a number only).",
+			"Match reactions are stored as counts only; which buttons you pressed stays in your own browser.",
+			"The mini games keep the nickname you type and a random browser ID cookie, to show the leaderboard.",
+			"Member benefits record which member opened which coupon and when.",
+		]],
+		ko: ["사이트 방문", [
+			"공개 페이지는 방문 통계를 위해 Google Analytics를 쓰고, 사이트는 하루 방문 수(숫자만)를 기록합니다.",
+			"경기 반응은 개수만 저장하고, 내가 누른 버튼은 내 브라우저에만 남습니다.",
+			"미니 게임은 순위표를 위해 입력한 닉네임과 임의의 브라우저 ID 쿠키를 보관합니다.",
+			"회원 혜택은 어느 회원이 어떤 쿠폰을 언제 열었는지 기록합니다.",
+		]],
+	},
+	{
+		en: ["Where it is stored", ["The site and its data run on Cloudflare."]],
+		ko: ["저장 위치", ["사이트와 데이터는 Cloudflare에서 운영됩니다."]],
+	},
+];
+---
+
+<BaseLayout title="Privacy Policy | KICKS" description="How KICKS handles personal information on kicksuiuc.com, including the staff Google sign-in.">
+	<main class="privacy-page k-page">
+		<h1 class="k-h1"><T en="Privacy Policy" ko="개인정보처리방침" /></h1>
+		<T as="p" class="privacy-meta" en={`KICKS (Korean-Inspired Community for Kicking Sports, UIUC) · Last updated ${UPDATED}`} ko={`KICKS (UIUC 풋살 동아리) · 최종 수정 ${UPDATED}`} />
+		{sections.map((s) => (
+			<section>
+				<h2><T en={s.en[0]} ko={s.ko[0]} /></h2>
+				<ul>
+					{s.en[1].map((line, i) => <T as="li" en={line} ko={s.ko[1][i]} />)}
+				</ul>
+			</section>
+		))}
+		<section>
+			<h2><T en="Contact and requests" ko="문의·삭제 요청" /></h2>
+			<p>
+				<T en="Questions, or a request to see or delete your information:" ko="문의나 내 정보 열람·삭제 요청:" />
+				{" "}<a href={`mailto:${CLUB_EMAIL}`}>{CLUB_EMAIL}</a>
+			</p>
+		</section>
+	</main>
+</BaseLayout>
+
+<style>
+	.privacy-page { max-width: 760px; }
+	.privacy-meta { color: #666; font-size: 0.9rem; }
+	.privacy-page h2 { font-size: 1.15rem; margin: 1.8rem 0 0.6rem; }
+	.privacy-page ul { padding-left: 1.2rem; line-height: 1.65; }
+	.privacy-page li + li { margin-top: 0.4rem; }
+</style>

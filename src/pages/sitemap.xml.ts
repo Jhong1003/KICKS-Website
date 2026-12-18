@@ -22,6 +22,7 @@ const STATIC_PATHS = [
 	"/join/",
 	"/dream-team/",
 	"/app/",
+	"/privacy/",
 ];
 
 export const GET: APIRoute = ({ site }) => {
