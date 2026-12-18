@@ -478,6 +478,9 @@ is its own, apart from the receipt e-mail's.
   owner (enter, fix, 확정), MM (Match 매니저) = manager (enter, fix), anyone else 401;
   `accounts` is not read for session users; the session's address is change_log's `by`
   (a disabled `accounts` row is added for it inside its first write batch, as change_log needs one).
+- Screens: /staff/ shows a 구글 계정으로 로그인 / 로그아웃 box, and the league, finance and
+  recruiting pages add a 구글 계정으로 로그인 link under their sign-in message — only on
+  kicksuiuc.com / www and only while /api/auth/me answers (hidden while the sign-in is off).
 - Tests: `node --test tests/members-login.test.mjs` (Google is a stand-in; tokens are signed
   with a made-up key and checked by the real `jose` code).
 

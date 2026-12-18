@@ -158,6 +158,9 @@ const LOGIN_FILES = [
 	"tests/finance-api.test.mjs",
 	// League records take the session: H/MD owner (확정), MM manager.
 	"functions/api/league.js",
+	// Staff screens offer the own Google sign-in when it is on.
+	"src/pages/admin/index.astro",
+	"src/pages/staff/index.astro",
 	"tests/recruit-records.test.mjs",
 	"tests/receipt-mail.test.mjs",
 	"tests/test_backup_scripts.py",
@@ -268,7 +271,7 @@ test("the recruiting admin page and API: built without the local switch, no stan
 	assert.match(page, /\{!MEMBERS_SERVER_BUILD && \(\s*<Fragment>\s*<div class="ra-local">/, "the made-up sign-in switch only under astro dev");
 	assert.match(page, /noindex analytics=\{false\}/);
 	assert.doesNotMatch(page, /localStorage|sessionStorage|console\.|innerHTML/, "nothing kept in the browser, text set as text");
-	assert.deepEqual([...page.matchAll(/\bfetch\(([^,]+),/g)].map((m) => m[1].trim()), ["API + path", "MEMBERS_API + path"], "its only requests: its own two APIs");
+	assert.deepEqual([...page.matchAll(/\bfetch\(([^,]+),/g)].map((m) => m[1].trim()), ["API + path", '"/api/auth/me"', "MEMBERS_API + path"], "its only requests: its own two APIs and whether the own sign-in is on");
 	assert.match(page, /const API = "\/api\/recruit\/admin\/";/);
 	assert.match(page, /const MEMBERS_API = "\/api\/members\/admin\/";/);
 	assert.match(page, /<script is:inline>/);

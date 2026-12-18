@@ -284,6 +284,22 @@ export function getStaticPaths() {
 	    const box = $("ra-error");
 	    box.hidden = !code;
 	    box.textContent = code ? msgFor(code) : "";
+	    if (code === "signed_out") offerGoogle(box);
+	  }
+	  // The club's own Google sign-in, when switched on and nobody is signed in with it
+	  // (nothing while it is off: /api/auth/me is 404).
+	  async function offerGoogle(box) {
+	    if (!["kicksuiuc.com", "www.kicksuiuc.com"].includes(location.hostname)) return; // the only hosts it runs on
+	    try {
+	      const res = await fetch("/api/auth/me", { credentials: "same-origin" });
+	      if (!res.ok || (await res.json()).signedIn) return;
+	    } catch { return; }
+	    if (box.hidden) return;
+	    const a = document.createElement("a");
+	    a.href = "/auth/login?next=" + encodeURIComponent("/admin/recruitment/");
+	    a.textContent = "구글 계정으로 로그인";
+	    a.style.display = "block";
+	    box.append(a);
 	  }
 	  function selectTab(name) {
 	    for (const b of document.querySelectorAll("[data-tab]")) b.setAttribute("aria-selected", String(b.dataset.tab === name));

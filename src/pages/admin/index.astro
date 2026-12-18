@@ -193,6 +193,22 @@ const matchMinutes = {
 
 	// ---------- reading ----------
 
+	// The club's own Google sign-in, when it is switched on and nobody is signed in with it:
+	// a link under the sign-in message (nothing while it is off: /api/auth/me is 404).
+	async function offerGoogle(node, next) {
+		if (!["kicksuiuc.com", "www.kicksuiuc.com"].includes(location.hostname)) return; // the only hosts it runs on
+		try {
+			const res = await fetch("/api/auth/me", { credentials: "same-origin" });
+			if (!res.ok || (await res.json()).signedIn) return;
+		} catch { return; }
+		const a = document.createElement("a");
+		a.href = `/auth/login?next=${encodeURIComponent(next)}`;
+		a.textContent = "구글 계정으로 로그인";
+		a.style.display = "block";
+		a.style.marginTop = "8px";
+		node.append(a);
+	}
+
 	function showError(text) {
 		$("adm-error").textContent = text;
 		$("adm-error").hidden = false;
@@ -205,6 +221,7 @@ const matchMinutes = {
 			showError(e.message === "sign_in"
 				? "운영진 계정으로 로그인해야 볼 수 있어요. 계정이 없으면 회장에게 이메일을 알려 주세요."
 				: "서버에 연결하지 못했어요. 잠시 후 새로고침해 주세요.");
+			if (e.message === "sign_in") offerGoogle($("adm-error"), "/admin/");
 			return;
 		}
 		$("adm-me").textContent = `운영진 전용 · ${me.name || me.email} (${me.role === "owner" ? "회장" : "매니저"})`;
