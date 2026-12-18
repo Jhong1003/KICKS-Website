@@ -1,13 +1,13 @@
 ---
 // Staff tools in one place, linked from the footer ("운영진"). Each tool keeps
-// its own unlock (match-log code, staff key, Access sign-in for /admin/finance). The team-balance pages (/rate)
+// its own unlock (Access sign-in for /admin and /admin/finance, staff key). The older
+// match log (/match-log/, /match-log/import/) is no longer listed but still works by address. The team-balance pages (/rate)
 // are owner-only and deliberately not listed here.
 import BaseLayout from "../../layouts/BaseLayout.astro";
 import T from "../../components/T.astro";
 
 const tools = [
-	{ href: "/match-log/", en: "Match log", ko: "경기 기록", den: "At the field: kick-off, 12-minute clock, goals and assists. Send the day's log on KakaoTalk when done.", dko: "경기장에서 폰으로 기록해요. 킥오프, 12분 타이머, 골·도움 입력, 끝나면 카톡으로 보내기." },
-	{ href: "/match-log/import/", en: "Import a match log", ko: "경기 기록 정리", den: "Paste the code a manager sent to see the day's summary and copy it into the Sheet.", dko: "매니저가 보낸 기록 코드를 붙여넣으면 경기 요약이 나오고, 구글 시트에 바로 붙일 수 있어요." },
+	{ href: "/admin/", en: "League records", ko: "경기 기록", den: "Match days: clock, goals and assists, attendance, then the week's sign-off. Saved as you go. Sign in with the email on the league staff list.", dko: "경기 날 시계, 골·도움, 출석을 입력하고 주마다 확정해요. 입력하는 대로 바로 저장돼요. 리그 운영진 명단에 있는 이메일로 로그인해요." },
 	{ href: "/admin/finance/", en: "Club money", ko: "회계", den: "The semester ledger, dues, reimbursements and SORF. Sign in with the email on the finance list.", dko: "학기 장부, 회비, 정산, SORF를 관리해요. 회계 명단에 있는 이메일로 로그인해요." },
 	{ href: "/benefits/admin/", en: "Benefit usage", ko: "혜택 사용 기록", den: "Who opened which partner coupon, and when.", dko: "누가 언제 어떤 파트너 쿠폰을 열었는지 볼 수 있어요." },
 ];

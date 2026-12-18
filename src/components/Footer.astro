@@ -1,9 +1,9 @@
 ---
 import T from "./T.astro";
 
-// The managers' match log (/match-log) is linked only from the league pages'
-// footer: small, out of the members' way, and still one tap from the site.
-// (It moves into the admin page later.)
+// The managers' league entry screen (/admin/, behind Access) is linked only from
+// the league pages' footer: small, out of the members' way, and still one tap from
+// the site. The older match log (/match-log/) stays reachable by its address only.
 const onLeaguePage = /^\/league(\/|$)/.test(Astro.url.pathname);
 ---
 
@@ -27,7 +27,7 @@ const onLeaguePage = /^\/league(\/|$)/.test(Astro.url.pathname);
 				{onLeaguePage && (
 					<>
 						<span class="k-footer-sep" aria-hidden="true">·</span>
-						<a class="k-footer-link k-footer-link--quiet" href="/match-log/" rel="nofollow"><T en="Manager" ko="매니저" /></a>
+						<a class="k-footer-link k-footer-link--quiet" href="/admin/" rel="nofollow"><T en="Manager" ko="매니저" /></a>
 					</>
 				)}
 			</span>
