@@ -28,11 +28,9 @@ test("guard: the committed config passes as it is: test values filled in, none o
 	const c = config();
 	assert.deepEqual(remoteTestProblems(c, live), []);
 	assert.notEqual(c.d1_databases[0].database_id, PLACEHOLDER_ID);
-	assert.equal(c.vars.ACCESS_TEAM_DOMAIN, live.vars.ACCESS_TEAM_DOMAIN, "the club's one Access team");
-	const auds = ["STAFF_ACCESS_AUD", "RECRUIT_ACCESS_AUD", "RECOVERY_ACCESS_AUD"].map((k) => c.vars[k]);
-	for (const a of auds) assert.match(a, /^[0-9a-f]{64}$/);
-	assert.equal(new Set(auds).size, 3, "three different test apps");
-	for (const a of auds) assert.ok(!Object.values(live.vars).includes(a), "not a live app's audience");
+	// No Cloudflare Access in front of the test host any more: staff sign in with Google only.
+	for (const k of ["ACCESS_TEAM_DOMAIN", "STAFF_ACCESS_AUD", "RECRUIT_ACCESS_AUD", "RECOVERY_ACCESS_AUD"]) assert.equal(c.vars[k], undefined, k);
+	assert.match(c.vars.GOOGLE_CLIENT_ID, /^\d+-[a-z0-9]+\.apps\.googleusercontent\.com$/);
 	assert.match(c.vars.TURNSTILE_SITEKEY, /^0x[0-9A-Za-z_-]+$/, "a real site key, not the always-passing test key");
 	const placeholder = config();
 	placeholder.d1_databases[0].database_id = PLACEHOLDER_ID;
@@ -166,24 +164,27 @@ const at = (path, init = {}) => new Request(`https://${TEST_HOST}${path}`, init)
 test("test Worker: other hosts and other pages are not served", async () => {
 	assert.equal((await route(new Request("https://kicksuiuc.com/admin/recovery/"), env())).status, 404);
 	assert.equal((await route(new Request("https://kicks-members-test.example.workers.dev/"), env())).status, 404);
-	for (const p of ["/", "/league/", "/players/", "/admin/", "/admin/finance/", "/rate/admin/", "/benefits/admin/", "/api/league/me", "/api/finance/x", "/api/perks/x"]) {
+	for (const p of ["/", "/league/", "/players/", "/admin/", "/admin/finance/", "/admin/recovery/", "/rate/admin/", "/benefits/admin/", "/api/league/me", "/api/finance/x", "/api/perks/x"]) {
 		assert.equal((await route(at(p), env())).status, 404, p);
 	}
-	for (const p of ["/admin/recruitment/", "/admin/recovery/", "/apply-preview/new-player/", "/_astro/x.Ab12.js", "/favicon.svg", "/404.html"]) {
+	for (const p of ["/admin/recruitment/", "/apply-preview/new-player/", "/_astro/x.Ab12.js", "/favicon.svg", "/404.html"]) {
 		assert.equal(await (await route(at(p), env())).text(), `asset ${p}`, p);
 	}
-	assert.equal((await route(at("/admin/recovery/", { method: "POST" }), env())).status, 405);
+	assert.equal((await route(at("/admin/recruitment/", { method: "POST" }), env())).status, 405);
 });
 
-test("test Worker: no stand-in sign-in, no stand-in Turnstile, recovery closed without the deploy variable", async () => {
+test("test Worker: no stand-in sign-in, no stand-in Turnstile, no web recovery whatever is set", async () => {
 	const cookie = { Cookie: `kicks-local-as=H; kicks-local-recovery-until=${new Date(Date.now() + 3600e3).toISOString()}` };
 	for (const p of ["/api/recruit/admin/me", "/api/members/admin/me", "/api/recruit/admin/whoami"]) {
 		const res = await route(at(p, { headers: cookie }), env());
 		assert.ok([401, 403, 503].includes(res.status), `${p} answered ${res.status}`);
 		assert.doesNotMatch(await res.text(), /h@example\.test/);
 	}
-	// Closed: the recovery API answers like a missing path, whatever the cookie says.
-	assert.equal((await route(at("/api/members/recovery/state", { headers: cookie }), env())).status, 404);
+	// No web recovery, as on the live site: missing paths, whatever the cookie or the deploy variable says.
+	const open = env({ MEMBERS_RECOVERY_UNTIL: new Date(Date.now() + 3600e3).toISOString() });
+	for (const p of ["/api/members/recovery/state", "/api/recruit/admin/claim", "/admin/recovery/"]) {
+		assert.equal((await route(at(p, { headers: cookie }), open)).status, 404, p);
+	}
 	// No TURNSTILE_SECRET: nothing is accepted (and the stand-in token means nothing).
 	const submit = await route(at("/api/recruit/submit", {
 		method: "POST",
@@ -200,7 +201,7 @@ test("test Worker: an Access team domain that is not Cloudflare Access closes th
 		const res = await route(at(p), env({ ACCESS_TEAM_DOMAIN: "https://keys.example.test" }));
 		assert.equal(res.status, 503, p);
 	}
-	assert.equal((await route(at("/admin/recovery/"), env({ ACCESS_TEAM_DOMAIN: "https://keys.example.test" }))).status, 200);
+	assert.equal((await route(at("/admin/recruitment/"), env({ ACCESS_TEAM_DOMAIN: "https://keys.example.test" }))).status, 200);
 });
 
 test("test Worker: every answer is noindex and not framed", async () => {

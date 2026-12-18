@@ -1,26 +1,26 @@
 // The members TEST environment's Worker (wrangler.members-test-remote.jsonc), at
 // members-test.kicksuiuc.com only. It serves the recruiting and members APIs and the
-// test build of the dev-only screens (astro.members-test.config.mjs), and nothing else.
+// test build of the application and recruiting screens (astro.members-test.config.mjs),
+// and nothing else.
 //
-// Unlike the local Worker (d1/recruit_local_worker.mjs) it has NO stand-ins: sign-in is
-// the real Cloudflare Access token checked by each handler against its own app's
-// audience, Turnstile is the real Siteverify with the TURNSTILE_SECRET secret (none set =
-// nothing is accepted), and the recovery path opens only through the deploy variable
-// MEMBERS_RECOVERY_UNTIL. No cookie or header chooses who is signed in or opens anything.
-// The staff Google sign-in (functions/api/auth.js) runs here too, on the test host only,
-// with the test Worker's own GOOGLE_CLIENT_SECRET and LOGIN_LIMIT; like on the live site it
-// is off (404) unless GOOGLE_CLIENT_ID and the secret are both set.
+// Unlike the local Worker (d1/recruit_local_worker.mjs) it has NO stand-ins. There is no
+// Cloudflare Access in front of it any more: staff sign in with Google
+// (functions/api/auth.js, on the test host only, with the test Worker's own
+// GOOGLE_CLIENT_SECRET and LOGIN_LIMIT; off (404) unless GOOGLE_CLIENT_ID and the secret
+// are both set), and without that session every staff API refuses. Turnstile is the real
+// Siteverify with the TURNSTILE_SECRET secret (none set = nothing is accepted). Like the
+// live site it has no web recovery (/admin/recovery/, /api/members/recovery/*,
+// /api/recruit/admin/claim are 404). No cookie or header chooses who is signed in.
 // tests/members-test-env.test.mjs checks that.
 import { handleRecruit, makeSiteverify } from "../functions/api/recruit.js";
 import { receiptAfterSaved } from "../src/lib/application/receipt-mail.js";
 import { handleRecruitAdmin } from "../functions/api/recruit-admin.js";
 import { handleMembersAdmin, handleWhoami } from "../functions/api/members-admin.js";
-import { handleClaim, handleMembersRecovery } from "../functions/api/members-recovery.js";
 import { handleAuth, isAuthPath } from "../functions/api/auth.js";
 
 export const TEST_HOST = "members-test.kicksuiuc.com";
 /** The pages of the test build that are served; everything else is not here. */
-const PAGES = ["/apply-preview/", "/admin/recruitment/", "/admin/recovery/"];
+const PAGES = ["/apply-preview/", "/admin/recruitment/"];
 /** Files the pages load (scripts, styles, fonts, images, the 404 page). */
 const FILES = /^\/(_astro\/[\w.-]+|[\w.-]+\.(css|js|woff2?|svg|png|webp|jpg|ico|webmanifest)|404\.html)$/;
 
@@ -51,8 +51,8 @@ export async function route(request, env, ctx) {
 		return new Response(JSON.stringify({ ok: false, code: "unavailable" }), { status: 503, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 	}
 	if (p.startsWith("/api/members/admin/")) return handleMembersAdmin(request, env);
-	if (p.startsWith("/api/members/recovery/")) return handleMembersRecovery(request, env);
-	if (p === "/api/recruit/admin/claim") return handleClaim(request, env);
+	// No web recovery here, as on the live site: /api/members/recovery/* falls through to 404
+	// below and /api/recruit/admin/claim is not a recruiting admin route.
 	if (p === "/api/recruit/admin/whoami") return handleWhoami(request, env);
 	if (p.startsWith("/api/recruit/admin/")) return handleRecruitAdmin(request, env);
 	if (p.startsWith("/api/recruit/")) return handleRecruit(request, env, { verifyTurnstile: turnstile(env), afterSaved: receiptAfterSaved(env, ctx) });

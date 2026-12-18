@@ -499,8 +499,8 @@ tool's own writes and `recovery_state`, so it finishes a stopped first-president
 `clear-flag --current-season` (clears needs_recovery_since only while that semester has a
 usable president). Files only outside the repo, never overwritten;
 every statement guarded on its own, audit actor `setup`, ids only. The web recovery below
-(page, API, claim) is kept for the local and test sites only, until the test environment
-moves to the own sign-in.
+(page, API, claim) is kept for the local site only; the test site dropped it with its
+Access apps (2026-12-18).
 
 - Tables [migrations-members/0007_recovery.sql](migrations-members/0007_recovery.sql)
   (0001–0005 unchanged; 0006 is kept for the receipt e-mail): `recovery_state` (one row:
@@ -550,21 +550,30 @@ moves to the own sign-in.
 
 ### Members test environment
 
-A test environment at `members-test.kicksuiuc.com`: the test D1, five test Access apps
-(staff, recruiting, recovery, and stand-ins for the league and finance apps), a Turnstile
-widget and the test Worker, all on that host only, made-up data only. Nothing here
+A test environment at `members-test.kicksuiuc.com`: the test D1, a Turnstile widget and
+the test Worker, all on that host only, made-up data only. Its Cloudflare Access apps were
+removed on 2026-12-18 (settings recorded outside the repo): staff sign in with Google only
+(the test Worker's own client secret and LOGIN_LIMIT), and there is no web recovery, as on
+the live site. Nothing here
 changes the live site — Workers Builds deploys only wrangler.jsonc.
 
 - [wrangler.members-test-remote.jsonc](wrangler.members-test-remote.jsonc): Worker
   `kicks-members-test`, one test database `kicks-members-test` (`MEMBERS_DB`), the custom domain above, the test build as static files,
   `workers_dev` / `preview_urls` off, no `keep_vars`. The test resources' ids, the
-  club's Access team, the three test audiences and the public site key are in the file
-  (none is a secret); `TURNSTILE_SECRET` only through `wrangler
-  secret put`; `MEMBERS_RECOVERY_UNTIL` never in the file (one deploy's `--var`).
-- [d1/members_test_worker.mjs](d1/members_test_worker.mjs): the recruiting, members and
-  recovery APIs and the test screens on that host only, everything else 404, every answer
-  noindex. **No stand-ins**: real Access tokens, real Siteverify (no secret = nothing
-  accepted), recovery closed unless the deploy variable is set.
+  public site key and the Google client id are in the file (none is a secret); no Access
+  team or audiences; `TURNSTILE_SECRET` and `GOOGLE_CLIENT_SECRET` only through `wrangler
+  secret put`.
+- [d1/members_test_worker.mjs](d1/members_test_worker.mjs): the Google sign-in, the
+  recruiting and members APIs and the test screens on that host only, everything else 404
+  (web recovery included), every answer noindex. **No stand-ins**: real Google sign-in,
+  real Siteverify (no secret = nothing accepted).
+- Security checks against the deployed test host: `node d1/login_probe.mjs [--rate]
+  [--live-off]` (from outside: sign-in redirect and cookies, open redirects, forged
+  callbacks and cookies, logout CSRF, staff APIs closed without a session; no database
+  writes) and `node d1/login_session_probe.mjs` (made-up `@example.test` staff get
+  sessions written into the test database, then each role's reads, refused writes,
+  tampered/expired cookies and logout are checked; its `probe-` rows are removed at the
+  end). Both print status codes and check names only.
 - [d1/remote_test_guard.mjs](d1/remote_test_guard.mjs) (run first, `--built` before a
   deploy): stops on the live Worker name, a live database name or id, a live host, a live
   Access audience, any other binding, workers.dev or previews, the recovery opening in the
