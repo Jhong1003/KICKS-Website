@@ -717,3 +717,17 @@ test("signing in again in the same browser ends the session that browser had", a
 	assert.equal(refused.status, 403);
 	assert.equal((await me(e, fresh)).memberId, idOf("mm"));
 });
+
+test("a refusal after Google's answer leaves one log line with only its code", async () => {
+	const db = await staffDb();
+	const e = env(db);
+	const lines = [];
+	const warn = console.warn;
+	console.warn = (...a) => lines.push(a.join(" "));
+	try {
+		await signIn(e, { sub: "9101", email: "stranger@example.test" });
+		await signIn(e, { sub: "9102", email: mail("h"), email_verified: false });
+	} finally { console.warn = warn; }
+	assert.deepEqual(lines, ["kicks-login refused stage=roster status=0 code=not_staff", "kicks-login refused stage=claims status=0 code=unverified_email"]);
+	assert.doesNotMatch(lines.join("\n"), /example\.test|9101|9102/, "no address, no account id");
+});

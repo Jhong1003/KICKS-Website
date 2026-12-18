@@ -12,7 +12,7 @@
 //   POST /auth/logout               → { ok: true } and the cookie cleared
 //   GET  /api/auth/me               → { ok, signedIn, memberId?, name?, season?, roles? }
 import {
-	loginEnabled, startLogin, readAttempt, googleIdentity, openSession, signedInMember, endSession,
+	loginEnabled, logRefusal, startLogin, readAttempt, googleIdentity, openSession, signedInMember, endSession,
 	cookieValue, clearCookie, sessionCookie, randomToken, sha256hex, rows, LOGIN_COOKIE, SESSION_COOKIE,
 } from "../../src/lib/members/login.js";
 import { loadActorById } from "../../src/lib/members/authz.js";
@@ -104,7 +104,7 @@ export async function handleAuth(request, env, deps = {}) {
 		} catch {
 			return errorPage("unavailable", 503);
 		}
-		if (opened.error) return errorPage(opened.error, 403);
+		if (opened.error) { logRefusal("roster", 0, opened.error); return errorPage(opened.error, 403); }
 		const headers = new Headers({ ...BASE, Location: attempt.next });
 		headers.append("Set-Cookie", clearCookie(LOGIN_COOKIE));
 		headers.append("Set-Cookie", sessionCookie(raw));

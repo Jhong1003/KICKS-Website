@@ -129,7 +129,7 @@ export async function verifyGoogleIdToken(idToken, clientId, keys) {
  * Worker logs: the stage, the HTTP status and a short code. Only [A-Za-z0-9_ ] is kept and at
  * most 60 characters, so nothing from the token, the code or a person can end up there.
  */
-function logRefusal(stage, status, code) {
+export function logRefusal(stage, status, code) {
 	const safe = String(code ?? "").replace(/[^A-Za-z0-9_ ]/g, "").slice(0, 60);
 	console.warn(`kicks-login refused stage=${stage} status=${Number(status) || 0} code=${safe || "none"}`);
 }
@@ -176,9 +176,9 @@ export async function googleIdentity({ code, attempt, origin, env, deps = {} }) 
 	if (!payload || !sameText(payload.nonce, attempt.nonce)) { logRefusal("nonce", 0, "mismatch"); return { error: "google_refused" }; }
 	if (payload.azp != null && payload.azp !== env.GOOGLE_CLIENT_ID) { logRefusal("azp", 0, "mismatch"); return { error: "google_refused" }; }
 	if (typeof payload.sub !== "string" || !/^[0-9A-Za-z_-]{1,255}$/.test(payload.sub)) { logRefusal("sub", 0, "shape"); return { error: "google_refused" }; }
-	if (payload.email_verified !== true) return { error: "unverified_email" };
+	if (payload.email_verified !== true) { logRefusal("claims", 0, "unverified_email"); return { error: "unverified_email" }; }
 	const email = normalizeEmail(payload.email);
-	if (!email) return { error: "unverified_email" };
+	if (!email) { logRefusal("claims", 0, "no_email"); return { error: "unverified_email" }; }
 	return { sub: payload.sub, email, authoritative: googleOwnsAddress(email, payload.hd) };
 }
 
