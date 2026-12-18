@@ -31,12 +31,9 @@ test('existing Worker, assets, URLs and actual D1 binding configuration', () => 
   }]);
 });
 
-test('members: the live Access audiences, semester, Turnstile site key and submit limit; never the secret or the recovery opening', () => {
+test('members: no Access team or audience (Google sign-in only), semester, Turnstile site key and submit limit; never the secret or the recovery opening', () => {
   const v = config.vars;
-  assert.equal(v.ACCESS_TEAM_DOMAIN, 'https://rapid-thunder-4c50.cloudflareaccess.com');
-  const auds = [v.ACCESS_AUD, v.FINANCE_ACCESS_AUD, v.STAFF_ACCESS_AUD, v.RECRUIT_ACCESS_AUD, v.RECOVERY_ACCESS_AUD];
-  for (const a of auds) assert.match(a, /^[0-9a-f]{64}$/);
-  assert.equal(new Set(auds).size, auds.length, 'every Access app has its own audience');
+  assert.deepEqual(Object.keys(v).filter((k) => /ACCESS/.test(k)), [], 'no API accepts an Access token');
   assert.equal(v.KICKS_CURRENT_SEASON, 'SP27');
   assert.equal(v.TURNSTILE_SITEKEY, '0x4AAAAAAG1k_JLoQwfkr6K1');
   // The Google sign-in's public client id (one OAuth client, both hosts' callbacks registered).
