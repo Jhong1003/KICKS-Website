@@ -166,7 +166,8 @@ async function toReview(page, form) {
 const submit = (page) => page.locator("[data-submit]").click();
 async function received(page) {
 	await page.waitForSelector('[data-step="done"]:not([hidden])');
-	return (await page.locator("[data-reference]").innerText()).trim();
+	assert.ok(!/SP27-[0-9A-Z]{4}-[0-9A-Z]{4}/.test(await page.locator('[data-step="done"]').innerText()), "no reference number on the screen");
+	return sql("SELECT reference FROM submissions ORDER BY submitted_at DESC, rowid DESC LIMIT 1")[0].reference;
 }
 const sendMsg = (page) => page.locator("[data-send-msg]:not([hidden])").innerText();
 const REF = /^SP27-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/;
@@ -193,7 +194,7 @@ try {
 		await page.screenshot({ path: `${SHOTS}/${form}-receipt.png`, fullPage: true });
 		await context.close();
 	}
-	ok("each form: loaded from the local server, submitted, reference shown, one row each, answers cleared");
+	ok("each form: loaded from the local server, submitted, no reference number shown, one row each, answers cleared");
 
 	// ── Two quick presses ──────────────────────────────────────────────────────
 	{

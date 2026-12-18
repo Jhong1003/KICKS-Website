@@ -637,7 +637,7 @@ message); /join links these forms.
   answer, a timeout or a 5xx; a new key after any change to the answers, version or rev;
   one request at a time), `classify` (what each server answer means), `carryAcross`
   (answers kept by id and type when the form is drawn again).
-- ApplicationForm.astro on submit: 200 → reference; connection trouble → "press submit
+- ApplicationForm.astro on submit: 200 → the received screen (the reference number stays on the server, for resends and staff; applicants aren't shown it); connection trouble → "press submit
   again" (same request); Turnstile failed → new token, same key; 409 settings_changed →
   the form reloaded and drawn again with the answers kept where they fit, a notice, and
   back to the first question needing attention; closed → the closed message; 422 → the

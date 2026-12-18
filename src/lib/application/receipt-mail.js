@@ -78,19 +78,21 @@ export function encodeHeader(text) {
 /** The receipt's subject and text (Korean, then English): the semester and the kind of form only. Exported for tests. */
 export function receiptText({ season, form }) {
 	const label = FORM_LABEL[form] ?? { ko: "지원서", en: "application" };
-	const subject = `[KICKS] ${season} 지원서 접수 확인 / Application received`;
+	const subject = `[KICKS] ${season} 지원서 잘 받았어요 / Got your application`;
 	const body = [
-		`KICKS ${season} ${label.ko} 지원서가 접수되었습니다.`,
+		"안녕하세요, KICKS예요!",
 		"",
-		"이 메일은 접수 확인용으로 한 번만 보내집니다. 인터뷰, 오픈필드 등 이후 일정은 카카오톡 또는 이메일로 따로 안내해 드립니다.",
+		`${season} ${label.ko} 지원서 잘 받았어요. 지원해 줘서 고마워요.`,
+		"인터뷰나 오픈필드 같은 다음 일정은 카카오톡이나 이메일로 따로 알려 줄게요.",
 		"",
 		"---",
 		"",
-		`Your KICKS ${season} ${label.en} application has been received.`,
+		"Hi from KICKS!",
 		"",
-		"This one-time e-mail only confirms that we received it. We will contact you separately by KakaoTalk or e-mail about next steps such as interviews and the Open Field.",
+		`We got your ${season} ${label.en} application. Thanks for applying!`,
+		"We'll send you details about next steps, like interviews or the Open Field, by KakaoTalk or e-mail.",
 		"",
-		"KICKS (Korean-Inspired Community for Kicking Sports), UIUC",
+		"KICKS",
 	].join("\r\n");
 	return { subject, body };
 }

@@ -384,7 +384,7 @@ test("V01 privacy notice: both languages, one short line on screen, the decided 
 	assert.match(details("en"), /select KICKS players and managers/, "en: what it is used for");
 	assert.equal(CLUB_EMAIL, "kicks.uiuc@gmail.com");
 	assert.match(details("ko"), /접수 확인 메일.*Google/, "ko: the receipt e-mail goes through Google");
-	assert.match(details("en"), /Receipt email.*Google/, "en: the receipt e-mail goes through Google");
+	assert.match(details("en"), /Confirmation email.*Google/, "en: the receipt e-mail goes through Google");
 	// Korean sentences name the board as 임원진(Executive Board), never the English alone.
 	assert.match(RETURNING_OPINION_NOTE.ko, /임원진\(Executive Board\)/);
 	assert.ok(UI.sensitiveHelp.en.includes("UIN") && UI.sensitiveHelp.ko.includes("UIN"));

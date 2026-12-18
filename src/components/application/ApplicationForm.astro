@@ -9,7 +9,7 @@
 //     answers, the same request again after a lost answer, Turnstile token);
 //   * under plain `astro dev` there is no such API: it falls back to the built-in
 //     forms (definitionFromForm), the recruiting states come from the URL, and
-//     "submit" only shows the LOCAL-TEST receipt, as the Application A preview did.
+//     "submit" only shows the local-preview receipt, as the Application A preview did.
 // The form has method="dialog" and no action, stays hidden until its script runs,
 // every button is type="button". Nothing is written to localStorage, sessionStorage,
 // IndexedDB, cookies or the URL; answers live in the inputs (and, while being sent,
@@ -115,7 +115,6 @@ const steps = [
 
 		<section class="app-step" data-step="done" hidden>
 			<h2 class="k-h2 app-step-title" tabindex="-1"><T en={UI.received.en} ko={UI.received.ko} /></h2>
-			<p class="app-ref"><T en={UI.reference.en} ko={UI.reference.ko} />: <strong data-reference></strong></p>
 			<T as="p" en={UI.after.en} ko={UI.after.ko} />
 			{allowPreview && <div data-local-receipt hidden><T as="p" class="app-note app-note--box" en={UI.localReceipt.en} ko={UI.localReceipt.ko} /></div>}
 			<div class="app-nav">
@@ -475,9 +474,9 @@ const steps = [
 			dirty = false;
 			refresh();
 		}
-		function received(reference: string, local: boolean) {
+		// The reference number stays on the server (resends, staff screens): applicants aren't shown it.
+		function received(local: boolean) {
 			resetAll();
-			form.querySelector<HTMLElement>("[data-reference]")!.textContent = reference;
 			const localNote = form.querySelector<HTMLElement>("[data-local-receipt]");
 			if (localNote) localNote.hidden = !local;
 			goTo("done");
@@ -519,7 +518,7 @@ const steps = [
 			}
 			if (mode === "preview") {
 				// Nothing to send: the preview stops here. The answers go with the reset.
-				return received("LOCAL-TEST", true);
+				return received(true);
 			}
 			if (!token) {
 				say(sendMsg, UI.verifyNeeded);
@@ -534,7 +533,7 @@ const steps = [
 				setBusy(false);
 			}
 			if (outcome.type === "busy") return;
-			if (outcome.type === "received") return received(outcome.reference, false);
+			if (outcome.type === "received") return received(false);
 			resetVerify(); // a token is used once: get a fresh one for the next try
 			if (outcome.type === "retry") return say(sendMsg, UI.sendFailed);
 			if (outcome.type === "turnstile") return say(sendMsg, UI.verifyFailed);
@@ -608,7 +607,6 @@ const steps = [
 	.app-send-msg { padding: 12px 14px; border: 2px solid #b3261e; background: #fff; }
 	.app :global(.app-notice p), .app :global(.app-send-msg p) { margin: 0; line-height: 1.6; }
 	.app-verify { display: grid; gap: 8px; }
-	.app-ref { margin: 0; font-size: 1.05rem; }
 	/* The review is built by the script, so these need :global (no scoped attribute). */
 	.app :global(.app-review-section) { display: grid; gap: 10px; padding: 16px 0; border-top: 1px solid var(--k-line); }
 	.app :global(.app-review-head) { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
