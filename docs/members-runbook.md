@@ -70,6 +70,17 @@ node d1/members_runbook.mjs check --season FA27
 나온 SELECT를 실행해서 `usable_presidents`가 1 이상일 때만 바꿔요. 0이면 운영진 화면에서 다음 학기 회장
 역할을 먼저 주거나(회장은 바로 다음 학기 역할을 미리 줄 수 있어요), 2번을 그 학기로 실행해요.
 
+## 5. 구글 로그인 전부 끊기 (Ending every Google session)
+
+쿠키를 도둑맞았거나 이상한 로그인이 의심될 때 씁니다. 시크릿을 빼서 로그인을 끄기만 하면 세션 기록은 그대로 남아요. 그래서 시크릿을 다시 넣으면 만료되지 않은 예전 쿠키가 다시 통해요. 세션까지 끝내려면 아래를 실행하세요(운영 DB, 회장 컴퓨터에서).
+
+```sh
+npx wrangler d1 execute kicks-members --remote --command "UPDATE login_sessions SET ended_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE ended_at IS NULL"
+```
+
+- 모두 다음 요청부터 로그아웃돼요. 각자 구글로 다시 로그인하면 돼요(연결 기록은 그대로).
+- 시크릿이 샜다고 의심되면, 구글 콘솔에서 새 시크릿을 만들어 Worker에 넣고 옛 시크릿은 지워 주세요. 그 다음 이 명령을 실행해 주세요.
+
 ## 주의
 
 - 같은 파일을 두 번 실행하면 첫 줄에서 멈춰요(아무것도 안 바뀜). 다시 하려면 새 폴더로 새 파일을 만들어요.

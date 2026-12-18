@@ -28,7 +28,9 @@ export const REMOTE_TARGET = Object.freeze({
 	out: "dist-members-test",
 });
 const KEYS = new Set(["$schema", "name", "main", "compatibility_date", "workers_dev", "preview_urls", "routes", "assets", "vars", "d1_databases", "ratelimits"]);
-const VARS = new Set(["ACCESS_TEAM_DOMAIN", "STAFF_ACCESS_AUD", "RECRUIT_ACCESS_AUD", "RECOVERY_ACCESS_AUD", "KICKS_CURRENT_SEASON", "TURNSTILE_SITEKEY", "GOOGLE_CLIENT_ID"]);
+// No Access team or audience: the test host is Google sign-in only, so an Access token must
+// never count there (the handlers would still accept one if these were set).
+const VARS = new Set(["KICKS_CURRENT_SEASON", "TURNSTILE_SITEKEY", "GOOGLE_CLIENT_ID"]);
 const LIVE_HOSTS = ["kicksuiuc.com", "www.kicksuiuc.com"];
 /** Text that only the local Worker's stand-ins use; none of it may be in the test build. */
 export const STAND_IN_MARKERS = ["kicks-local-as", "kicks-local-recovery-until", "XXXX.DUMMY.TOKEN.XXXX"];

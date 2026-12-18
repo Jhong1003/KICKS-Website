@@ -98,7 +98,9 @@ export async function handleAuth(request, env, deps = {}) {
 		const raw = randomToken();
 		let opened;
 		try {
-			opened = await openSession(db, { ...who, season: env.KICKS_CURRENT_SEASON, sessionHash: await sha256hex(raw), now, writeId: `login-${randomToken().slice(0, 22)}` });
+			const old = cookieValue(request, SESSION_COOKIE);
+			opened = await openSession(db, { ...who, season: env.KICKS_CURRENT_SEASON, sessionHash: await sha256hex(raw), now, writeId: `login-${randomToken().slice(0, 22)}`,
+				replaces: typeof old === "string" && old ? await sha256hex(old) : null });
 		} catch {
 			return errorPage("unavailable", 503);
 		}
