@@ -441,8 +441,9 @@ keeps the original `done_at`/`done_by` and records the reapply in the audit log)
 
 ### Staff sign-in with Google (own sign-in, step 1)
 
-The club's own staff sign-in, meant to replace Cloudflare Access later. Step 1 runs
-alongside Access and **nothing uses it yet**: every staff API still needs Access. Off (404)
+The club's own staff sign-in, meant to replace Cloudflare Access later. **On since
+2026-12-18 on the live site, with every Access app still in front** of its own paths, so
+those still ask for Access first. Off (404)
 unless `GOOGLE_CLIENT_ID` (var), `GOOGLE_CLIENT_SECRET` (Worker secret, never in the repo)
 and `MEMBERS_DB` are set, and only on kicksuiuc.com / www. The Google Cloud project for it
 is its own, apart from the receipt e-mail's.
