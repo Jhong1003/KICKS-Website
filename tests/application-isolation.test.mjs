@@ -99,6 +99,8 @@ const TEST_ENV_FILES = [
 	"wrangler.members-test-remote.jsonc",
 	"d1/members_test_worker.mjs",
 	"d1/remote_test_guard.mjs",
+	"d1/login_probe.mjs",
+	"d1/login_session_probe.mjs",
 	"astro.members-test.config.mjs",
 	"src/lib/members/test-build.js",
 	"src/pages/apply-preview/[form].astro",
@@ -260,7 +262,7 @@ test("the live members routes: same order as the test Worker, real Access and Si
 	const live = read("worker/members.js");
 	const order = (src) => [...src.matchAll(/^\s*if \(p(?: === "[^"]+"|\.startsWith\("[^"]+"\))\) return (handle\w+)\(/gm)].map((m) => m[0].trim());
 	const test = read("d1/members_test_worker.mjs");
-	// The live site has no web recovery (d1/members_runbook.mjs instead); the test Worker still does.
+	// Neither has web recovery (d1/members_runbook.mjs instead); the filter only guards against it coming back on one side.
 	const noRecovery = (l) => !l.includes('"/api/")') && !l.includes("/api/members/recovery/") && !l.includes("/api/recruit/admin/claim");
 	assert.deepEqual(order(live), order(test).filter(noRecovery), "same routes, same order, same handlers");
 	assert.doesNotMatch(live, /members-recovery|handleClaim|handleMembersRecovery/, "no web recovery on the live site");
