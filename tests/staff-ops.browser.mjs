@@ -255,6 +255,95 @@ try {
 	}
 	ok("an offboard still answered (with the Access reminder) when the semester is switched while it is on its way");
 
+	// ── Staff app sign-in missing or expired ───────────────────────────────────────
+	// Cloudflare Access answers a request without that app's sign-in with a redirect to its
+	// login page; the page must say so and keep the tab, never hide it or report "server down".
+	{
+		const { context, page } = await as("H");
+		const toLogin = (route) => route.fulfill({ status: 302, headers: { Location: "https://team.example.test/cdn-cgi/access/login" } });
+		await page.route("**/api/members/admin/**", toLogin);
+		await page.reload();
+		await page.waitForSelector("#ra-tab-staffops:not([hidden])");
+		await page.click("#ra-tab-staffops");
+		await page.waitForSelector("#so-login:not([hidden])");
+		assert.match(await page.textContent("#so-login"), /로그인하지 않았거나 로그인이 만료되었습니다/);
+		assert.equal(await page.getAttribute("#so-login a", "href"), "/api/members/admin/login");
+		await page.screenshot({ path: `${SHOTS}/staff-login-needed.png`, fullPage: true });
+		// Still missing: "다시 확인" keeps the notice.
+		await page.click("#so-login-retry");
+		await page.waitForTimeout(400);
+		assert.equal(await page.locator("#so-login").isHidden(), false);
+		// Signed in (in another tab): "다시 확인" loads the tab.
+		await page.unroute("**/api/members/admin/**", toLogin);
+		await page.click("#so-login-retry");
+		await page.waitForFunction(() => /쓸 수 있는 회장/.test(document.getElementById("so-presidents").textContent));
+		assert.equal(await page.locator("#so-login").isHidden(), true);
+		// History refused at sign-in: said so, never an empty list passed off as "no operations".
+		await page.route("**/api/members/admin/operations", toLogin);
+		await page.click("#ra-tab-staffops");
+		await page.waitForSelector("#so-login:not([hidden])");
+		assert.match(await page.textContent("#so-ops"), /최근 작업을 불러오지 못했습니다/);
+		await page.unroute("**/api/members/admin/operations", toLogin);
+		await page.click("#ra-tab-staffops");
+		await page.waitForFunction(() => document.getElementById("so-login").hidden && !/불러오지 못했습니다/.test(document.getElementById("so-ops").textContent));
+		// An operation whose answer is lost after the server did it, then refused at sign-in,
+		// then sent again after signing in: one operation id throughout, run once, and what
+		// was entered on the card survives "다시 확인".
+		const before = count("staff_operations");
+		const sent = [];
+		let step = 0;
+		await page.route("**/api/members/admin/op", async (route) => {
+			sent.push(JSON.parse(route.request().postData()));
+			step += 1;
+			if (step === 1) { await route.fetch(); return route.abort("connectionreset"); }
+			if (step === 2) return toLogin(route);
+			return route.continue();
+		});
+		const me = card(page, "Test H");
+		await me.locator("details summary").click();
+		await me.locator('input[value="MD"]').check();
+		await me.locator('textarea[aria-label="추가할 업무"]').fill("intake player");
+		await me.locator("details select").selectOption("correction");
+		await me.locator("button", { hasText: "추가" }).click();
+		await page.waitForFunction((m) => /서버에 연결할 수 없습니다/.test(document.getElementById(m).textContent), `so-msg-${id("H")}`);
+		assert.equal(count("staff_operations"), before + 1, "the server did it once");
+		await me.locator("button", { hasText: "추가" }).click();
+		await page.waitForSelector("#so-login:not([hidden])");
+		assert.match(await page.textContent(`#so-msg-${id("H")}`), /운영진 로그인이 필요합니다/);
+		await page.click("#so-login-retry");
+		await page.waitForFunction(() => /운영진 로그인을 확인했습니다/.test(document.getElementById("so-msg").textContent));
+		assert.equal(await me.locator('input[value="MD"]').isChecked(), true, "roles kept");
+		assert.equal(await me.locator('textarea[aria-label="추가할 업무"]').inputValue(), "intake player", "tasks kept");
+		assert.equal(await me.locator("details select").inputValue(), "correction", "reason kept");
+		await me.locator("button", { hasText: "추가" }).click();
+		// Answered "done before": the card is redrawn with the role on it.
+		await page.waitForFunction(() => [...document.querySelectorAll(".ra-track .ra-small-btn")].some((b) => b.textContent === "MD ✕"));
+		assert.equal(sent.length, 3);
+		assert.ok(sent.every((b) => b.opId === sent[0].opId), "one operation id for all three sends");
+		assert.ok(sent.every((b) => JSON.stringify({ ...b, opId: 0 }) === JSON.stringify({ ...sent[0], opId: 0 })), "the same content each time");
+		assert.equal(count("staff_operations"), before + 1, "run once");
+		assert.equal(count("role_grants", `member_id = '${id("H")}' AND role = 'MD' AND revoked_at IS NULL`), 1);
+		await page.unroute("**/api/members/admin/op");
+		await context.close();
+	}
+	ok("staff-app sign-in missing or expired: the tab stays with a login notice and link, '다시 확인' loads it once signed in; a refused history load says so; an operation lost, then refused at sign-in, keeps its id and the card's input and runs once");
+
+	// ── Recruiting app sign-in expired while saving ────────────────────────────────
+	{
+		const { context, page } = await as("H");
+		await page.waitForSelector("#ra-status-save:not([hidden])");
+		const before = sql(`SELECT rev FROM recruitment_settings WHERE season = '${SEASON}'`)[0].rev;
+		await page.route("**/api/recruit/admin/status", (route) => route.request().method() === "POST"
+			? route.fulfill({ status: 302, headers: { Location: "https://team.example.test/cdn-cgi/access/login" } }) : route.continue());
+		await page.selectOption("#ra-w-player", "closed");
+		await page.click("#ra-status-save");
+		await page.waitForFunction(() => /로그인이 만료되었습니다/.test(document.getElementById("ra-status-msg").textContent));
+		assert.equal(await page.inputValue("#ra-w-player"), "closed", "the choice stays on screen");
+		assert.equal(sql(`SELECT rev FROM recruitment_settings WHERE season = '${SEASON}'`)[0].rev, before, "nothing saved");
+		await context.close();
+	}
+	ok("recruiting app sign-in expired while saving: '로그인이 만료되었습니다' with the choice kept, nothing saved (not reported as server down)");
+
 	// ── Phone width ────────────────────────────────────────────────────────────────
 	{
 		const { context, page } = await as("H", { width: 390, height: 844 });
