@@ -527,27 +527,58 @@ const matchMinutes = {
 		);
 	}
 
+	/**
+	 * One goal, laid out like the old match log: the team colour as a bar on the left,
+	 * the time, the scorer with the assist under it, then − / + (time), 고치기 and 삭제.
+	 * − / + move the time by NUDGE_S seconds (a whole minute for a goal timed in minutes
+	 * only); taps close together are saved as one fix (goal/replace) once they stop.
+	 */
 	function goalRow(g, m, closed) {
 		const who = g.scorer_player_id ? playerName(g.scorer_player_id) : "득점자 모름";
-		return el("li", { class: `${g.pending ? "is-pending" : ""}${g.voiding ? " is-voiding" : ""}` },
-			el("span", { class: "adm-dot", style: `background:${teamOf(g.for_team_id)?.color ?? "#999"}` }),
-			el("span", { class: "adm-goal-text" },
-				goalTime(g) ? `${goalTime(g)} ` : "",
-				el("b", {}, who),
-				g.own_goal ? " (자책골)" : "",
-				g.assist_player_id ? el("span", { class: "adm-muted" }, ` · 도움 ${playerName(g.assist_player_id)}`) : "",
+		const busy = closed || g.pending || g.voiding;
+		const n = nudges.get(g.client_id);
+		const shown = n ? (n.unit === "s" ? { elapsed_s: n.value } : { minute: n.value }) : g;
+		const canNudge = !busy && (g.elapsed_s != null || g.minute != null);
+		return el("li", { class: `adm-goal${g.pending ? " is-pending" : ""}${g.voiding ? " is-voiding" : ""}${n ? " is-nudged" : ""}`, style: `--team:${teamOf(g.for_team_id)?.color ?? "#999"}` },
+			el("span", { class: "adm-goal-min" }, goalTime(shown) || "–"),
+			el("span", { class: "adm-goal-who" },
+				el("b", {}, who, g.own_goal ? el("em", {}, " (자책골)") : ""),
+				g.assist_player_id ? el("small", {}, `도움 ${playerName(g.assist_player_id)}`) : "",
 				g.pending ? el("span", { class: "adm-tag" }, "보내는 중") : "",
 				g.voiding ? el("span", { class: "adm-tag" }, "지우는 중") : "",
+				n ? el("span", { class: "adm-tag" }, "시간 고치는 중") : "",
 			),
-			closed || g.pending || g.voiding ? null : el("button", {
-				type: "button", class: "adm-edit", "aria-label": "이 골 고치기",
-				onclick: () => openGoalSheet(m, g.for_team_id, g),
-			}, "고치기"),
-			closed || g.pending || g.voiding ? null : el("button", {
-				type: "button", class: "adm-x", "aria-label": "이 골 지우기",
-				onclick: () => openVoidSheet(g, m),
-			}, "✕"),
+			busy ? null : el("span", { class: "adm-goal-tools" },
+				canNudge ? el("button", { type: "button", "aria-label": "시간 앞으로", onclick: () => nudge(g, -1) }, "−") : null,
+				canNudge ? el("button", { type: "button", "aria-label": "시간 뒤로", onclick: () => nudge(g, 1) }, "+") : null,
+				el("button", { type: "button", class: "adm-goal-edit", "aria-label": "이 골 고치기", onclick: () => openGoalSheet(m, g.for_team_id, g) }, "고치기"),
+				el("button", { type: "button", class: "adm-goal-del", "aria-label": "이 골 지우기", onclick: (e) => voidGoal(g, e.currentTarget) }, "삭제"),
+			),
 		);
+	}
+
+	// − / + on a goal row: shown at once, sent as one goal/replace when the taps stop.
+	const NUDGE_S = 3;
+	const nudges = new Map(); // client_id -> { unit: "s" | "m", value, timer }
+	function nudge(g, dir) {
+		const cur = nudges.get(g.client_id);
+		const unit = cur?.unit ?? (g.elapsed_s != null ? "s" : "m");
+		const base = cur?.value ?? (unit === "s" ? g.elapsed_s : g.minute);
+		const value = unit === "s" ? Math.min(3600, Math.max(0, base + dir * NUDGE_S)) : Math.min(60, Math.max(1, base + dir));
+		if (cur) clearTimeout(cur.timer);
+		const timer = setTimeout(() => {
+			nudges.delete(g.client_id);
+			if (value === (unit === "s" ? g.elapsed_s : g.minute)) return render();
+			const goal = {
+				clientId: newId(), matchId: g.match_id, forTeamId: g.for_team_id,
+				minute: unit === "m" ? value : null, elapsedS: unit === "s" ? value : null,
+				scorerId: g.scorer_player_id ?? null, assistId: g.assist_player_id ?? null, ownGoal: !!g.own_goal,
+			};
+			const time = unit === "s" ? goalTime({ elapsed_s: value }) : `${value}'`;
+			enqueue({ id: newId(), kind: "replace", path: "goal/replace", label: `골 시간 고치기 → ${time}`, body: { ...goal, oldClientId: g.client_id, reason: "시간 고침" } });
+		}, 1500);
+		nudges.set(g.client_id, { unit, value, timer });
+		render();
 	}
 
 	/** Games a team plays this week: every match of theirs that isn't cancelled (usually 6). */
@@ -702,8 +733,12 @@ const matchMinutes = {
 
 	// ---------- bottom sheets ----------
 
-	function openSheet(title, body) {
+	function openSheet(title, body, color = null) {
 		$("adm-sheet-title").textContent = title;
+		// A goal's sheet carries its team's colour (top band, title dot), so it's clear whose goal it is.
+		const box = $("adm-sheet").querySelector(".adm-sheet-box");
+		box.classList.toggle("is-goal", !!color);
+		box.style.setProperty("--team", color ?? "");
 		fill($("adm-sheet-body"), ...body);
 		$("adm-sheet").hidden = false;
 	}
@@ -721,18 +756,55 @@ const matchMinutes = {
 		// After 경기 종료 it's left blank rather than filled with the final whistle's time.
 		const c = clockOf(m.match_id);
 		const timed = !old && (c.state === "live" || c.state === "paused");
-		const at = old ? (old.elapsed_s ?? (old.minute != null ? old.minute * 60 : null)) : timed ? Math.floor(elapsedMs(c) / 1000) : null;
+		let at = old ? (old.elapsed_s ?? (old.minute != null ? old.minute * 60 : null)) : timed ? Math.floor(elapsedMs(c) / 1000) : null;
 		const minute = el("input", { type: "number", inputmode: "numeric", min: "0", max: "60", placeholder: "분", "aria-label": "분", value: at == null ? null : String(Math.floor(at / 60)) });
 		const second = el("input", { type: "number", inputmode: "numeric", min: "0", max: "59", placeholder: "초", "aria-label": "초", value: at == null ? null : String(at % 60) });
+		// Like the old match log: "<team> · 1'35"" on top, the question, a grid of names, buttons below.
+		// A goal timed from the clock shows its time in the header (fix it later with − / + on the
+		// goal); without a clock, or when fixing a goal, the time can be typed.
+		const head = old ? `골 고치기 · ${teamName(forTeamId)}` : teamName(forTeamId);
+		// A clock-timed goal: its time with − / + (NUDGE_S seconds) right in the popup.
+		const timeBox = () => timed ? el("div", { class: "adm-time-adj", "aria-label": "골 시간" },
+			el("span", { class: "adm-time-label" }, "골 시간"),
+			el("button", { type: "button", "aria-label": "골 시간 앞으로", onclick: (e) => shift(-NUDGE_S, e.currentTarget.parentNode) }, "−"),
+			el("b", { "data-goal-time": "" }, goalTime({ elapsed_s: at })),
+			el("button", { type: "button", "aria-label": "골 시간 뒤로", onclick: (e) => shift(NUDGE_S, e.currentTarget.parentNode) }, "+"),
+		) : el("div", { class: "adm-minute" },
+			el("span", {}, old ? "시간 (고칠 수 있어요)" : "시간 (모르면 비워 두기)"),
+			el("div", { class: "adm-time" }, minute, el("span", {}, "분"), second, el("span", {}, "초")),
+		);
+		const shift = (d, box) => {
+			at = Math.min(3600, Math.max(0, at + d));
+			minute.value = String(Math.floor(at / 60));
+			second.value = String(at % 60);
+			box.querySelector("[data-goal-time]").textContent = goalTime({ elapsed_s: at });
+		};
+		const tint = (teamId) => `--team:${teamOf(teamId)?.color ?? "#999"}`;
+		const foot = (...kids) => el("div", { class: "adm-pick-foot" }, ...kids, el("button", { type: "button", class: "adm-pick-btn", onclick: closeSheet }, "취소"));
+		const drawScorer = (own) => openSheet(head, [
+			old ? el("p", { class: "adm-note" },
+				`지금: ${goalTime(old) || "시간 없음"} ${old.scorer_player_id ? playerName(old.scorer_player_id) : "득점자 모름"}${old.assist_player_id ? ` · 도움 ${playerName(old.assist_player_id)}` : ""}. 시간을 고친 다음 득점자(와 도움)를 다시 눌러 주세요. 그대로 바뀌고, 고치기 전 기록도 남아요. `,
+				el("button", { type: "button", class: "adm-link", onclick: () => openGoalSheet(m, other, old) }, `${teamName(other)} 골이었어요`),
+			) : null,
+			timeBox(),
+			el("p", { class: "adm-ask" }, el("span", { class: "adm-step" }, own ? "!" : "1"), own ? `자책골: ${teamName(other)}의 누가 넣었나요?` : "누가 골을 넣었나요?"),
+			el("div", { class: "adm-grid is-team", style: tint(own ? other : forTeamId) }, squadOf(own ? other : forTeamId).map((p) => el("button", { type: "button", onclick: () => pick(p.player_id, own) }, p.name))),
+			own ? null : el("button", { type: "button", class: "adm-wide", onclick: () => pick(null, false) }, "누가 넣었는지 몰라요 (나중에 확인)"),
+			foot(el("button", { type: "button", class: "adm-pick-btn", onclick: () => drawScorer(!own) }, own ? "← 돌아가기" : "자책골 (상대 선수가 넣음)")),
+		], teamOf(forTeamId)?.color);
 		const pick = (scorerId, ownGoal) => {
 			if (ownGoal || !scorerId) return send(scorerId, null, ownGoal);
 			const mates = squadOf(forTeamId).filter((p) => p.player_id !== scorerId);
-			openSheet(`${playerName(scorerId)} 골 · 도움은?`, [
-				el("div", { class: "adm-grid" },
-					el("button", { type: "button", class: "is-plain", onclick: () => send(scorerId, null, false) }, "도움 없음"),
+			openSheet(head, [
+				timeBox(),
+				el("p", { class: "adm-ask" }, el("span", { class: "adm-step" }, "2"), "누가 패스했나요? (도움)"),
+				el("p", { class: "adm-ask-sub" }, "⚽ ", el("b", {}, playerName(scorerId)), " 골"),
+				el("div", { class: "adm-grid is-team", style: tint(forTeamId) },
+					el("button", { type: "button", class: "is-none", onclick: () => send(scorerId, null, false) }, "패스 없이 혼자 넣었어요 (도움 없음)"),
 					mates.map((p) => el("button", { type: "button", onclick: () => send(scorerId, p.player_id, false) }, p.name)),
 				),
-			]);
+				foot(el("button", { type: "button", class: "adm-pick-btn", onclick: () => drawScorer(false) }, "← 골 넣은 사람 다시 고르기")),
+			], teamOf(forTeamId)?.color);
 		};
 		const send = (scorerId, assistId, ownGoal) => {
 			// Minutes and seconds -> seconds since kick-off (the server works out the minute).
@@ -754,36 +826,19 @@ const matchMinutes = {
 				: { id: newId(), kind: "goal", path: "goal", label, body: goal });
 			closeSheet();
 		};
-		openSheet(old ? `골 고치기 · ${teamName(forTeamId)} 골` : `${teamName(forTeamId)} 골 · 누가 넣었어요?`, [
-			old ? el("p", { class: "adm-note" },
-				`지금: ${goalTime(old) || "시간 없음"} ${old.scorer_player_id ? playerName(old.scorer_player_id) : "득점자 모름"}${old.assist_player_id ? ` · 도움 ${playerName(old.assist_player_id)}` : ""}. 시간을 고친 다음 득점자(와 도움)를 다시 눌러 주세요. 그대로 바뀌고, 고치기 전 기록도 남아요. `,
-				el("button", { type: "button", class: "adm-link", onclick: () => openGoalSheet(m, other, old) }, `${teamName(other)} 골이었어요`),
-			) : null,
-			el("div", { class: "adm-minute" },
-				el("span", {}, old ? "시간 (고칠 수 있어요)" : timed ? "시간 (시계에서 자동, 고칠 수 있어요)" : "시간 (모르면 비워 두기)"),
-				el("div", { class: "adm-time" }, minute, el("span", {}, "분"), second, el("span", {}, "초")),
-			),
-			el("div", { class: "adm-grid" }, squadOf(forTeamId).map((p) => el("button", { type: "button", onclick: () => pick(p.player_id, false) }, p.name))),
-			el("h3", {}, `자책골 (${teamName(other)} 선수)`),
-			el("div", { class: "adm-grid is-small" }, squadOf(other).map((p) => el("button", { type: "button", onclick: () => pick(p.player_id, true) }, p.name))),
-			el("button", { type: "button", class: "adm-btn", onclick: () => pick(null, false) }, "득점자 모름 (나중에 확인)"),
-		]);
+		drawScorer(false);
 	}
 
-	function openVoidSheet(g, m) {
-		const reason = el("input", { type: "text", maxlength: "200", placeholder: "예: 득점자 잘못 누름", "aria-label": "지우는 이유" });
-		openSheet("이 골을 지울까요?", [
-			el("p", {}, `${matchLabel(m)} · ${g.scorer_player_id ? playerName(g.scorer_player_id) : "득점자 모름"}${goalTime(g) ? ` ${goalTime(g)}` : ""}`),
-			el("p", { class: "adm-note" }, "지운 골도 기록에는 남아요. 누가 언제 왜 지웠는지 같이 저장돼요."),
-			el("label", { class: "adm-minute" }, "이유 (선택)", reason),
-			el("button", {
-				type: "button", class: "adm-btn is-danger",
-				onclick: () => {
-					enqueue({ id: newId(), kind: "void", path: "goal/void", label: "골 지우기", body: { clientId: g.client_id, reason: reason.value.trim() || null } });
-					closeSheet();
-				},
-			}, "지우기"),
-		]);
+	/** 삭제 on a goal row: the first tap arms it ("한 번 더"), a second tap within 3 s voids the goal. */
+	function voidGoal(g, button) {
+		if (button.dataset.armed !== "1") {
+			button.dataset.armed = "1";
+			button.textContent = "한 번 더";
+			setTimeout(() => { if (button.isConnected) { button.dataset.armed = ""; button.textContent = "삭제"; } }, 3000);
+			return;
+		}
+		// Voided, never deleted: the goal stays in the record with who and when.
+		enqueue({ id: newId(), kind: "void", path: "goal/void", label: "골 지우기", body: { clientId: g.client_id, reason: null } });
 	}
 
 	for (const b of document.querySelectorAll(".adm-tabs [role=tab]")) {
@@ -877,10 +932,8 @@ const matchMinutes = {
 	.adm-goals li { display: flex; align-items: center; gap: 8px; min-height: 40px; border-top: 1px solid #f0f0f0; font-size: 0.92rem; }
 	.adm-goals li.is-pending { color: #8a6d00; }
 	.adm-goals li.is-voiding { text-decoration: line-through; color: var(--k-muted); }
-	.adm-goal-text { flex: 1; }
 	.adm-muted { color: var(--k-muted); }
 	.adm-tag { margin-left: 6px; padding: 1px 6px; border-radius: 999px; background: #fff1c2; color: #6b5200; font-size: 0.72rem; text-decoration: none; }
-	.adm-edit { padding: 0 6px; height: 40px; border: 0; background: none; color: var(--k-olive); font: inherit; font-size: 0.82rem; font-weight: 600; cursor: pointer; }
 	.adm-x { width: 40px; height: 40px; border: 0; background: none; color: var(--k-muted); font-size: 1rem; cursor: pointer; }
 	.adm-add { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
 	.adm-add button, .adm-btn { min-height: 46px; padding: 0 14px; border: 1px solid var(--k-olive); border-radius: 0; background: #fff; color: var(--k-olive); font: inherit; font-weight: 600; cursor: pointer; }
@@ -922,12 +975,40 @@ const matchMinutes = {
 	.adm-time input { width: 5.5em; text-align: center; }
 	.adm-time span { color: var(--k-ink); }
 	.adm-minute { display: grid; gap: 4px; margin: 10px 0 14px; color: var(--k-muted); font-size: 0.82rem; }
-	.adm-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
-	.adm-grid button { min-height: 52px; padding: 4px; border: 1px solid var(--k-line); background: #fff; font: inherit; font-weight: 600; cursor: pointer; }
-	.adm-grid button.is-plain { color: var(--k-muted); font-weight: 500; }
-	.adm-grid.is-small button { min-height: 42px; font-size: 0.88rem; font-weight: 500; color: var(--k-muted); }
+	/* Goal and assist pickers and the goal list: the old match log's look. */
+	.adm-sheet-box.is-goal { border-top: 0; border-radius: 22px 22px 0 0; padding-top: 0; box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.18); }
+	.adm-sheet-box.is-goal::before { content: ""; display: block; height: 10px; margin: 0 -16px 10px; border-radius: 22px 22px 0 0; background: var(--team); }
+	.adm-sheet-box.is-goal .adm-sheet-head h2 { display: flex; align-items: center; gap: 8px; font-size: 1.15rem; }
+	.adm-sheet-box.is-goal .adm-sheet-head h2::before { content: ""; width: 14px; height: 14px; border-radius: 50%; background: var(--team); box-shadow: 0 0 0 3px color-mix(in srgb, var(--team) 25%, #fff); }
+	.adm-step { display: inline-grid; place-items: center; width: 30px; height: 30px; margin-right: 10px; border-radius: 50%; background: var(--k-olive); color: #fff; font-size: 1rem; font-weight: 800; vertical-align: 3px; }
+	.adm-ask-sub b { color: var(--k-ink); }
+	.adm-ask { margin: 6px 0 12px; color: var(--k-ink); font-size: 1.35rem; font-weight: 800; }
+	.adm-ask-sub { margin: -8px 0 12px; color: var(--k-muted); font-size: 0.95rem; font-weight: 600; }
+	.adm-wide { width: 100%; min-height: 52px; margin: 2px 0 4px; border: 1px dashed #c8cbc2; border-radius: 14px; background: #fff; color: #555; font: inherit; font-size: 0.95rem; font-weight: 600; cursor: pointer; }
+	.adm-time-label { color: var(--k-muted); font-size: 0.82rem; font-weight: 600; }
+	.adm-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+	.adm-grid button { min-height: 62px; padding: 8px 4px; border: 1px solid rgba(63, 81, 40, 0.25); border-radius: 14px; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06); transition: transform 0.08s ease, background 0.12s ease; background: #fff; color: var(--k-ink); font: inherit; font-size: 1.05rem; font-weight: 700; word-break: keep-all; cursor: pointer; }
+	.adm-grid button:active { background: #dce2d3; transform: scale(0.97); }
+	.adm-grid button.is-none { grid-column: 1 / -1; min-height: 58px; border-color: var(--k-olive); border-radius: 14px; background: var(--k-olive); color: #fff; box-shadow: 0 3px 10px rgba(63, 81, 40, 0.3); }
+	.adm-grid.is-team button:not(.is-none) { border-color: color-mix(in srgb, var(--team) 45%, #fff); background: color-mix(in srgb, var(--team) 16%, #fff); }
+	.adm-grid.is-team button:not(.is-none):active { background: color-mix(in srgb, var(--team) 32%, #fff); }
+	.adm-time-adj { display: flex; align-items: center; justify-content: center; gap: 14px; margin: 6px 0 14px; padding: 10px 12px; border-radius: 16px; background: #f4f5f1; }
+	.adm-time-adj .adm-time-label { margin-right: -4px; }
+	.adm-time-adj b { min-width: 4.5em; font-size: 1.6rem; font-variant-numeric: tabular-nums; text-align: center; }
+	.adm-time-adj button { width: 48px; height: 44px; border: 1px solid #e2e4dd; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); font: inherit; font-size: 1.3rem; font-weight: 700; cursor: pointer; }
+	.adm-pick-foot { display: flex; justify-content: space-between; gap: 8px; margin-top: 14px; }
+	.adm-pick-btn { min-height: 48px; padding: 10px 18px; background: #fff !important; border: 1px solid var(--k-olive); border-radius: 999px; background: transparent; color: var(--k-olive); font: inherit; font-weight: 700; cursor: pointer; }
+	.adm-goals { display: grid; gap: 6px; margin: 0 0 16px; padding: 0; list-style: none; }
+	.adm-goals li.adm-goal { display: grid; grid-template-columns: 3.2rem 1fr auto; gap: 8px; align-items: center; padding: 10px; border: 0; border-left: 5px solid var(--team); border-radius: 8px; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08); }
+	.adm-goal-min { font-weight: 800; font-variant-numeric: tabular-nums; }
+	.adm-goal-who { display: grid; min-width: 0; }
+	.adm-goal-who small { color: #6b6b6b; }
+	.adm-goal-who em { color: #c0392b; font-style: normal; font-size: 0.85rem; }
+	.adm-goal-who .adm-tag { justify-self: start; margin: 2px 0 0; }
+	.adm-goal-tools { display: flex; gap: 4px; }
+	.adm-goal-tools button { min-width: 36px; height: 36px; padding: 0 6px; border: 1px solid #ddd; border-radius: 8px; background: #fafafa; font: inherit; font-weight: 700; cursor: pointer; }
+	.adm-goal-tools .adm-goal-edit { color: var(--k-olive); font-size: 0.82rem; }
+	.adm-goal-tools .adm-goal-del { color: #c0392b; font-size: 0.82rem; }
+	.adm-goal.is-nudged .adm-goal-min { color: var(--k-olive); }
 	.adm-sheet .adm-btn { width: 100%; }
-	@media (min-width: 720px) {
-		.adm-grid { grid-template-columns: repeat(4, 1fr); }
-	}
 </style>
