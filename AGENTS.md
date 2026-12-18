@@ -432,12 +432,41 @@ keeps the original `done_at`/`done_by` and records the reapply in the audit log)
   semester's usable presidents (`usableH`; 0 = recovery's grant_h). A .sql export is run
   under SQLite's authorizer (no ATTACH, DETACH, load_extension, other PRAGMAs) after a text
   scan that also refuses VACUUM; paths and database errors are never printed.
-  `verify_restore.py` checks the members tables and all 26 triggers.
+  `verify_restore.py` checks the members tables and all 28 triggers.
   Tests: `node --test tests/members-restore.test.mjs`.
 - Local test D1 only: [wrangler.members-test.jsonc](wrangler.members-test.jsonc)
   (placeholder id, `MEMBERS_DB` only), checked by `d1/local_guard.mjs`
   (`MEMBERS_TARGET`). Tests: `node --test tests/members-authz.test.mjs` (made-up
   people only).
+
+### Staff sign-in with Google (own sign-in, step 1)
+
+The club's own staff sign-in, meant to replace Cloudflare Access later. Step 1 runs
+alongside Access and **nothing uses it yet**: every staff API still needs Access. Off (404)
+unless `GOOGLE_CLIENT_ID` (var), `GOOGLE_CLIENT_SECRET` (Worker secret, never in the repo)
+and `MEMBERS_DB` are set, and only on kicksuiuc.com / www. The Google Cloud project for it
+is its own, apart from the receipt e-mail's.
+
+- [functions/api/auth.js](functions/api/auth.js) over [src/lib/members/login.js](src/lib/members/login.js):
+  `GET /auth/login?next=` (Google's page; `next` only /staff… or /admin…), `GET
+  /auth/callback`, `POST /auth/logout` (same origin + `X-Kicks-Auth: 1`), `GET
+  /api/auth/me`. Code flow with PKCE S256, state and nonce in a 10-minute `__Host-` cookie;
+  the ID token checked with `jose` (Google's keys, issuer, audience, RS256, ≤ 10 minutes old),
+  then nonce, `azp`, `email_verified`. Login and callback: `LOGIN_LIMIT` (20 a minute per
+  address; no binding or a failing one = 503).
+- Linking ([migrations-members/0009_login.sql](migrations-members/0009_login.sql)): the first
+  sign-in links Google's account id (`sub`) to the live `member_emails` row with that
+  address, only where Google vouches for the address today (Gmail, or a Workspace account
+  of the address's own domain, `hd`) and the member is active this semester; later sign-ins
+  go by `sub`. One ids-only audit row per link (`login.link` / `login.relink`), none per
+  sign-in. No address, name or Google token is stored.
+- Sessions: `__Host-kicks-session` (HttpOnly, Secure, SameSite=Lax, 14 days); only its
+  SHA-256 is stored. It counts while the link's address row is live and the member isn't
+  purged; removing the address ends its sessions (trigger), a purge deletes link and
+  sessions (trigger), a moved link ends the old ones. Roles are read on every request for
+  `KICKS_CURRENT_SEASON` (`memberCan`, `loadActorById` in authz.js).
+- Tests: `node --test tests/members-login.test.mjs` (Google is a stand-in; tokens are signed
+  with a made-up key and checked by the real `jose` code).
 
 ### First president and recovery
 

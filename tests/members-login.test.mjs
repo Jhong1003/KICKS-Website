@@ -1,0 +1,468 @@
+// Own Google sign-in, step 1 (src/lib/members/login.js, functions/api/auth.js,
+// migrations-members/0009_login.sql) against SQLite (node:sqlite) with every
+// migrations-members file, through a D1 stand-in whose batch() is one transaction.
+// Google is a stand-in: the token endpoint is a fake fetch, and ID tokens are signed
+// here with a made-up RSA key and checked by the real jose code. Made-up people only.
+// Run: node --test tests/members-login.test.mjs
+import test from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { readdirSync, readFileSync } from "node:fs";
+import { SignJWT, generateKeyPair, exportJWK, createLocalJWKSet } from "jose";
+import worker from "../worker/index.js";
+import { handleAuth, isAuthPath } from "../functions/api/auth.js";
+import {
+	verifyGoogleIdToken, safeNext, readAttempt, memberCan, signedInMember, sha256hex, sameText, openSession,
+	SESSION_COOKIE, LOGIN_COOKIE, SESSION_DAYS,
+} from "../src/lib/members/login.js";
+import { createMember, grantRole, revokeRole, removeEmail, addEmail, purgeMember } from "../src/lib/members/writes.js";
+
+const MIGRATIONS = new URL("../migrations-members/", import.meta.url);
+const files = readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql")).sort();
+const S = "SP27";
+const HOST = "https://kicksuiuc.com";
+const AT = "2026-12-16T12:00:00Z";
+const CLIENT_ID = "1234567890-abcdefghijklmnop.apps.googleusercontent.com";
+const mail = (k) => `${k}@example.test`;
+const idOf = (k) => `M_${k.toUpperCase().padEnd(16, "0")}`;
+let n = 0;
+const wid = () => `t${++n}`;
+
+function wrap(raw) {
+	const isRead = (sql) => /^\s*(SELECT|WITH)\b/i.test(sql);
+	const statement = (sql, args = []) => ({
+		sql, args,
+		bind: (...next) => statement(sql, next),
+		async first() { return raw.prepare(sql).get(...args) ?? null; },
+		async all() { return { results: raw.prepare(sql).all(...args) }; },
+		async run() { return { meta: { changes: Number(raw.prepare(sql).run(...args).changes) } }; },
+		now() { return isRead(sql) ? { results: raw.prepare(sql).all(...args), meta: { changes: 0 } } : { results: [], meta: { changes: Number(raw.prepare(sql).run(...args).changes) } }; },
+	});
+	const db = {
+		raw,
+		prepare: (sql) => statement(sql),
+		async batch(list) {
+			raw.exec("BEGIN");
+			try { const out = list.map((s) => s.now()); raw.exec("COMMIT"); return out; }
+			catch (e) { raw.exec("ROLLBACK"); throw e; }
+		},
+	};
+	db.run = (pairs) => db.batch(pairs.map(([sql, p]) => db.prepare(sql).bind(...p)));
+	return db;
+}
+
+function empty() {
+	const raw = new DatabaseSync(":memory:");
+	raw.exec("PRAGMA foreign_keys = ON");
+	for (const f of files) raw.exec(readFileSync(new URL(f, MIGRATIONS), "utf8"));
+	return wrap(raw);
+}
+
+/** Made-up staff: H (president), MM, and an inactive-this-semester V. */
+async function staffDb() {
+	const db = empty();
+	for (const [k, roles, active] of [["h", ["H"], true], ["mm", ["MM"], true], ["old", ["V"], false]]) {
+		await db.run(createMember({ memberId: idOf(k), displayName: `Test ${k}`, email: mail(k), season: S, by: "setup", at: AT, writeId: wid() }));
+		for (const role of roles) await db.run(grantRole({ memberId: idOf(k), season: S, role, by: "setup", at: AT, writeId: wid() }));
+		if (!active) db.raw.prepare("UPDATE member_terms SET status = 'inactive' WHERE member_id = ?").run(idOf(k));
+	}
+	return db;
+}
+const count = (db, table, where = "1", ...p) => Number(db.raw.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${where}`).get(...p).n);
+
+// A made-up Google: one RSA key, ID tokens signed here, a fake token endpoint.
+const { privateKey, publicKey } = await generateKeyPair("RS256");
+const jwk = { ...(await exportJWK(publicKey)), kid: "test-key", alg: "RS256", use: "sig" };
+const keys = createLocalJWKSet({ keys: [jwk] });
+async function idToken(claims, { key = privateKey, kid = "test-key", alg = "RS256", iss = "https://accounts.google.com", aud = CLIENT_ID, iat } = {}) {
+	const t = new SignJWT({ email_verified: true, hd: "example.test", ...claims }).setProtectedHeader({ alg, kid }).setIssuer(iss).setAudience(aud).setExpirationTime("1h");
+	return (iat == null ? t.setIssuedAt() : t.setIssuedAt(iat)).sign(key);
+}
+
+const ALWAYS = { async limit() { return { success: true }; } };
+function env(db, extra = {}) {
+	return { MEMBERS_DB: db, GOOGLE_CLIENT_ID: CLIENT_ID, GOOGLE_CLIENT_SECRET: "test-secret-value", KICKS_CURRENT_SEASON: S, LOGIN_LIMIT: ALWAYS, ...extra };
+}
+
+/** A Google stand-in: what the next code exchange returns, and what it was asked. */
+function google(claimsFor) {
+	const calls = [];
+	return {
+		calls,
+		async fetch(url, init) {
+			calls.push({ url, body: Object.fromEntries(new URLSearchParams(init.body)) });
+			const claims = await claimsFor(calls.at(-1));
+			if (!claims) return new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 });
+			return Response.json({ id_token: typeof claims === "string" ? claims : await idToken(claims) });
+		},
+		verifyIdToken: (t, aud) => verifyGoogleIdToken(t, aud, keys),
+	};
+}
+
+const cookiesOf = (res) => res.headers.getSetCookie();
+const cookieNamed = (res, name) => cookiesOf(res).find((c) => c.startsWith(`${name}=`));
+const valueOf = (c) => c.split(";")[0].split("=").slice(1).join("=");
+
+/** /auth/login, then /auth/callback with Google saying `claims` (the nonce filled in). */
+async function signIn(e, claims, { next, g, tamper = (q) => q } = {}) {
+	const start = await handleAuth(new Request(`${HOST}/auth/login${next ? `?next=${encodeURIComponent(next)}` : ""}`), e);
+	assert.equal(start.status, 302);
+	const loc = new URL(start.headers.get("Location"));
+	const attempt = valueOf(cookieNamed(start, LOGIN_COOKIE));
+	const goog = g ?? google(() => (typeof claims === "function" ? claims(loc) : { nonce: loc.searchParams.get("nonce"), ...claims }));
+	const q = tamper(new URLSearchParams({ code: "made-up-code", state: loc.searchParams.get("state") }));
+	const res = await handleAuth(new Request(`${HOST}/auth/callback?${q}`, { headers: { Cookie: `${LOGIN_COOKIE}=${attempt}` } }), e, goog);
+	const session = cookieNamed(res, SESSION_COOKIE);
+	return { res, loc, goog, session: session ? valueOf(session) : null };
+}
+/**
+ * Two openSession calls that both read the database before either writes: each one's
+ * reads run now, and its batch runs when the returned function is called.
+ */
+async function openRace(db, sub, email) {
+	let release;
+	const gate = new Promise((r) => { release = r; });
+	const held = { ...db, batch: async (list) => { await gate; return db.batch(list); } };
+	const run = openSession(held, { sub, email, authoritative: true, season: S, sessionHash: await sha256hex(`${sub}-${++n}`), now: Date.now(), writeId: wid() });
+	await new Promise((r) => setTimeout(r, 5));
+	return () => { release(); return run; };
+}
+const asCookie = (raw) => ({ Cookie: `${SESSION_COOKIE}=${raw}` });
+const me = async (e, raw) => (await handleAuth(new Request(`${HOST}/api/auth/me`, { headers: raw ? asCookie(raw) : {} }), e)).json();
+
+test("off unless client id, secret and database are all set; only on the live hosts over https", async () => {
+	const db = await staffDb();
+	for (const bad of [{ GOOGLE_CLIENT_ID: undefined }, { GOOGLE_CLIENT_SECRET: undefined }, { GOOGLE_CLIENT_SECRET: "" }, { MEMBERS_DB: undefined }, { GOOGLE_CLIENT_ID: "not-a-client-id" }]) {
+		for (const p of ["/auth/login", "/auth/callback", "/api/auth/me"]) {
+			assert.equal((await handleAuth(new Request(`${HOST}${p}`), env(db, bad))).status, 404, `${p} ${Object.keys(bad)}`);
+		}
+	}
+	assert.equal((await handleAuth(new Request("https://evil.example/auth/login"), env(db))).status, 404);
+	assert.equal((await handleAuth(new Request("https://members-test.kicksuiuc.com/auth/login"), env(db))).status, 404, "the test host only through its own Worker");
+	assert.equal((await handleAuth(new Request("http://kicksuiuc.com/auth/login"), env(db))).status, 404);
+	assert.equal((await handleAuth(new Request("https://www.kicksuiuc.com/auth/login"), env(db))).status, 302);
+	for (const p of ["/auth/login", "/auth/callback", "/auth/logout", "/api/auth/me"]) assert.ok(isAuthPath(p), p);
+	for (const p of ["/auth", "/auth/", "/auth/loginx", "/api/auth", "/api/auth/other", "/admin/"]) assert.equal(isAuthPath(p), false, p);
+});
+
+test("the live Worker routes the sign-in paths and nothing opens without the settings", async () => {
+	const noAssets = { fetch() { throw new Error("must not fall through to the static files"); } };
+	const r = await worker.fetch(new Request(`${HOST}/auth/login`), { ASSETS: noAssets });
+	assert.equal(r.status, 404);
+	assert.equal(r.headers.get("X-Robots-Tag"), "noindex, nofollow");
+	const db = await staffDb();
+	const ok = await worker.fetch(new Request(`${HOST}/auth/login`), { ASSETS: noAssets, ...env(db) });
+	assert.equal((await worker.fetch(new Request(`${HOST}/auth/login`), { ASSETS: noAssets, ...env(db, { LOGIN_LIMIT: undefined }) })).status, 503, "no rate limit binding = no sign-in");
+	assert.equal(ok.status, 302);
+	assert.match(ok.headers.get("Location"), /^https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth\?/);
+});
+
+test("starting: Google's page with state, nonce, PKCE S256 and our callback; a short HttpOnly __Host- cookie", async () => {
+	const db = await staffDb();
+	const res = await handleAuth(new Request(`${HOST}/auth/login?next=/admin/finance/`), env(db));
+	const loc = new URL(res.headers.get("Location"));
+	assert.equal(loc.origin + loc.pathname, "https://accounts.google.com/o/oauth2/v2/auth");
+	assert.equal(loc.searchParams.get("client_id"), CLIENT_ID);
+	assert.equal(loc.searchParams.get("redirect_uri"), `${HOST}/auth/callback`);
+	assert.equal(loc.searchParams.get("response_type"), "code");
+	assert.equal(loc.searchParams.get("scope"), "openid email");
+	assert.equal(loc.searchParams.get("code_challenge_method"), "S256");
+	for (const k of ["state", "nonce", "code_challenge"]) assert.match(loc.searchParams.get(k), /^[A-Za-z0-9_-]{43}$/, k);
+	assert.equal(res.headers.get("Cache-Control"), "no-store");
+	const c = cookieNamed(res, LOGIN_COOKIE);
+	for (const part of ["Path=/", "Secure", "HttpOnly", "SameSite=Lax", "Max-Age=600"]) assert.ok(c.includes(part), part);
+	assert.doesNotMatch(c, /Domain=/i);
+	const attempt = readAttempt(valueOf(c));
+	assert.equal(attempt.state, loc.searchParams.get("state"));
+	assert.equal(attempt.nonce, loc.searchParams.get("nonce"));
+	assert.equal(attempt.next, "/admin/finance/");
+	// The verifier never leaves in the URL; the challenge is its SHA-256.
+	assert.ok(!loc.search.includes(attempt.verifier));
+	const challenge = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(attempt.verifier))).toString("base64url");
+	assert.equal(loc.searchParams.get("code_challenge"), challenge);
+	// Two starts never share state, nonce or verifier.
+	const again = readAttempt(valueOf(cookieNamed(await handleAuth(new Request(`${HOST}/auth/login`), env(db)), LOGIN_COOKIE)));
+	for (const k of ["state", "nonce", "verifier"]) assert.notEqual(again[k], attempt[k]);
+});
+
+test("where to go after signing in: a staff page on this site only", () => {
+	for (const ok of ["/staff/", "/staff", "/admin/", "/admin/finance/", "/admin/recruitment/applications"]) assert.equal(safeNext(ok), ok);
+	for (const bad of [null, "", "https://evil.example/", "//evil.example/admin/", "/\\evil.example", "/admin/../rate/", "/admin/./x", "/players/", "/staffx",
+		"/admin//evil", "javascript:alert(1)", "/admin/%2e%2e/", "/admin/?x=1", "/admin/#x", `/admin/${"a".repeat(300)}`]) {
+		assert.equal(safeNext(bad), "/staff/", String(bad));
+	}
+});
+
+test("a first sign-in links the Google account to the staff address, opens a session and lands on `next`", async () => {
+	const db = await staffDb();
+	const e = env(db);
+	const { res, session, goog } = await signIn(e, { sub: "1001", email: "H@Example.test" }, { next: "/admin/recruitment/" });
+	assert.equal(res.status, 303);
+	assert.equal(res.headers.get("Location"), "/admin/recruitment/");
+	assert.equal(res.headers.get("Referrer-Policy"), "no-referrer");
+	const sc = cookieNamed(res, SESSION_COOKIE);
+	for (const part of ["Path=/", "Secure", "HttpOnly", "SameSite=Lax", `Max-Age=${SESSION_DAYS * 86400}`]) assert.ok(sc.includes(part), part);
+	assert.match(cookieNamed(res, LOGIN_COOKIE), /Max-Age=0/, "the attempt cookie is cleared");
+	// The token request: our code, the PKCE verifier, the secret, the same callback.
+	const call = goog.calls[0];
+	assert.equal(call.url, "https://oauth2.googleapis.com/token");
+	assert.equal(call.body.grant_type, "authorization_code");
+	assert.equal(call.body.code, "made-up-code");
+	assert.equal(call.body.client_secret, "test-secret-value");
+	assert.equal(call.body.redirect_uri, `${HOST}/auth/callback`);
+	assert.match(call.body.code_verifier, /^[A-Za-z0-9_-]{43}$/);
+	// Stored: the link (no address), the session by its hash only, one ids-only audit row.
+	assert.deepEqual({ ...db.raw.prepare("SELECT sub, member_id FROM login_identities").get() }, { sub: "1001", member_id: idOf("h") });
+	assert.equal(count(db, "login_sessions"), 1);
+	assert.equal(count(db, "login_sessions", "session_hash = ?", await sha256hex(session)), 1);
+	assert.equal(count(db, "login_sessions", "session_hash = ?", session), 0, "the cookie value itself is never stored");
+	assert.deepEqual({ ...db.raw.prepare("SELECT actor, action, target_type, target_id FROM audit_log WHERE action LIKE 'login.%'").get() },
+		{ actor: idOf("h"), action: "login.link", target_type: "member", target_id: idOf("h") });
+	const dump = JSON.stringify(db.raw.prepare("SELECT * FROM login_identities").all()) + JSON.stringify(db.raw.prepare("SELECT * FROM login_sessions").all());
+	assert.doesNotMatch(dump, /example\.test/i, "no address in the sign-in tables");
+	// The session works: who, with this semester's roles.
+	assert.deepEqual(await me(e, session), { ok: true, signedIn: true, memberId: idOf("h"), name: "Test h", season: S, active: true, roles: ["H"] });
+	// Default landing page.
+	assert.equal((await signIn(e, { sub: "1002", email: mail("mm") })).res.headers.get("Location"), "/staff/");
+});
+
+test("later sign-ins are by Google account id, even if the address Google sends changed", async () => {
+	const db = await staffDb();
+	const e = env(db);
+	await signIn(e, { sub: "2001", email: mail("mm") });
+	const again = await signIn(e, { sub: "2001", email: "renamed@example.test" });
+	assert.equal(again.res.status, 303);
+	assert.equal((await me(e, again.session)).memberId, idOf("mm"));
+	assert.equal(count(db, "audit_log", "action LIKE 'login.%'"), 1, "linking is audited once, not every sign-in");
+	assert.equal(count(db, "login_identities"), 1);
+});
+
+test("refused: not on the staff list, unverified address, address linked to another account", async () => {
+	const db = await staffDb();
+	const e = env(db);
+	for (const [claims, code] of [
+		[{ sub: "3001", email: "stranger@example.test" }, "not_staff"],
+		[{ sub: "3002", email: mail("h"), email_verified: false }, "unverified_email"],
+		[{ sub: "3003", email: mail("h"), email_verified: "true" }, "unverified_email"],
+		[{ sub: "3004" }, "unverified_email"],
+	]) {
+		const { res, session } = await signIn(e, claims);
+		assert.equal(res.status, 403, code);
+		assert.equal(session, null);
+		assert.match(await res.text(), new RegExp(code === "not_staff" ? "운영진 명단에 없는" : "이메일 확인이 안 된"));
+	}
+	assert.equal(count(db, "login_identities"), 0);
+	assert.equal(count(db, "login_sessions"), 0);
+	await signIn(e, { sub: "3010", email: mail("h") });
+	const other = await signIn(e, { sub: "3011", email: mail("h") });
+	assert.equal(other.res.status, 403);
+	assert.match(await other.res.text(), /다른 구글 계정과 연결/);
+	assert.equal(count(db, "login_identities"), 1);
+});
+
+test("refused: every broken step of the Google answer", async () => {
+	const db = await staffDb();
+	const e = env(db);
+	const good = (loc) => ({ sub: "4001", email: mail("h"), nonce: loc.searchParams.get("nonce") });
+	const signedWith = (opts, extra = {}) => async (loc) => idToken({ ...good(loc), ...extra }, opts);
+	const other = await generateKeyPair("RS256");
+	const cases = {
+		"wrong nonce": async (loc) => idToken({ ...good(loc), nonce: "x".repeat(43) }),
+		"no nonce": async () => idToken({ sub: "4001", email: mail("h") }),
+		"other key": signedWith({ key: other.privateKey }),
+		"unknown kid": signedWith({ kid: "other" }),
+		"wrong issuer": signedWith({ iss: "https://evil.example" }),
+		"wrong audience": signedWith({ aud: "999-other.apps.googleusercontent.com" }),
+		"wrong azp": signedWith({}, { azp: "999-other.apps.googleusercontent.com" }),
+		"too old": signedWith({ iat: Math.floor(Date.now() / 1000) - 3600 }),
+		"bad sub": signedWith({}, { sub: "a b" }),
+		"not a token": async () => "not.a.token",
+		"token endpoint refused": async () => null,
+	};
+	for (const [name, make] of Object.entries(cases)) {
+		const start = await handleAuth(new Request(`${HOST}/auth/login`), e);
+		const loc = new URL(start.headers.get("Location"));
+		const attempt = valueOf(cookieNamed(start, LOGIN_COOKIE));
+		const g = google(async () => null);
+		g.fetch = async () => {
+			const tok = await make(loc);
+			return tok == null ? new Response("{}", { status: 400 }) : Response.json({ id_token: tok });
+		};
+		const r = await handleAuth(new Request(`${HOST}/auth/callback?code=c&state=${loc.searchParams.get("state")}`, { headers: { Cookie: `${LOGIN_COOKIE}=${attempt}` } }), e, g);
+		assert.equal(r.status, 403, name);
+		assert.equal(cookieNamed(r, SESSION_COOKIE), undefined, name);
+	}
+	assert.equal(count(db, "login_sessions"), 0);
+	// A good one after all of that still works (nothing was half-written).
+	assert.equal((await signIn(e, { sub: "4001", email: mail("h") })).res.status, 303);
+});
+
+test("refused: missing or forged attempt cookie, other state, cancelled at Google", async () => {
+	const db = await staffDb();
+	const e = env(db);
+	const g = google((call) => ({ sub: "5001", email: mail("h") }));
+	const start = await handleAuth(new Request(`${HOST}/auth/login`), e);
+	const loc = new URL(start.headers.get("Location"));
+	const attempt = valueOf(cookieNamed(start, LOGIN_COOKIE));
+	const cb = (q, cookie) => handleAuth(new Request(`${HOST}/auth/callback?${q}`, { headers: cookie ? { Cookie: cookie } : {} }), e, g);
+	const state = loc.searchParams.get("state");
+	assert.match(await (await cb(`code=c&state=${state}`)).text(), /시간이 지났어요/, "no cookie");
+	assert.match(await (await cb(`code=c&state=${state}`, `${LOGIN_COOKIE}=garbage`)).text(), /시간이 지났어요/);
+	assert.match(await (await cb(`code=c&state=${"A".repeat(43)}`, `${LOGIN_COOKIE}=${attempt}`)).text(), /잘못된 요청/);
+	assert.match(await (await cb("code=c", `${LOGIN_COOKIE}=${attempt}`)).text(), /잘못된 요청/);
+	assert.match(await (await cb(`error=access_denied&state=${state}`, `${LOGIN_COOKIE}=${attempt}`)).text(), /취소/);
+	assert.match(await (await cb(`state=${state}`, `${LOGIN_COOKIE}=${attempt}`)).text(), /잘못된 요청/, "no code");
+	assert.equal(g.calls.length, 0, "Google's token endpoint is never called for a bad attempt");
+	// The attacker's own attempt cookie can't be paired with the victim's state (login CSRF).
+	const mine = valueOf(cookieNamed(await handleAuth(new Request(`${HOST}/auth/login`), e), LOGIN_COOKIE));
+	assert.match(await (await cb(`code=c&state=${state}`, `${LOGIN_COOKIE}=${mine}`)).text(), /잘못된 요청/);
+	assert.equal(count(db, "login_sessions"), 0);
+	// Wrong methods.
+	assert.equal((await handleAuth(new Request(`${HOST}/auth/login`, { method: "POST" }), e)).status, 405);
+	assert.equal((await handleAuth(new Request(`${HOST}/auth/logout`), e)).status, 405);
+});
+
+test("a session stops counting at once: address removed, member purged, expired, signed out; forged cookies never count", async () => {
+	const db = await staffDb();
+	const e = env(db);
+	const a = (await signIn(e, { sub: "6001", email: mail("mm") })).session;
+	assert.equal((await me(e, a)).signedIn, true);
+	// Address removed → no longer signed in.
+	await db.run(removeEmail({ memberId: idOf("mm"), email: mail("mm"), season: S, by: idOf("h"), at: AT, writeId: wid() }));
+	assert.equal((await me(e, a)).signedIn, false);
+	// A new address for the same person: the same Google account moves over (audited as a relink).
+	assert.equal(count(db, "login_sessions", "ended_at IS NOT NULL"), 1, "removing the address ended its session");
+	// A new address for the same person: the same Google account moves over (audited as a
+	// relink), and nothing from before comes back — the old address re-added included.
+	await db.run(addEmail({ memberId: idOf("mm"), email: "mm2@example.test", by: idOf("h"), at: AT, writeId: wid() }));
+	const b = (await signIn(e, { sub: "6001", email: "mm2@example.test" })).session;
+	assert.equal((await me(e, b)).memberId, idOf("mm"));
+	assert.equal(count(db, "audit_log", "action = 'login.relink'"), 1);
+	assert.equal((await me(e, a)).signedIn, false, "an old cookie never counts again through a moved link");
+	await db.run(removeEmail({ memberId: idOf("mm"), email: "mm2@example.test", season: S, by: idOf("h"), at: AT, writeId: wid() }));
+	await db.run(addEmail({ memberId: idOf("mm"), email: mail("mm"), by: idOf("h"), at: AT, writeId: wid() }));
+	// Two sign-ins racing on the same move: the second finds the link already moved and
+	// adds its own session without ending the first one's.
+	const [r1, r2] = [await openRace(db, "6001", mail("mm")), await openRace(db, "6001", mail("mm"))];
+	const raced = await Promise.all([r1(), r2()]);
+	assert.deepEqual(raced.map((r) => r.ok), [true, true]);
+	assert.equal(count(db, "login_sessions", "sub = '6001' AND ended_at IS NULL"), 2, "neither racing session ended the other");
+	assert.equal(count(db, "audit_log", "action = 'login.relink'"), 2, "the move is audited once more, not twice");
+	const c = (await signIn(e, { sub: "6001", email: mail("mm") })).session;
+	assert.equal((await me(e, c)).signedIn, true);
+	for (const old of [a, b]) assert.equal((await me(e, old)).signedIn, false);
+	// Purge: the link and every session go with the address rows; the purge itself goes through.
+	await db.run(purgeMember({ memberId: idOf("mm"), reasonCode: "request", season: S, by: idOf("h"), at: AT, writeId: wid() }));
+	assert.equal(count(db, "login_identities"), 0);
+	assert.equal(count(db, "login_sessions"), 0);
+	assert.equal((await me(e, b)).signedIn, false);
+	// Expiry.
+	const h = (await signIn(e, { sub: "6002", email: mail("h") })).session;
+	const later = Date.now() + (SESSION_DAYS + 1) * 86400_000;
+	assert.equal((await (await handleAuth(new Request(`${HOST}/api/auth/me`, { headers: asCookie(h) }), e, { now: later })).json()).signedIn, false);
+	// Forged or other cookies, Access headers, queries: never signed in.
+	for (const headers of [
+		{ Cookie: `${SESSION_COOKIE}=${"A".repeat(43)}` }, { Cookie: `${SESSION_COOKIE}=${await sha256hex(h)}` }, { Cookie: `kicks-session=${h}` },
+		{ Cookie: `${SESSION_COOKIE}=${h}x` }, { "Cf-Access-Authenticated-User-Email": mail("h") }, { Authorization: `Bearer ${h}` },
+	]) {
+		assert.equal((await (await handleAuth(new Request(`${HOST}/api/auth/me?session=${h}`, { headers }), e)).json()).signedIn, false, JSON.stringify(headers));
+	}
+	// Sign out: same origin and the header only; then the session is over for good.
+	const out = (headers) => handleAuth(new Request(`${HOST}/auth/logout`, { method: "POST", headers: { ...asCookie(h), ...headers } }), e);
+	assert.equal((await out({})).status, 403);
+	assert.equal((await out({ Origin: "https://evil.example", "X-Kicks-Auth": "1" })).status, 403);
+	assert.equal((await out({ Origin: HOST, "X-Kicks-Auth": "1", "Sec-Fetch-Site": "cross-site" })).status, 403);
+	assert.equal((await me(e, h)).signedIn, true, "a refused sign-out changes nothing");
+	const ok = await out({ Origin: HOST, "X-Kicks-Auth": "1", "Sec-Fetch-Site": "same-origin" });
+	assert.equal(ok.status, 200);
+	assert.match(cookieNamed(ok, SESSION_COOKIE), /Max-Age=0/);
+	assert.equal((await me(e, h)).signedIn, false);
+	assert.equal(count(db, "login_sessions", "ended_at IS NOT NULL"), 1);
+	assert.equal((await out({ Origin: HOST, "X-Kicks-Auth": "1" })).status, 200, "signing out twice is fine");
+});
+
+test("the one permission check: roles of the server's semester, re-read every time", async () => {
+	const db = await staffDb();
+	const e = env(db);
+	const h = (await signIn(e, { sub: "7001", email: mail("h") })).session;
+	const mm = (await signIn(e, { sub: "7002", email: mail("mm") })).session;
+	const oldTry = await signIn(e, { sub: "7003", email: mail("old") });
+	assert.equal(oldTry.res.status, 403, "not active this semester: no session");
+	assert.equal(oldTry.session, null);
+	assert.equal(count(db, "login_identities", "sub = '7003'"), 0, "nor a link that would block the address later");
+	assert.equal(count(db, "audit_log", "action LIKE 'login.%' AND actor = ?", idOf("old")), 0);
+	db.raw.prepare("UPDATE member_terms SET status = 'active' WHERE member_id = ?").run(idOf("old"));
+	const old = (await signIn(e, { sub: "7003", email: mail("old") })).session;
+	db.raw.prepare("UPDATE member_terms SET status = 'inactive' WHERE member_id = ?").run(idOf("old"));
+	const can = (raw, action, extra = {}) => memberCan(new Request(`${HOST}/x`, { headers: raw ? asCookie(raw) : {} }), { ...e, ...extra }, action);
+	assert.deepEqual(await can(h, "members.ops"), { allow: true, status: "ok", via: "role", memberId: idOf("h") });
+	assert.equal((await can(mm, "members.ops")).status, "no_permission");
+	assert.equal((await can(mm, "applications.answers.read")).allow, true);
+	assert.equal((await can(old, "applications.answers.read")).status, "inactive", "made inactive after signing in: refused on the next request");
+	assert.equal((await can(null, "applications.answers.read")).status, "sign_in");
+	assert.equal((await can(h, "no.such.action")).status, "unknown_action");
+	assert.equal((await can(h, "members.ops", { KICKS_CURRENT_SEASON: "FA27" })).status, "inactive", "another semester: no rows, no rights");
+	assert.equal((await can(h, "members.ops", { KICKS_CURRENT_SEASON: undefined })).status, "unavailable");
+	await db.run(grantRole({ memberId: idOf("mm"), season: S, role: "V", by: idOf("h"), at: AT, writeId: wid() }));
+	assert.equal((await can(mm, "recruitment.window.manage")).allow, true, "a role given now counts on the next request");
+	await db.run(revokeRole({ memberId: idOf("mm"), season: S, role: "V", by: idOf("h"), at: AT, writeId: wid() }));
+	assert.equal((await can(mm, "recruitment.window.manage")).allow, false, "a role taken back stops at once, same session");
+	assert.equal((await signedInMember(new Request(`${HOST}/x`, { headers: asCookie(mm) }), e)).memberId, idOf("mm"));
+});
+
+test("rate limit on starting and finishing a sign-in: 429 when over, 503 when the limiter fails", async () => {
+	const db = await staffDb();
+	const keys = [];
+	const over = { async limit({ key }) { keys.push(key); return { success: false }; } };
+	const req = (p) => new Request(`${HOST}${p}`, { headers: { "CF-Connecting-IP": "203.0.113.9" } });
+	for (const p of ["/auth/login", "/auth/callback?code=c&state=s"]) assert.equal((await handleAuth(req(p), env(db, { LOGIN_LIMIT: over }))).status, 429, p);
+	assert.deepEqual(keys, ["203.0.113.9", "203.0.113.9"]);
+	for (const broken of [{ async limit() { throw new Error("down"); } }, { limit: "nope" }, { async limit() { return {}; } }]) {
+		const s = (await handleAuth(req("/auth/login"), env(db, { LOGIN_LIMIT: broken }))).status;
+		assert.ok(s === 503 || s === 429, `a failing limiter never lets it through (${s})`);
+	}
+	keys.length = 0;
+	await handleAuth(req("/api/auth/me"), env(db, { LOGIN_LIMIT: over }));
+	assert.deepEqual(keys, [], "me and logout aren't counted");
+});
+
+test("first link only where Google vouches for the address today: Gmail, or the address's own Workspace", async () => {
+	const db = await staffDb();
+	const e = env(db);
+	for (const [claims, ok] of [
+		[{ sub: "8000", email: "stranger@elsewhere.test", hd: undefined }, false],
+		[{ sub: "8001", email: mail("h"), hd: undefined }, false],
+		[{ sub: "8002", email: mail("h"), hd: "other.test" }, false],
+		[{ sub: "8003", email: mail("h"), hd: "EXAMPLE.test" }, true],
+	]) {
+		const { res } = await signIn(e, claims);
+		assert.equal(res.status, ok ? 303 : 403, JSON.stringify(claims));
+		if (!ok) assert.match(await res.text(), /Gmail/, "the same answer whether or not the address is on the roster");
+	}
+	// Once linked, later sign-ins go by the account id, Workspace or not.
+	assert.equal((await signIn(e, { sub: "8003", email: mail("h"), hd: undefined })).res.status, 303);
+	// Gmail.
+	await db.run(createMember({ memberId: idOf("g"), displayName: "Test g", email: "someone.test@gmail.com", season: S, by: "setup", at: AT, writeId: wid() }));
+	assert.equal((await signIn(e, { sub: "8004", email: "Someone.Test@Gmail.com", hd: undefined })).res.status, 303);
+});
+
+test("sign-out never claims success when the database didn't take it", async () => {
+	const db = await staffDb();
+	const e = env(db);
+	const h = (await signIn(e, { sub: "9001", email: mail("h") })).session;
+	const broken = { ...db, prepare: (sql) => (/^UPDATE login_sessions/.test(sql) ? { bind: () => ({ run: async () => { throw new Error("down"); } }) } : db.prepare(sql)) };
+	const req = () => new Request(`${HOST}/auth/logout`, { method: "POST", headers: { ...asCookie(h), Origin: HOST, "X-Kicks-Auth": "1" } });
+	const r = await handleAuth(req(), env(broken));
+	assert.equal(r.status, 503);
+	assert.equal(cookieNamed(r, SESSION_COOKIE), undefined, "the cookie stays when the session wasn't ended");
+	assert.equal((await handleAuth(req(), e)).status, 200);
+	assert.equal(count(db, "login_sessions", "ended_at IS NULL"), 0);
+});
+
+test("small helpers", () => {
+	assert.equal(sameText("abc", "abc"), true);
+	for (const [a, b] of [["abc", "abd"], ["abc", "ab"], [null, "a"], ["a", undefined]]) assert.equal(sameText(a, b), false);
+	assert.equal(readAttempt(null), null);
+	assert.equal(readAttempt("!!!"), null);
+	assert.equal(readAttempt(Buffer.from(JSON.stringify({ s: "x", n: "y", v: "z" })).toString("base64url")), null);
+});

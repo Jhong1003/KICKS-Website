@@ -46,7 +46,9 @@ try {
 		console.error("STOPPED: wrangler deploy --dry-run did not finish. Nothing else was tried.\n" + String(e.stderr ?? e.message).slice(0, 2000));
 		process.exit(3);
 	}
-	if (/log ?in|login|authenticat|CLOUDFLARE_API_TOKEN/i.test(log)) {
+	// The binding table lists LOGIN_LIMIT (the sign-in rate limit): leave binding names out.
+	const prose = log.replace(/\benv\.[A-Z0-9_]+\b|\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b(?<!CLOUDFLARE_API_TOKEN)/g, "");
+	if (/log ?in|login|authenticat|CLOUDFLARE_API_TOKEN/i.test(prose)) {
 		console.error("STOPPED: wrangler asked for a Cloudflare login during the dry run.\n" + log.slice(0, 2000));
 		process.exit(3);
 	}

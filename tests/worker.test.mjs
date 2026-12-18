@@ -10,7 +10,7 @@ test('existing Worker, assets, URLs and actual D1 binding configuration', () => 
   assert.equal(config.name, 'kicks-website');
   assert.equal(config.main, 'worker/index.js');
   assert.equal(config.assets.directory, './dist');
-  assert.deepEqual(config.assets.run_worker_first, ['/api/finance', '/api/finance/*', '/api/visits', '/api/perks/*', '/api/reactions', '/api/keeper', '/api/freekick', '/api/ratings', '/api/league', '/api/league/*', '/api/members/*', '/api/recruit/*']);
+  assert.deepEqual(config.assets.run_worker_first, ['/api/finance', '/api/finance/*', '/api/visits', '/api/perks/*', '/api/reactions', '/api/keeper', '/api/freekick', '/api/ratings', '/api/league', '/api/league/*', '/api/members/*', '/api/recruit/*', '/auth/*', '/api/auth/*']);
   assert.equal(config.workers_dev, false);
   assert.equal(config.preview_urls, false);
   assert.equal(config.keep_vars, true);
@@ -39,8 +39,11 @@ test('members: the live Access audiences, semester, Turnstile site key and submi
   assert.equal(new Set(auds).size, auds.length, 'every Access app has its own audience');
   assert.equal(v.KICKS_CURRENT_SEASON, 'SP27');
   assert.equal(v.TURNSTILE_SITEKEY, '0x4AAAAAAG1k_JLoQwfkr6K1');
-  for (const k of ['TURNSTILE_SECRET', 'MEMBERS_RECOVERY_UNTIL', 'LEAGUE_DEV_EMAIL', 'FINANCE_AI_LOCAL']) assert.equal(k in v, false, k);
-  assert.deepEqual(config.ratelimits, [{ name: 'RECRUIT_SUBMIT_LIMIT', namespace_id: '2701', simple: { limit: 10, period: 60 } }]);
+  for (const k of ['TURNSTILE_SECRET', 'MEMBERS_RECOVERY_UNTIL', 'LEAGUE_DEV_EMAIL', 'FINANCE_AI_LOCAL', 'GOOGLE_CLIENT_SECRET']) assert.equal(k in v, false, k);
+  assert.deepEqual(config.ratelimits, [
+    { name: 'RECRUIT_SUBMIT_LIMIT', namespace_id: '2701', simple: { limit: 10, period: 60 } },
+    { name: 'LOGIN_LIMIT', namespace_id: '2702', simple: { limit: 20, period: 60 } },
+  ]);
   const text = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
   assert.doesNotMatch(text, /kicks-members-test|members-test\.kicksuiuc\.com|72c6f23a|0x4AAAAAAG0OxJkrJ_vLrfq6/, 'nothing of the test environment');
 });

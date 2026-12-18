@@ -17,7 +17,7 @@
     "binding": "ASSETS",
     // A missing page gets dist/404.html (status 404) instead of an empty white page.
     "not_found_handling": "404-page",
-    "run_worker_first": ["/api/finance", "/api/finance/*", "/api/visits", "/api/perks/*", "/api/reactions", "/api/keeper", "/api/freekick", "/api/ratings", "/api/league", "/api/league/*", "/api/members/*", "/api/recruit/*"]
+    "run_worker_first": ["/api/finance", "/api/finance/*", "/api/visits", "/api/perks/*", "/api/reactions", "/api/keeper", "/api/freekick", "/api/ratings", "/api/league", "/api/league/*", "/api/members/*", "/api/recruit/*", "/auth/*", "/api/auth/*"]
   },
   // Cloudflare Access app "KICKS league records" (protects /admin and
   // /api/league). Not secrets: the Worker checks sign-in tokens against them.
@@ -76,7 +76,11 @@
     }
   ],
   // At most 10 application sends a minute from one address (worker/members.js).
-  "ratelimits": [{ "name": "RECRUIT_SUBMIT_LIMIT", "namespace_id": "2701", "simple": { "limit": 10, "period": 60 } }],
+  // LOGIN_LIMIT: starting and finishing a Google sign-in (/auth/login, /auth/callback), per address.
+  "ratelimits": [
+    { "name": "RECRUIT_SUBMIT_LIMIT", "namespace_id": "2701", "simple": { "limit": 10, "period": 60 } },
+    { "name": "LOGIN_LIMIT", "namespace_id": "2702", "simple": { "limit": 20, "period": 60 } }
+  ],
   // Receipt photos for the club books. Private: no public URL.
   "r2_buckets": [{ "binding": "RECEIPTS", "bucket_name": "kicks-receipts" }],
   // Fills draft fields from receipt photos (at most FINANCE_AI_DAILY reads a day).

@@ -92,6 +92,20 @@ export async function loadActor(db, email, season) {
 		`SELECT m.member_id, m.purged_at FROM member_emails e JOIN members m ON m.member_id = e.member_id
 		 WHERE e.email = ?1 AND e.removed_at IS NULL`, address);
 	if (!owner) return null;
+	return actorOf(db, owner, season);
+}
+
+/**
+ * The same for a member found another way (a Google sign-in session): their rows for
+ * `season`, or null when there is no such member.
+ */
+export async function loadActorById(db, memberId, season) {
+	if (typeof memberId !== "string" || !memberId) return null;
+	const [owner] = await db.all("SELECT member_id, purged_at FROM members WHERE member_id = ?1", memberId);
+	return owner ? actorOf(db, owner, season) : null;
+}
+
+async function actorOf(db, owner, season) {
 	const [term] = await db.all("SELECT status FROM member_terms WHERE member_id = ?1 AND season = ?2", owner.member_id, season);
 	const roles = await db.all("SELECT role FROM role_grants WHERE member_id = ?1 AND season = ?2 AND revoked_at IS NULL", owner.member_id, season);
 	const tasks = await db.all("SELECT kind, scope FROM assignments WHERE member_id = ?1 AND season = ?2 AND revoked_at IS NULL", owner.member_id, season);

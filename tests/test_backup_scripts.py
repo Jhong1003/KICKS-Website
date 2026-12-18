@@ -284,5 +284,5 @@ class MembersRestoreTest(unittest.TestCase):
         empty.mkdir()
         (empty / "wrangler.jsonc").write_text("{}")
         self.assertEqual(mod.expected_triggers(empty), {"kicks-members": set()})
-        self.assertEqual(len(mod.expected_triggers()["kicks-members"]), 26)
+        self.assertEqual(len(mod.expected_triggers()["kicks-members"]), 28)
 
