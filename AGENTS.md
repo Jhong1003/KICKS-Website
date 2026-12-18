@@ -377,9 +377,11 @@ keeps the original `done_at`/`done_by` and records the reapply in the audit log)
   grants never block clean-up. This is the database side only; Access is separate.
 - After restoring an older copy: [src/lib/members/restore.js](src/lib/members/restore.js)
   and [d1/members_restore.mjs](d1/members_restore.mjs) apply the three kept lists again —
-  `deletion_ledger` (members), `application_deletions` (whole applications) and
-  `record_deletions` (evaluation/contact records), always in that order, so nothing removed
-  comes back. ids, times and codes only; a list with anything else is refused before
+  `deletion_ledger` (members), `record_deletions` (evaluation/contact records) and
+  `application_deletions` (whole applications), always in that order, so nothing removed
+  comes back (records before applications: a record_deletions row goes back only while its
+  application is there; `check` fails on `recordLedgerMissing` when that row is missing for an
+  application later deleted as a whole). ids, times and codes only; a list with anything else is refused before
   anything runs. The tool never runs wrangler and never writes inside the repo: `export`
   (lists from a `wrangler d1 export` .sql or a .sqlite, taken before restoring), `sql` (one
   SQL file per entry, `--by` the president's member id), `rehearse` (runs the files twice on

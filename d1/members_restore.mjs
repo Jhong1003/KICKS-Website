@@ -12,7 +12,7 @@
 //   node d1/members_restore.mjs export   <export.sql|.sqlite> <lists.json>
 //        the three lists from the CURRENT database, taken before restoring
 //   node d1/members_restore.mjs sql      <lists.json> <out-dir> --by <M_... president>
-//        one SQL file per entry, in run order (members, applications, records)
+//        one SQL file per entry, in run order (members, records, applications)
 //   node d1/members_restore.mjs rehearse <restored.sql|.sqlite> <lists.json> --by <M_...> [--season SP27]
 //        on a copy in memory: runs the files one by one, twice, and checks the result
 //   node d1/members_restore.mjs check    <export.sql|.sqlite> <lists.json> [--season SP27]
@@ -189,6 +189,7 @@ export function compareSchema(actual, expected) {
 function printCheck(result) {
 	for (const [k, v] of Object.entries(result.counts)) console.log(`  ${v === 0 ? "ok  " : "BACK"} ${k}: ${v}`);
 	console.log(result.ok ? "Nothing on the lists is back." : `NOT CLEAN: ${result.problems.join(", ")}`);
+	if (result.counts.recordLedgerMissing) console.log("recordLedgerMissing: a records entry's row (who removed the records, and when) did not come back because its application was already gone. Files run out of order, or a copy from before the application existed: see the runbook.");
 	const p = result.info.presidents;
 	console.log(p === null ? "Usable presidents: not counted (add --season)"
 		: `Usable presidents this semester: ${p}${p ? "" : " (none: recovery's grant_h is next, see the runbook)"}`);

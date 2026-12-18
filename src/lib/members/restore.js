@@ -5,7 +5,10 @@
 //   * applications — application_deletions (whole applications deleted), submit.js
 //   * records      — record_deletions (evaluation/contact records removed after the
 //                    retention date, the application kept, 0008), intake.js
-// Always in that order. Applications and records use the statements the database code
+// Run as members, records, applications: a records entry puts its record_deletions row
+// back only while the application is still there (the statement the database code shares),
+// so an application deleted after its records were removed must go last, or the row with
+// who removed the records and when would not come back. Applications and records use the statements the database code
 // already uses (deletionReapplyStatements, recordReapplyStatements): each of their steps
 // can be repeated on its own. Members use memberStatements below instead of writes.js's
 // reapplyEntry, whose detail removals run only under the write id that marked the member
@@ -136,7 +139,7 @@ const RECORDER = { prepare: (sql) => ({ bind: (...params) => ({ sql, params }) }
 
 /**
  * Every entry as its own list of { sql, params }, in the order they must run: members,
- * then applications, then records. One entry = one batch / one file.
+ * then records, then applications (see the top of this file). One entry = one batch / one file.
  */
 export function entryStatements(lists, { by, at, newWriteId }) {
 	const l = checked(lists);
@@ -144,8 +147,8 @@ export function entryStatements(lists, { by, at, newWriteId }) {
 	if (!AT_RE.test(at ?? "")) throw new Error("at");
 	return [
 		...l.members.map((m) => ({ list: "members", id: m.subject_id, statements: memberStatements(m, { by, at, writeId: newWriteId() }) })),
-		...l.applications.map((id) => ({ list: "applications", id, statements: deletionReapplyStatements(RECORDER, id) })),
 		...l.records.map((r) => ({ list: "records", id: r.submissionId, statements: recordReapplyStatements(RECORDER, r, { by, at, w: newWriteId() }) })),
+		...l.applications.map((id) => ({ list: "applications", id, statements: deletionReapplyStatements(RECORDER, id) })),
 	];
 }
 
@@ -155,7 +158,7 @@ export function entryStatements(lists, { by, at, newWriteId }) {
  */
 export async function reapplyLists(db, lists, { by, at = new Date().toISOString(), newWriteId }) {
 	const entries = entryStatements(lists, { by, at, newWriteId });
-	const counts = { members: 0, applications: 0, records: 0 };
+	const counts = { members: 0, records: 0, applications: 0 };
 	for (const e of entries) {
 		const results = await db.batch(e.statements.map(({ sql, params }) => db.prepare(sql).bind(...params)));
 		// A write-id claim alone is not a change.
@@ -205,7 +208,7 @@ export function renderStatement({ sql, params }) {
  */
 export function renderSqlFiles(lists, { by, at, newWriteId }) {
 	const entries = entryStatements(lists, { by, at, newWriteId });
-	const step = { members: 1, applications: 2, records: 3 };
+	const step = { members: 1, records: 2, applications: 3 };
 	return entries.map((e, i) => ({
 		name: `${String(i + 1).padStart(5, "0")}-${step[e.list]}-${e.list}-${e.id}.sql`,
 		sql: `-- KICKS members restore: ${e.list} ${e.id}. To retry, render the lists again and run the new files.\n${e.statements.map(renderStatement).join("\n")}\n`,
@@ -214,8 +217,9 @@ export function renderSqlFiles(lists, { by, at, newWriteId }) {
 
 /**
  * After applying: is anything on the lists back? Counts only. `problems` lists the
- * checks that are not zero. An application deleted as a whole may be missing from
- * record_deletions (its records went with it). With `season` (the club's current
+ * checks that are not zero. recordLedgerMissing counts records entries whose application
+ * was deleted as a whole and whose record_deletions row is not there: with the files run in
+ * order that happens only when the copy was restored to before the application existed. With `season` (the club's current
  * semester), `info.presidents` counts its usable presidents by the rule staff writes use
  * (usableH: H grant, active term, not purged, a live address); without it, null. A reapply
  * never skips an approved removal, so 0 means recovery's grant_h is next (see the runbook).
@@ -229,7 +233,7 @@ export async function checkRestored(db, lists, { season } = {}) {
 		membersNotPurged: 0, memberAddressesLeft: 0, memberReasonsLeft: 0, memberRolesLeft: 0, memberTasksLeft: 0,
 		membersNotInLedger: 0, ledgerDiffers: 0, memberAuditMissing: 0,
 		applicationsLeft: 0, applicationRowsLeft: 0, applicationsNotInLedger: 0,
-		recordsLeft: 0, recordsNotInLedger: 0, recordLedgerDiffers: 0, recordAuditMissing: 0, orphanRows: 0,
+		recordsLeft: 0, recordsNotInLedger: 0, recordLedgerMissing: 0, recordLedgerDiffers: 0, recordAuditMissing: 0, orphanRows: 0,
 	};
 	for (const m of l.members) {
 		const id = m.subject_id;
@@ -266,6 +270,9 @@ export async function checkRestored(db, lists, { season } = {}) {
 			+ (SELECT COUNT(*) FROM assignments WHERE scope = 'app:' || ?1 AND kind IN ('evaluator', 'contact')) AS n`, r.submissionId);
 		counts.recordsNotInLedger += await n(`SELECT CASE WHEN EXISTS (SELECT 1 FROM record_deletions WHERE submission_id = ?1)
 			OR NOT EXISTS (SELECT 1 FROM submissions WHERE submission_id = ?1) THEN 0 ELSE 1 END AS n`, r.submissionId);
+		counts.recordLedgerMissing += await n(`SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM record_deletions WHERE submission_id = ?1)
+			AND NOT EXISTS (SELECT 1 FROM submissions WHERE submission_id = ?1)
+			AND EXISTS (SELECT 1 FROM application_deletions WHERE submission_id = ?1) THEN 1 ELSE 0 END AS n`, r.submissionId);
 		counts.recordLedgerDiffers += await n(`SELECT COUNT(*) AS n FROM record_deletions WHERE submission_id = ?1
 			AND (done_at IS NOT ?2 OR done_by IS NOT ?3)`, r.submissionId, r.doneAt, r.doneBy);
 		counts.recordAuditMissing += await n(`SELECT ${unaudited("SELECT write_id AS w FROM record_deletions WHERE submission_id = ?1")} AS n`, r.submissionId);
