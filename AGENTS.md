@@ -300,7 +300,7 @@ Access app "KICKS finance" over /admin/finance and /api/finance on kicksuiuc.com
 letting in an approved list of emails kept apart from the league app's list, checked with `accessEmail` from league.js against `FINANCE_ACCESS_AUD`; roles
 only from the finance `people` table: president = treasurer rights, staff = own requests and
 uploads only). Integer cents; every total comes from live `entries`; entries
-are voided, never deleted; amount fixes logged with before/after and reason;
+are voided, never deleted (cancelling anything booked — `entry/void`, `dues/unpay`, `reimb/unpay` — is the president's alone); amount fixes logged with before/after and reason;
 one live entry per dues payment and per reimbursement payout (partial unique
 indexes); SORF is a checklist per application (`grants` → `grant_items`): each
 item requested → approved/denied → bought with club money (`item/buy`, a direct
@@ -468,7 +468,12 @@ is its own, apart from the receipt e-mail's.
 - Step 2: `/api/members/admin/*` and `/api/recruit/admin/*` take a Google session first
   (`staffSignIn` in login.js: the staff address the session came through, and the member loaded by it must be the session's own; a failed session lookup is 503, never a fallback), then the Access
   token as before; Access still sits in front of those paths on the live site. `/whoami` and
-  the recovery path stay Access-only. Finance and league still use Access only.
+  the recovery path stay Access-only.
+- Finance (`/api/finance/*`) takes the session too: rights then come from the members rows
+  of the current semester, not from `people` — H = president, V or TR = treasurer (whole
+  ledger), anyone else 403 (only 회장·부회장·재무장 use it, so no staff reimbursement
+  requests through a session). The session's address is the books' `by`; all the member's addresses count as them (self-approval). `entry/void`, `dues/unpay`, `reimb/unpay` are
+  the president's alone, for Access sign-ins too. League still uses Access only.
 - Tests: `node --test tests/members-login.test.mjs` (Google is a stand-in; tokens are signed
   with a made-up key and checked by the real `jose` code).
 

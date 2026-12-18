@@ -555,3 +555,73 @@ test("a failed session lookup never falls back to an Access sign-in; the loaded 
 	assert.equal(sameMember({ memberId: idOf("mm") }, null), false);
 	assert.equal(sameMember({ memberId: null }, { memberId: idOf("h") }), true, "Access sign-in: no session member to compare");
 });
+
+// ---- Finance through a Google session: 회장 / 부회장 / 재무장 only, void the president's ----
+
+function financeStandIn() {
+	const raw = new DatabaseSync(":memory:");
+	raw.exec("PRAGMA foreign_keys = ON");
+	const dir = new URL("../migrations-finance/", import.meta.url);
+	for (const f of readdirSync(dir).filter((f) => f.endsWith(".sql")).sort()) raw.exec(readFileSync(new URL(f, dir), "utf8"));
+	// A people row for the president's address: the session path must not read it.
+	raw.exec(`INSERT INTO people (email, name, role, added_at) VALUES ('${mail("mm")}', 'listed', 'president', 'x')`);
+	return wrap(raw);
+}
+
+test("finance with a Google session: rights from this semester's roles, the people list ignored", async () => {
+	const db = await staffDb();
+	for (const [k, role] of [["v", "V"], ["tr", "TR"]]) {
+		await db.run(createMember({ memberId: idOf(k), displayName: `Test ${k}`, email: mail(k), season: S, by: "setup", at: AT, writeId: wid() }));
+		await db.run(grantRole({ memberId: idOf(k), season: S, role, by: "setup", at: AT, writeId: wid() }));
+	}
+	const fin = financeStandIn();
+	const e = env(db, { FINANCE_DB: fin, RECEIPTS: { async get() { return null; } }, ASSETS: { fetch() { throw new Error("no assets"); } } });
+	const raw = {};
+	for (const k of ["h", "v", "tr", "mm"]) raw[k] = (await signIn(e, { sub: `f-${k}`, email: mail(k) })).session;
+	const call = (k, path, body) => worker.fetch(new Request(`${HOST}/api/finance/${path}`, body
+		? { method: "POST", body: JSON.stringify(body), headers: { ...asCookie(raw[k]), Origin: HOST, "X-Kicks-Finance": "1", "Content-Type": "application/json" } }
+		: { headers: asCookie(raw[k]) }), e);
+	const me = async (k) => { const r = await call(k, "me"); return { status: r.status, body: await r.json() }; };
+	assert.deepEqual({ ...(await me("h")).body, books: undefined }, { email: mail("h"), name: "Test h", role: "president", title: "회장", books: undefined });
+	assert.equal((await me("v")).body.role, "treasurer");
+	assert.equal((await me("v")).body.title, "부회장");
+	assert.equal((await me("tr")).body.title, "재무장");
+	assert.equal((await me("mm")).status, 403, "a match manager has no finance access, whatever the people list says");
+	// The books record the session's own address; void is the president's alone.
+	const made = await call("tr", "book/create", { book: "SP27", defaultDues: 3000, accounts: [{ name: "개인 계좌", opening: 100000, openingOn: "2026-12-01" }] });
+	assert.equal((await made.json()).status, "saved");
+	const bys = fin.raw.prepare("SELECT DISTINCT by FROM changes").all().map((r) => r.by);
+	assert.deepEqual(bys, [mail("tr")], "the books record the session's own address");
+	assert.equal((await call("v", "entry/void", { book: "SP27", entryId: 1, reason: "x" })).status, 403);
+	assert.equal((await call("tr", "entry/void", { book: "SP27", entryId: 1, reason: "x" })).status, 403);
+	assert.notEqual((await call("h", "entry/void", { book: "SP27", entryId: 1, reason: "x" })).status, 403);
+	for (const [path, extra] of [["dues/unpay", { memberId: 1 }], ["reimb/unpay", { reqId: 1 }]]) {
+		assert.equal((await call("tr", path, { book: "SP27", reason: "x", ...extra })).status, 403, `${path}: the president's alone`);
+	}
+	// A request filed earlier under one of the treasurer's other (old) addresses is still
+	// theirs: approving it is flagged as a self-approval.
+	await db.run(addEmail({ memberId: idOf("tr"), email: "tr-old@example.test", by: idOf("h"), at: AT, writeId: wid() }));
+	await db.run(removeEmail({ memberId: idOf("tr"), email: "tr-old@example.test", season: S, by: idOf("h"), at: AT, writeId: wid() }));
+	fin.raw.exec(`INSERT INTO receipts (receipt_key, content_type, bytes, uploaded_by, created_at) VALUES ('r/00000000-0000-4000-8000-000000000001', 'image/jpeg', 10, 'tr-old@example.test', '2026-12-02')`);
+	fin.raw.exec(`INSERT INTO reimbursements (book_id, client_id, requester_email, requester_name, purchase_date, merchant, purpose, category, cents, receipt_key, created_at)
+		VALUES ('SP27', 'c-old', 'tr-old@example.test', 'Test tr', '2026-12-02', 'Shop', 'Balls', 'equipment', 1000, 'r/00000000-0000-4000-8000-000000000001', '2026-12-02')`);
+	const reqId = fin.raw.prepare("SELECT req_id FROM reimbursements WHERE client_id = 'c-old'").get().req_id;
+	assert.equal((await (await call("tr", "reimb/approve", { book: "SP27", reqId })).json()).status, "saved");
+	assert.match(fin.raw.prepare("SELECT after_json FROM changes WHERE table_name = 'reimbursements' AND action = 'update' ORDER BY rowid DESC LIMIT 1").get().after_json, /"self_approved":true/);
+	// An old address now someone else's live one no longer counts as the treasurer's.
+	await db.run(createMember({ memberId: idOf("x"), displayName: "Test x", email: "tr-old@example.test", season: S, by: "setup", at: AT, writeId: wid() }));
+	fin.raw.exec(`INSERT INTO reimbursements (book_id, client_id, requester_email, requester_name, purchase_date, merchant, purpose, category, cents, receipt_key, created_at)
+		VALUES ('SP27', 'c-old2', 'tr-old@example.test', 'Test x', '2026-12-02', 'Shop', 'Cones', 'equipment', 500, 'r/00000000-0000-4000-8000-000000000001', '2026-12-02')`);
+	const req2 = fin.raw.prepare("SELECT req_id FROM reimbursements WHERE client_id = 'c-old2'").get().req_id;
+	assert.equal((await (await call("tr", "reimb/approve", { book: "SP27", reqId: req2 })).json()).status, "saved");
+	assert.doesNotMatch(fin.raw.prepare("SELECT after_json FROM changes WHERE table_name = 'reimbursements' AND action = 'update' ORDER BY rowid DESC LIMIT 1").get().after_json, /self_approved/);
+	// Role taken back: out on the next request, same session.
+	await db.run(revokeRole({ memberId: idOf("v"), season: S, role: "V", by: idOf("h"), at: AT, writeId: wid() }));
+	assert.equal((await me("v")).status, 403);
+	// No session, no Access: signed out. Sign-in switched off: the session is ignored.
+	assert.equal((await worker.fetch(new Request(`${HOST}/api/finance/me`), e)).status, 401);
+	assert.equal((await worker.fetch(new Request(`${HOST}/api/finance/me`, { headers: asCookie(raw.h) }), { ...e, GOOGLE_CLIENT_SECRET: undefined })).status, 401);
+	// A failed session lookup is 503, never the Access fallback.
+	const broken = { ...db, prepare: (sql) => (/FROM login_sessions s/.test(sql) ? { bind: () => ({ first: async () => { throw new Error("down"); } }) } : db.prepare(sql)) };
+	assert.equal((await worker.fetch(new Request(`${HOST}/api/finance/me`, { headers: asCookie(raw.h) }), { ...e, MEMBERS_DB: broken })).status, 503);
+});
