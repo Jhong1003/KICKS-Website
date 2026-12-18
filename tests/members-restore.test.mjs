@@ -210,7 +210,7 @@ test("restore: applied to an older copy, as batches or as SQL files run one by o
 
 		const b = restored(dir, backup, "files");
 		const sql = renderSqlFiles(lists, { by: mid("h"), at: "2027-11-22T00:00:00.000Z", newWriteId: ids() });
-		assert.deepEqual(sql.map((f) => f.name.split("-").slice(1, 3).join("-")), ["1-members", "2-applications", "3-records"]);
+		assert.deepEqual(sql.map((f) => f.name.split("-").slice(1, 3).join("-")), ["1-members", "2-records", "3-applications"]);
 		runFiles(b, sql);
 		assert.deepEqual((await checkRestored(b, lists)).problems, []);
 		assert.deepEqual(state(b), state(a), "files and batches end the same");
@@ -276,6 +276,64 @@ test("restore: the president's id is required; lists checked first; a member not
 
 const audits = (db) => db.raw.prepare("SELECT action, target_id, COUNT(*) AS n FROM audit_log WHERE action LIKE '%reapply' GROUP BY action, target_id ORDER BY action").all().map((r) => ({ ...r }));
 const fresh = (c) => () => { const g = ids(); return () => `${c}${g().slice(1)}`; };
+
+test("restore: records removed and then the whole application deleted: records run first, so who removed them and when comes back", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "kicks-restore-"));
+	try {
+		const live = join(dir, "live.sqlite"), early = join(dir, "early.sqlite"), backup = join(dir, "backup.sqlite");
+		const db = await setup(live);
+		db.raw.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+		copyFileSync(live, early); // before the application existed
+		const x = await evaluated(db);
+		assert.equal((await call(db, "h", "retention/end", { season: S, date: END }, { today: "2027-05-20" })).status, 200);
+		db.raw.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+		copyFileSync(live, backup);
+		// After the backup: its records removed at the retention date, then the application deleted.
+		assert.equal((await call(db, "h", "records/delete", { season: S, id: x }, { today: DUE })).body.result, "deleted");
+		assert.equal((await call(db, "h", "delete", { season: S, id: x })).body.result, "deleted");
+		const lists = await exportLists(db, { now: "2027-11-21T00:00:00.000Z" });
+		assert.deepEqual(lists.applications, [x]);
+		assert.deepEqual(lists.records.map((r) => r.submissionId), [x]);
+		const original = state(db).record_deletions;
+		assert.equal(original.length, 1, "the live database keeps the row after the application went");
+
+		const sql = renderSqlFiles(lists, { by: mid("h"), at: "2027-11-22T00:00:00.000Z", newWriteId: fresh("d")() });
+		assert.deepEqual(sql.map((f) => f.name.split("-").slice(1, 3).join("-")), ["2-records", "3-applications"]);
+		const b = restored(dir, backup, "files");
+		runFiles(b, sql);
+		assert.deepEqual(state(b).record_deletions, original, "back with the original when and who");
+		assert.equal(count(b, "submissions", `submission_id = '${x}'`), 0);
+		assert.equal(count(b, "evaluations", `submission_id = '${x}'`) + count(b, "contact_log", `submission_id = '${x}'`), 0);
+		assert.equal(count(b, "audit_log", `action = 'applications.records.reapply' AND target_id = '${x}'`), 1);
+		assert.deepEqual((await checkRestored(b, lists)).problems, []);
+		const snap = state(b), auditRows = count(b, "audit_log");
+		runFiles(b, renderSqlFiles(lists, { by: mid("h"), at: "2027-11-23T00:00:00.000Z", newWriteId: fresh("e")() }));
+		assert.deepEqual(state(b), snap, "run again: nothing changes");
+		assert.equal(count(b, "audit_log"), auditRows, "and no second audit row");
+
+		// Stopped after the records file, then everything rendered again and run.
+		const c = restored(dir, backup, "stopped");
+		runFiles(c, sql.filter((f) => f.name.includes("-records-")));
+		runFiles(c, renderSqlFiles(lists, { by: mid("h"), at: "2027-11-23T00:00:00.000Z", newWriteId: fresh("f")() }));
+		assert.deepEqual(state(c), snap);
+		assert.equal(count(c, "audit_log", `action = 'applications.records.reapply' AND target_id = '${x}'`), 1);
+
+		// The old order (applications first) loses the row; the check says so.
+		const o = restored(dir, backup, "old-order");
+		runFiles(o, [...sql].reverse());
+		assert.equal(count(o, "record_deletions"), 0);
+		const old = await checkRestored(o, lists);
+		assert.deepEqual(old.problems, ["recordLedgerMissing"]);
+		assert.equal(old.counts.recordLedgerMissing, 1);
+
+		// A copy from before the application existed: the row can't come back either, and the check says so.
+		const e = restored(dir, early, "early");
+		runFiles(e, renderSqlFiles(lists, { by: mid("h"), at: "2027-11-22T00:00:00.000Z", newWriteId: fresh("g")() }));
+		assert.deepEqual((await checkRestored(e, lists)).problems, ["recordLedgerMissing"]);
+		for (const d of [db, b, c, o, e]) d.raw.close();
+	} finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 
 test("restore: a file stopped after any statement, then every file rendered again and run: same end as one clean run, one audit row each", async () => {
 	const dir = mkdtempSync(join(tmpdir(), "kicks-restore-"));
