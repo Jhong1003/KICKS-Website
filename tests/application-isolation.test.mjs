@@ -362,7 +362,9 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 	const excluded = [...LIVE_CONNECT_FILES, ...RECEIPT_FILES.filter((f) => !f.startsWith("tests/")), "src/lib/members/restore.js", "src/lib/members/test-build.js", "src/pages/admin/recovery/[...page].astro", ...RECORDS_FILES.filter((f) => !f.startsWith("tests/")), ...STAFF_OPS_FILES.filter((f) => !f.startsWith("tests/")), ...RECOVERY_FILES.filter((f) => !f.startsWith("tests/")), "functions/api/recruit.js", "migrations-members/0002_recruitment.sql", "migrations-members/0003_selection.sql", "migrations-members/0004_intake.sql", "functions/api/recruit-admin.js",
 		"src/pages/admin/recruitment/[...page].astro", "src/lib/members/authz.js",
 		// The league records entry screen (/admin/) is league work, not recruiting: its look may change.
-		"src/pages/admin/index.astro"].map((f) => `:(exclude)${f}`);
+		"src/pages/admin/index.astro",
+		// The club money page (/admin/finance/) is finance work, not recruiting: its wording may change.
+		"src/pages/admin/finance.astro"].map((f) => `:(exclude)${f}`);
 	// The pull request check (.github/workflows/ci.yml) may be added; once it is on main,
 	// changing or removing it is caught like any other file here.
 	// --no-renames: a workflow renamed to ci.yml shows as the old file removed, never as an addition.

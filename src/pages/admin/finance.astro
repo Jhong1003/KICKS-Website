@@ -74,7 +74,7 @@ const players = (profiles as any[])
 
 	let me = null, book = null, B = null, tab = "summary", people = null;
 	const FULL = () => me && (me.role === "president" || me.role === "treasurer");
-	const ROLE = { president: "회장", treasurer: "회계", staff: "운영진" };
+	const ROLE = { president: "회장", treasurer: "재무장", staff: "운영진" };
 
 	// ---------- server ----------
 
@@ -235,7 +235,7 @@ const players = (profiles as any[])
 	const TABLE_NAME = { entries: "거래", dues_members: "회비 명단", reimbursements: "정산 요청", grants: "SORF 신청", grant_items: "SORF 물품", events: "행사", budgets: "예산",
 		money_accounts: "계좌", books: "장부", people: "회계 화면 사용자", month_locks: "월 마감" };
 	const ACTION_NAME = { insert: "추가", update: "수정", void: "취소", delete: "삭제" };
-	const WORD = { pending: "대기", approved: "승인", denied: "거절", review: "검토 대기", rejected: "반려", withdrawn: "철회", president: "회장", treasurer: "회계", staff: "운영진",
+	const WORD = { pending: "대기", approved: "승인", denied: "거절", review: "검토 대기", rejected: "반려", withdrawn: "철회", president: "회장", treasurer: "재무장", staff: "운영진",
 		direct: "직접 입력", dues: "회비", reimbursement: "정산", grant: "SORF", transfer: "계좌 이동", true: "예", false: "아니오" };
 	function shown(k, v) {
 		if (v == null || v === "") return "없음";
@@ -338,7 +338,7 @@ const players = (profiles as any[])
 					table(["분류", "$금액"], t.expense_by_category.map((r) => el("tr", {}, td(r.category), td(money(r.cents), "num"))), "아직 지출이 없습니다.")),
 			),
 			el("p", { class: "fin-muted" }, `학기 시작 잔액 ${money(t.opening_cents)} + 수입 ${money(t.income_cents)} − 지출 ${money(t.expense_cents)} = ${money(t.balance_cents)} (계좌 사이 이동은 수입·지출에 넣지 않습니다)`),
-			el("details", { class: "fin-history", open: B.entries.length < 5 || null }, el("summary", {}, "처음 쓰는 분께: 회계 담당이 하는 일"),
+			el("details", { class: "fin-history", open: B.entries.length < 5 || null }, el("summary", {}, "처음 쓰는 분께: 재무장이 하는 일"),
 				el("ol", { class: "fin-steps" },
 					el("li", {}, el("b", {}, "학기 시작: "), "설정에서 학기 장부를 만들고(계좌별 시작 잔액), 회비 탭에서 회비 낼 사람을 추가하고, 학기 정리 → 예산에서 계획을 적습니다."),
 					el("li", {}, el("b", {}, "회비를 받으면: "), "회비 탭에서 받은 날과 계좌를 고르고 그 사람 옆 '납부 확인'을 누릅니다."),
@@ -521,7 +521,7 @@ const players = (profiles as any[])
 			cards,
 			el("details", { class: "fin-history" }, el("summary", {}, "명세서 보관 방법과 대조 요령"),
 				el("ul", { class: "fin-steps" },
-					el("li", {}, "장부가 맞는지 증명하는 원본은 은행 거래내역입니다. 매달 명세서 PDF를 회장과 회계만 볼 수 있는 동아리 폴더에 '2027-02 회계보관.pdf'처럼 저장하세요."),
+					el("li", {}, "장부가 맞는지 증명하는 원본은 은행 거래내역입니다. 매달 명세서 PDF를 회장과 재무장만 볼 수 있는 동아리 폴더에 '2027-02 회계보관.pdf'처럼 저장하세요."),
 					el("li", {}, "개인 계좌는 동아리와 관계없는 거래를 가린 사본이면 됩니다. 계좌번호 전체가 보이지 않게 해 주세요."),
 					el("li", {}, "개인 보관 계좌는 명세서를 위에서부터 보며 장부 거래를 하나씩 체크합니다. 명세서에는 있는데 장부에 없는 KICKS 거래는 '+ 명세서에는 있는데 장부에 없는 KICKS 거래'로 적고, 장부에 입력한 뒤 '이 거래로 입력됨'을 누릅니다."),
 					el("li", {}, "체크한 거래의 금액·날짜·계좌가 나중에 바뀌면 그 줄은 '다시 확인'으로 바뀝니다."),
@@ -530,7 +530,7 @@ const players = (profiles as any[])
 					el("li", {}, "현금으로 받은 돈은 받은 날 장부에 적고, 가능하면 계좌에 넣어 은행 기록이 남게 하세요."),
 					el("li", {}, "SORF에 낼 수 있는 품목별 영수증 원본도 같은 폴더에 보관하세요. 사이트의 영수증 사진은 보기용으로 줄인 것입니다."),
 					el("li", {}, "대조한 뒤 그 날짜 이전 거래가 바뀌면 '다시 확인 필요'로 바뀝니다. 다음 달 거래는 영향을 주지 않습니다. 중간에 대조해 봐도 되지만, 마감은 월말 날짜 기준 대조가 있어야 합니다."),
-					el("li", {}, "학기말에는 보고서 PDF와 CSV 두 개를 같은 폴더에 보관하세요. 다음 회계 담당에게 넘길 자료입니다."))),
+					el("li", {}, "학기말에는 보고서 PDF와 CSV 두 개를 같은 폴더에 보관하세요. 다음 재무장에게 넘길 자료입니다."))),
 		];
 	}
 
@@ -760,7 +760,7 @@ const players = (profiles as any[])
 		return [
 			guide("동아리 돈이 들어오거나 나갈 때마다 한 줄씩 적습니다. 회비와 정산 송금은 각 화면에서 처리하면 여기에 자동으로 들어옵니다.",
 				"실제 거래일은 적는 날이 아니라 돈이 실제로 움직인 날입니다(은행 기록의 날짜).",
-				"영수증 사진은 꼭 붙여야 저장됩니다. 수입이라 영수증이 없으면 입금 확인 화면(은행 앱 캡처)이나 후원 확인서 사진을 붙이세요. 사진은 비공개로 저장되고 회장·회계만 볼 수 있습니다.",
+				"영수증 사진은 꼭 붙여야 저장됩니다. 수입이라 영수증이 없으면 입금 확인 화면(은행 앱 캡처)이나 후원 확인서 사진을 붙이세요. 사진은 비공개로 저장되고 회장·재무장만 볼 수 있습니다.",
 				"잘못 적었으면 그 줄의 '고치기'를 누릅니다. 고치기 창 아래에 '이 거래 취소'도 있습니다.",
 				"돈이 실제로 들어오거나 나간 계좌를 꼭 고르세요. 기록 버튼 위 한 줄에 무엇이 기록될지 보입니다.",
 				"행사, SORF 연결, 메모는 해당될 때만 고르거나 적으세요. 행사 비용이나 행사 때 걷은 돈이면 꼭 행사를 고릅니다.",
@@ -1048,7 +1048,7 @@ const players = (profiles as any[])
 	const openLedger = new Set(); // ledger months and dues bundles the treasurer opened
 	const byPurchase = (x, y) => (x.purchase_date === y.purchase_date ? y.req_id - x.req_id : x.purchase_date < y.purchase_date ? 1 : -1);
 	function requests() {
-		const intro = [el("p", { class: "fin-muted" }, "동아리 일로 내 돈으로 결제했으면 영수증 사진과 함께 올려 주세요. 회계 담당이 확인 후 돈을 보내 드립니다. 계좌번호나 카드번호는 적지 마세요."), requestForm()];
+		const intro = [el("p", { class: "fin-muted" }, "동아리 일로 내 돈으로 결제했으면 영수증 사진과 함께 올려 주세요. 재무장이 확인 후 돈을 보내 드립니다. 계좌번호나 카드번호는 적지 마세요."), requestForm()];
 		if (!FULL()) {
 			return [el("h2", {}, "내 돈으로 결제한 것 정산 요청"), ...intro, el("h2", {}, "내 요청"), table(["결제일", "내용", "$금액", "상태", "영수증", ""], [...(B?.mine ?? [])].sort(byPurchase).map((r) => el("tr", {},
 				td(r.purchase_date), td(`${r.merchant} · ${r.purpose}`), td(money(r.cents), "num"),
@@ -1266,7 +1266,7 @@ const players = (profiles as any[])
 				"5) KICKS 돈이 있는 계좌에 환급금이 실제로 들어오면 'KICKS 계좌 입금 기록'. 여러 물품이 한 번에 들어왔으면 물품마다 받은 몫을 적습니다. 장부에 수입으로 들어갑니다.",
 				"6) 덜 받았으면 그 물품은 '일부 환급'으로 남습니다. 나머지가 안 나오기로 확인되면 '나머지 안 나옴 확정'에 이유를 적습니다.",
 				"SORF 환급은 KICKS 돈을 보관하는 개인 계좌로 들어옵니다.",
-				"'구매액 기준 환급 대기'는 우리 돈으로 먼저 산 금액 중 아직 돌려받지 못한 금액입니다. 실제 환급이 구매액과 다르면 '일부 환급'으로 남으니 회계가 확인하세요. 금액을 맞추려고 거래를 만들지 마세요."),
+				"'구매액 기준 환급 대기'는 우리 돈으로 먼저 산 금액 중 아직 돌려받지 못한 금액입니다. 실제 환급이 구매액과 다르면 '일부 환급'으로 남으니 재무장이 확인하세요. 금액을 맞추려고 거래를 만들지 마세요."),
 			el("div", { class: "fin-cards" },
 				card("신청한 금액", money(sum("requested_cents"))), card("승인된 금액", money(sum("approved_cents"))),
 				card("우리 돈으로 산 것", money(sum("bought_cents"))), card("환급 받은 돈", money(sum("received_cents"))), card("구매액 기준 환급 대기", money(sum("refund_waiting_cents")))),
@@ -1391,7 +1391,7 @@ const players = (profiles as any[])
 		const now = new Date().toLocaleDateString("ko-KR");
 		return [
 			el("div", { class: "fin-noprint" },
-				guide("학기 회계를 한 장으로 정리한 보고서입니다. 운영진 공유와 다음 회계 담당에게 넘길 때 씁니다.",
+				guide("학기 회계를 한 장으로 정리한 보고서입니다. 운영진 공유와 다음 재무장에게 넘길 때 씁니다.",
 					"'인쇄 / PDF로 저장'을 누른 뒤 대상에서 'PDF로 저장'을 고르면 파일로 남길 수 있습니다.",
 					"회원별 납부 명단과 영수증은 들어가지 않습니다. 필요하면 설정의 CSV를 쓰세요."),
 				el("div", { class: "fin-acts" }, btn("인쇄 / PDF로 저장", () => print(), "is-primary"))),
@@ -1448,7 +1448,7 @@ const players = (profiles as any[])
 					el("div", { class: "fin-acts" }, btn("빼기", (ev) => act("people/update", { email: p.email, disabled: true }, ev.currentTarget), "is-danger"), btn("닫기", closeDialog, "is-quiet"))), "is-quiet")))));
 		return [
 			el("h2", {}, "회계 화면을 쓰는 사람"),
-			guide("회장·회계는 장부 전체를 보고 처리합니다. 운영진은 자기 정산 요청만 올리고 볼 수 있습니다.",
+			guide("회장·재무장은 장부 전체를 보고 처리합니다. 운영진은 자기 정산 요청만 올리고 볼 수 있습니다.",
 				"사람을 추가하거나 빼는 것은 회장만 할 수 있습니다.",
 				"추가한 사람은 그 이메일로 받은 인증 코드로 로그인하면 바로 쓸 수 있습니다.",
 				"운영진이 바뀌면 이전 담당자는 '빼기'로 바로 접근을 막으세요. 그 사람이 남긴 기록은 그대로 남습니다.",
@@ -1460,7 +1460,7 @@ const players = (profiles as any[])
 			isPres ? el("details", { class: "fin-more" }, el("summary", {}, "+ 사람 추가"),
 				form(async (fd, f, b) => { const r = await act("people/add", { email: fd.get("email"), name: fd.get("name"), role: fd.get("role") }, b); if (r.ok) f.reset(); },
 					field("이름", input({ name: "name", maxlength: "40", required: true })), field("로그인 이메일", input({ type: "email", name: "email", maxlength: "120", required: true })),
-					field("역할", select("role", [["staff", "운영진 (자기 정산만)"], ["treasurer", "회계"], ["president", "회장"]], "staff")), el("button", { class: "fin-btn is-primary" }, "추가"))) : null,
+					field("역할", select("role", [["staff", "운영진 (자기 정산만)"], ["treasurer", "재무장"], ["president", "회장"]], "staff")), el("button", { class: "fin-btn is-primary" }, "추가"))) : null,
 		];
 	}
 	function settings() {
@@ -1471,14 +1471,14 @@ const players = (profiles as any[])
 			const r = await act("book/create", { book: id, defaultDues: dues, accounts: [{ name: fd.get("n1"), opening: o1, kind: fd.get("k1"), openingOn: fd.get("on") }, { name: fd.get("n2"), opening: o2, kind: fd.get("k2"), openingOn: fd.get("on") }] }, b);
 			if (r.ok) { me.books.unshift(id); book = id; try { localStorage.setItem(BKEY, id); } catch {} fill($("fin-book"), me.books.map((x) => el("option", { value: x, selected: x === id || null }, `${x} 장부`))); $("fin-book").hidden = false; tab = "summary"; await load(); }
 		}, field("학기", input({ name: "book", maxlength: "4", placeholder: "예: SP27", required: true })), field("기본 회비 ($)", moneyInput("dues", null, "30.00")),
-		field("계좌 1 이름 (누가 보관하는지)", input({ name: "n1", value: "회계 보관 · KICKS 자금", maxlength: "40", required: true })), field("계좌 1 종류", kindSelect("k1", "held")), field("계좌 1 학기 시작 잔액 ($)", moneyInput("o1")),
+		field("계좌 1 이름 (누가 보관하는지)", input({ name: "n1", value: "재무장 보관 · KICKS 자금", maxlength: "40", required: true })), field("계좌 1 종류", kindSelect("k1", "held")), field("계좌 1 학기 시작 잔액 ($)", moneyInput("o1")),
 		field("계좌 2 이름", input({ name: "n2", value: "RSO 계정", maxlength: "40", required: true })), field("계좌 2 종류", kindSelect("k2", "bank")), field("계좌 2 학기 시작 잔액 ($)", input({ name: "o2", inputmode: "decimal", placeholder: "0.00" })),
 		field("시작 기준일 (이 날 시작 시점의 잔액, 이 날의 거래부터 입력)", dateInput("on")),
 		el("button", { class: "fin-btn is-primary" }, "새 장부 만들기"));
 		const newBook = [guide("학기마다 장부를 하나씩 만듭니다. 학기 시작 잔액은 지난 학기 보고서의 마지막 잔액(계좌별)을 적으면 됩니다.",
 			"개인 계좌는 동아리 돈으로 남아 있는 금액만 적습니다(개인 돈 제외).",
 			"시작 잔액은 기준일 시작 시점의 잔액이고, 기준일 당일 거래부터 장부에 넣습니다. 그보다 앞선 거래는 이미 시작 잔액에 들어 있어서 넣을 수 없습니다.",
-			"장부를 만들기 전에 회장과 회계가 같이 확인하세요: 계좌별 시작 잔액, 승인했지만 아직 안 보낸 정산, 아직 받을 SORF, 진행 중인 계좌 이동."), create];
+			"장부를 만들기 전에 회장과 재무장이 같이 확인하세요: 계좌별 시작 잔액, 승인했지만 아직 안 보낸 정산, 아직 받을 SORF, 진행 중인 계좌 이동."), create];
 		// The next semester carrying on from this one: balances, unpaid requests and unfinished SORF items move once.
 		const carry = (from) => form(async (fd, f, b) => {
 			const id = String(fd.get("book")).trim().toUpperCase(), dues = toCents(fd.get("dues"));
