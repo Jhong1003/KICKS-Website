@@ -351,31 +351,37 @@ test("checking one step only reports that step's questions", () => {
 	assert.deepEqual(errs2.map((e) => e.id), ["primary_position", "motivation"]);
 });
 
-test("V01 privacy notice: both languages, three-sentence summary, the decided facts", () => {
+test("V01 privacy notice: both languages, one short line on screen, the decided facts under Details", () => {
 	for (const k of ["title", "summary", "more"]) assert.ok(PRIVACY[k].en?.trim() && PRIVACY[k].ko?.trim(), k);
-	assert.equal(PRIVACY.items.length, 9);
+	assert.equal(PRIVACY.items.length, 10);
 	for (const item of PRIVACY.items) for (const lang of ["en", "ko"]) {
 		assert.equal(item[lang].length, 2, lang);
 		assert.ok(item[lang][0].trim() && item[lang][1].trim(), item.en[0]);
 	}
-	// Agenda 7: the summary is at most three sentences, in both languages.
-	const sentences = (t) => t.split(/(?<=[.!?다요])\s+(?=\S)/).filter((x) => /\S/.test(x)).length;
-	assert.equal(sentences(PRIVACY.summary.en), 3);
-	assert.equal(sentences(PRIVACY.summary.ko), 3);
-	const all = (lang) => [PRIVACY.summary[lang], ...PRIVACY.items.map((i) => i[lang].join(" "))].join(" ");
+	// The line on screen (operator, 2026-12-18): who sees it, deleted after a set period, where to ask.
 	for (const lang of ["en", "ko"]) {
-		const text = all(lang);
-		assert.ok(text.includes(CLUB_EMAIL), `${lang}: the club email`);
+		const line = PRIVACY.summary[lang];
+		assert.ok(line.includes(CLUB_EMAIL), `${lang}: the club email in the line`);
+		assert.ok(line.length <= 140, `${lang}: one short line (${line.length})`);
+	}
+	assert.match(PRIVACY.summary.ko, /운영진만/);
+	assert.match(PRIVACY.summary.en, /Only KICKS staff/);
+	const details = (lang) => PRIVACY.items.map((i) => i[lang].join(" ")).join(" ");
+	for (const lang of ["en", "ko"]) {
+		const text = details(lang);
+		assert.ok(text.includes(CLUB_EMAIL), `${lang}: the club email under Details`);
 		assert.match(text, /90/, `${lang}: backups up to 90 days`);
 		assert.match(text, /30/, `${lang}: automatic recovery records up to 30 days`);
-		assert.match(text, /UIN/, `${lang}: UIN and NetID not collected`);
+		assert.match(text, /UIN/, `${lang}: UIN and NetID not asked for`);
 		assert.match(text, /NetID/);
 		assert.match(text, /Executive Board/, `${lang}: the Executive Board named`);
 	}
-	assert.match(PRIVACY.summary.ko, /6개월/);
-	assert.match(PRIVACY.summary.ko, /1년/);
-	assert.match(PRIVACY.summary.en, /6 months/);
-	assert.match(PRIVACY.summary.en, /1 year/);
+	assert.match(details("ko"), /6개월/);
+	assert.match(details("ko"), /1년/);
+	assert.match(details("ko"), /선발/, "ko: what it is used for");
+	assert.match(details("en"), /6 months/);
+	assert.match(details("en"), /1 year/);
+	assert.match(details("en"), /select KICKS players and managers/, "en: what it is used for");
 	assert.equal(CLUB_EMAIL, "kicks.uiuc@gmail.com");
 	// Korean sentences name the board as 임원진(Executive Board), never the English alone.
 	assert.match(RETURNING_OPINION_NOTE.ko, /임원진\(Executive Board\)/);

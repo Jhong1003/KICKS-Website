@@ -260,25 +260,23 @@ try {
 		ok("conditions: none-only experience, no repeat of primary, Open Field reason before/after, closed PR still selectable, camera only with PR");
 	}
 
-	// ── V01 privacy notice: summary on the first step, details folded, help by free text ──
+	// ── V01 privacy notice: one small line on the first step, details folded, help by free text ──
 	{
-		for (const [lang, title, more, email] of [["ko", "개인정보 안내", "자세히", "kicks.uiuc@gmail.com"], ["en", "Privacy notice", "Details", "kicks.uiuc@gmail.com"]]) {
+		for (const [lang, more] of [["ko", "자세히"], ["en", "Details"]]) {
 			const { context, page } = await newPage({ viewport: { width: 360, height: 780 } });
 			await page.addInitScript((l) => localStorage.setItem("kicks-lang", l), lang);
 			await page.goto(`${base}/apply-preview/new-player/`);
 			await page.waitForSelector("[data-form]:not([hidden])");
-			const box = page.locator(`[data-privacy] [data-lang=${lang}]`);
 			assert.equal(await step(page), "basic");
-			assert.ok((await box.first().innerText()).includes(title), `${lang}: title`);
-			const summary = await box.nth(1).innerText();
-			assert.ok(summary.includes(email), `${lang}: email in the summary`);
-			const details = page.locator("[data-privacy] details");
-			assert.equal(await details.evaluate((d) => d.open), false, "details folded at first");
+			const line = page.locator(`[data-privacy] > p[data-lang=${lang}]`);
+			assert.equal(await line.count(), 1);
+			assert.ok(await line.isVisible(), `${lang}: the line is shown`);
+			assert.ok((await line.innerText()).includes("kicks.uiuc@gmail.com"), `${lang}: email in the line`);
 			const items = page.locator(`[data-privacy] li[data-lang=${lang}]`);
-			assert.equal(await items.count(), 9);
+			assert.equal(await items.count(), 10);
 			assert.equal(await items.first().isVisible(), false, "items hidden while folded");
 			await page.locator(`[data-privacy] summary [data-lang=${lang}]`).filter({ hasText: more }).click();
-			assert.equal(await items.first().isVisible(), true, "items shown when opened");
+			assert.equal(await items.last().isVisible(), true, "items shown when opened");
 			const widths = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
 			assert.ok(widths[0] <= widths[1], `${lang}: no sideways scroll with the notice open (${widths})`);
 			await page.screenshot({ path: `${SHOTS}/privacy-${lang}-mobile.png`, fullPage: true });
@@ -289,7 +287,7 @@ try {
 			assert.ok((await help.innerText()).includes("UIN"));
 			await context.close();
 		}
-		ok("V01 notice: summary and title on the first step in KO and EN, details folded then opened, 9 items, no sideways scroll; sensitive-info help by free text");
+		ok("V01 notice: one line with the email on the first step in KO and EN, details folded then opened, 10 items, no sideways scroll; sensitive-info help by free text");
 	}
 
 	// ── Recruiting states ──
