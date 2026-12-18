@@ -31,8 +31,14 @@
     "RECRUIT_ACCESS_AUD": "c456d3f963aea70dda0694ee6eb62673ea9adf0390d63226bea3f440a60806db",
     "RECOVERY_ACCESS_AUD": "62cda64cb46646fbc1c5dc72f2bdfbbcadd119002d009f716cc0e89d7770655a",
     "KICKS_CURRENT_SEASON": "SP27",
-    "TURNSTILE_SITEKEY": "0x4AAAAAAG0OxJkrJ_vLrfq6"
+    "TURNSTILE_SITEKEY": "0x4AAAAAAG0OxJkrJ_vLrfq6",
+    // The staff Google sign-in's OAuth client (public; its secret is a Worker secret).
+    "GOOGLE_CLIENT_ID": "303623894180-c191dc7ttm8o93gkt6jj6hvi0hkqtddg.apps.googleusercontent.com"
   },
+  // Starting and finishing a Google sign-in, per address. Its own namespace, not the live one.
+  "ratelimits": [
+    { "name": "LOGIN_LIMIT", "namespace_id": "2703", "simple": { "limit": 20, "period": 60 } }
+  ],
   "d1_databases": [
     {
       "binding": "MEMBERS_DB",

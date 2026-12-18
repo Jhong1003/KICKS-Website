@@ -82,6 +82,10 @@ test("guard: anything that could reach the live site is refused", () => {
 		"other Access team": (c) => { c.vars.ACCESS_TEAM_DOMAIN = "https://someone-else.cloudflareaccess.com"; },
 		"not an Access team": (c) => { c.vars.ACCESS_TEAM_DOMAIN = "https://keys.example.test"; },
 		"number var": (c) => { c.vars.KICKS_CURRENT_SEASON = 27; },
+		"live sign-in limit namespace": (c) => { c.ratelimits = [{ name: "LOGIN_LIMIT", namespace_id: live.ratelimits.find((l) => l.name === "LOGIN_LIMIT").namespace_id, simple: { limit: 20, period: 60 } }]; },
+		"another rate limit": (c) => { c.ratelimits = [{ name: "RECRUIT_SUBMIT_LIMIT", namespace_id: "9999", simple: { limit: 10, period: 60 } }]; },
+		"not a Google client id": (c) => { c.vars.GOOGLE_CLIENT_ID = "https://evil.example.test"; },
+		"client secret in vars": (c) => { c.vars.GOOGLE_CLIENT_SECRET = "x"; },
 	};
 	for (const [label, change] of Object.entries(cases)) {
 		const c = filled();
@@ -338,4 +342,19 @@ INSERT INTO audit_log (at, actor, action, target_type, target_id, write_id)
 	db.exec(file);
 	assert.equal(compareSchema(schemaObjects(db), migrationSchema()).ok, true);
 	assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'recovery.operator.manual'").get().n, 1);
+});
+
+test("test Worker: the Google sign-in answers on the test host only, and only when switched on", async () => {
+	// Off without the client id and secret: like the live site, 404.
+	for (const p of ["/auth/login", "/auth/callback", "/api/auth/me"]) assert.equal((await route(at(p), env())).status, 404, p);
+	const on = env({ GOOGLE_CLIENT_ID: "1-abc.apps.googleusercontent.com", GOOGLE_CLIENT_SECRET: "made-up-test-secret", LOGIN_LIMIT: { limit: async () => ({ success: true }) } });
+	const res = await route(at("/auth/login?next=/admin/recruitment/"), on);
+	assert.equal(res.status, 302);
+	const to = new URL(res.headers.get("Location"));
+	assert.equal(to.origin, "https://accounts.google.com");
+	assert.equal(to.searchParams.get("redirect_uri"), `https://${TEST_HOST}/auth/callback`);
+	assert.equal(to.searchParams.get("scope"), "openid email");
+	assert.equal(res.headers.get("X-Robots-Tag"), "noindex, nofollow");
+	// Another host gets nothing, even switched on.
+	assert.equal((await route(new Request("https://kicksuiuc.com/auth/login"), on)).status, 404);
 });
