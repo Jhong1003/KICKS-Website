@@ -205,8 +205,11 @@ and write rules → remote D1 + public read → one match end to end on a phone
   scorer, then assist), 일시정지 / 경기 종료 (two taps; then back to the
   list) under them, 리셋 (two
   taps: clock to 00:00, the match's goals voided as "경기 다시 시작", back to
-  경기 전), goals with 고치기 (saves the corrected goal, voids the old one) and
-  ✕. No status buttons: every match is timed with 킥오프 → 경기 종료, and
+  경기 전), goals with − / + (3 s a tap, saved as one fix once the taps stop), 고치기
+  (saves the corrected goal, voids the old one) and 삭제 (two taps, no reason asked; the
+  goal is voided). The goal popup: the team's colour along the top, the goal time with
+  − / +, then ① who scored (big team-tinted buttons; own goal and "don't know" below),
+  ② who passed (도움 없음 first). No status buttons: every match is timed with 킥오프 → 경기 종료, and
   경기 종료 marks it played (the server still accepts `cancelled`, shown as
   취소됨 if ever set); 출석 (tap a name: present = the team's games that week, absent =
   0; present is a filled olive chip with ✓, absent grey with 불참, not yet

@@ -1,7 +1,7 @@
 // A throwaway league in the local test D1, for trying /admin from start to
 // finish (kick-off, goals, attendance, 확정) on this computer.
 //
-//   node d1/phone_test.mjs setup     add league ZZ98-L1 (3 teams of 3 made-up players)
+//   node d1/phone_test.mjs setup [n]  add league ZZ98-L1 (3 teams of n made-up players, default 3)
 //   node d1/phone_test.mjs cleanup   remove it and everything written to it
 //
 // Local only, like remote_write_test.mjs: d1/local_guard.mjs stops it if
@@ -50,14 +50,17 @@ if (action === "setup") {
 		process.exit(1);
 	}
 	execFileSync("npx", ["wrangler", "d1", "migrations", "apply", TEST_DB, ...LOCAL_ARGS], { stdio: ["ignore", "ignore", "inherit"], env: LOCAL_ENV });
+	const perTeam = Number(process.argv[3] ?? 3);
+	if (!Number.isInteger(perTeam) || perTeam < 1 || perTeam > 12) throw new Error("players per team: 1 to 12");
+	const total = perTeam * 3;
 	sql(`INSERT OR IGNORE INTO players (player_id, name, status, sort_order) VALUES
-		${Array.from({ length: 9 }, (_, i) => `('ZZP${String(i + 11).padStart(2, "0")}', '테스트 선수 ${i + 11}', 'active', ${9911 + i})`).join(", ")};`);
+		${Array.from({ length: total }, (_, i) => `('ZZP${String(i + 11).padStart(2, "0")}', '테스트 선수 ${i + 11}', 'active', ${9911 + i})`).join(", ")};`);
 	const before = sql("SELECT (SELECT published_version FROM publish_state WHERE id = 1) AS pv, (SELECT COALESCE(MAX(change_id), 0) FROM change_log) AS cl")[0];
 	mkdirSync("d1/out", { recursive: true });
 	writeFileSync(SAVED, JSON.stringify(before));
-	// Nine made-up players.
-	const players = sql("SELECT player_id FROM players WHERE player_id LIKE 'ZZP%' AND sort_order >= 9911 ORDER BY sort_order LIMIT 9").map((r) => r.player_id);
-	if (players.length < 9) throw new Error("needs the nine test players");
+	// Made-up players, n per team.
+	const players = sql(`SELECT player_id FROM players WHERE player_id LIKE 'ZZP%' AND sort_order >= 9911 ORDER BY sort_order LIMIT ${total}`).map((r) => r.player_id);
+	if (players.length < total) throw new Error(`needs ${total} test players`);
 	const teamOf = (i) => `T${(i % 3) + 1}`;
 	const M = (w, n) => `${L}-W0${w}-M0${n}`;
 	sql(`
