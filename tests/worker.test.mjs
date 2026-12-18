@@ -39,6 +39,8 @@ test('members: the live Access audiences, semester, Turnstile site key and submi
   assert.equal(new Set(auds).size, auds.length, 'every Access app has its own audience');
   assert.equal(v.KICKS_CURRENT_SEASON, 'SP27');
   assert.equal(v.TURNSTILE_SITEKEY, '0x4AAAAAAG1k_JLoQwfkr6K1');
+  // The Google sign-in's public client id (one OAuth client, both hosts' callbacks registered).
+  assert.equal(v.GOOGLE_CLIENT_ID, '303623894180-c191dc7ttm8o93gkt6jj6hvi0hkqtddg.apps.googleusercontent.com');
   for (const k of ['TURNSTILE_SECRET', 'MEMBERS_RECOVERY_UNTIL', 'LEAGUE_DEV_EMAIL', 'FINANCE_AI_LOCAL', 'GOOGLE_CLIENT_SECRET']) assert.equal(k in v, false, k);
   assert.deepEqual(config.ratelimits, [
     { name: 'RECRUIT_SUBMIT_LIMIT', namespace_id: '2701', simple: { limit: 10, period: 60 } },

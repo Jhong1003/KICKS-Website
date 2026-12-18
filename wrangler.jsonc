@@ -39,7 +39,10 @@
     "RECRUIT_ACCESS_AUD": "1e041b2cf2c75eba036985db47e3dbb934efdbe0831ce4501584213a6ffbf730",
     "RECOVERY_ACCESS_AUD": "da684f056edfcbcd1e78670e289be10ce9b7a6809c79a70028ab7fa4bbc47fb2",
     "KICKS_CURRENT_SEASON": "SP27",
-    "TURNSTILE_SITEKEY": "0x4AAAAAAG1k_JLoQwfkr6K1"
+    "TURNSTILE_SITEKEY": "0x4AAAAAAG1k_JLoQwfkr6K1",
+    // The staff Google sign-in's OAuth client (public). Sign-in stays off unless the Worker
+    // secret GOOGLE_CLIENT_SECRET is set too; Access stays in front of every staff path.
+    "GOOGLE_CLIENT_ID": "303623894180-c191dc7ttm8o93gkt6jj6hvi0hkqtddg.apps.googleusercontent.com"
   },
   "d1_databases": [
     {
