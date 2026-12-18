@@ -6,7 +6,8 @@
 //
 // It stops (exit 1) if wrangler.members-test-remote.jsonc could touch anything of the
 // live site: the live Worker's name, a live database's name or id (read from
-// wrangler.jsonc), the live hosts, a binding other than MEMBERS_DB and the static files,
+// wrangler.jsonc), the live hosts, a binding other than MEMBERS_DB, the static files and the
+// sign-in rate limit (in its own namespace),
 // a workers.dev or preview address, a live Access audience, the recovery path's opening
 // written into the file, or a database id not filled in yet. With --built it also stops
 // if the test build has the local stand-in switches in it or is missing a screen. It
@@ -26,8 +27,8 @@ export const REMOTE_TARGET = Object.freeze({
 	migrations: "migrations-members",
 	out: "dist-members-test",
 });
-const KEYS = new Set(["$schema", "name", "main", "compatibility_date", "workers_dev", "preview_urls", "routes", "assets", "vars", "d1_databases"]);
-const VARS = new Set(["ACCESS_TEAM_DOMAIN", "STAFF_ACCESS_AUD", "RECRUIT_ACCESS_AUD", "RECOVERY_ACCESS_AUD", "KICKS_CURRENT_SEASON", "TURNSTILE_SITEKEY"]);
+const KEYS = new Set(["$schema", "name", "main", "compatibility_date", "workers_dev", "preview_urls", "routes", "assets", "vars", "d1_databases", "ratelimits"]);
+const VARS = new Set(["ACCESS_TEAM_DOMAIN", "STAFF_ACCESS_AUD", "RECRUIT_ACCESS_AUD", "RECOVERY_ACCESS_AUD", "KICKS_CURRENT_SEASON", "TURNSTILE_SITEKEY", "GOOGLE_CLIENT_ID"]);
 const LIVE_HOSTS = ["kicksuiuc.com", "www.kicksuiuc.com"];
 /** Text that only the local Worker's stand-ins use; none of it may be in the test build. */
 export const STAND_IN_MARKERS = ["kicks-local-as", "kicks-local-recovery-until", "XXXX.DUMMY.TOKEN.XXXX"];
@@ -74,6 +75,16 @@ export function remoteTestProblems(config, live, { allowPlaceholder = false } = 
 	const auds = ["STAFF_ACCESS_AUD", "RECRUIT_ACCESS_AUD", "RECOVERY_ACCESS_AUD"].map((k) => vars[k]).filter(Boolean);
 	if (auds.some((v) => liveAuds.has(v))) problems.push("an Access audience is a live app's: each test path needs its own test app");
 	if (new Set(auds).size !== auds.length) problems.push("the three Access audiences must differ");
+	if (vars.GOOGLE_CLIENT_ID !== undefined && !/^\d+-[a-z0-9]+\.apps\.googleusercontent\.com$/.test(vars.GOOGLE_CLIENT_ID)) problems.push("vars.GOOGLE_CLIENT_ID does not look like a Google OAuth client id");
+	// Only the sign-in limit, in a namespace of its own (sharing the live one would let test
+	// traffic use up live sign-ins).
+	const limits = config.ratelimits ?? [];
+	const liveNs = new Set((live.ratelimits ?? []).map((l) => String(l.namespace_id)));
+	if (!Array.isArray(limits)) problems.push("ratelimits must be a list");
+	else for (const l of limits) {
+		if (l?.name !== "LOGIN_LIMIT") problems.push("ratelimits may hold LOGIN_LIMIT only");
+		if (liveNs.has(String(l?.namespace_id))) problems.push("LOGIN_LIMIT's namespace_id is a live one");
+	}
 	const dbs = config.d1_databases ?? [];
 	if (dbs.length !== 1) problems.push("exactly one D1 database");
 	for (const d of dbs) {

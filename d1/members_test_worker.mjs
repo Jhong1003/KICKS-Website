@@ -7,12 +7,16 @@
 // audience, Turnstile is the real Siteverify with the TURNSTILE_SECRET secret (none set =
 // nothing is accepted), and the recovery path opens only through the deploy variable
 // MEMBERS_RECOVERY_UNTIL. No cookie or header chooses who is signed in or opens anything.
+// The staff Google sign-in (functions/api/auth.js) runs here too, on the test host only,
+// with the test Worker's own GOOGLE_CLIENT_SECRET and LOGIN_LIMIT; like on the live site it
+// is off (404) unless GOOGLE_CLIENT_ID and the secret are both set.
 // tests/members-test-env.test.mjs checks that.
 import { handleRecruit, makeSiteverify } from "../functions/api/recruit.js";
 import { receiptAfterSaved } from "../src/lib/application/receipt-mail.js";
 import { handleRecruitAdmin } from "../functions/api/recruit-admin.js";
 import { handleMembersAdmin, handleWhoami } from "../functions/api/members-admin.js";
 import { handleClaim, handleMembersRecovery } from "../functions/api/members-recovery.js";
+import { handleAuth, isAuthPath } from "../functions/api/auth.js";
 
 export const TEST_HOST = "members-test.kicksuiuc.com";
 /** The pages of the test build that are served; everything else is not here. */
@@ -42,6 +46,7 @@ export async function route(request, env, ctx) {
 	const url = new URL(request.url);
 	if (url.hostname !== TEST_HOST) return notHere();
 	const p = url.pathname;
+	if (isAuthPath(p)) return handleAuth(request, env, { hosts: [TEST_HOST] });
 	if (p.startsWith("/api/") && env.ACCESS_TEAM_DOMAIN && !ACCESS_TEAM.test(env.ACCESS_TEAM_DOMAIN)) {
 		return new Response(JSON.stringify({ ok: false, code: "unavailable" }), { status: 503, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 	}
