@@ -33,7 +33,8 @@ test('existing Worker, assets, URLs and actual D1 binding configuration', () => 
 
 test('members: no Access team or audience (Google sign-in only), semester, Turnstile site key and submit limit; never the secret or the recovery opening', () => {
   const v = config.vars;
-  assert.deepEqual(Object.keys(v).filter((k) => /ACCESS/.test(k)), [], 'no API accepts an Access token');
+  // Empty, not missing: keep_vars would keep the old value of a missing one on the live Worker.
+  for (const k of ['ACCESS_TEAM_DOMAIN', 'ACCESS_AUD', 'FINANCE_ACCESS_AUD', 'STAFF_ACCESS_AUD', 'RECRUIT_ACCESS_AUD', 'RECOVERY_ACCESS_AUD']) assert.equal(v[k], '', `${k}: no API accepts an Access token`);
   assert.equal(v.KICKS_CURRENT_SEASON, 'SP27');
   assert.equal(v.TURNSTILE_SITEKEY, '0x4AAAAAAG1k_JLoQwfkr6K1');
   // The Google sign-in's public client id (one OAuth client, both hosts' callbacks registered).
