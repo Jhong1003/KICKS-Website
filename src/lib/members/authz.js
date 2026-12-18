@@ -59,6 +59,11 @@ export const ACTIONS = Object.freeze({
 	"recruitment.retention.manage": { roles: ["H"] },
 	// §9: removing an application's evaluation and contact records after the retention date.
 	"applications.records.delete": { roles: ["H"] },
+	// Receipt e-mail (Application C): H/V see the sending state and settle unclear sends
+	// (mark sent after checking the club Gmail, or send once more); the president alone
+	// sends the test message to their own address and resumes sending after a stop.
+	"recruitment.mail.manage": { roles: ["H", "V"] },
+	"recruitment.mail.admin": { roles: ["H"] },
 	"members.register": { roles: ["H", "V"] },
 	"members.assign": { roles: ["H", "V"] },
 	"members.purge": { roles: ["H"] },

@@ -89,6 +89,7 @@ export function getStaticPaths() {
 				<div id="ra-leads"></div>
 				<p class="ra-msg" id="ra-leads-msg" role="status"></p>
 				<div id="ra-retention"></div>
+				<div id="ra-mail"></div>
 			</section>
 
 			<section data-pane="apps" hidden>
@@ -369,6 +370,7 @@ export function getStaticPaths() {
 	    if (me.selectionCan.manageLeads) drawLeads();
 	    else $("ra-leads").replaceChildren();
 	    drawRetention();
+	    drawMail();
 	  }
 	  $("ra-status-save").addEventListener("click", async () => {
 	    const windows = {};
@@ -941,6 +943,73 @@ export function getStaticPaths() {
 	        el("ul", { class: "ra-forms" }, ...x.records.map((p) => recordItem(p))),
 	        el("p", { class: "ra-note", text: "합격 지원서 원본은 활동 종료 후 1년 기준으로, 회원 등록 연결 단계에서 다룹니다." }));
 	    }
+	    box.replaceChildren(...parts);
+	  }
+	  // Receipt e-mail (H/V; test send and resume: president). References only, no addresses.
+	  const MAIL_STATE = { pending: "보내지 않음", sending: "보내던 중 멈춤", unknown: "확인 필요", failed: "실패" };
+	  let mailNote = "";
+	  const MAIL_MSG = {
+	    sent: "보냈습니다.", unknown: "Gmail 응답을 받지 못했습니다. 공식 Gmail 보낸편지함에서 확인해 주세요.", pending: "보내지 못했습니다(로그인 정보 확인 필요).",
+	    invalid_grant: "Google 로그인 정보가 거부되어 발송을 멈췄습니다.", token_unavailable: "Google에 연결하지 못했습니다. 잠시 뒤 다시 해 주세요.",
+	    mail_stopped: "발송이 멈춘 상태입니다.", mail_held: "오늘 발송 한도에 닿았거나 발송이 멈춘 상태입니다.", unavailable: "메일 설정(Google 비밀값)이 아직 없습니다.",
+	    stale: "그사이 상태가 바뀌었습니다. 목록을 다시 불러왔습니다.", mail_off: "지원자 메일 발송이 꺼져 있습니다.", held: "보내지 못했습니다(발송 멈춤 또는 지원서 없음).",
+	  };
+	  const mailMsg = (code) => MAIL_MSG[code] ?? (String(code ?? "").startsWith("http_") ? `Gmail이 거부했습니다 (${code}).` : a3Msg(code));
+	  function twoTap(label, armedLabel, run) {
+	    const btn = el("button", { type: "button", class: "ra-small-btn", text: label });
+	    let armed = false;
+	    btn.onclick = async () => {
+	      if (!armed) { armed = true; btn.textContent = armedLabel; return; }
+	      btn.disabled = true;
+	      await run();
+	      armed = false; btn.disabled = false; btn.textContent = label;
+	    };
+	    return btn;
+	  }
+	  async function drawMail() {
+	    const box = $("ra-mail");
+	    if (!me.intakeCan.mail) { box.replaceChildren(); return; }
+	    const r = await api(`mail?season=${encodeURIComponent(season)}`);
+	    if (!r.body.ok) { box.replaceChildren(); return; }
+	    const x = r.body;
+	    const out = el("p", { class: "ra-msg", role: "status", text: mailNote });
+	    const note = (text) => { mailNote = text; out.textContent = text; };
+	    const c = x.counts;
+	    const parts = [el("h2", { text: "접수 확인 메일" }),
+	      el("p", { class: "ra-note", text: `지원자 발송: ${x.on ? "켜짐" : "꺼짐"}${x.configured ? "" : " · Google 설정 없음"} · 오늘 ${x.sentToday}/${x.daily}통 · 보냄 ${c.sent ?? 0} · 확인 필요 ${c.unknown ?? 0} · 실패 ${c.failed ?? 0}. 응답을 못 받은 메일은 자동으로 다시 보내지 않습니다.` })];
+	    if (x.stopped) {
+	      parts.push(el("p", { class: "ra-note", text: `발송 멈춤 (${x.stopped.at.slice(0, 16).replace("T", " ")} UTC, ${x.stopped.code}). 공식 Gmail로 Google에 다시 로그인해 새 로그인 정보를 넣은 뒤 재개하세요.` }));
+	      if (me.intakeCan.mailAdmin) parts.push(twoTap("발송 재개", "한 번 더 누르면 재개", async () => {
+	        const res = await api("mail/resume", { season });
+	        note(res.body.ok ? "발송을 재개했습니다." : mailMsg(res.body.code)); drawMail();
+	      }));
+	    }
+	    if (x.attention.length) {
+	      parts.push(el("p", { class: "ra-qhead", text: `확인할 메일 ${x.attention.length}건` }),
+	        el("ul", { class: "ra-forms" }, ...x.attention.map((a) => {
+	          const li = el("li", { text: `${a.reference} · ${MAIL_STATE[a.status] ?? a.status}${a.error ? ` (${a.error})` : ""} ` });
+	          const msg = el("span", { class: "ra-msg", role: "status" });
+	          const resolve = async (action) => {
+	            const res = await api("mail/resolve", { season, outboxId: a.outboxId, action, seen: a.status, seenAttempt: a.attempt ?? null });
+	            if (res.body.ok) { note(`${a.reference}: ${action === "sent" ? "보낸 것으로 기록했습니다." : mailMsg(res.body.mail)}`); drawMail(); }
+	            else if (res.body.code === "stale") { note(`${a.reference}: ${mailMsg("stale")}`); drawMail(); }
+	            else msg.textContent = mailMsg(res.body.code);
+	          };
+	          if (a.status === "unknown" || a.status === "sending") li.append(twoTap("보낸편지함에 있음", "한 번 더: 보낸 것으로 기록", () => resolve("sent")));
+	          if (x.on) li.append(twoTap("한 번 더 보내기", "한 번 더 누르면 보냄", () => resolve("resend")));
+	          li.append(msg);
+	          return li;
+	        })));
+	    }
+	    if (me.intakeCan.mailAdmin) {
+	      parts.push(el("p", { class: "ra-note", text: "시험 발송은 지금 로그인한 회장 본인 주소로만 한 통 갑니다." }),
+	        twoTap("시험 메일 보내기", "한 번 더 누르면 보냄", async () => {
+	          const res = await api("mail/test", { season });
+	          note(`시험 메일: ${res.body.ok ? mailMsg(res.body.mail) : mailMsg(res.body.code)}`);
+	          drawMail();
+	        }));
+	    }
+	    parts.push(out);
 	    box.replaceChildren(...parts);
 	  }
 	  // One expired evaluation / contact entry: the president removes its records with two taps

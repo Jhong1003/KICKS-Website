@@ -148,13 +148,13 @@ try {
 			}
 			await page.locator("[data-submit]").click();
 			assert.equal(await step(page), "done");
-			assert.ok((await page.locator("[data-step=done]").innerText()).includes("LOCAL-TEST"));
+			assert.ok(await page.locator("[data-local-receipt]").isVisible(), `${form}: the local-preview note`);
 			await page.screenshot({ path: `${SHOTS}/${form}-${size}-5-receipt.png`, fullPage: true });
 			assert.deepEqual(await fieldValues(page), [], "answers cleared after the local receipt");
 			assert.equal(page.url(), startUrl, "URL unchanged");
 			await context.close();
 		}
-		ok(`${form}: phone and desktop, fill → review → LOCAL-TEST, answers cleared, URL unchanged`);
+		ok(`${form}: phone and desktop, fill → review → local receipt, answers cleared, URL unchanged`);
 	}
 
 	// ── Language switch, going back, and editing from review keep the answers ──
@@ -273,7 +273,7 @@ try {
 			assert.ok(await line.isVisible(), `${lang}: the line is shown`);
 			assert.ok((await line.innerText()).includes("kicks.uiuc@gmail.com"), `${lang}: email in the line`);
 			const items = page.locator(`[data-privacy] li[data-lang=${lang}]`);
-			assert.equal(await items.count(), 10);
+			assert.equal(await items.count(), 11);
 			assert.equal(await items.first().isVisible(), false, "items hidden while folded");
 			await page.locator(`[data-privacy] summary [data-lang=${lang}]`).filter({ hasText: more }).click();
 			assert.equal(await items.last().isVisible(), true, "items shown when opened");
@@ -348,7 +348,7 @@ try {
 		await page.keyboard.press("Enter");
 		assert.equal(await step(page), "done");
 		await context.close();
-		ok("keyboard only: returning player from first field to LOCAL-TEST");
+		ok("keyboard only: returning player from first field to the local receipt");
 	}
 
 	// ── Enter in a text field, back/forward cache, leaving, storage ──

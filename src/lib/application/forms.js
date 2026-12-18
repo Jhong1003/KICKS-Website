@@ -335,7 +335,6 @@ export const UI = Object.freeze({
 	submit: { en: "Submit application", ko: "지원서 제출" },
 	submitting: { en: "Submitting your application…", ko: "지원서를 제출하고 있습니다." },
 	received: { en: "Your application has been received.", ko: "지원서가 정상적으로 접수되었습니다." },
-	reference: { en: "Application reference number", ko: "접수 번호" },
 	after: { en: "We will contact you individually via KakaoTalk or email with further information.", ko: "추후 안내는 카카오톡 또는 이메일을 통해 개별적으로 전달드리겠습니다." },
 	closed: {
 		en: "Applications for this role are currently closed. Please check KICKS Instagram or our existing contact channel for updates.",
@@ -448,8 +447,8 @@ export const PRIVACY = Object.freeze({
 			ko: ["쓰는 곳", "KICKS 선수·매니저 선발과 선발 관련 연락에만 씁니다."],
 		},
 		{
-			en: ["What we collect", "What you enter in this application (your name, email, KakaoTalk ID, major, year of study, expected graduation term and your answers), plus submission details recorded automatically, such as the time and your reference number. We do not ask for your UIN, NetID or student ID."],
-			ko: ["받는 정보", "이 지원서에 적는 내용(이름, 이메일, 카카오톡 ID, 전공, 학년, 졸업 예정 학기, 각 문항 답변)을 받고, 제출 시각과 접수 번호 같은 접수 정보는 자동으로 기록합니다. UIN, NetID, 학번은 따로 요구하지 않습니다."],
+			en: ["What we collect", "What you enter in this application (your name, email, KakaoTalk ID, major, year of study, expected graduation term and your answers), plus submission details recorded automatically, such as the time. We do not ask for your UIN, NetID or student ID."],
+			ko: ["받는 정보", "이 지원서에 적는 내용(이름, 이메일, 카카오톡 ID, 전공, 학년, 졸업 예정 학기, 각 문항 답변)을 받고, 제출 시각 같은 접수 정보는 자동으로 기록합니다. UIN, NetID, 학번은 따로 요구하지 않습니다."],
 		},
 		{
 			en: ["Who can see it", "This semester's KICKS staff (the Executive Board and managers) can see your answers. Your email and KakaoTalk ID are visible only to the Executive Board and staff assigned to contact you. Academic details and returning members' opinions are visible to the Executive Board only."],
@@ -470,6 +469,11 @@ export const PRIVACY = Object.freeze({
 		{
 			en: ["Storage and security check", "Applications are stored with Cloudflare. We use Cloudflare Turnstile as a security check to stop automated submissions."],
 			ko: ["저장과 보안 확인", "지원서는 Cloudflare에 저장됩니다. 자동 제출을 막기 위해 Cloudflare Turnstile 보안 확인을 씁니다."],
+		},
+		{
+			// Receipt e-mail (Application C): sent only while staff have it switched on.
+			en: ["Confirmation email", `After you apply, we may send you one confirmation email from our club Gmail (${CLUB_EMAIL}). It's sent through Google, and we delete our sent copy when we delete your application.`],
+			ko: ["접수 확인 메일", `지원하시면 동아리 Gmail(${CLUB_EMAIL})에서 접수 확인 메일을 한 통 보내드릴 수 있습니다. 메일은 Google을 통해 발송되며, 보낸 메일함의 사본은 지원서를 삭제할 때 함께 삭제합니다.`],
 		},
 		{
 			en: ["Action records", "Records of actions taken on applications (who did what and when) are kept using identification numbers only, without names, contact details or answers."],

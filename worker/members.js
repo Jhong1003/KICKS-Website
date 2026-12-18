@@ -7,6 +7,7 @@
 // through the deploy variable MEMBERS_RECOVERY_UNTIL. No cookie or header chooses who is
 // signed in or opens anything. tests/members-live.test.mjs checks that.
 import { handleRecruit, makeSiteverify } from "../functions/api/recruit.js";
+import { receiptAfterSaved } from "../src/lib/application/receipt-mail.js";
 import { handleRecruitAdmin } from "../functions/api/recruit-admin.js";
 import { handleMembersAdmin, handleWhoami } from "../functions/api/members-admin.js";
 import { handleClaim, handleMembersRecovery } from "../functions/api/members-recovery.js";
@@ -50,7 +51,7 @@ async function submitLimit(request, env) {
 	}
 }
 
-async function route(request, env) {
+async function route(request, env, ctx) {
 	const p = new URL(request.url).pathname;
 	if (env.ACCESS_TEAM_DOMAIN && !ACCESS_TEAM.test(env.ACCESS_TEAM_DOMAIN)) return json({ ok: false, code: "unavailable" }, 503);
 	if (p.startsWith("/api/members/admin/")) return handleMembersAdmin(request, env);
@@ -63,13 +64,13 @@ async function route(request, env) {
 		if (limit === "limited") return json({ ok: false, code: "rate_limited" }, 429);
 		if (limit === "unavailable") return json({ ok: false, code: "unavailable" }, 503);
 	}
-	if (p.startsWith("/api/recruit/")) return handleRecruit(request, env, { verifyTurnstile: turnstile(env) });
+	if (p.startsWith("/api/recruit/")) return handleRecruit(request, env, { verifyTurnstile: turnstile(env), afterSaved: receiptAfterSaved(env, ctx) });
 	return json({ ok: false, code: "not_found" }, 404);
 }
 
 /** Every members answer: never indexed, never framed. */
-export async function handleMembers(request, env) {
-	const response = await route(request, env);
+export async function handleMembers(request, env, ctx) {
+	const response = await route(request, env, ctx);
 	const out = new Response(response.body, response);
 	out.headers.set("X-Robots-Tag", "noindex, nofollow");
 	out.headers.set("X-Frame-Options", "DENY");

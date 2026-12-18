@@ -637,7 +637,7 @@ message); /join links these forms.
   answer, a timeout or a 5xx; a new key after any change to the answers, version or rev;
   one request at a time), `classify` (what each server answer means), `carryAcross`
   (answers kept by id and type when the form is drawn again).
-- ApplicationForm.astro on submit: 200 → reference; connection trouble → "press submit
+- ApplicationForm.astro on submit: 200 → the received screen (the reference number stays on the server, for resends and staff; applicants aren't shown it); connection trouble → "press submit
   again" (same request); Turnstile failed → new token, same key; 409 settings_changed →
   the form reloaded and drawn again with the answers kept where they fit, a notice, and
   back to the first question needing attention; closed → the closed message; 422 → the
@@ -792,6 +792,46 @@ and no e-mail is sent.
   (intake task, player) and `WD` (withdrawal task, player).
 - Tests: `node --test tests/recruit-intake.test.mjs`; `PLAYWRIGHT_MODULE=<playwright
   index.mjs> node tests/recruit-intake.browser.mjs` (wipes its state).
+
+### Receipt e-mail (Application C)
+
+One receipt per application from the club Gmail, through the Gmail API (`gmail.send` only,
+a Personal-mode Google app owned by the club account). Rules: the private receipt-email
+plan.
+
+- [migrations-members/0006_receipt_mail.sql](migrations-members/0006_receipt_mail.sql)
+  (runs after 0007/0008 on a database that already has them; same schema either way):
+  `email_outbox` made again with `pending / sending / sent / failed / unknown / skipped`,
+  `created_at`, `attempted_at`, `sent_at`, `provider_message_id`, `error_code`,
+  `attempt_id`, `write_id`; rows from before it become `skipped` (never sent).
+  `mail_sender_state` (one row; missing = nothing is sent): sending stopped after Google
+  refused the saved token. `mail_daily`: messages handed to Gmail per UTC day, counted at
+  the claim and never lowered. Still no address or text stored.
+- [src/lib/application/receipt-mail.js](src/lib/application/receipt-mail.js): off unless
+  `RECEIPT_MAIL` is `"on"` and `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`,
+  `GMAIL_REFRESH_TOKEN` (Worker secrets, never in the repo) are set — staff resends too;
+  only the president's test needs just the secrets. The submit route's `afterSaved` hook
+  sends with `waitUntil`, only for a row created in the last 10 minutes (no loop over
+  waiting rows, no back-dating). One batch claims the row (→ `sending` with a new
+  `attempt_id`, finishing needs the same id) only while not stopped, under the day's cap
+  (`RECEIPT_MAIL_DAILY`, default 300, counted in `mail_daily` in the same batch), the
+  application still there and not a staff entry (intake). The token comes first; the
+  claim, the application and the stop are checked again right before Gmail, and only then
+  is the address read. No answer from Gmail = `unknown`, never re-sent by itself; a clear
+  refusal = `failed`; `invalid_grant` stops all sending and leaves the row `pending`. The
+  message carries the semester and the kind of form only (no reference number: staff find
+  an application by its e-mail address).
+- Admin (`/api/recruit/admin/mail*`, 모집 상태 → 접수 확인 메일): H/V see counts and the
+  rows to check (references only: unknown, failed, `pending` past the 10 minutes,
+  `sending` past the 5-minute lease) and settle one from the row exactly as they saw it
+  (status + `attempt_id`, else 409 `stale`): 보낸편지함에 있음 (mark sent) or 한 번 더
+  보내기 (only while receipts are on; a refused or held resend leaves the row as it was,
+  with no audit row). The president alone sends a test to their own signed-in address and
+  resumes after a stop (`recruitment.mail.manage` H/V, `recruitment.mail.admin` H).
+  Ids-only audit rows.
+- Manual step (the privacy notice promises it): whoever deletes an application also deletes
+  its receipt from the club Gmail's Sent folder. Nothing here can, since only `gmail.send` is granted.
+- Tests: `node --test tests/receipt-mail.test.mjs` (Google is a stand-in fetch).
 
 ### Google Sheets → Python → JSON pipeline
 

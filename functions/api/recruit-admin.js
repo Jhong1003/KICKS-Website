@@ -36,6 +36,12 @@
 //        contact records (and its evaluator / contact tasks) after selection end + 6 months;
 //        the application and its selection records stay                              (H)
 //
+// Receipt e-mail (src/lib/application/receipt-mail.js):
+//   GET  /api/recruit/admin/mail?season=SP27      sending state, counts, rows to check (H, V)
+//   POST /api/recruit/admin/mail/resolve { season, outboxId, action: "sent"|"resend", seen, seenAttempt }  (H, V)
+//   POST /api/recruit/admin/mail/resume  { season }    after a stop, once Google is signed in again (H)
+//   POST /api/recruit/admin/mail/test    { season }    one test message to the caller's own address (H)
+//
 // While recovery is needed (recovery_state.needs_recovery_since, see src/lib/members/
 // recovery.js) every route answers 503 recovery_needed, for every role.
 //
@@ -67,6 +73,7 @@ import {
 } from "../../src/lib/application/selection.js";
 import { ITEMS, KINDS, CRITERIA_VERSION, ANCHORS_STATUS } from "../../src/lib/application/criteria.js";
 import { submitStaffApplication } from "../../src/lib/application/submit.js";
+import { mailStatus, resolveReceipt, resumeSending, sendTest } from "../../src/lib/application/receipt-mail.js";
 import {
 	mayIntake, mayEnter, intakeForm, possibleDuplicates, confirmApplicant, correctAnswer, linkDuplicate, unlinkDuplicate, withdraw,
 	setSelectionEnd, retentionList, chicagoToday, deleteRecords,
@@ -95,6 +102,7 @@ const OUTCOME = {
 	invalid_value: [422, "invalid_value"], self: [422, "self"], different_kind: [422, "different_kind"], conflict: [409, "conflict"],
 	already_set: [409, "already_set"],
 	deleted: [200, null], records_deleted: [409, "records_deleted"], no_end_date: [409, "no_end_date"], not_due: [409, "not_due"],
+	unavailable: [503, "unavailable"], mail_stopped: [409, "mail_stopped"], mail_held: [409, "mail_held"], mail_off: [409, "mail_off"],
 };
 function outcome(r) {
 	const result = typeof r === "string" ? { status: r } : r;
@@ -118,6 +126,9 @@ const BODY_KEYS = {
 	withdraw: ["season", "id", "channel", "identityVerified"],
 	"retention/end": ["season", "date"],
 	"records/delete": ["season", "id"],
+	"mail/resolve": ["season", "outboxId", "action", "seen", "seenAttempt"],
+	"mail/resume": ["season"],
+	"mail/test": ["season"],
 };
 
 async function readJson(request) {
@@ -144,6 +155,7 @@ export async function handleRecruitAdmin(request, env, deps = {}) {
 		"evaluation/finalize": ["POST"], selection: ["GET", "POST"], contact: ["POST"],
 		"intake/form": ["GET"], intake: ["POST"], "intake/confirm": ["POST"], correct: ["POST"], link: ["POST"], unlink: ["POST"],
 		withdraw: ["POST"], retention: ["GET"], "retention/end": ["POST"], "records/delete": ["POST"],
+		mail: ["GET"], "mail/resolve": ["POST"], "mail/resume": ["POST"], "mail/test": ["POST"],
 	};
 	if (!route || !Object.hasOwn(routes, route)) return refuse(404, "not_found");
 	if (!routes[route].includes(request.method)) return refuse(405, "method");
@@ -198,6 +210,8 @@ export async function handleRecruitAdmin(request, env, deps = {}) {
 				correctMerge: decide(actor, "applications.correct_merge").allow,
 				withdraw: decide(actor, "applications.withdraw").allow || (actor.active && actor.assignments.some((a) => a.kind === "withdrawal")),
 				retention: decide(actor, "recruitment.retention.manage").allow,
+				mail: decide(actor, "recruitment.mail.manage").allow,
+				mailAdmin: decide(actor, "recruitment.mail.admin").allow,
 			};
 			return json({ ok: true, season, seasons, roleSeason, memberId: actor.memberId, roles: [...actor.roles].sort(), can: permissionsOf(actor), selectionCan, intakeCan, evaluating, leadOf,
 				criteria: { version: CRITERIA_VERSION, anchors: ANCHORS_STATUS, kinds: KINDS, items: ITEMS } });
@@ -252,6 +266,26 @@ export async function handleRecruitAdmin(request, env, deps = {}) {
 		}
 		if (route === "retention/end") return outcome(await setSelectionEnd(db, { ...ctx, actorEmail: email, date: body.date, today }));
 		if (route === "records/delete") return outcome(await deleteRecords(db, { ...ctx, actorEmail: email, submissionId: body.id, today }));
+		if (route === "mail") {
+			const denied = gate("recruitment.mail.manage");
+			if (denied) return denied;
+			return json({ ok: true, ...(await mailStatus(db, season, env)) });
+		}
+		if (route === "mail/resolve") {
+			const denied = gate("recruitment.mail.manage");
+			if (denied) return denied;
+			return outcome(await resolveReceipt(db, { actor, season, outboxId: body.outboxId, action: body.action, seenStatus: body.seen, seenAttempt: body.seenAttempt ?? null }, env, deps));
+		}
+		if (route === "mail/resume") {
+			const denied = gate("recruitment.mail.admin");
+			if (denied) return denied;
+			return outcome(await resumeSending(db, { actor }));
+		}
+		if (route === "mail/test") {
+			const denied = gate("recruitment.mail.admin");
+			if (denied) return denied;
+			return outcome(await sendTest(db, { actor, signedInEmail: email }, env, deps));
+		}
 		if (route === "contact") return outcome(await addContact(db, { ...ctx, submissionId: body.id, track: body.track ?? null, kind: body.kind, status: body.status }));
 
 		if (route === "status" && request.method === "GET") return json({ ok: true, ...(await readStatus(db, season)) });
