@@ -465,6 +465,10 @@ is its own, apart from the receipt e-mail's.
   purged; removing the address ends its sessions (trigger), a purge deletes link and
   sessions (trigger), a moved link ends the old ones. Roles are read on every request for
   `KICKS_CURRENT_SEASON` (`memberCan`, `loadActorById` in authz.js).
+- Step 2: `/api/members/admin/*` and `/api/recruit/admin/*` take a Google session first
+  (`staffSignIn` in login.js: the staff address the session came through, and the member loaded by it must be the session's own; a failed session lookup is 503, never a fallback), then the Access
+  token as before; Access still sits in front of those paths on the live site. `/whoami` and
+  the recovery path stay Access-only. Finance and league still use Access only.
 - Tests: `node --test tests/members-login.test.mjs` (Google is a stand-in; tokens are signed
   with a made-up key and checked by the real `jose` code).
 

@@ -51,8 +51,9 @@
 //
 // Sign-in: by default the Cloudflare Access JWT, checked with accessEmail from league.js
 // against this app's own audience (env.RECRUIT_ACCESS_AUD) and with no local stand-in.
-// The local Worker passes deps.signedInEmail instead; nothing here reads a cookie or a
-// header of its own to decide who someone is. Who may do what comes only from the
+// A Google session (own sign-in, src/lib/members/login.js) counts first, as the staff
+// address it came through. The local Worker passes deps.signedInEmail instead; nothing
+// else here reads a cookie or a header of its own to decide who someone is. Who may do what comes only from the
 // kicks-members rows for the club's current semester (deps.roleSeason, else
 // env.KICKS_CURRENT_SEASON) — never from the request. A failed lookup refuses (503).
 //
@@ -60,6 +61,7 @@
 // sent, JSON, at most ADMIN_MAX_BYTES. GETs refuse a cross-site Sec-Fetch-Site. Every
 // answer is no-store. Answers and names are never logged.
 import { accessEmail } from "./league.js";
+import { staffSignIn, sameMember } from "../../src/lib/members/login.js";
 import { readLimited } from "./recruit.js";
 import {
 	SEASON_RE, loadAdminActor, permissionsOf, listSeasons, readStatus, changeStatus, readForm, publishForm,
@@ -173,8 +175,10 @@ export async function handleRecruitAdmin(request, env, deps = {}) {
 		const roleSeason = deps.roleSeason ?? env?.KICKS_CURRENT_SEASON;
 		if (!db || !SEASON_RE.test(roleSeason ?? "")) return refuse(503, "unavailable");
 
-		const email = await (deps.signedInEmail ?? accessOnly)(request, env);
-		if (!email) return refuse(401, "signed_out");
+		// The Google session (own sign-in) first, then this app's Access token.
+		const who = await staffSignIn(request, env, deps.signedInEmail ?? accessOnly);
+		if (!who) return refuse(401, "signed_out");
+		const email = who.email;
 		if (await recoveryNeeded(db)) return refuse(503, "recovery_needed");
 		let actor;
 		try {
@@ -182,6 +186,7 @@ export async function handleRecruitAdmin(request, env, deps = {}) {
 		} catch {
 			return refuse(503, "unavailable");
 		}
+		if (!sameMember(who, actor)) return refuse(401, "signed_out");
 		const gate = (action) => {
 			const d = decide(actor, action);
 			return d.allow ? null : refuse(STATUS_FOR[d.status] ?? 403, d.status === "lookup_failed" ? "unavailable" : "no_permission");

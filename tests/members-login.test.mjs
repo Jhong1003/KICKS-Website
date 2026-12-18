@@ -466,3 +466,92 @@ test("small helpers", () => {
 	assert.equal(readAttempt("!!!"), null);
 	assert.equal(readAttempt(Buffer.from(JSON.stringify({ s: "x", n: "y", v: "z" })).toString("base64url")), null);
 });
+
+// ---- Step 2: the staff and recruiting APIs take the Google session ----
+
+import { handleMembersAdmin, handleWhoami } from "../functions/api/members-admin.js";
+import { handleRecruitAdmin } from "../functions/api/recruit-admin.js";
+import { seedRecruitment } from "../src/lib/application/definition.js";
+
+test("staff and recruiting APIs: a Google session signs in (no Access token), roles still decide", async () => {
+	const db = await staffDb();
+	await seedRecruitment(db, S);
+	const e = env(db, { STAFF_ACCESS_AUD: "staff-aud", RECRUIT_ACCESS_AUD: "recruit-aud", ACCESS_TEAM_DOMAIN: "https://team.example.test" });
+	const h = (await signIn(e, { sub: "a001", email: mail("h") })).session;
+	const mm = (await signIn(e, { sub: "a002", email: mail("mm") })).session;
+	const get = (handler, path, raw, extra = {}) => handler(new Request(`${HOST}${path}`, { headers: { ...(raw ? asCookie(raw) : {}), "Sec-Fetch-Site": "same-origin" } }), { ...e, ...extra });
+	// President: the staff screen and the recruiting screen open.
+	const me1 = await get(handleMembersAdmin, "/api/members/admin/me", h);
+	assert.equal(me1.status, 200);
+	assert.equal((await me1.json()).memberId, idOf("h"));
+	assert.equal((await get(handleRecruitAdmin, "/api/recruit/admin/me?season=SP27", h)).status, 200);
+	// A match manager: recruiting yes (staff), staff operations no (president only).
+	assert.equal((await get(handleRecruitAdmin, "/api/recruit/admin/me?season=SP27", mm)).status, 200);
+	assert.equal((await get(handleMembersAdmin, "/api/members/admin/me", mm)).status, 403);
+	// No session and no Access token; a forged cookie: signed out.
+	for (const raw of [null, "A".repeat(43)]) {
+		assert.equal((await get(handleMembersAdmin, "/api/members/admin/me", raw)).status, 401);
+		assert.equal((await get(handleRecruitAdmin, "/api/recruit/admin/me?season=SP27", raw)).status, 401);
+	}
+	// Sign-in switched off (secret removed): every session stops counting at once.
+	assert.equal((await get(handleMembersAdmin, "/api/members/admin/me", h, { GOOGLE_CLIENT_SECRET: undefined })).status, 401);
+	assert.equal((await get(handleRecruitAdmin, "/api/recruit/admin/me?season=SP27", h, { GOOGLE_CLIENT_ID: undefined })).status, 401);
+	// The recovery address check stays Access-only: a session is not an address proof there.
+	assert.equal((await get(handleWhoami, "/api/recruit/admin/whoami", h)).status, 401);
+	// Address removed: out on the next request.
+	await db.run(removeEmail({ memberId: idOf("mm"), email: mail("mm"), season: S, by: idOf("h"), at: AT, writeId: wid() }));
+	assert.equal((await get(handleRecruitAdmin, "/api/recruit/admin/me?season=SP27", mm)).status, 401);
+	// Signed out: out.
+	await handleAuth(new Request(`${HOST}/auth/logout`, { method: "POST", headers: { ...asCookie(h), Origin: HOST, "X-Kicks-Auth": "1" } }), e);
+	assert.equal((await get(handleMembersAdmin, "/api/members/admin/me", h)).status, 401);
+});
+
+test("staff API writes through a session: same-origin rules unchanged, the session's address is the one checked", async () => {
+	const db = await staffDb();
+	const e = env(db);
+	const h = (await signIn(e, { sub: "b001", email: mail("h") })).session;
+	const post = (body, headers = {}) => handleMembersAdmin(new Request(`${HOST}/api/members/admin/op`, {
+		method: "POST", body: JSON.stringify(body),
+		headers: { ...asCookie(h), "Content-Type": "application/json", Origin: HOST, "X-Kicks-Members-Admin": "1", "Sec-Fetch-Site": "same-origin", ...headers },
+	}), e);
+	// A cross-site or header-less POST is refused before anything is read, session or not.
+	assert.equal((await post({}, { Origin: "https://evil.example" })).status, 403);
+	assert.equal((await post({}, { "X-Kicks-Members-Admin": "0" })).status, 403);
+	assert.equal((await post({}, { "Sec-Fetch-Site": "cross-site" })).status, 403);
+	// signin-check records the address row the session came through (only while recovery is needed).
+	const check = await handleMembersAdmin(new Request(`${HOST}/api/members/admin/signin-check`, {
+		method: "POST", body: "{}",
+		headers: { ...asCookie(h), "Content-Type": "application/json", Origin: HOST, "X-Kicks-Members-Admin": "1" },
+	}), e);
+	assert.equal(check.status, 200);
+	assert.equal((await check.json()).recorded, false, "nothing to record while no recovery is needed");
+});
+
+test("a failed session lookup never falls back to an Access sign-in; the loaded member must be the session's", async () => {
+	const db = await staffDb();
+	await seedRecruitment(db, S);
+	const e = env(db);
+	const mm = (await signIn(e, { sub: "c001", email: mail("mm") })).session;
+	// The session table can't be read; the same browser also carries the president's Access token.
+	const broken = { ...db, prepare: (sql) => (/FROM login_sessions s/.test(sql) ? { bind: () => ({ first: async () => { throw new Error("down"); } }) } : db.prepare(sql)) };
+	const asPresident = async () => mail("h");
+	const req = (path) => new Request(`${HOST}${path}`, { headers: { ...asCookie(mm), "Sec-Fetch-Site": "same-origin" } });
+	assert.equal((await handleMembersAdmin(req("/api/members/admin/me"), env(broken), { signedInEmail: asPresident })).status, 503);
+	assert.equal((await handleRecruitAdmin(req("/api/recruit/admin/me?season=SP27"), env(broken), { signedInEmail: asPresident })).status, 503);
+	assert.equal((await memberCan(req("/x"), env(broken), "members.ops")).status, "lookup_failed");
+	assert.equal((await handleAuth(req("/api/auth/me"), env(broken))).status, 503);
+	// With the lookup working, the session (match manager) wins over the Access token.
+	assert.equal((await handleMembersAdmin(req("/api/members/admin/me"), e, { signedInEmail: asPresident })).status, 403);
+	// The address is handed to someone else between the session lookup and the role lookup
+	// (here: the role lookup answers with the president): refused, never run as them.
+	const swapped = { ...db, prepare: (sql) => (/JOIN members m ON m.member_id = e.member_id\s+WHERE e.email = \?1 AND e.removed_at IS NULL/.test(sql) && !/purged_at IS NULL/.test(sql)
+		? { bind: () => ({ all: async () => ({ results: [{ member_id: idOf("h"), purged_at: null }] }) }) } : db.prepare(sql)) };
+	assert.equal((await handleMembersAdmin(req("/api/members/admin/me"), env(swapped))).status, 401);
+	assert.equal((await handleRecruitAdmin(req("/api/recruit/admin/me?season=SP27"), env(swapped))).status, 401);
+	// The member loaded by the session's address must be the session's own member.
+	const { sameMember } = await import("../src/lib/members/login.js");
+	assert.equal(sameMember({ memberId: idOf("mm") }, { memberId: idOf("mm") }), true);
+	assert.equal(sameMember({ memberId: idOf("mm") }, { memberId: idOf("h") }), false);
+	assert.equal(sameMember({ memberId: idOf("mm") }, null), false);
+	assert.equal(sameMember({ memberId: null }, { memberId: idOf("h") }), true, "Access sign-in: no session member to compare");
+});

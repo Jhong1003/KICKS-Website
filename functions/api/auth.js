@@ -125,10 +125,10 @@ export async function handleAuth(request, env, deps = {}) {
 
 	if (path === "/api/auth/me") {
 		if (request.method !== "GET") return json({ ok: false, code: "method" }, 405);
-		const who = await signedInMember(request, env, now);
-		if (!who) return json({ ok: true, signedIn: false });
 		const season = env.KICKS_CURRENT_SEASON;
 		try {
+			const who = await signedInMember(request, env, now);
+			if (!who) return json({ ok: true, signedIn: false });
 			const actor = /^(SP|FA)\d\d$/.test(season ?? "") ? await loadActorById(rows(db), who.memberId, season) : null;
 			const member = await db.prepare("SELECT display_name FROM members WHERE member_id = ?1").bind(who.memberId).first();
 			return json({ ok: true, signedIn: true, memberId: who.memberId, name: member?.display_name ?? null, season: season ?? null,

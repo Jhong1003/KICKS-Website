@@ -31,12 +31,14 @@
 // Sign-in: by default the Cloudflare Access JWT checked with accessEmail from league.js
 // against this API's own Access app (env.STAFF_ACCESS_AUD; the address check uses the
 // recruiting app's env.RECRUIT_ACCESS_AUD), with no local stand-in. The local Worker
-// passes deps.signedInEmail instead. Who may do anything here comes only from the
+// passes deps.signedInEmail instead. A Google session (src/lib/members/login.js) counts
+// first, as the staff address it came through; /whoami stays Access-only (recovery). Who may do anything here comes only from the
 // kicks-members rows for the club's current semester (deps.roleSeason, else
 // env.KICKS_CURRENT_SEASON), never from the request: `members.ops` (H). A failed lookup
 // refuses (503). Every POST: same origin, X-Kicks-Members-Admin: 1, Sec-Fetch-Site
 // same-origin when sent, JSON, at most MEMBERS_MAX_BYTES. Every answer is no-store.
 import { accessEmail } from "./league.js";
+import { staffSignIn, sameMember } from "../../src/lib/members/login.js";
 import { readLimited } from "./recruit.js";
 import { loadAdminActor, rowsOf } from "../../src/lib/application/admin.js";
 import { decide } from "../../src/lib/members/authz.js";
@@ -104,8 +106,10 @@ export async function handleMembersAdmin(request, env, deps = {}) {
 		const current = deps.roleSeason ?? env?.KICKS_CURRENT_SEASON;
 		if (!db || !SEASON_RE.test(current ?? "")) return refuse(503, "unavailable");
 
-		const email = await (deps.signedInEmail ?? staffAccess)(request, env);
-		if (!email) return refuse(401, "signed_out");
+		// The Google session (own sign-in) first, then this app's Access token.
+		const who = await staffSignIn(request, env, deps.signedInEmail ?? staffAccess);
+		if (!who) return refuse(401, "signed_out");
+		const email = who.email;
 		const blocked = await recoveryNeeded(db);
 		if (blocked && route !== "signin-check") return refuse(503, "recovery_needed");
 		let actor;
@@ -114,6 +118,7 @@ export async function handleMembersAdmin(request, env, deps = {}) {
 		} catch {
 			return refuse(503, "unavailable");
 		}
+		if (!sameMember(who, actor)) return refuse(401, "signed_out");
 		const d = decide(actor, "members.ops");
 		if (!d.allow) return refuse(STATUS_FOR[d.status] ?? 403, d.status === "lookup_failed" ? "unavailable" : "no_permission");
 
@@ -126,7 +131,7 @@ export async function handleMembersAdmin(request, env, deps = {}) {
 		if (route === "staff") return json({ ok: true, ...(await readStaff(db, current)) });
 		if (route === "operations") return json({ ok: true, operations: await readOperations(db, url.searchParams.get("limit") ?? 50) });
 		if (route === "audit") {
-			const r = await readAudit(rowsOf(db), { email, season: current, limit: url.searchParams.get("limit") ?? 100 });
+			const r = await readAudit(rowsOf(db), { email, season: current, limit: url.searchParams.get("limit") ?? 100, memberId: actor.memberId });
 			if (!r.allow) return refuse(STATUS_FOR[r.status] ?? 403, r.status === "lookup_failed" ? "unavailable" : "no_permission");
 			return json({ ok: true, scope: r.scope, rows: r.rows });
 		}

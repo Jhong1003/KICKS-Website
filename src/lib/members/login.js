@@ -240,23 +240,48 @@ export async function openSession(db, { sub, email, authoritative, season, sessi
 	return opened ? { ok: true, memberId: opened.member_id } : { error: "not_staff" };
 }
 
-/** The signed-in staff member for this cookie value: { memberId, sessionHash } or null. */
+/**
+ * The signed-in staff member for this cookie value: { memberId, email, sessionHash }, or
+ * null when there is no such live session. A database error is thrown, never read as
+ * "no session": a caller must not fall back to another sign-in on a failed lookup.
+ */
 export async function readSession(db, raw, now = Date.now()) {
 	if (typeof raw !== "string" || !TOKEN_RE.test(raw) || !db) return null;
 	const sessionHash = await sha256hex(raw);
-	try {
-		const row = await db.prepare(`SELECT i.member_id FROM login_sessions s JOIN login_identities i ON i.sub = s.sub ${LIVE_LINK}
-			WHERE s.session_hash = ?1 AND s.ended_at IS NULL AND s.expires_at > ?2`).bind(sessionHash, iso(now)).first();
-		return row ? { memberId: row.member_id, sessionHash } : null;
-	} catch {
-		return null;
-	}
+	const row = await db.prepare(`SELECT i.member_id, e.email FROM login_sessions s JOIN login_identities i ON i.sub = s.sub ${LIVE_LINK}
+		WHERE s.session_hash = ?1 AND s.ended_at IS NULL AND s.expires_at > ?2`).bind(sessionHash, iso(now)).first();
+	return row ? { memberId: row.member_id, email: row.email, sessionHash } : null;
 }
 
-/** The member signed in on this request through a Google session, or null. */
+/**
+ * The member signed in on this request through a Google session, or null:
+ * { memberId, email (the staff address the session came through), sessionHash }.
+ * Only while sign-in is switched on (loginEnabled): removing the client secret or id
+ * ends every session at once.
+ */
 export async function signedInMember(request, env, now = Date.now()) {
-	return readSession(env?.MEMBERS_DB, cookieValue(request, SESSION_COOKIE), now);
+	if (!loginEnabled(env)) return null;
+	return readSession(env.MEMBERS_DB, cookieValue(request, SESSION_COOKIE), now);
 }
+
+/**
+ * Who is signed in for a staff API: { email, memberId } from the Google session when there
+ * is one (the address is the live member_emails row it came through, so every rule that
+ * goes by "the address they signed in with" holds as before), otherwise { email,
+ * memberId: null } from `fallback` (the Cloudflare Access check, while Access is still in
+ * place), or null. A failed session lookup throws: it never falls back to Access, which
+ * could be someone else's token in the same browser. The caller must check that the
+ * actor it loads by `email` is `memberId` (sameMember).
+ */
+export async function staffSignIn(request, env, fallback) {
+	const session = await signedInMember(request, env);
+	if (session) return { email: session.email, memberId: session.memberId };
+	const email = await fallback(request, env);
+	return email ? { email, memberId: null } : null;
+}
+
+/** The actor loaded by address is still the member the session belongs to. */
+export const sameMember = (who, actor) => who.memberId == null || actor?.memberId === who.memberId;
 
 /**
  * The one permission check for the new sign-in: may the signed-in member do `action`
@@ -266,7 +291,12 @@ export async function signedInMember(request, env, now = Date.now()) {
 export async function memberCan(request, env, action, target = {}) {
 	const season = env?.KICKS_CURRENT_SEASON;
 	if (!SEASON_RE.test(season ?? "")) return { allow: false, status: "unavailable", memberId: null };
-	const who = await signedInMember(request, env);
+	let who;
+	try {
+		who = await signedInMember(request, env);
+	} catch {
+		return { allow: false, status: "lookup_failed", memberId: null };
+	}
 	if (!who) return { allow: false, status: "sign_in", memberId: null };
 	let actor;
 	try {

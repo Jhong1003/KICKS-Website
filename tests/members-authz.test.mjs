@@ -148,6 +148,10 @@ test("audit rows: the server query gives V manager changes only, H everything, o
 	assert.equal((await readAudit(a, { email: mail("md"), season: S })).status, "no_permission");
 	assert.equal((await readAudit(a, { email: mail("gone"), season: S })).status, "inactive");
 	assert.equal((await readAudit(a, { email: mail("h"), season: S, limit: 2 })).rows.length, 2);
+	// The member already checked for the request must still own the address.
+	assert.equal((await readAudit(a, { email: mail("h"), season: S, memberId: "M_SOMEONE_ELSE" })).status, "no_member");
+	assert.equal((await readAudit(a, { email: mail("h"), season: S, limit: 2, memberId: mid("h") })).rows.length, 2);
+	assert.equal((await readAudit(a, { email: mail("v"), season: S, memberId: mid("h") })).status, "no_member");
 	assert.ok(!JSON.stringify(h.rows).includes("@"));
 });
 
