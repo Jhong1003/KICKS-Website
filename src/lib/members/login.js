@@ -123,6 +123,16 @@ export async function verifyGoogleIdToken(idToken, clientId, keys) {
 	return payload;
 }
 
+/**
+ * One log line when Google's answer is refused, so a failed sign-in can be told apart in the
+ * Worker logs: the stage, the HTTP status and a short code. Only [A-Za-z0-9_ ] is kept and at
+ * most 60 characters, so nothing from the token, the code or a person can end up there.
+ */
+function logRefusal(stage, status, code) {
+	const safe = String(code ?? "").replace(/[^A-Za-z0-9_ ]/g, "").slice(0, 60);
+	console.warn(`kicks-login refused stage=${stage} status=${Number(status) || 0} code=${safe || "none"}`);
+}
+
 /** The authorization code exchanged at Google's token endpoint: the ID token, or null. */
 async function exchangeCode({ code, verifier, origin, env, fetchImpl }) {
 	const res = await fetchImpl(GOOGLE_TOKEN, {
@@ -135,8 +145,14 @@ async function exchangeCode({ code, verifier, origin, env, fetchImpl }) {
 		}),
 		signal: AbortSignal.timeout(10_000),
 	});
-	if (!res.ok) return null;
 	const body = await res.json().catch(() => null);
+	if (!res.ok) {
+		// Google's own OAuth error code only (e.g. invalid_client, redirect_uri_mismatch): never the
+		// description, the code or anything sent.
+		logRefusal("token", res.status, body?.error);
+		return null;
+	}
+	if (typeof body?.id_token !== "string") logRefusal("token", res.status, "no_id_token");
 	return typeof body?.id_token === "string" ? body.id_token : null;
 }
 
@@ -151,12 +167,14 @@ export async function googleIdentity({ code, attempt, origin, env, deps = {} }) 
 		const idToken = await exchangeCode({ code, verifier: attempt.verifier, origin, env, fetchImpl: deps.fetch ?? fetch });
 		if (!idToken) return { error: "google_refused" };
 		payload = await (deps.verifyIdToken ?? verifyGoogleIdToken)(idToken, env.GOOGLE_CLIENT_ID);
-	} catch {
+	} catch (e) {
+		// jose's error code and, for a claim, its name (e.g. ERR_JWT_CLAIM_VALIDATION_FAILED iat).
+		logRefusal("verify", 0, `${e?.code ?? e?.name ?? "error"}${e?.claim ? ` ${e.claim}` : ""}`);
 		return { error: "google_refused" };
 	}
-	if (!payload || !sameText(payload.nonce, attempt.nonce)) return { error: "google_refused" };
-	if (payload.azp != null && payload.azp !== env.GOOGLE_CLIENT_ID) return { error: "google_refused" };
-	if (typeof payload.sub !== "string" || !/^[0-9A-Za-z_-]{1,255}$/.test(payload.sub)) return { error: "google_refused" };
+	if (!payload || !sameText(payload.nonce, attempt.nonce)) { logRefusal("nonce", 0, "mismatch"); return { error: "google_refused" }; }
+	if (payload.azp != null && payload.azp !== env.GOOGLE_CLIENT_ID) { logRefusal("azp", 0, "mismatch"); return { error: "google_refused" }; }
+	if (typeof payload.sub !== "string" || !/^[0-9A-Za-z_-]{1,255}$/.test(payload.sub)) { logRefusal("sub", 0, "shape"); return { error: "google_refused" }; }
 	if (payload.email_verified !== true) return { error: "unverified_email" };
 	const email = normalizeEmail(payload.email);
 	if (!email) return { error: "unverified_email" };
