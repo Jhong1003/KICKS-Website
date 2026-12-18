@@ -309,6 +309,11 @@ const chips = [...seasonChips.slice(0, 3), ...alwaysChips];
 	import { getNextUpEvent, type ScheduleEvent } from "../lib/schedule";
 	import { nextUpChipText } from "../lib/home-chips";
 	import { bilingualHtml } from "../lib/i18n";
+	import { lockSwipes } from "../lib/swipe-lock";
+
+	// Latest photos on a phone: a swipe moves either the strip or the page, never both.
+	const albumStrip = document.querySelector<HTMLElement>(".home-albums");
+	if (albumStrip) lockSwipes(albumStrip, ".home-album");
 
 	// Mini game cards: each game's current #1 from its leaderboard.
 	// Silent on any failure (no DB locally, offline): the cards work without it.
