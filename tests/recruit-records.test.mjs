@@ -142,8 +142,9 @@ test("0008 adds only its own objects; 0001–0007 stay as they were", () => {
 		for (const f of list) raw.exec(readFileSync(new URL(f, MIGRATIONS), "utf8"));
 		return raw.prepare("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name").all().map((r) => ({ ...r }));
 	};
-	assert.equal(files.at(-1), "0008_record_deletions.sql");
-	const before = objects(files.slice(0, -1)), after = objects(files);
+	const upTo = files.indexOf("0008_record_deletions.sql") + 1;
+	assert.ok(upTo > 0);
+	const before = objects(files.slice(0, upTo - 1)), after = objects(files.slice(0, upTo));
 	const names = new Set(before.map((r) => r.name));
 	assert.deepEqual(after.filter((r) => names.has(r.name)), before);
 	assert.deepEqual(after.filter((r) => !names.has(r.name)).map((r) => r.name).sort(), [
