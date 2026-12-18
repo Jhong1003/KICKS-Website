@@ -82,7 +82,7 @@ export function receiptText({ season, form }) {
 	const body = [
 		"안녕하세요, KICKS입니다.",
 		"",
-		`${season} ${label.ko} 지원서가 잘 접수되었습니다. 관심 가지고 지원해 주셔서 감사합니다.`,
+		`${season} ${label.ko} 지원서가 잘 접수되었습니다. 관심 가지고 지원해 주셔서 감사합니다!`,
 		"인터뷰, 오픈필드 등 다음 일정은 카카오톡 또는 이메일로 따로 안내해 드리겠습니다.",
 		"",
 		"---",
