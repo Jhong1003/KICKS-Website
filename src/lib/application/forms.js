@@ -4,15 +4,18 @@
 // server read the same file; the rules that use it are in validate.js.
 //
 // Source: the approved form spec (18+1 / 14+1 / 12 / 14 questions, common 7 first)
-// and the operator's decisions D1–D8. Wording is the first draft: change text here
-// only, never a question's meaning, required flag or choices, and bump
-// DEFINITION_VERSION when anything changes so each answer keeps the version it was
-// given under.
+// and the operator's decisions D1–D8. Wording confirmed for SP27 (with the V01 privacy
+// notice below): change text here only, never a question's meaning, required flag or
+// choices, and bump DEFINITION_VERSION when anything changes so each answer keeps the
+// version it was given under.
 //
 // LOCAL PREVIEW ONLY for now (src/pages/apply-preview): nothing here is on the live
 // site, and no answer is sent or stored anywhere.
 
-export const DEFINITION_VERSION = "SP27-draft-1";
+export const DEFINITION_VERSION = "SP27-1";
+
+/** The club's official email: where applicants send questions and deletion requests. */
+export const CLUB_EMAIL = "kicks.uiuc@gmail.com";
 
 /** Longest answers, counted in Unicode code points (countChars in validate.js). */
 export const LIMITS = Object.freeze({
@@ -307,7 +310,7 @@ const FORMS_LIST = [
 /** Shown right above the two optional returning-member questions. */
 export const RETURNING_OPINION_NOTE = Object.freeze({
 	en: "The following two optional questions help us improve KICKS. Responses are visible only to the Executive Board and are excluded from general selection screens and evaluation scores.",
-	ko: "아래 두 문항은 KICKS 운영 개선을 위한 선택 문항입니다. Executive Board만 열람하며 일반 선발 화면과 평가 점수에 반영하지 않습니다.",
+	ko: "아래 두 문항은 KICKS 운영 개선을 위한 선택 문항입니다. 임원진(Executive Board)만 열람하며 일반 선발 화면과 평가 점수에 반영하지 않습니다.",
 });
 
 /** Closed manager team, still selectable (F07). */
@@ -342,7 +345,7 @@ export const UI = Object.freeze({
 		en: "Applications are temporarily paused. Please check our official Instagram and KakaoTalk announcements.",
 		ko: "현재 지원서 접수가 일시 중단되었습니다. 공식 인스타그램 및 카카오톡 안내를 확인해 주세요.",
 	},
-	// Draft, not in the approved spec yet: the "not open yet" screen.
+	// The "not open yet" screen.
 	scheduled: {
 		en: "Applications for this role haven't opened yet. Please check KICKS Instagram or KakaoTalk for the opening announcement.",
 		ko: "해당 모집은 아직 시작 전입니다. 모집 시작 안내는 KICKS 인스타그램 또는 카카오톡을 확인해 주세요.",
@@ -364,9 +367,10 @@ export const UI = Object.freeze({
 		en: "Local preview — made-up data only. Nothing is sent or saved.",
 		ko: "로컬 미리보기 — 가상 데이터만 입력하세요. 아무것도 전송·저장되지 않습니다.",
 	},
-	privacyDraft: {
-		en: "[Privacy notice — draft, not final. To be confirmed after the school rules and privacy check (V01).]",
-		ko: "[개인정보 안내 — 미확정 문구입니다. 학교 규정·개인정보 고지 검증(V01) 후 확정합니다.]",
+	// Under every free-text box (long answers and "Other" descriptions), V01.
+	sensitiveHelp: {
+		en: "Please do not include sensitive information such as health or injury details, student ID, UIN or NetID, ID numbers, or financial information.",
+		ko: "건강·부상 정보, 학번·UIN·NetID, 신분증 번호, 금융 정보 같은 민감한 정보는 적지 말아 주세요.",
 	},
 	localReceipt: {
 		en: "This is a local preview. Nothing was submitted, sent or saved.",
@@ -420,4 +424,59 @@ export const ERRORS = Object.freeze({
 	unknown_field: { en: "Unknown question.", ko: "알 수 없는 문항입니다." },
 	invalid_value: { en: "This answer isn't in the expected form.", ko: "답변 형식이 올바르지 않습니다." },
 	form_closed: { en: "This form is not open.", ko: "현재 접수 중인 양식이 아닙니다." },
+});
+
+/**
+ * The V01 privacy notice, shown at the top of the first step: a three-sentence summary
+ * always on screen, the rest behind "Details". Every line states what the code does
+ * today (who reads what: authz.js and admin.js; what a deletion removes:
+ * deletionStatements in submit.js; audit rows hold ids only) or a decided club rule
+ * (retention, backups at most 90 days, deletion requests by email). Change a line only
+ * together with what it describes.
+ */
+export const PRIVACY = Object.freeze({
+	title: { en: "Privacy notice", ko: "개인정보 안내" },
+	summary: {
+		en: `We use your information only to select KICKS players and managers and to contact you about selection, and only KICKS staff can see it. Applications not selected or withdrawn are deleted 6 months after selection ends, and accepted applications 1 year after your activity ends. You can ask for deletion sooner at any time by emailing ${CLUB_EMAIL}, though deleted information may stay in backups for up to 90 days.`,
+		ko: `보내 주신 정보는 KICKS 선수·매니저 선발과 선발 연락에만 쓰이며, KICKS 운영진만 볼 수 있습니다. 선발되지 않거나 철회한 지원서는 선발이 끝나고 6개월 뒤, 합격한 지원서는 활동이 끝나고 1년 뒤 삭제합니다. 그 전에도 클럽 공식 이메일(${CLUB_EMAIL})로 언제든 삭제를 요청할 수 있으며, 삭제한 정보도 백업에는 최대 90일까지 남을 수 있습니다.`,
+	},
+	more: { en: "Details", ko: "자세히" },
+	items: Object.freeze([
+		{
+			en: ["What we collect", "What you enter in this application (your name, email, KakaoTalk ID, major, year of study, expected graduation term and your answers), plus submission details recorded automatically, such as the time and your reference number. We do not ask for your UIN, NetID or student ID."],
+			ko: ["받는 정보", "이 지원서에 적는 내용(이름, 이메일, 카카오톡 ID, 전공, 학년, 졸업 예정 학기, 각 문항 답변)을 받고, 제출 시각과 접수 번호 같은 접수 정보는 자동으로 기록합니다. UIN, NetID, 학번은 따로 요구하지 않습니다."],
+		},
+		{
+			en: ["Who can see it", "This semester's KICKS staff (the Executive Board and managers) can see your answers. Your email and KakaoTalk ID are visible only to the Executive Board and staff assigned to contact you. Academic details and returning members' opinions are visible to the Executive Board only."],
+			ko: ["보는 사람", "답변은 이번 학기 KICKS 운영진(임원진과 매니저)이 볼 수 있습니다. 이메일과 카카오톡 ID는 임원진(Executive Board)과 연락을 맡은 운영진만, 학업 정보와 기존 회원 의견은 임원진만 봅니다."],
+		},
+		{
+			en: ["How long we keep it", "Applications not selected or withdrawn are deleted 6 months after selection ends. Evaluation and contact records are deleted 6 months after selection ends, whether or not you were selected. Accepted applications are deleted 1 year after your activity ends. Withdrawing alone does not delete your application right away."],
+			ko: ["보관 기간", "선발되지 않았거나 철회한 지원서는 선발이 끝나고 6개월 뒤 삭제합니다. 평가·연락 기록은 합격 여부와 상관없이 선발이 끝나고 6개월 뒤 삭제합니다. 합격한 지원서는 활동이 끝나고 1년 뒤 삭제합니다. 철회만으로는 바로 삭제되지 않습니다."],
+		},
+		{
+			en: ["Asking for deletion", `You can ask for deletion before then by emailing ${CLUB_EMAIL}. We confirm it is you through the contact details in your application; we will not ask for ID or a student number. Deleting an application also deletes its evaluation, contact and selection records. If selection is still under way, we will first ask whether you want to withdraw.`],
+			ko: ["삭제 요청", `기한 전에도 ${CLUB_EMAIL}로 삭제를 요청할 수 있습니다. 지원서에 적은 연락 수단으로 본인인지 확인한 뒤 처리하며, 신분증이나 학번은 요구하지 않습니다. 지원서를 삭제하면 그 지원서의 평가·연락·선발 기록도 함께 삭제됩니다. 선발 중이라면 삭제 전에 지원 철회 여부를 먼저 여쭙니다.`],
+		},
+		{
+			en: ["What remains after deletion", "Deleted information may remain for up to 90 days in encrypted backups and up to 30 more days in our service provider's automatic recovery records. The fact that an application was deleted is kept as an ID number only."],
+			ko: ["삭제 뒤에도 남는 것", "삭제한 정보는 암호화된 백업에 최대 90일, 서비스 제공자의 자동 복구 기록에 최대 30일 더 남을 수 있습니다. 지원서를 삭제했다는 사실은 식별 번호로만 남습니다."],
+		},
+		{
+			en: ["Storage and security check", "Applications are stored with Cloudflare. We use Cloudflare Turnstile as a security check to stop automated submissions."],
+			ko: ["저장과 보안 확인", "지원서는 Cloudflare에 저장됩니다. 자동 제출을 막기 위해 Cloudflare Turnstile 보안 확인을 씁니다."],
+		},
+		{
+			en: ["Action records", "Records of actions taken on applications (who did what and when) are kept using identification numbers only, without names, contact details or answers."],
+			ko: ["작업 기록", "지원서를 처리한 작업 기록(누가 언제 어떤 작업을 했는지)은 식별 번호로만 남으며, 이름·연락처·답변 내용은 포함하지 않습니다."],
+		},
+		{
+			en: ["Staff sign-in", "Staff sign in through Cloudflare Access, and staff sign-in email addresses are kept in Cloudflare's access logs."],
+			ko: ["운영진 로그인", "운영진 로그인에는 Cloudflare Access를 사용하며, 운영진의 로그인 이메일이 Cloudflare의 접속 기록에 남습니다."],
+		},
+		{
+			en: ["Questions", `To check, correct, withdraw or delete your application, email ${CLUB_EMAIL}.`],
+			ko: ["문의", `지원서 확인·수정·철회·삭제 문의는 ${CLUB_EMAIL}로 해 주세요.`],
+		},
+	].map((x) => Object.freeze(x))),
 });

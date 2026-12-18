@@ -17,7 +17,7 @@
 // in memory) and are cleared after the receipt and when the page comes back from the
 // back/forward cache.
 import T from "../T.astro";
-import { UI } from "../../lib/application/forms.js";
+import { UI, PRIVACY } from "../../lib/application/forms.js";
 
 interface Props {
 	formCode: string;
@@ -66,6 +66,21 @@ const steps = [
 		</div>
 
 		<section class="app-step" data-step="basic">
+			<div class="app-note app-note--box app-privacy" data-privacy>
+				<T as="p" class="app-privacy-title" en={PRIVACY.title.en} ko={PRIVACY.title.ko} />
+				<T as="p" en={PRIVACY.summary.en} ko={PRIVACY.summary.ko} />
+				<details class="app-privacy-more">
+					<summary><T en={PRIVACY.more.en} ko={PRIVACY.more.ko} /></summary>
+					<ul>
+						{PRIVACY.items.map((item) => (
+							<T as="li">
+								<Fragment slot="en"><strong>{item.en[0]}:</strong> {item.en[1]}</Fragment>
+								<Fragment slot="ko"><strong>{item.ko[0]}:</strong> {item.ko[1]}</Fragment>
+							</T>
+						))}
+					</ul>
+				</details>
+			</div>
 			<h2 class="k-h2 app-step-title" tabindex="-1"><T en={UI.stepBasic.en} ko={UI.stepBasic.ko} /></h2>
 			<div class="app-step-body" data-step-body="basic"></div>
 			<div class="app-nav">
@@ -86,7 +101,6 @@ const steps = [
 			<h2 class="k-h2 app-step-title" tabindex="-1"><T en={UI.stepReview.en} ko={UI.stepReview.ko} /></h2>
 			<T as="p" class="app-help" en={UI.review.en} ko={UI.review.ko} />
 			<div data-review></div>
-			<T as="p" class="app-note app-note--box" en={UI.privacyDraft.en} ko={UI.privacyDraft.ko} />
 			<div class="app-verify" data-verify hidden>
 				<T as="p" class="app-sublabel" en={UI.verifyTitle.en} ko={UI.verifyTitle.ko} />
 				<div data-turnstile></div>
@@ -580,6 +594,11 @@ const steps = [
 	.app :global(.app-note) { margin: 0; color: var(--k-muted); font-size: 0.88rem; line-height: 1.6; }
 	.app :global(.app-note--box) { padding: 12px 14px; border-left: 3px solid var(--k-olive); background: #f6f7f3; color: var(--k-text); }
 	.app :global(.app-help) { margin: 0; color: var(--k-muted); font-size: 0.88rem; line-height: 1.6; }
+	.app-privacy { display: grid; gap: 8px; margin-bottom: 20px; }
+	.app-privacy :global(p) { margin: 0; }
+	.app-privacy :global(.app-privacy-title) { font-weight: 700; }
+	.app-privacy-more summary { cursor: pointer; font-weight: 600; color: var(--k-olive); }
+	.app-privacy-more ul { margin: 8px 0 0; padding-left: 1.1em; display: grid; gap: 6px; }
 	.app-status { margin: 0; color: var(--k-muted); }
 	.app-step-body { display: grid; gap: 22px; }
 	.app :global(.app-retry) { margin: 0 20px 20px; }
