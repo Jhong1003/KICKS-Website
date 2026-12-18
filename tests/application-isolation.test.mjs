@@ -147,6 +147,11 @@ const LOGIN_FILES = [
 	"package.json",
 	"package-lock.json",
 	"tests/members-login.test.mjs",
+	// Step 2: the staff and recruiting APIs take the session; the audit read keeps the checked member.
+	"functions/api/members-admin.js",
+	"functions/api/recruit-admin.js",
+	"src/lib/members/audit.js",
+	"tests/members-authz.test.mjs",
 	"tests/recruit-records.test.mjs",
 	"tests/receipt-mail.test.mjs",
 	"tests/test_backup_scripts.py",
