@@ -2,7 +2,7 @@
 // are built for kicksuiuc.com without the local stand-in switches, the live Worker routes
 // the APIs through worker/members.js with no stand-ins, the live config names only the
 // live members database, no form code keeps anything in the browser or talks to anything
-// but its own API and the Turnstile script, and /join still opens the Google Forms.
+// but its own API and the Turnstile script, and /join opens the site's own forms (step H).
 // The dist/ checks need a fresh `npm run build` first (skipped without dist/); the
 // Worker bundle check (d1/worker_bundle_check.mjs, wrangler deploy --dry-run, nothing
 // uploaded) runs with them unless RECRUIT_BUNDLE_CHECK=0.
@@ -112,7 +112,10 @@ const TEST_ENV_FILES = [
 // config names the live members database, Access audiences, Turnstile site key and a
 // submit rate limit, the live Astro config builds the screens, robots.txt keeps them out
 // of search. Nothing else outside the members code changes.
+// Step H: /join opens the site's own forms.
+const JOIN_SWITCH_FILES = ["src/pages/join.astro", "src/data/recruitment.json"];
 const LIVE_CONNECT_FILES = [
+	...JOIN_SWITCH_FILES,
 	"worker/index.js",
 	"worker/members.js",
 	"wrangler.jsonc",
@@ -280,7 +283,7 @@ test("BaseLayout keeps analytics on by default", () => {
 });
 
 const dist = join(root, "dist");
-test("production build: the members screens without local switches or test text; /join still on Google Forms", { skip: !existsSync(dist) && "no dist/ (run npm run build)" }, () => {
+test("production build: the members screens without local switches or test text; /join on the site's own forms", { skip: !existsSync(dist) && "no dist/ (run npm run build)" }, () => {
 	const files = walk(dist);
 	for (const page of ["apply-preview/new-player/index.html", "apply-preview/new-manager/index.html", "apply-preview/returning-player/index.html", "apply-preview/returning-manager/index.html", "admin/recruitment/index.html", "admin/recovery/index.html"]) {
 		const html = readFileSync(join(dist, page), "utf8");
@@ -305,8 +308,9 @@ test("production build: the members screens without local switches or test text;
 	assert.match(robots, /^Disallow: \/apply-preview\/$/m);
 	assert.match(readFileSync(join(dist, "index.html"), "utf8"), /googletagmanager\.com\/gtag\/js\?id=G-ZKK1G0QSJ8/, "live pages keep analytics");
 	const join_ = readFileSync(join(dist, "join/index.html"), "utf8");
-	assert.match(join_, /docs\.google\.com\/forms/, "Join still links the Google Forms");
-	assert.doesNotMatch(join_, /apply-preview/, "Join does not link the new forms yet (step H)");
+	// Step H: /join opens the site's own forms; the Google Forms stay only as a closed backup.
+	assert.doesNotMatch(join_, /docs\.google\.com\/forms/, "Join no longer links the Google Forms");
+	for (const f of ["new-player", "returning-player", "new-manager", "returning-manager"]) assert.match(join_, new RegExp(`href="/apply-preview/${f}/"`), f);
 });
 test("live Worker bundle: members code only through worker/members.js, no local stand-ins (wrangler deploy --dry-run)", { skip: (!existsSync(dist) && "no dist/ (run npm run build)") || (process.env.RECRUIT_BUNDLE_CHECK === "0" && "RECRUIT_BUNDLE_CHECK=0"), timeout: 240000 }, () => {
 	const out = execFileSync("node", ["d1/worker_bundle_check.mjs"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -332,7 +336,7 @@ test("CI compares with main", { skip: process.env.GITHUB_ACTIONS !== "true" && "
 });
 test("live recruiting, APIs, settings and other systems unchanged since main", { skip: !base && "no git main" }, () => {
 	const untouched = [
-		"src/pages/join.astro", "src/data/recruitment.json", "worker", "functions", "wrangler.jsonc", "wrangler.league-test.jsonc",
+		"worker", "functions", "wrangler.jsonc", "wrangler.league-test.jsonc",
 		"wrangler.members-test.jsonc", "migrations", "migrations-league", "migrations-finance", "migrations-members", ".github",
 		"package.json", "package-lock.json", "astro.config.mjs", "src/lib/members", "src/lib/league-writes.js", "src/pages/admin",
 		"src/components/Header.astro", "src/components/Footer.astro",
