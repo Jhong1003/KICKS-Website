@@ -138,7 +138,7 @@ const clientItems = items.map((item) => ({
 	</div>
 
 	<aside class="sch-side">
-		<div class="sch-next" id="sch-next" hidden={!nextUp}>
+		<div class="sch-next" hidden={!nextUp}>
 			<p class="sch-next-head">
 				<span class="sch-next-label"><T en="Next up" ko="다음 일정" /></span>
 				<span class="sch-next-dday" data-next-dday>{nextUp ? `D-${daysBetween(today, nextUp.date)}` : ""}</span>
@@ -194,8 +194,7 @@ const clientItems = items.map((item) => ({
 
 	type ClientItem = { date: string; nameEn: string; nameKo: string; location: string; dateEn: string; dateKo: string };
 
-	const root = document.querySelector<HTMLElement>(".sch");
-	if (root) {
+	for (const root of document.querySelectorAll<HTMLElement>(".sch")) {
 		const items = JSON.parse(root.dataset.schedule ?? "[]") as ClientItem[];
 		const today = todayIso();
 		const buttons = [...root.querySelectorAll<HTMLButtonElement>("[data-month]")];
@@ -217,7 +216,7 @@ const clientItems = items.map((item) => ({
 
 		// Next up, for today.
 		const next = items.find((item) => item.date >= today);
-		const card = document.getElementById("sch-next");
+		const card = root.querySelector<HTMLElement>(".sch-next");
 		if (card) {
 			card.hidden = !next;
 			if (next) {
@@ -254,6 +253,9 @@ const clientItems = items.map((item) => ({
 		grid-template-columns: minmax(0, 1fr) 340px;
 		gap: 40px;
 		align-items: start;
+	}
+	.sch-main {
+		min-width: 0;
 	}
 	.sch-kind--league { --kind: var(--kind-league); }
 	.sch-kind--friendly { --kind: var(--kind-friendly); }
@@ -490,7 +492,8 @@ const clientItems = items.map((item) => ({
 	/* Phone: small calendar with color dots, Next up on top, list below. */
 	@media (max-width: 860px) {
 		.sch {
-			grid-template-columns: 1fr;
+			/* minmax(0, …): the month buttons scroll inside their row instead of widening the page. */
+			grid-template-columns: minmax(0, 1fr);
 			gap: 20px;
 		}
 		.sch-side {
