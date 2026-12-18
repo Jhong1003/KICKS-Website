@@ -427,8 +427,8 @@ export const ERRORS = Object.freeze({
 });
 
 /**
- * The V01 privacy notice, shown at the top of the first step: a three-sentence summary
- * always on screen, the rest behind "Details". Every line states what the code does
+ * The V01 privacy notice, at the top of the first step: one small line always on
+ * screen, the rest behind "Details". Every line states what the code does
  * today (who reads what: authz.js and admin.js; what a deletion removes:
  * deletionStatements in submit.js; audit rows hold ids only) or a decided club rule
  * (retention, backups at most 90 days, deletion requests by email). Change a line only
@@ -436,12 +436,17 @@ export const ERRORS = Object.freeze({
  */
 export const PRIVACY = Object.freeze({
 	title: { en: "Privacy notice", ko: "개인정보 안내" },
+	// One small line on screen (operator, 2026-12-18: "작게"); everything else under Details.
 	summary: {
-		en: `We use your information only to select KICKS players and managers and to contact you about selection, and only KICKS staff can see it. Applications not selected or withdrawn are deleted 6 months after selection ends, and accepted applications 1 year after your activity ends. You can ask for deletion sooner at any time by emailing ${CLUB_EMAIL}, though deleted information may stay in backups for up to 90 days.`,
-		ko: `보내 주신 정보는 KICKS 선수·매니저 선발과 선발 연락에만 쓰이며, KICKS 운영진만 볼 수 있습니다. 선발되지 않거나 철회한 지원서는 선발이 끝나고 6개월 뒤, 합격한 지원서는 활동이 끝나고 1년 뒤 삭제합니다. 그 전에도 클럽 공식 이메일(${CLUB_EMAIL})로 언제든 삭제를 요청할 수 있으며, 삭제한 정보도 백업에는 최대 90일까지 남을 수 있습니다.`,
+		en: `Only KICKS staff can see what you submit, and it is deleted after a set period. Questions or deletion requests: ${CLUB_EMAIL}`,
+		ko: `제출한 정보는 KICKS 운영진만 보고, 정해진 기간이 지나면 삭제됩니다. 문의·삭제 요청: ${CLUB_EMAIL}`,
 	},
 	more: { en: "Details", ko: "자세히" },
 	items: Object.freeze([
+		{
+			en: ["How we use it", "Only to select KICKS players and managers and to contact you about selection."],
+			ko: ["쓰는 곳", "KICKS 선수·매니저 선발과 선발 관련 연락에만 씁니다."],
+		},
 		{
 			en: ["What we collect", "What you enter in this application (your name, email, KakaoTalk ID, major, year of study, expected graduation term and your answers), plus submission details recorded automatically, such as the time and your reference number. We do not ask for your UIN, NetID or student ID."],
 			ko: ["받는 정보", "이 지원서에 적는 내용(이름, 이메일, 카카오톡 ID, 전공, 학년, 졸업 예정 학기, 각 문항 답변)을 받고, 제출 시각과 접수 번호 같은 접수 정보는 자동으로 기록합니다. UIN, NetID, 학번은 따로 요구하지 않습니다."],

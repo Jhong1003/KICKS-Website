@@ -66,11 +66,10 @@ const steps = [
 		</div>
 
 		<section class="app-step" data-step="basic">
-			<div class="app-note app-note--box app-privacy" data-privacy>
-				<T as="p" class="app-privacy-title" en={PRIVACY.title.en} ko={PRIVACY.title.ko} />
-				<T as="p" en={PRIVACY.summary.en} ko={PRIVACY.summary.ko} />
+			<div class="app-privacy" data-privacy>
+				<T as="p" class="app-privacy-line" en={PRIVACY.summary.en} ko={PRIVACY.summary.ko} />
 				<details class="app-privacy-more">
-					<summary><T en={PRIVACY.more.en} ko={PRIVACY.more.ko} /></summary>
+					<summary><T en={`${PRIVACY.title.en} · ${PRIVACY.more.en}`} ko={`${PRIVACY.title.ko} · ${PRIVACY.more.ko}`} /></summary>
 					<ul>
 						{PRIVACY.items.map((item) => (
 							<T as="li">
@@ -594,11 +593,11 @@ const steps = [
 	.app :global(.app-note) { margin: 0; color: var(--k-muted); font-size: 0.88rem; line-height: 1.6; }
 	.app :global(.app-note--box) { padding: 12px 14px; border-left: 3px solid var(--k-olive); background: #f6f7f3; color: var(--k-text); }
 	.app :global(.app-help) { margin: 0; color: var(--k-muted); font-size: 0.88rem; line-height: 1.6; }
-	.app-privacy { display: grid; gap: 8px; margin-bottom: 20px; }
+	.app-privacy { margin-bottom: 18px; color: var(--k-muted); font-size: 0.8rem; line-height: 1.55; }
 	.app-privacy :global(p) { margin: 0; }
-	.app-privacy :global(.app-privacy-title) { font-weight: 700; }
-	.app-privacy-more summary { cursor: pointer; font-weight: 600; color: var(--k-olive); }
-	.app-privacy-more ul { margin: 8px 0 0; padding-left: 1.1em; display: grid; gap: 6px; }
+	.app-privacy-more { margin-top: 2px; }
+	.app-privacy-more summary { cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+	.app-privacy-more ul { margin: 6px 0 0; padding-left: 1.1em; display: grid; gap: 4px; }
 	.app-status { margin: 0; color: var(--k-muted); }
 	.app-step-body { display: grid; gap: 22px; }
 	.app :global(.app-retry) { margin: 0 20px 20px; }
