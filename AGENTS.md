@@ -443,7 +443,8 @@ keeps the original `done_at`/`done_by` and records the reapply in the audit log)
 
 The club's own staff sign-in, meant to replace Cloudflare Access later. **On since
 2026-12-18 on the live site, and the only sign-in the live Worker accepts**: wrangler.jsonc
-sets no Access team or audience, so every API refuses Access tokens (`accessEmail` gives
+sets the Access team and audiences to empty (not missing: `keep_vars` would keep the old
+values on the live Worker), so every API refuses Access tokens (`accessEmail` gives
 null), wherever the sections here still describe the Access sign-in. The Access apps
 themselves are a separate layer in front, set in Cloudflare, not here. Off (404)
 unless `GOOGLE_CLIENT_ID` (var), `GOOGLE_CLIENT_SECRET` (Worker secret, never in the repo)

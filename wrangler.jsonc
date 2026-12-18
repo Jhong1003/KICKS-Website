@@ -19,9 +19,16 @@
     "not_found_handling": "404-page",
     "run_worker_first": ["/api/finance", "/api/finance/*", "/api/visits", "/api/perks/*", "/api/reactions", "/api/keeper", "/api/freekick", "/api/ratings", "/api/league", "/api/league/*", "/api/members/*", "/api/recruit/*", "/auth/*", "/api/auth/*"]
   },
-  // Staff sign in with Google only (functions/api/auth.js): no Cloudflare Access team or
-  // audience is set, so no API accepts an Access token.
+  // Staff sign in with Google only (functions/api/auth.js). The Access values are empty on
+  // purpose, so no API accepts an Access token: with keep_vars, a value only taken out of
+  // this file would stay on the live Worker.
   "vars": {
+    "ACCESS_TEAM_DOMAIN": "",
+    "ACCESS_AUD": "",
+    "FINANCE_ACCESS_AUD": "",
+    "STAFF_ACCESS_AUD": "",
+    "RECRUIT_ACCESS_AUD": "",
+    "RECOVERY_ACCESS_AUD": "",
     // Daily cap on receipt photo reads, to stay inside the free allowance.
     "FINANCE_AI_DAILY": "30",
     // Members and recruiting (worker/members.js). Roles are read for the semester named
