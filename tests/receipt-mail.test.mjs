@@ -145,7 +145,9 @@ test("sent once: the reference and form only, to the application's address, from
 	const [message] = g.sent();
 	assert.match(message, /^From: KICKS <kicks\.uiuc@gmail\.com>\r\nTo: receipt\.test@example\.com\r\n/);
 	const text = decodeBody(message);
-	assert.ok(text.includes(ref) && text.includes("신입 선수") && text.includes("new player"));
+	assert.ok(text.includes("SP27 신입 선수") && text.includes("new player") && text.includes("인터뷰"));
+	assert.ok(!text.includes(ref) && !message.includes(ref), "no reference number in the e-mail");
+	assert.ok(!text.includes("kicks.uiuc@gmail.com"), "no contact line in the body");
 	for (const secret of ["secret_kakao_zz", "Made-up motivation", "Statistics", "테스트지원", "Test Applicant"]) assert.ok(!text.includes(secret) && !message.includes(secret), secret);
 	const tokenCall = g.calls.find((c) => c.url === TOKEN_URL);
 	assert.equal(new URLSearchParams(tokenCall.init.body).get("grant_type"), "refresh_token");
@@ -411,12 +413,12 @@ test("no sender state row = nothing sent (fails closed)", async () => {
 });
 
 test("the subject is folded into short encoded-words; control characters in an address are refused", () => {
-	const raw = buildRaw("a@example.com", receiptText({ season: S, form: "returning_manager", reference: "SP27-ABCD-EFGH" }));
+	const raw = buildRaw("a@example.com", receiptText({ season: S, form: "returning_manager" }));
 	const msg = Buffer.from(raw.replaceAll("-", "+").replaceAll("_", "/"), "base64").toString("utf8");
 	const subject = msg.split("\r\n").filter((l, i, all) => l.startsWith("Subject:") || (l.startsWith(" ") && all.slice(0, i).some((x) => x.startsWith("Subject:")) && !all.slice(0, i).some((x) => x.startsWith("MIME"))));
 	for (const line of subject) for (const word of line.match(/=\?UTF-8\?B\?[^?]*\?=/g)) assert.ok(word.length <= 75, word);
 	const decoded = subject.join("").match(/=\?UTF-8\?B\?([^?]*)\?=/g).map((w) => Buffer.from(w.slice(10, -2), "base64").toString("utf8")).join("");
-	assert.equal(decoded, receiptText({ season: S, form: "returning_manager", reference: "SP27-ABCD-EFGH" }).subject);
+	assert.equal(decoded, receiptText({ season: S, form: "returning_manager" }).subject);
 	assert.equal(buildRaw("a\u0000b@example.com", { subject: "x", body: "y" }), null);
 });
 

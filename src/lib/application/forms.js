@@ -473,8 +473,8 @@ export const PRIVACY = Object.freeze({
 		},
 		{
 			// Receipt e-mail (Application C): sent only while staff have it switched on.
-			en: ["Receipt email", `After you submit, we may send you one email with your reference number from the club Gmail (${CLUB_EMAIL}). Google delivers it, and staff delete its copy in our sent mail on the same schedule as your application.`],
-			ko: ["접수 확인 메일", `제출하면 클럽 공식 Gmail(${CLUB_EMAIL})에서 접수 번호가 적힌 확인 메일을 한 통 보낼 수 있습니다. 이 메일은 Google을 통해 전송되며, 보낸 메일함에 남은 사본은 운영진이 지원서 보관 기간에 맞춰 지웁니다.`],
+			en: ["Receipt email", `After you submit, we may send you one confirmation email from the club Gmail (${CLUB_EMAIL}). Google delivers it, and staff delete its copy in our sent mail on the same schedule as your application.`],
+			ko: ["접수 확인 메일", `제출하면 클럽 공식 Gmail(${CLUB_EMAIL})에서 접수 확인 메일을 한 통 보낼 수 있습니다. 이 메일은 Google을 통해 전송되며, 보낸 메일함에 남은 사본은 운영진이 지원서 보관 기간에 맞춰 지웁니다.`],
 		},
 		{
 			en: ["Action records", "Records of actions taken on applications (who did what and when) are kept using identification numbers only, without names, contact details or answers."],

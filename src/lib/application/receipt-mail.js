@@ -19,7 +19,7 @@
 //   by staff like an unknown one.
 // - Google refusing the saved token stops all sending until the president resumes it;
 //   the row goes back to 'pending' (nothing was sent).
-// - The message holds the reference number and the kind of form only: no answers.
+// - The message holds the semester and the kind of form only: no reference number, no answers.
 // - Nothing here logs or returns an address, a token or a message.
 
 import { CLUB_EMAIL } from "./forms.js";
@@ -75,24 +75,20 @@ export function encodeHeader(text) {
 	return words.map((w) => `=?UTF-8?B?${b64(w)}?=`).join("\r\n ");
 }
 
-/** The receipt's subject and text (Korean, then English). Exported for tests. */
-export function receiptText({ season, form, reference }) {
+/** The receipt's subject and text (Korean, then English): the semester and the kind of form only. Exported for tests. */
+export function receiptText({ season, form }) {
 	const label = FORM_LABEL[form] ?? { ko: "지원서", en: "application" };
-	const subject = `[KICKS] ${season} 지원서 접수 확인 / Application received (${reference})`;
+	const subject = `[KICKS] ${season} 지원서 접수 확인 / Application received`;
 	const body = [
 		`KICKS ${season} ${label.ko} 지원서가 접수되었습니다.`,
-		`접수 번호: ${reference}`,
 		"",
-		"이 메일은 접수 확인용으로 한 번만 보내집니다. 선발 결과와 이후 안내는 카카오톡 또는 이메일로 따로 드립니다.",
-		`지원서 확인·수정·철회·삭제 문의: ${CLUB_EMAIL}`,
+		"이 메일은 접수 확인용으로 한 번만 보내집니다. 인터뷰, 오픈필드 등 이후 일정은 카카오톡 또는 이메일로 따로 안내해 드립니다.",
 		"",
 		"---",
 		"",
 		`Your KICKS ${season} ${label.en} application has been received.`,
-		`Reference number: ${reference}`,
 		"",
-		"This one-time e-mail only confirms that we received it. We will contact you separately about selection by KakaoTalk or e-mail.",
-		`To check, correct, withdraw or delete your application: ${CLUB_EMAIL}`,
+		"This one-time e-mail only confirms that we received it. We will contact you separately by KakaoTalk or e-mail about next steps such as interviews and the Open Field.",
 		"",
 		"KICKS (Korean-Inspired Community for Kicking Sports), UIUC",
 	].join("\r\n");
@@ -240,7 +236,7 @@ async function sendClaimed(db, outboxId, attempt, config, fetchImpl, from = "pen
 		await finish(db, outboxId, attempt, { result: "back", status: back, code: t.error }, nowIso());
 		return back;
 	}
-	const row = await db.prepare(`SELECT s.season, s.form_code, s.reference, s.answers_contact FROM email_outbox
+	const row = await db.prepare(`SELECT s.season, s.form_code, s.answers_contact FROM email_outbox
 		JOIN submissions s ON s.submission_id = email_outbox.submission_id
 		WHERE email_outbox.outbox_id = ?1 AND email_outbox.status = 'sending' AND email_outbox.attempt_id = ?2 AND ${NOT_STOPPED} AND ${NOT_INTAKE}`)
 		.bind(outboxId, attempt).first();
@@ -254,7 +250,7 @@ async function sendClaimed(db, outboxId, attempt, config, fetchImpl, from = "pen
 	} catch {
 		to = null;
 	}
-	const raw = buildRaw(to, receiptText({ season: row.season, form: row.form_code, reference: row.reference }));
+	const raw = buildRaw(to, receiptText({ season: row.season, form: row.form_code }));
 	if (!raw) {
 		await finish(db, outboxId, attempt, { result: "failed", code: "bad_address" }, nowIso());
 		return "failed";
@@ -382,7 +378,7 @@ export async function resumeSending(db, { actor }) {
 export async function sendTest(db, { actor, signedInEmail }, env, deps = {}) {
 	const config = mailConfig(env);
 	if (!config) return { status: "unavailable" };
-	const raw = buildRaw(signedInEmail, receiptText({ season: "TEST", form: null, reference: "TEST-0000-0000" }));
+	const raw = buildRaw(signedInEmail, receiptText({ season: "TEST", form: null }));
 	if (!raw) return { status: "invalid" };
 	const at = (deps.now ?? nowIso)(), w = `ml-${randomHex()}`;
 	// Count it first, only while not stopped and under the cap (one batch).

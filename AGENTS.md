@@ -819,7 +819,8 @@ plan.
   claim, the application and the stop are checked again right before Gmail, and only then
   is the address read. No answer from Gmail = `unknown`, never re-sent by itself; a clear
   refusal = `failed`; `invalid_grant` stops all sending and leaves the row `pending`. The
-  message carries the reference number and the kind of form only.
+  message carries the semester and the kind of form only (no reference number: staff find
+  an application by its e-mail address).
 - Admin (`/api/recruit/admin/mail*`, 모집 상태 → 접수 확인 메일): H/V see counts and the
   rows to check (references only: unknown, failed, `pending` past the 10 minutes,
   `sending` past the 5-minute lease) and settle one from the row exactly as they saw it
