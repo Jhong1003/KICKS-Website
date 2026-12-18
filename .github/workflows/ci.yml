@@ -2,6 +2,8 @@
 # site): the build, the Node tests and the Python tests. Nothing here deploys,
 # writes to the repository, or uses a secret or a live database; the browser
 # tests and d1/recruit_concurrency_test.mjs are run by hand (see AGENTS.md).
+# Exception: the main pages are opened in Chrome on every PR
+# (tests/pages-smoke.browser.mjs).
 name: PR checks
 
 on:
@@ -50,6 +52,14 @@ jobs:
 
       - name: Node tests
         run: node --test tests/*.test.mjs
+
+      - name: Main pages in Chrome
+        # playwright-core only (no browser download): it drives the runner's own Chrome.
+        # Installed without touching package.json or the lock file.
+        run: |
+          google-chrome --version
+          npm install --no-save --no-audit --no-fund playwright-core@1.63.0
+          node tests/pages-smoke.browser.mjs
 
       - name: Python tests
         run: |
