@@ -146,7 +146,7 @@ try {
 	// ── President: everything, every part of an application ──────────────────────
 	{
 		const { context, page } = await as("H");
-		assert.match(await page.locator("#ra-me").innerText(), /역할: H .*학업.*연락처.*기존 선수 의견/);
+		assert.match(await page.locator("#ra-me").innerText(), /역할: 회장 .*학업.*연락처.*기존 선수 의견/);
 		assert.equal(await page.locator("#ra-tab-edit").isVisible(), true);
 		await page.screenshot({ path: `${SHOTS}/01-status-desktop.png`, fullPage: true });
 		const text = await openApp(page, refs.returning_player);

@@ -25,9 +25,9 @@ export function getStaticPaths() {
 			<div class="ra-local">
 				<label for="ra-as">시험 로그인</label>
 				<select id="ra-as">
-					<option value="H">회장 (H)</option>
-					<option value="V">부회장 (V)</option>
-					<option value="MD">보드 (MD) · 선수·Club 담당 보드</option>
+					<option value="H">회장</option>
+					<option value="V">부회장</option>
+					<option value="MD">경기운영팀장 · 선수·Club 담당 보드</option>
 					<option value="TR">보드 (TR)</option>
 					<option value="PR">PR 매니저</option>
 					<option value="CT">Club 매니저 · Club 연락 담당</option>
@@ -203,6 +203,9 @@ export function getStaticPaths() {
 </BaseLayout>
 
 <script is:inline>
+	  // Roles are shown by their Korean names, never by their codes.
+	  const ROLE_NAME = { H: "회장", V: "부회장", MD: "경기운영팀장", TR: "재무장", TD: "기술개발팀장", PR: "PR 매니저", CL: "Club 매니저", MM: "Match 매니저" };
+	  const roleNames = (rs) => rs.map((x) => ROLE_NAME[x] ?? x).join(", ");
 	// Plain JavaScript inside the page (is:inline): a bundled script would be emitted as a
 	// stray file in dist/ even though no page is built.
 	(() => {
@@ -303,7 +306,7 @@ export function getStaticPaths() {
 	    const seasonSelect = $("ra-season");
 	    seasonSelect.replaceChildren(...me.seasons.map((s) => el("option", { value: s, text: s })));
 	    seasonSelect.value = season;
-	    $("ra-me").textContent = `역할: ${me.roles.join(", ") || "없음"} · 볼 수 있는 항목: ${[
+	    $("ra-me").textContent = `역할: ${roleNames(me.roles) || "없음"} · 볼 수 있는 항목: ${[
 	      "일반",
 	      me.can.academic && "학업",
 	      me.can.contacts === "all" ? "연락처" : me.can.contacts === "assigned" && "연락처(담당 범위)",
@@ -477,7 +480,7 @@ export function getStaticPaths() {
 	    const out = el("p", { class: "ra-msg", role: "status" });
 	    const rows = Object.keys(TRACK_LABEL).map((track) => {
 	      const current = staff.filter((s) => s.leads.includes(track));
-	      const pick = el("select", { "aria-label": `${TRACK_LABEL[track]} 담당 보드` }, ...board.map((s) => el("option", { value: s.memberId, text: `${s.name} (${s.roles.join(", ")})` })));
+	      const pick = el("select", { "aria-label": `${TRACK_LABEL[track]} 담당 보드` }, ...board.map((s) => el("option", { value: s.memberId, text: `${s.name} (${roleNames(s.roles)})` })));
 	      const set = async (memberId, on) => {
 	        const r = await api("lead", { season, memberId, track, on });
 	        if (!r.body.ok) { out.textContent = selMsg(r.body.code); return; }
@@ -593,7 +596,7 @@ export function getStaticPaths() {
 	      if (!r.body.ok) { out.textContent = selMsg(r.body.code); return; }
 	      await drawEvaluation(a, r.body.result === "no_change" ? NOT_APPLIED[on] : on ? "평가자를 지정했습니다." : "평가자 배정을 회수했습니다.");
 	    };
-	    const pick = el("select", { "aria-label": "평가자" }, ...staff.filter((s) => !ev.evaluators.includes(s.memberId)).map((s) => el("option", { value: s.memberId, text: `${s.name} (${s.roles.join(", ")})` })));
+	    const pick = el("select", { "aria-label": "평가자" }, ...staff.filter((s) => !ev.evaluators.includes(s.memberId)).map((s) => el("option", { value: s.memberId, text: `${s.name} (${roleNames(s.roles)})` })));
 	    return el("div", { class: "ra-assign" },
 	      el("p", { class: "ra-qhead", text: `평가자: ${ev.evaluators.length ? ev.evaluators.map(staffName).join(", ") : "없음"}` }),
 	      ...ev.evaluators.map((id) => el("button", { type: "button", class: "ra-small-btn", text: `${staffName(id)} 회수`, onclick: () => set(id, false) })),
@@ -1227,7 +1230,7 @@ export function getStaticPaths() {
 	// so a resend never runs it twice.
 	(() => {
 	  const MEMBERS_API = "/api/members/admin/";
-	  const ROLE_LABEL = { H: "회장", V: "부회장", MD: "MD", TR: "TR", TD: "TD", PR: "PR 매니저", CL: "Club 매니저", MM: "Match 매니저" };
+	  const ROLE_LABEL = { H: "회장", V: "부회장", MD: "경기운영팀장", TR: "재무장", TD: "기술개발팀장", PR: "PR 매니저", CL: "Club 매니저", MM: "Match 매니저" };
 	  const ROLES = Object.keys(ROLE_LABEL);
 	  const TASK_LABEL = { evaluator: "평가자", contact: "연락", intake: "수동 접수", withdrawal: "철회" };
 	  const TERM_LABEL = { active: "활동", inactive: "비활동" };
