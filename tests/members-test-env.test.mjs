@@ -38,7 +38,12 @@ test("guard: the committed config passes as it is: test values filled in, none o
 	assert.deepEqual(remoteTestProblems(filled(), live), []);
 	const own = filled();
 	own.vars.ACCESS_TEAM_DOMAIN = live.vars.ACCESS_TEAM_DOMAIN;
-	assert.deepEqual(remoteTestProblems(own, live), [], "the club's own Access team is fine");
+	assert.match(remoteTestProblems(own, live).join("\n"), /ACCESS_TEAM_DOMAIN is not allowed/, "Google sign-in only: not even the club's own Access team");
+	for (const k of ["STAFF_ACCESS_AUD", "RECRUIT_ACCESS_AUD", "RECOVERY_ACCESS_AUD"]) {
+		const c = filled();
+		c.vars[k] = "c".repeat(64);
+		assert.match(remoteTestProblems(c, live).join("\n"), new RegExp(`${k} is not allowed`), k);
+	}
 });
 
 test("guard: anything that could reach the live site is refused", () => {
@@ -110,7 +115,7 @@ test("guard --built: checks the folder it deploys; a missing, empty, wrong or st
 	const dir = mkdtempSync(join(tmpdir(), "members-test-guard-"));
 	const out = join(dir, "dist-members-test");
 	const put = (page, text) => { mkdirSync(join(out, page, ".."), { recursive: true }); writeFileSync(join(out, page), text); };
-	const fakeLive = { name: "kicks-website", vars: { ACCESS_TEAM_DOMAIN: filled().vars.ACCESS_TEAM_DOMAIN, ACCESS_AUD: "b".repeat(64) },
+	const fakeLive = { name: "kicks-website", vars: { ACCESS_TEAM_DOMAIN: "https://made-up-team.cloudflareaccess.com", ACCESS_AUD: "b".repeat(64) },
 		d1_databases: [{ binding: "LEAGUE_DB", database_name: "kicks-league", database_id: "11111111-2222-4333-8444-555555555555" }] };
 	writeFileSync(join(dir, "wrangler.jsonc"), JSON.stringify(fakeLive));
 	writeFileSync(join(dir, REMOTE_CONFIG), JSON.stringify(filled()));

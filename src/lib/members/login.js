@@ -115,11 +115,12 @@ export function readAttempt(raw) {
 let jwks = null;
 /**
  * Google's ID token, checked with jose: signature (Google's published keys, or `keys` in
- * tests), issuer, audience, RS256 only, expiry, and issued in the last 10 minutes.
+ * tests), issuer, audience, RS256 only, expiry (exp, iat and sub must be there), and
+ * issued in the last 10 minutes.
  */
 export async function verifyGoogleIdToken(idToken, clientId, keys) {
 	const keySet = keys ?? (jwks ??= createRemoteJWKSet(new URL(GOOGLE_CERTS)));
-	const { payload } = await jwtVerify(idToken, keySet, { issuer: GOOGLE_ISSUERS, audience: clientId, algorithms: ["RS256"], maxTokenAge: "10m" });
+	const { payload } = await jwtVerify(idToken, keySet, { issuer: GOOGLE_ISSUERS, audience: clientId, algorithms: ["RS256"], maxTokenAge: "10m", requiredClaims: ["exp", "iat", "sub"] });
 	return payload;
 }
 
@@ -204,7 +205,7 @@ const LIVE_LINK = `JOIN member_emails e ON e.email_id = i.email_id AND e.removed
  *   not_staff        — no live staff address for this Google account
  *   linked_elsewhere — that address is already linked to another Google account
  */
-export async function openSession(db, { sub, email, authoritative, season, sessionHash, now, writeId }) {
+export async function openSession(db, { sub, email, authoritative, season, sessionHash, now, writeId, replaces = null }) {
 	if (!SEASON_RE.test(season ?? "")) return { error: "unavailable" };
 	const at = iso(now), expires = iso(now + SESSION_DAYS * 86400_000), cutoff = iso(now - KEEP_OLD_SESSIONS_DAYS * 86400_000);
 	const one = async (sql, ...p) => (await db.prepare(sql).bind(...p).first()) ?? null;
@@ -248,6 +249,12 @@ export async function openSession(db, { sub, email, authoritative, season, sessi
 			JOIN member_terms t ON t.member_id = i.member_id AND t.season = ?5 AND t.status = 'active'
 			WHERE i.sub = ?2)`,
 		[sessionHash, sub, at, expires, season]]);
+	// Signing in again in the same browser (perhaps as someone else) ends the session that
+	// browser had, once the new one is in: a kept copy of the old cookie is then worth nothing.
+	if (typeof replaces === "string" && /^[0-9a-f]{64}$/.test(replaces) && replaces !== sessionHash) {
+		statements.push([`UPDATE login_sessions SET ended_at = ?2 WHERE session_hash = ?1 AND ended_at IS NULL
+			AND EXISTS (SELECT 1 FROM login_sessions WHERE session_hash = ?3)`, [replaces, at, sessionHash]]);
+	}
 	try {
 		await db.batch(statements.map(([sql, p]) => db.prepare(sql).bind(...p)));
 	} catch {
@@ -274,8 +281,10 @@ export async function readSession(db, raw, now = Date.now()) {
 /**
  * The member signed in on this request through a Google session, or null:
  * { memberId, email (the staff address the session came through), sessionHash }.
- * Only while sign-in is switched on (loginEnabled): removing the client secret or id
- * ends every session at once.
+ * Only while sign-in is switched on (loginEnabled): removing the client secret or id stops
+ * every session from counting, but the rows stay, so putting the secret back makes the
+ * unexpired ones count again. To end them for good, end the rows too (docs/members-runbook.md,
+ * "Ending every Google session").
  */
 export async function signedInMember(request, env, now = Date.now()) {
 	if (!loginEnabled(env)) return null;
