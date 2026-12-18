@@ -161,6 +161,10 @@ const LOGIN_FILES = [
 	// Staff screens offer the own Google sign-in when it is on.
 	"src/pages/admin/index.astro",
 	"src/pages/staff/index.astro",
+	// No web recovery on the live site: the president's SQL keys instead.
+	"d1/members_runbook.mjs",
+	"tests/members-runbook.test.mjs",
+	"docs/members-runbook.md",
 	"tests/recruit-records.test.mjs",
 	"tests/receipt-mail.test.mjs",
 	"tests/test_backup_scripts.py",
@@ -256,7 +260,10 @@ test("the live members routes: same order as the test Worker, real Access and Si
 	const live = read("worker/members.js");
 	const order = (src) => [...src.matchAll(/^\s*if \(p(?: === "[^"]+"|\.startsWith\("[^"]+"\))\) return (handle\w+)\(/gm)].map((m) => m[0].trim());
 	const test = read("d1/members_test_worker.mjs");
-	assert.deepEqual(order(live), order(test).filter((l) => !l.includes('"/api/")')), "same routes, same order, same handlers");
+	// The live site has no web recovery (d1/members_runbook.mjs instead); the test Worker still does.
+	const noRecovery = (l) => !l.includes('"/api/")') && !l.includes("/api/members/recovery/") && !l.includes("/api/recruit/admin/claim");
+	assert.deepEqual(order(live), order(test).filter(noRecovery), "same routes, same order, same handlers");
+	assert.doesNotMatch(live, /members-recovery|handleClaim|handleMembersRecovery/, "no web recovery on the live site");
 	assert.match(live, /expectedHostname: LIVE_HOSTS/);
 	assert.match(live, /export const LIVE_HOSTS = \["kicksuiuc\.com", "www\.kicksuiuc\.com"\];/);
 	assert.match(live, /if \(typeof env\.TURNSTILE_SECRET !== "string" \|\| !env\.TURNSTILE_SECRET\) return undefined;/, "no secret: nothing accepted");
@@ -298,7 +305,7 @@ test("the recruiting admin page and API: built without the local switch, no stan
 
 test("the recovery page and API: built without the local switches, its own API only, closed by default, no role opens it", () => {
 	const page = read("src/pages/admin/recovery/[...page].astro");
-	assert.match(page, /export function getStaticPaths\(\) \{\s*if \(!import\.meta\.env\.DEV && !MEMBERS_SERVER_BUILD\) return \[\];/);
+	assert.match(page, /export function getStaticPaths\(\) \{\s*\/\/[^\n]*\n\s*if \(!import\.meta\.env\.DEV && !MEMBERS_TEST_BUILD\) return \[\];/, "local and test site only");
 	assert.match(page, /\{!MEMBERS_SERVER_BUILD && \(\s*<Fragment>\s*<div class="rc-local">/, "the made-up sign-in and opening switches only under astro dev");
 	assert.match(page, /noindex analytics=\{false\}/);
 	assert.doesNotMatch(page, /localStorage|sessionStorage|console\.|innerHTML/, "nothing kept in the browser but the local test cookies, text set as text");
@@ -326,7 +333,7 @@ test("BaseLayout keeps analytics on by default", () => {
 const dist = join(root, "dist");
 test("production build: the members screens without local switches or test text; /join on the site's own forms", { skip: !existsSync(dist) && "no dist/ (run npm run build)" }, () => {
 	const files = walk(dist);
-	for (const page of ["apply-preview/new-player/index.html", "apply-preview/new-manager/index.html", "apply-preview/returning-player/index.html", "apply-preview/returning-manager/index.html", "admin/recruitment/index.html", "admin/recovery/index.html"]) {
+	for (const page of ["apply-preview/new-player/index.html", "apply-preview/new-manager/index.html", "apply-preview/returning-player/index.html", "apply-preview/returning-manager/index.html", "admin/recruitment/index.html"]) {
 		const html = readFileSync(join(dist, page), "utf8");
 		assert.match(html, /<meta name="robots" content="noindex/, `${page}: noindex`);
 		assert.doesNotMatch(html, /googletagmanager/, `${page}: no analytics`);
@@ -342,6 +349,7 @@ test("production build: the members screens without local switches or test text;
 		for (const m of markers) assert.equal(text.includes(m), false, `${m} in ${f}`);
 		if (!memberFiles(f)) for (const m of ["/api/recruit", "/api/members", "data-application", "turnstile/v0/api.js"]) assert.equal(text.includes(m), false, `${m} outside the members screens: ${f}`);
 	}
+	assert.equal(existsSync(join(dist, "admin/recovery/index.html")), false, "no web recovery page on the live site");
 	const sitemap = readFileSync(join(dist, "sitemap.xml"), "utf8");
 	assert.doesNotMatch(sitemap, /apply|admin/);
 	const robots = readFileSync(join(dist, "robots.txt"), "utf8");

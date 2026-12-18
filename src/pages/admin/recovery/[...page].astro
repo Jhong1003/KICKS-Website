@@ -13,7 +13,8 @@ import BaseLayout from "../../../layouts/BaseLayout.astro";
 import { MEMBERS_TEST_BUILD, MEMBERS_SERVER_BUILD } from "../../../lib/members/test-build.js";
 
 export function getStaticPaths() {
-	if (!import.meta.env.DEV && !MEMBERS_SERVER_BUILD) return [];
+	// Local and the test site only: the live site has no web recovery (d1/members_runbook.mjs).
+	if (!import.meta.env.DEV && !MEMBERS_TEST_BUILD) return [];
 	return [{ params: { page: undefined } }];
 }
 ---

@@ -26,13 +26,13 @@ if (!existsSync(WRANGLER)) { console.error("node_modules/.bin/wrangler is missin
 if (!existsSync("dist")) { console.error("dist/ is missing: run npm run build first"); process.exit(2); }
 
 /** Files that must never be part of the live Worker: local tools, the local and test Workers, the restore tool. */
-export const FORBIDDEN_INPUTS = [/^d1\//, /^src\/lib\/members\/restore\.js$/, /^src\/lib\/members\/test-build\.js$/, /^scripts\//, /^tests\//];
+export const FORBIDDEN_INPUTS = [/^functions\/api\/members-recovery\.js$/, /^d1\//, /^src\/lib\/members\/restore\.js$/, /^src\/lib\/members\/test-build\.js$/, /^scripts\//, /^tests\//];
 /** Strings found only in the local stand-ins (made-up sign-in, test Turnstile, recovery opening by cookie). */
 export const FORBIDDEN_TEXT = ["standInTurnstile", "kicks-local-as", "kicks-local-recovery-until", "XXXX.DUMMY.TOKEN.XXXX",
 	"1x0000000000000000000000000000000AA", "@example.test", "members-test.kicksuiuc.com"];
 /** Live API files that must be there (shows the metafile is the real one, and the members APIs are routed). */
 const CONTROL_INPUTS = ["worker/index.js", "worker/members.js", "functions/api/league.js", "functions/api/finance.js",
-	"functions/api/recruit.js", "functions/api/recruit-admin.js", "functions/api/members-admin.js", "functions/api/members-recovery.js"];
+	"functions/api/recruit.js", "functions/api/recruit-admin.js", "functions/api/members-admin.js"];
 
 const out = mkdtempSync(join(tmpdir(), "kicks-worker-bundle-"));
 let failed = false;

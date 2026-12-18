@@ -1,16 +1,14 @@
-// The members, recruiting and recovery APIs on the live site (kicksuiuc.com and www),
-// routed in the same order and to the same handlers as the test Worker
-// (d1/members_test_worker.mjs). No stand-ins: sign-in is the real Cloudflare Access
+// The members and recruiting APIs on the live site (kicksuiuc.com and www), routed to
+// the same handlers as the test Worker (d1/members_test_worker.mjs), minus web recovery.
+// No stand-ins: sign-in is the club's own Google session or the real Cloudflare Access
 // token, checked by each handler against its own app's audience (STAFF_ACCESS_AUD,
-// RECRUIT_ACCESS_AUD, RECOVERY_ACCESS_AUD); Turnstile is the real Siteverify with the
-// TURNSTILE_SECRET secret (none set = nothing is accepted); the recovery path opens only
-// through the deploy variable MEMBERS_RECOVERY_UNTIL. No cookie or header chooses who is
-// signed in or opens anything. tests/members-live.test.mjs checks that.
+// RECRUIT_ACCESS_AUD); Turnstile is the real Siteverify with the TURNSTILE_SECRET secret
+// (none set = nothing is accepted). No cookie or header chooses who is signed in or
+// opens anything. tests/members-live.test.mjs checks that.
 import { handleRecruit, makeSiteverify } from "../functions/api/recruit.js";
 import { receiptAfterSaved } from "../src/lib/application/receipt-mail.js";
 import { handleRecruitAdmin } from "../functions/api/recruit-admin.js";
 import { handleMembersAdmin, handleWhoami } from "../functions/api/members-admin.js";
-import { handleClaim, handleMembersRecovery } from "../functions/api/members-recovery.js";
 
 /** The hosts the live Turnstile widget is made for; Siteverify must name one of them. */
 export const LIVE_HOSTS = ["kicksuiuc.com", "www.kicksuiuc.com"];
@@ -55,8 +53,9 @@ async function route(request, env, ctx) {
 	const p = new URL(request.url).pathname;
 	if (env.ACCESS_TEAM_DOMAIN && !ACCESS_TEAM.test(env.ACCESS_TEAM_DOMAIN)) return json({ ok: false, code: "unavailable" }, 503);
 	if (p.startsWith("/api/members/admin/")) return handleMembersAdmin(request, env);
-	if (p.startsWith("/api/members/recovery/")) return handleMembersRecovery(request, env);
-	if (p === "/api/recruit/admin/claim") return handleClaim(request, env);
+	// The web recovery path (/api/members/recovery/*, /api/recruit/admin/claim) is not served
+	// on the live site: the first president and emergency recovery are SQL the president runs
+	// with wrangler (d1/members_runbook.mjs, docs/members-runbook.md). Both answer 404 below.
 	if (p === "/api/recruit/admin/whoami") return handleWhoami(request, env);
 	if (p.startsWith("/api/recruit/admin/")) return handleRecruitAdmin(request, env);
 	if (p === "/api/recruit/submit" && request.method === "POST") {
