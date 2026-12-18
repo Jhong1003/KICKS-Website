@@ -7,7 +7,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
-import { handleMembersAdmin, handleWhoami } from "../functions/api/members-admin.js";
+import { handleMembersAdmin, handleWhoami, LOGIN_NOTE } from "../functions/api/members-admin.js";
 import { seedRecruitment } from "../src/lib/application/definition.js";
 import { submitApplication, updateRecruitment } from "../src/lib/application/submit.js";
 import { ACTIONS, decide, loadActor } from "../src/lib/members/authz.js";
@@ -552,4 +552,18 @@ test("default sign-in is this API's own Access app only; the address check answe
 	assert.equal((await who({ "Sec-Fetch-Site": "cross-site" }, { signedInEmail: () => "x@example.test" })).status, 403);
 	assert.equal((await who({}, undefined)).status, 401, "no Access token = no address");
 	assert.equal((await handleWhoami(new Request(`${ORIGIN}/api/recruit/admin/whoami`, { method: "POST" }), {})).status, 405);
+});
+
+test("login: a plain note for any visitor, before every check, reading nothing; only GET", async () => {
+	const broken = { prepare: () => { throw new Error("must not be read"); } };
+	for (const headers of [{}, { "Sec-Fetch-Site": "none" }, { "Sec-Fetch-Site": "cross-site" }]) {
+		const res = await handleMembersAdmin(new Request(`${ORIGIN}/api/members/admin/login`, { headers }), { MEMBERS_DB: broken }, {});
+		assert.equal(res.status, 200);
+		assert.match(res.headers.get("Content-Type"), /^text\/plain/);
+		assert.equal(res.headers.get("Cache-Control"), "no-store");
+		assert.equal(await res.text(), LOGIN_NOTE);
+	}
+	const post = await handleMembersAdmin(new Request(`${ORIGIN}/api/members/admin/login`, { method: "POST", body: "{}" }), { MEMBERS_DB: broken }, {});
+	assert.equal(post.status, 405);
+	assert.doesNotMatch(LOGIN_NOTE, /@/);
 });

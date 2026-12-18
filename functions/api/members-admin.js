@@ -8,6 +8,12 @@
 //   POST /api/members/admin/signin-check  {}  a usable president signing in through this
 //                                        app while recovery is needed (what "resume" on
 //                                        the recovery path waits for); grants nothing
+//   GET  /api/members/admin/login        a plain "signed in" note to open in a new tab:
+//                                        reaching it at all makes Access sign the person in
+//                                        to this app. No database, no address, nothing read
+//                                        from the request, so it is answered before the
+//                                        same-origin check (a typed address or the return
+//                                        from Access's login is never same-origin).
 //
 // While recovery is needed (recovery_state.needs_recovery_since, set by an emergency
 // lockout on /api/members/recovery/*) every route but signin-check answers 503
@@ -42,6 +48,9 @@ const json = (body, status = 200) => Response.json(body, { status, headers: HEAD
 const refuse = (status, code) => json({ ok: false, code }, status);
 
 export const MEMBERS_MAX_BYTES = 16384;
+
+/** The page GET /api/members/admin/login shows (plain text, Korean, the recruiting page links to it). */
+export const LOGIN_NOTE = "운영진 로그인이 되었습니다. 이 탭을 닫고 모집 관리 화면으로 돌아가 '다시 확인'이나 같은 버튼을 다시 눌러 주세요.\n";
 const PREFIX = "/api/members/admin/";
 const STATUS_FOR = { no_member: 403, inactive: 403, no_permission: 403, unknown_action: 403, lookup_failed: 503 };
 
@@ -71,6 +80,10 @@ export async function handleMembersAdmin(request, env, deps = {}) {
 	const url = new URL(request.url);
 	const route = url.pathname.startsWith(PREFIX) ? url.pathname.slice(PREFIX.length) : null;
 	const routes = { me: ["GET"], staff: ["GET"], operations: ["GET"], audit: ["GET"], op: ["POST"], "signin-check": ["POST"] };
+	if (route === "login") {
+		if (request.method !== "GET") return refuse(405, "method");
+		return new Response(LOGIN_NOTE, { headers: { ...HEADERS, "Content-Type": "text/plain; charset=utf-8" } });
+	}
 	if (!route || !Object.hasOwn(routes, route)) return refuse(404, "not_found");
 	if (!routes[route].includes(request.method)) return refuse(405, "method");
 	try {

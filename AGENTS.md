@@ -434,7 +434,9 @@ app, no deploy variable, no live members database.
   no_successor; evidence: in_person, video_call, club_channel, staff_confirm (one, two
   for e-mail). Every operation is one batch with guards re-checked inside it, an
   operation id (same request = same answer) and ids-only audit rows.
-- While recovery is needed, `/api/members/admin/*` (except `signin-check`) and
+- While recovery is needed, `/api/members/admin/*` (except `signin-check` and `login`, a fixed
+  text note answered before any check that only makes Access sign a president in to the staff
+  app; the recruiting page links to it when that sign-in is missing or expired) and
   `/api/recruit/admin/*` answer 503 `recovery_needed` for everyone, and a staff operation
   already under way is stopped inside its batch; public pages, league and finance are
   untouched. Two recruiting paths stay: `claim` (part of recovery, only while the path is
