@@ -5,11 +5,15 @@ import T from "../components/T.astro";
 import recruitment from "../data/recruitment.json";
 
 // KICKS 2.0 Join: a wide Player card, a Manager card, and three questions.
-// recruitment.json's player_status: "open" | "waitlist" | "closed".
-const status = recruitment.player_status as "open" | "waitlist" | "closed";
+// recruitment.json's player_status: "upcoming" | "open" | "waitlist" | "closed".
+// The buttons open the site's own forms (/apply-preview/<form>/); whether a form takes
+// applications is decided by its recruiting window on the server, and a closed or
+// not-yet-open window says so on the form itself.
+const status = recruitment.player_status as "upcoming" | "open" | "waitlist" | "closed";
 const season = recruitment.season;
 
 const playerStatus = {
+	upcoming: { en: `${season} applications open soon`, ko: `${season} 모집 예정` },
 	open: { en: `${season} applications open`, ko: `${season} 지원 시작` },
 	waitlist: { en: "Applications closed · Waitlist open", ko: "모집 마감 · 대기명단 접수 중" },
 	closed: { en: "Applications closed", ko: "모집 마감" },
@@ -32,7 +36,13 @@ const playerRows = [
 	{ en: "League", ko: "리그", valueEn: "Two leagues a semester, new teams each league", valueKo: "한 학기에 두 번, 리그마다 팀 새로 구성" },
 ];
 
-const managerFormUrl = "https://docs.google.com/forms/d/e/1FAIpQLSe41sRKsCnZyOgq9njgD-TwpBY8TLlDSh8JDZ4_Hz_VF-yqaA/viewform";
+const forms = {
+	newPlayer: "/apply-preview/new-player/",
+	returningPlayer: "/apply-preview/returning-player/",
+	newManager: "/apply-preview/new-manager/",
+	returningManager: "/apply-preview/returning-manager/",
+};
+const managerStatus = status === "upcoming" ? playerStatus : { en: "Always open", ko: "상시 모집" };
 
 const faqs = [
 	{
@@ -59,7 +69,7 @@ const faqs = [
 <BaseLayout
 	ogImage={pageOgImage("join")}
 	title="Join | KICKS"
-	description={`${season} player ${status === "open" ? "applications open" : status === "waitlist" ? "waitlist open" : "applications closed"}. Manager applications welcome year-round. Learn how to join KICKS.`}
+	description={`${season} player ${status === "open" ? "applications open" : status === "upcoming" ? "applications open soon" : status === "waitlist" ? "waitlist open" : "applications closed"}. Manager applications welcome year-round. Learn how to join KICKS.`}
 >
 	<main class="k-page join">
 		<div class="k-page-head">
@@ -95,17 +105,22 @@ const faqs = [
 							<T en="Applications closed" ko="모집 마감" />
 						</span>
 					) : (
-						<a class="k-btn join-btn" href={recruitment.player_form_url} target="_blank" rel="noopener noreferrer">
+						<a class="k-btn join-btn" href={forms.newPlayer}>
 							{status === "waitlist" ? <T en="Join the waitlist" ko="대기명단 등록하기" /> : <T en="Apply as a player" ko="선수로 지원하기" />}
 						</a>
 					)
 				}
+				{status !== "closed" && (
+					<a class="k-link join-returning" href={forms.returningPlayer}>
+						<T en="Played with KICKS before? Returning player form" ko="KICKS에서 뛴 적이 있나요? 기존 선수 지원서" />
+					</a>
+				)}
 			</section>
 
 			<section class="join-card join-card--open k-card" aria-labelledby="join-manager-title">
 				<p class="join-status">
 					<span class="join-dot" aria-hidden="true"></span>
-					<T en="Always open" ko="상시 모집" />
+					<T en={managerStatus.en} ko={managerStatus.ko} />
 				</p>
 				<h2 class="k-h2" id="join-manager-title"><T en="Manager" ko="매니저" /></h2>
 				<T
@@ -114,8 +129,11 @@ const faqs = [
 					en="Help run the club: league days, stats, photos and events. No playing required."
 					ko="경기 운영, 기록, 사진, 이벤트 등 동아리 운영을 함께합니다. 직접 경기를 뛰지 않아도 지원할 수 있습니다."
 				/>
-				<a class="k-btn join-btn" href={managerFormUrl} target="_blank" rel="noopener noreferrer">
+				<a class="k-btn join-btn" href={forms.newManager}>
 					<T en="Apply as a manager" ko="매니저로 지원하기" />
+				</a>
+				<a class="k-link join-returning" href={forms.returningManager}>
+					<T en="Managed with KICKS before? Returning manager form" ko="KICKS 매니저였나요? 기존 매니저 지원서" />
 				</a>
 			</section>
 		</div>
@@ -203,6 +221,9 @@ const faqs = [
 	}
 	.join-btn {
 		margin-top: auto;
+	}
+	.join-returning {
+		font-size: 0.88rem;
 	}
 	.join-btn--off {
 		border-color: var(--k-line);

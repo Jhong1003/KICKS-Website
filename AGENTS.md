@@ -350,8 +350,9 @@ Tests: `node --test tests/finance-api.test.mjs`.
 The members, recruiting and recovery code below now runs on the live Worker too, but
 **nobody can use it yet**: the three Access apps let no one in until their allow lists
 are filled, and the live database `kicks-members` (`MEMBERS_DB`, migrations-members/
-0001–0005, 0007, 0008) has no rows until the first president (step F). /join still opens
-the Google Forms (the switch is step H).
+0001–0005, 0007, 0008) has no rows until the first president (step F). /join opens the
+site's own forms (step H, 2026-12-18; `recruitment.json` player_status `upcoming` while
+every window is still closed); the Google Forms are only a closed emergency backup.
 
 - [worker/members.js](worker/members.js): `/api/members/*` and `/api/recruit/*`, in the
   same order and to the same handlers as the test Worker, with no stand-ins: real Access
@@ -524,7 +525,7 @@ changes the live site — Workers Builds deploys only wrangler.jsonc.
 
 The four application forms (new / returning × player / manager, 18+1 / 14+1 / 12 / 14
 questions). Built on the live site at /apply-preview/<form>/ (see "Members on the live
-site"), not linked yet: /join and `recruitment.json` still use the Google Forms.
+site"), linked from /join since step H.
 
 - [src/lib/application/forms.js](src/lib/application/forms.js): every question —
   id, Korean/English text (confirmed as `SP27-1`; change wording only, never meaning,
@@ -564,7 +565,7 @@ site"), not linked yet: /join and `recruitment.json` still use the Google Forms.
 ### SP27 application server (Application B-1)
 
 Taking applications on the server. Routed on the live Worker by worker/members.js (see
-"Members on the live site"); /join still uses Google Forms.
+"Members on the live site"); /join links these forms.
 
 - Tables: [migrations-members/0002_recruitment.sql](migrations-members/0002_recruitment.sql),
   in the members database next to 0001 (which it doesn't change). `recruitment_settings`
@@ -619,7 +620,7 @@ Taking applications on the server. Routed on the live Worker by worker/members.j
 
 The same /apply-preview page, drawn from a definition in the browser and able to
 submit. Built on the live site (no preview fallback there: no server answer = an error
-message); /join still uses Google Forms.
+message); /join links these forms.
 
 - [src/lib/application/render.js](src/lib/application/render.js) draws each question
   from the stored definition with Application A's markup and classes (text set as text,
