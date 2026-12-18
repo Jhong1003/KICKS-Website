@@ -276,6 +276,12 @@ test("refused: every broken step of the Google answer", async () => {
 		"wrong azp": signedWith({}, { azp: "999-other.apps.googleusercontent.com" }),
 		"too old": signedWith({ iat: Math.floor(Date.now() / 1000) - 3600 }),
 		"bad sub": signedWith({}, { sub: "a b" }),
+		"no exp": async (loc) => new SignJWT({ email_verified: true, hd: "example.test", ...good(loc) }).setProtectedHeader({ alg: "RS256", kid: "test-key" })
+			.setIssuer("https://accounts.google.com").setAudience(CLIENT_ID).setIssuedAt().sign(privateKey),
+		"expired, recently issued": async (loc) => new SignJWT({ email_verified: true, hd: "example.test", ...good(loc) }).setProtectedHeader({ alg: "RS256", kid: "test-key" })
+			.setIssuer("https://accounts.google.com").setAudience(CLIENT_ID).setIssuedAt().setExpirationTime(Math.floor(Date.now() / 1000) - 120).sign(privateKey),
+		"no sub": async (loc) => { const { sub, ...rest } = good(loc); return new SignJWT({ email_verified: true, ...rest }).setProtectedHeader({ alg: "RS256", kid: "test-key" })
+			.setIssuer("https://accounts.google.com").setAudience(CLIENT_ID).setIssuedAt().setExpirationTime("1h").sign(privateKey); },
 		"not a token": async () => "not.a.token",
 		"token endpoint refused": async () => null,
 	};
@@ -683,4 +689,45 @@ test("league records with a Google session: rights from this semester's roles, t
 	assert.equal((await me("h", { GOOGLE_CLIENT_SECRET: undefined })).status, 401);
 	const broken = { ...db, prepare: (sql) => (/FROM login_sessions s/.test(sql) ? { bind: () => ({ first: async () => { throw new Error("down"); } }) } : db.prepare(sql)) };
 	assert.equal((await me("h", { MEMBERS_DB: broken })).status, 503);
+});
+
+test("signing in again in the same browser ends the session that browser had", async () => {
+	const db = await staffDb();
+	const e = env(db);
+	const first = await signIn(e, { sub: "9001", email: mail("h") });
+	const other = await signIn(e, { sub: "9002", email: mail("mm") });
+	// The second sign-in, sent with the first one's cookie (a switch of account in one browser).
+	const start = await handleAuth(new Request(`${HOST}/auth/login`), e);
+	const loc = new URL(start.headers.get("Location"));
+	const attempt = valueOf(cookieNamed(start, LOGIN_COOKIE));
+	const g = google(() => ({ sub: "9002", email: mail("mm"), nonce: loc.searchParams.get("nonce") }));
+	const res = await handleAuth(new Request(`${HOST}/auth/callback?code=c&state=${loc.searchParams.get("state")}`,
+		{ headers: { Cookie: `${LOGIN_COOKIE}=${attempt}; ${SESSION_COOKIE}=${first.session}` } }), e, g);
+	assert.equal(res.status, 303);
+	const fresh = valueOf(cookieNamed(res, SESSION_COOKIE));
+	assert.equal((await me(e, first.session)).signedIn, false, "the replaced cookie no longer counts");
+	assert.equal((await me(e, fresh)).memberId, idOf("mm"));
+	assert.equal((await me(e, other.session)).memberId, idOf("mm"), "sessions in other browsers stay");
+	// A refused sign-in leaves the browser's session as it was.
+	const start2 = await handleAuth(new Request(`${HOST}/auth/login`), e);
+	const loc2 = new URL(start2.headers.get("Location"));
+	const g2 = google(() => ({ sub: "9003", email: "stranger@example.test", nonce: loc2.searchParams.get("nonce") }));
+	const refused = await handleAuth(new Request(`${HOST}/auth/callback?code=c&state=${loc2.searchParams.get("state")}`,
+		{ headers: { Cookie: `${LOGIN_COOKIE}=${valueOf(cookieNamed(start2, LOGIN_COOKIE))}; ${SESSION_COOKIE}=${fresh}` } }), e, g2);
+	assert.equal(refused.status, 403);
+	assert.equal((await me(e, fresh)).memberId, idOf("mm"));
+});
+
+test("a refusal after Google's answer leaves one log line with only its code", async () => {
+	const db = await staffDb();
+	const e = env(db);
+	const lines = [];
+	const warn = console.warn;
+	console.warn = (...a) => lines.push(a.join(" "));
+	try {
+		await signIn(e, { sub: "9101", email: "stranger@example.test" });
+		await signIn(e, { sub: "9102", email: mail("h"), email_verified: false });
+	} finally { console.warn = warn; }
+	assert.deepEqual(lines, ["kicks-login refused stage=roster status=0 code=not_staff", "kicks-login refused stage=claims status=0 code=unverified_email"]);
+	assert.doesNotMatch(lines.join("\n"), /example\.test|9101|9102/, "no address, no account id");
 });
