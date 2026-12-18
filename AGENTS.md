@@ -473,7 +473,11 @@ is its own, apart from the receipt e-mail's.
   of the current semester, not from `people` — H = president, V or TR = treasurer (whole
   ledger), anyone else 403 (only 회장·부회장·재무장 use it, so no staff reimbursement
   requests through a session). The session's address is the books' `by`; all the member's addresses count as them (self-approval). `entry/void`, `dues/unpay`, `reimb/unpay` are
-  the president's alone, for Access sign-ins too. League still uses Access only.
+  the president's alone, for Access sign-ins too.
+- League records (`/api/league/*`) take the session too: H (회장) or MD (경기운영팀장) =
+  owner (enter, fix, 확정), MM (Match 매니저) = manager (enter, fix), anyone else 401;
+  `accounts` is not read for session users; the session's address is change_log's `by`
+  (a disabled `accounts` row is added for it inside its first write batch, as change_log needs one).
 - Tests: `node --test tests/members-login.test.mjs` (Google is a stand-in; tokens are signed
   with a made-up key and checked by the real `jose` code).
 
