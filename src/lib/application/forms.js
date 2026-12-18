@@ -472,6 +472,11 @@ export const PRIVACY = Object.freeze({
 			ko: ["저장과 보안 확인", "지원서는 Cloudflare에 저장됩니다. 자동 제출을 막기 위해 Cloudflare Turnstile 보안 확인을 씁니다."],
 		},
 		{
+			// Receipt e-mail (Application C): sent only while staff have it switched on.
+			en: ["Receipt email", `After you submit, we may send you one email with your reference number from the club Gmail (${CLUB_EMAIL}). Google delivers it, and staff delete its copy in our sent mail on the same schedule as your application.`],
+			ko: ["접수 확인 메일", `제출하면 클럽 공식 Gmail(${CLUB_EMAIL})에서 접수 번호가 적힌 확인 메일을 한 통 보낼 수 있습니다. 이 메일은 Google을 통해 전송되며, 보낸 메일함에 남은 사본은 운영진이 지원서 보관 기간에 맞춰 지웁니다.`],
+		},
+		{
 			en: ["Action records", "Records of actions taken on applications (who did what and when) are kept using identification numbers only, without names, contact details or answers."],
 			ko: ["작업 기록", "지원서를 처리한 작업 기록(누가 언제 어떤 작업을 했는지)은 식별 번호로만 남으며, 이름·연락처·답변 내용은 포함하지 않습니다."],
 		},

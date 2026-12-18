@@ -9,6 +9,7 @@
 // MEMBERS_RECOVERY_UNTIL. No cookie or header chooses who is signed in or opens anything.
 // tests/members-test-env.test.mjs checks that.
 import { handleRecruit, makeSiteverify } from "../functions/api/recruit.js";
+import { receiptAfterSaved } from "../src/lib/application/receipt-mail.js";
 import { handleRecruitAdmin } from "../functions/api/recruit-admin.js";
 import { handleMembersAdmin, handleWhoami } from "../functions/api/members-admin.js";
 import { handleClaim, handleMembersRecovery } from "../functions/api/members-recovery.js";
@@ -37,7 +38,7 @@ function turnstile(env) {
 /** Access signing keys come from ACCESS_TEAM_DOMAIN: a Cloudflare Access team only (the guard pins which). */
 const ACCESS_TEAM = /^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/;
 
-export async function route(request, env) {
+export async function route(request, env, ctx) {
 	const url = new URL(request.url);
 	if (url.hostname !== TEST_HOST) return notHere();
 	const p = url.pathname;
@@ -49,7 +50,7 @@ export async function route(request, env) {
 	if (p === "/api/recruit/admin/claim") return handleClaim(request, env);
 	if (p === "/api/recruit/admin/whoami") return handleWhoami(request, env);
 	if (p.startsWith("/api/recruit/admin/")) return handleRecruitAdmin(request, env);
-	if (p.startsWith("/api/recruit/")) return handleRecruit(request, env, { verifyTurnstile: turnstile(env) });
+	if (p.startsWith("/api/recruit/")) return handleRecruit(request, env, { verifyTurnstile: turnstile(env), afterSaved: receiptAfterSaved(env, ctx) });
 	if (p.startsWith("/api/")) return notHere();
 	if (request.method !== "GET" && request.method !== "HEAD") return new Response("not here", { status: 405 });
 	if (PAGES.some((prefix) => p.startsWith(prefix)) || FILES.test(p)) return env.ASSETS.fetch(request);
@@ -57,7 +58,7 @@ export async function route(request, env) {
 }
 
 export default {
-	async fetch(request, env) {
-		return finish(await route(request, env));
+	async fetch(request, env, ctx) {
+		return finish(await route(request, env, ctx));
 	},
 };

@@ -137,14 +137,14 @@ async function ready(people = { h2: [], v: ["V"], mm: ["MM"], member: [] }) {
 
 // ---- The migration ----
 
-test("0007 only adds its own tables and triggers; 0001–0005 stay as they were", () => {
+test("0007 only adds its own tables and triggers; 0001–0006 stay as they were", () => {
 	const objects = (upTo) => {
 		const raw = new DatabaseSync(":memory:");
 		for (const f of files.slice(0, upTo)) raw.exec(readFileSync(new URL(f, MIGRATIONS), "utf8"));
 		return raw.prepare("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name").all().map((r) => ({ ...r }));
 	};
 	const i = files.indexOf("0007_recovery.sql");
-	assert.ok(i > 0 && files[i - 1] === "0005_staff_ops.sql", "0006 is kept free for the receipt e-mail");
+	assert.ok(i > 0 && files[i - 1] === "0006_receipt_mail.sql" && files[i - 2] === "0005_staff_ops.sql", "0006 is the receipt e-mail");
 	const before = objects(i), after = objects(i + 1);
 	const names = new Set(before.map((r) => r.name));
 	assert.deepEqual(after.filter((r) => names.has(r.name)), before);

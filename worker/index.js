@@ -9,7 +9,7 @@ import { onRequest as finance } from '../functions/api/finance.js';
 import { handleMembers, isMembersPath } from './members.js';
 
 export default {
-  fetch(request, env) {
+  fetch(request, env, ctx) {
     const { pathname } = new URL(request.url);
     if (pathname === '/api/visits') {
       return visits({ request, env });
@@ -33,7 +33,7 @@ export default {
       return finance({ request, env });
     }
     if (isMembersPath(pathname)) {
-      return handleMembers(request, env);
+      return handleMembers(request, env, ctx);
     }
     if (pathname.startsWith('/api/perks/')) {
       return perks({ request, env });

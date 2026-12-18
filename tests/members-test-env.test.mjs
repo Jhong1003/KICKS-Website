@@ -255,7 +255,7 @@ test("test build config: refuses to build in any other mode", () => {
 
 function migrated() {
 	const db = new DatabaseSync(":memory:");
-	for (const f of ["0001_members_core", "0002_recruitment", "0003_selection", "0004_intake", "0005_staff_ops", "0007_recovery", "0008_record_deletions"]) {
+	for (const f of ["0001_members_core", "0002_recruitment", "0003_selection", "0004_intake", "0005_staff_ops", "0006_receipt_mail", "0007_recovery", "0008_record_deletions"]) {
 		db.exec(readFileSync(`migrations-members/${f}.sql`, "utf8"));
 	}
 	return db;
@@ -297,7 +297,7 @@ test("schema: a .sqlite export keeps every trigger, sqlite-like names included",
 	try {
 		const file = join(dir, "export.sqlite");
 		const db = new DatabaseSync(file);
-		for (const f of ["0001_members_core", "0002_recruitment", "0003_selection", "0004_intake", "0005_staff_ops", "0007_recovery", "0008_record_deletions"]) {
+		for (const f of ["0001_members_core", "0002_recruitment", "0003_selection", "0004_intake", "0005_staff_ops", "0006_receipt_mail", "0007_recovery", "0008_record_deletions"]) {
 			db.exec(readFileSync(`migrations-members/${f}.sql`, "utf8"));
 		}
 		db.close();

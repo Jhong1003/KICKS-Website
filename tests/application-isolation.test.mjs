@@ -113,6 +113,13 @@ const TEST_ENV_FILES = [
 // submit rate limit, the live Astro config builds the screens, robots.txt keeps them out
 // of search. Nothing else outside the members code changes.
 // Step H: /join opens the site's own forms.
+/** Receipt e-mail (Application C): its migration, sender and tests. */
+const RECEIPT_FILES = [
+	"migrations-members/0006_receipt_mail.sql",
+	"src/lib/application/receipt-mail.js",
+	"tests/receipt-mail.test.mjs",
+];
+
 const JOIN_SWITCH_FILES = ["src/pages/join.astro", "src/data/recruitment.json"];
 const LIVE_CONNECT_FILES = [
 	...JOIN_SWITCH_FILES,
@@ -249,7 +256,9 @@ test("the recruiting admin page and API: built without the local switch, no stan
 	assert.deepEqual(removed, [], "no existing permission changed");
 	// Staff operations' one action is on main now (as Admin-3's is): a branch adds no
 	// permission without updating this test. Record removal adds one, president-only.
-	assert.deepEqual(added.filter((l) => l !== '"applications.records.delete": { roles: ["H"] },'), [], "no other new permission since main");
+	// The receipt e-mail adds two: H/V settle unclear sends, the president alone tests and resumes.
+	const RECEIPT_ACTIONS = ['"recruitment.mail.manage": { roles: ["H", "V"] },', '"recruitment.mail.admin": { roles: ["H"] },'];
+	assert.deepEqual(added.filter((l) => l !== '"applications.records.delete": { roles: ["H"] },' && !RECEIPT_ACTIONS.includes(l)), [], "no other new permission since main");
 	assert.match(read("src/lib/members/authz.js"), /^\s*"applications\.records\.delete": \{ roles: \["H"\] \},$/m, "record removal stays president-only");
 	assert.match(read("src/lib/members/authz.js"), /^\s*"members\.ops": \{ roles: \["H"\] \},$/m, "staff operations stay president-only");
 	assert.match(read("src/lib/members/authz.js"), /^\s*"recruitment\.retention\.manage": \{ roles: \["H"\] \},$/m, "retention stays president-only");
@@ -350,7 +359,7 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 	// restore tool adds restore.js under src/lib/members (imported by nothing on the site). The
 	// test environment adds test-build.js there (a flag that is false in the live build) and
 	// hides the local stand-in switches in the two admin screens in its build.
-	const excluded = [...LIVE_CONNECT_FILES, "src/lib/members/restore.js", "src/lib/members/test-build.js", "src/pages/admin/recovery/[...page].astro", ...RECORDS_FILES.filter((f) => !f.startsWith("tests/")), ...STAFF_OPS_FILES.filter((f) => !f.startsWith("tests/")), ...RECOVERY_FILES.filter((f) => !f.startsWith("tests/")), "functions/api/recruit.js", "migrations-members/0002_recruitment.sql", "migrations-members/0003_selection.sql", "migrations-members/0004_intake.sql", "functions/api/recruit-admin.js",
+	const excluded = [...LIVE_CONNECT_FILES, ...RECEIPT_FILES.filter((f) => !f.startsWith("tests/")), "src/lib/members/restore.js", "src/lib/members/test-build.js", "src/pages/admin/recovery/[...page].astro", ...RECORDS_FILES.filter((f) => !f.startsWith("tests/")), ...STAFF_OPS_FILES.filter((f) => !f.startsWith("tests/")), ...RECOVERY_FILES.filter((f) => !f.startsWith("tests/")), "functions/api/recruit.js", "migrations-members/0002_recruitment.sql", "migrations-members/0003_selection.sql", "migrations-members/0004_intake.sql", "functions/api/recruit-admin.js",
 		"src/pages/admin/recruitment/[...page].astro", "src/lib/members/authz.js",
 		// The league records entry screen (/admin/) is league work, not recruiting: its look may change.
 		"src/pages/admin/index.astro"].map((f) => `:(exclude)${f}`);
@@ -366,7 +375,7 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 	const deleted = execFileSync("git", ["diff", "--name-only", "--diff-filter=D", base], { cwd: root, encoding: "utf8" }).trim().split("\n").filter(Boolean);
 	// The approved-files list holds only for a branch that changes the recruiting code itself
 	// (its tests alone don't count): other work, such as fixing an unrelated test, is not bound by it.
-	const recruitFiles = [...LIVE_CONNECT_FILES, ...APP_FILES, ...B1_FILES, ...B2_FILES, ...B2_REMOVED, ...ADMIN1_FILES, ...ADMIN2_FILES, ...ADMIN3_FILES, ...STAFF_OPS_FILES, ...RECOVERY_FILES, ...RECORDS_FILES, ...RESTORE_FILES, ...TEST_ENV_FILES];
+	const recruitFiles = [...LIVE_CONNECT_FILES, ...APP_FILES, ...B1_FILES, ...B2_FILES, ...B2_REMOVED, ...ADMIN1_FILES, ...ADMIN2_FILES, ...ADMIN3_FILES, ...STAFF_OPS_FILES, ...RECOVERY_FILES, ...RECORDS_FILES, ...RESTORE_FILES, ...TEST_ENV_FILES, ...RECEIPT_FILES];
 	const recruitCode = new Set(recruitFiles.filter((f) => !f.startsWith("tests/")));
 	if (![...all, ...untracked].some((f) => recruitCode.has(f))) return;
 	const allowed = new Set([...recruitFiles, "src/layouts/BaseLayout.astro", "AGENTS.md", "tests/application-forms.test.mjs", "tests/application-isolation.test.mjs", "tests/application.browser.mjs"]);

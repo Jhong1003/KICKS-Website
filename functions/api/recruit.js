@@ -124,6 +124,15 @@ export async function handleRecruit(request, env, deps = {}) {
 			return json({ ok: false, code: "bad_request" }, 400);
 		}
 		const r = await submitApplication(db, body, deps);
+		// The receipt e-mail, after the answer is decided (worker/members.js passes it, run
+		// with waitUntil); it never changes the answer.
+		if (r.status === 200 && typeof deps.afterSaved === "function") {
+			try {
+				deps.afterSaved(r.body.reference);
+			} catch {
+				/* the receipt never changes the answer */
+			}
+		}
 		return json(r.body, r.status);
 	} catch {
 		return json({ ok: false, code: "unavailable" }, 503);
