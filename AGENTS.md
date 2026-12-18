@@ -442,8 +442,10 @@ keeps the original `done_at`/`done_by` and records the reapply in the audit log)
 ### Staff sign-in with Google (own sign-in, step 1)
 
 The club's own staff sign-in, meant to replace Cloudflare Access later. **On since
-2026-12-18 on the live site, with every Access app still in front** of its own paths, so
-those still ask for Access first. Off (404)
+2026-12-18 on the live site, and the only sign-in the live Worker accepts**: wrangler.jsonc
+sets no Access team or audience, so every API refuses Access tokens (`accessEmail` gives
+null), wherever the sections here still describe the Access sign-in. The Access apps
+themselves are a separate layer in front, set in Cloudflare, not here. Off (404)
 unless `GOOGLE_CLIENT_ID` (var), `GOOGLE_CLIENT_SECRET` (Worker secret, never in the repo)
 and `MEMBERS_DB` are set, and only on kicksuiuc.com / www. The Google Cloud project for it
 is its own, apart from the receipt e-mail's.
@@ -467,9 +469,9 @@ is its own, apart from the receipt e-mail's.
   sessions (trigger), a moved link ends the old ones. Roles are read on every request for
   `KICKS_CURRENT_SEASON` (`memberCan`, `loadActorById` in authz.js).
 - Step 2: `/api/members/admin/*` and `/api/recruit/admin/*` take a Google session first
-  (`staffSignIn` in login.js: the staff address the session came through, and the member loaded by it must be the session's own; a failed session lookup is 503, never a fallback), then the Access
-  token as before; Access still sits in front of those paths on the live site. `/whoami` and
-  the recovery path stay Access-only.
+  (`staffSignIn` in login.js: the staff address the session came through, and the member loaded by it must be the session's own; a failed session lookup is 503, never a fallback), then an
+  Access token, which counts only where an audience is set (not on the live site). `/whoami`
+  and the recovery path read Access only, so `/whoami` answers signed out there.
 - Finance (`/api/finance/*`) takes the session too: rights then come from the members rows
   of the current semester, not from `people` — H = president, V or TR = treasurer (whole
   ledger), anyone else 403 (only 회장·부회장·재무장 use it, so no staff reimbursement

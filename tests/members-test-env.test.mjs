@@ -37,7 +37,7 @@ test("guard: the committed config passes as it is: test values filled in, none o
 	assert.match(remoteTestProblems(placeholder, live).join("\n"), /placeholder/);
 	assert.deepEqual(remoteTestProblems(filled(), live), []);
 	const own = filled();
-	own.vars.ACCESS_TEAM_DOMAIN = live.vars.ACCESS_TEAM_DOMAIN;
+	own.vars.ACCESS_TEAM_DOMAIN = "https://made-up-team.cloudflareaccess.com";
 	assert.match(remoteTestProblems(own, live).join("\n"), /ACCESS_TEAM_DOMAIN is not allowed/, "Google sign-in only: not even the club's own Access team");
 	for (const k of ["STAFF_ACCESS_AUD", "RECRUIT_ACCESS_AUD", "RECOVERY_ACCESS_AUD"]) {
 		const c = filled();
@@ -48,7 +48,8 @@ test("guard: the committed config passes as it is: test values filled in, none o
 
 test("guard: anything that could reach the live site is refused", () => {
 	const liveDb = live.d1_databases[0];
-	const liveAud = live.vars.ACCESS_AUD;
+	// The live config has no Access values any more: stand-ins check that the guard still compares.
+	const liveAud = "d".repeat(64);
 	const cases = {
 		"live Worker name": (c) => { c.name = "kicks-website"; },
 		"another main": (c) => { c.main = "worker/index.js"; },
@@ -79,7 +80,7 @@ test("guard: anything that could reach the live site is refused", () => {
 		"secret in vars": (c) => { c.vars.TURNSTILE_SECRET = "x"; },
 		"local stand-in var": (c) => { c.vars.LEAGUE_DEV_EMAIL = "a@example.test"; },
 		"live audience": (c) => { c.vars.STAFF_ACCESS_AUD = liveAud; },
-		"finance audience": (c) => { c.vars.RECOVERY_ACCESS_AUD = live.vars.FINANCE_ACCESS_AUD; },
+		"finance audience": (c) => { c.vars.RECOVERY_ACCESS_AUD = "e".repeat(64); },
 		"same audience twice": (c) => { c.vars.STAFF_ACCESS_AUD = "a".repeat(64); c.vars.RECOVERY_ACCESS_AUD = "a".repeat(64); },
 		"bad season": (c) => { c.vars.KICKS_CURRENT_SEASON = "2027"; },
 		"other Access team": (c) => { c.vars.ACCESS_TEAM_DOMAIN = "https://someone-else.cloudflareaccess.com"; },

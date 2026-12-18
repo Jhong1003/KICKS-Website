@@ -19,29 +19,18 @@
     "not_found_handling": "404-page",
     "run_worker_first": ["/api/finance", "/api/finance/*", "/api/visits", "/api/perks/*", "/api/reactions", "/api/keeper", "/api/freekick", "/api/ratings", "/api/league", "/api/league/*", "/api/members/*", "/api/recruit/*", "/auth/*", "/api/auth/*"]
   },
-  // Cloudflare Access app "KICKS league records" (protects /admin and
-  // /api/league). Not secrets: the Worker checks sign-in tokens against them.
+  // Staff sign in with Google only (functions/api/auth.js): no Cloudflare Access team or
+  // audience is set, so no API accepts an Access token.
   "vars": {
-    "ACCESS_TEAM_DOMAIN": "https://rapid-thunder-4c50.cloudflareaccess.com",
-    "ACCESS_AUD": "acd89115966116af2b6ef7b899cb941ae0f164dd7c1f751fdad7cd299d0e0e00",
-    // Cloudflare Access app over /admin/finance and /api/finance (not a secret).
-    "FINANCE_ACCESS_AUD": "4729a3e819463562817c75a090ffaaee722056c889fb237476bc3fe93ce33927",
     // Daily cap on receipt photo reads, to stay inside the free allowance.
     "FINANCE_AI_DAILY": "30",
-    // Members, recruiting and recovery (worker/members.js). Each API checks sign-in
-    // against its own Access app (none of these is a secret): "KICKS 운영진"
-    // (/api/members/admin), "KICKS 모집" (/admin/recruitment, /api/recruit/admin) and
-    // "KICKS 복구" (/admin/recovery, /api/members/recovery). Roles are read for the
-    // semester named here, never one from a request. The Turnstile site key is public;
-    // its secret is the Worker secret TURNSTILE_SECRET. MEMBERS_RECOVERY_UNTIL is never
-    // in this file: it opens the recovery path for one deploy (at most 24 hours).
-    "STAFF_ACCESS_AUD": "65b33057ed8c390f2d5900cd0c3f76969d3883de07b49ef3fc849d7be3c1a52f",
-    "RECRUIT_ACCESS_AUD": "1e041b2cf2c75eba036985db47e3dbb934efdbe0831ce4501584213a6ffbf730",
-    "RECOVERY_ACCESS_AUD": "da684f056edfcbcd1e78670e289be10ce9b7a6809c79a70028ab7fa4bbc47fb2",
+    // Members and recruiting (worker/members.js). Roles are read for the semester named
+    // here, never one from a request. The Turnstile site key is public; its secret is the
+    // Worker secret TURNSTILE_SECRET. MEMBERS_RECOVERY_UNTIL is never in this file.
     "KICKS_CURRENT_SEASON": "SP27",
     "TURNSTILE_SITEKEY": "0x4AAAAAAG1k_JLoQwfkr6K1",
     // The staff Google sign-in's OAuth client (public). Sign-in stays off unless the Worker
-    // secret GOOGLE_CLIENT_SECRET is set too; Access stays in front of every staff path.
+    // secret GOOGLE_CLIENT_SECRET is set too.
     "GOOGLE_CLIENT_ID": "303623894180-c191dc7ttm8o93gkt6jj6hvi0hkqtddg.apps.googleusercontent.com"
   },
   "d1_databases": [
