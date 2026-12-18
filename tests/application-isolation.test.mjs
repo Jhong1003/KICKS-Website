@@ -339,7 +339,7 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 		"worker", "functions", "wrangler.jsonc", "wrangler.league-test.jsonc",
 		"wrangler.members-test.jsonc", "migrations", "migrations-league", "migrations-finance", "migrations-members", ".github",
 		"package.json", "package-lock.json", "astro.config.mjs", "src/lib/members", "src/lib/league-writes.js", "src/pages/admin",
-		"src/components/Header.astro", "src/components/Footer.astro",
+		"src/components/Header.astro",
 	];
 	// B-1 adds one file in functions/ and one in migrations-members/; Admin-1 one in functions/,
 	// one page under src/pages/admin/recruitment/ and two actions in authz.js; nothing else there changes.

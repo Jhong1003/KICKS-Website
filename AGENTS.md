@@ -1541,8 +1541,10 @@ cards whose HTML changed. Locally: `NODE_PATH=<dir with playwright> CHROME_PATH=
 ### Staff tools (/staff)
 
 `/staff/` (reached by tapping the word "운영진" in the About page's "운영진 소개" heading — styled as plain text; noindex, robots-disallowed) lists the staff
-tools: match log (`/match-log/`), match-log import (`/match-log/import/`) and
-benefit usage (`/benefits/admin/`). Each keeps its own unlock. The team-balance
+tools: league records (`/admin/`, the D1 entry screen; also the league pages' footer
+"Manager" link), club money (`/admin/finance/`) and benefit usage (`/benefits/admin/`).
+The older match log (`/match-log/`, `/match-log/import/`) is no longer linked but still
+works by address. Each keeps its own unlock. The team-balance
 pages (`/rate/admin`, `/rate/balance`) are owner-only and deliberately not listed. The
 president reaches them by tapping "회장" on their own board card (also plain-looking).
 
