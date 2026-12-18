@@ -829,6 +829,8 @@ plan.
   with no audit row). The president alone sends a test to their own signed-in address and
   resumes after a stop (`recruitment.mail.manage` H/V, `recruitment.mail.admin` H).
   Ids-only audit rows.
+- Manual step (the privacy notice promises it): whoever deletes an application also deletes
+  its receipt from the club Gmail's Sent folder. Nothing here can, since only `gmail.send` is granted.
 - Tests: `node --test tests/receipt-mail.test.mjs` (Google is a stand-in fetch).
 
 ### Google Sheets → Python → JSON pipeline

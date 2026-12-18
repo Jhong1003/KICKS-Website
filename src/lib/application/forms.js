@@ -472,8 +472,8 @@ export const PRIVACY = Object.freeze({
 		},
 		{
 			// Receipt e-mail (Application C): sent only while staff have it switched on.
-			en: ["Confirmation email", `After you apply, we may send you one short "got it" email from our club Gmail (${CLUB_EMAIL}). It goes out through Google, and we delete our sent copy when we delete your application.`],
-			ko: ["접수 확인 메일", `지원하면 동아리 Gmail(${CLUB_EMAIL})에서 잘 받았다는 짧은 메일을 한 통 보낼 수 있어요. 메일은 Google을 통해 보내지고, 보낸 메일함의 사본은 지원서를 지울 때 같이 지워요.`],
+			en: ["Confirmation email", `After you apply, we may send you one confirmation email from our club Gmail (${CLUB_EMAIL}). It's sent through Google, and we delete our sent copy when we delete your application.`],
+			ko: ["접수 확인 메일", `지원하시면 동아리 Gmail(${CLUB_EMAIL})에서 접수 확인 메일을 한 통 보내드릴 수 있습니다. 메일은 Google을 통해 발송되며, 보낸 메일함의 사본은 지원서를 삭제할 때 함께 삭제합니다.`],
 		},
 		{
 			en: ["Action records", "Records of actions taken on applications (who did what and when) are kept using identification numbers only, without names, contact details or answers."],
