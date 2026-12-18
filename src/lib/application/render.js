@@ -73,6 +73,7 @@ export function buildQuestion(def, q, ctx) {
 			autocomplete: "off", spellcheck: q.type === "email" ? "false" : undefined, "data-field": "text", "aria-describedby": errId,
 		}));
 	}
+	if (q.type === "longtext") wrap.append(bi("p", UI.sensitiveHelp.en, UI.sensitiveHelp.ko, "app-help app-help--sensitive"));
 	if (q.type === "longtext") wrap.append(el("textarea", { id: base, class: "app-input app-textarea", rows: "5", autocomplete: "off", "data-field": "text", "aria-describedby": errId }));
 	if (q.maxChars && q.type !== "email") {
 		wrap.append(el("p", { class: "app-count", "aria-hidden": "true" }, el("span", { "data-count": true }, "0"), ` / ${q.maxChars}`));
@@ -94,6 +95,7 @@ export function buildQuestion(def, q, ctx) {
 		const label2 = el("label", { class: "app-sublabel", for: `${base}-other` }, bi("span", UI.otherDetail.en, UI.otherDetail.ko));
 		wrap.append(el("div", { class: "app-other", "data-other": true, hidden: true },
 			label2,
+			bi("p", UI.sensitiveHelp.en, UI.sensitiveHelp.ko, "app-help app-help--sensitive"),
 			el("input", { id: `${base}-other`, class: "app-input", type: "text", autocomplete: "off", "data-field": "other" }),
 			el("p", { class: "app-count", "aria-hidden": "true" }, el("span", { "data-count-other": true }, "0"), ` / ${def.otherMax}`),
 		));

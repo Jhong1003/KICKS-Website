@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { FORMS, FORM_CODES, COMMON_IDS, OPTIONS, LIMITS, ACCESS, DEFINITION_VERSION, OPEN_FIELD, UI, ERRORS } from "../src/lib/application/forms.js";
+import { FORMS, FORM_CODES, COMMON_IDS, OPTIONS, LIMITS, ACCESS, DEFINITION_VERSION, OPEN_FIELD, UI, ERRORS, PRIVACY, CLUB_EMAIL, RETURNING_OPINION_NOTE } from "../src/lib/application/forms.js";
 import {
 	countChars, cleanText, seasonStart, graduationYears, termAllowed, formQuestions, isVisible, formAvailability,
 	validateApplication, validateQuestions,
@@ -114,7 +114,7 @@ test("every question and choice has both languages; choice codes unique", () => 
 	}
 	for (const form of ["new_player", "returning_player"]) for (const p of ["before", "after"]) assert.ok(OPEN_FIELD[form][p].en && OPEN_FIELD[form][p].ko);
 	for (const [k, v] of Object.entries({ ...UI, ...ERRORS })) assert.ok(v.en && v.ko, k);
-	assert.match(DEFINITION_VERSION, /\S/);
+	assert.equal(DEFINITION_VERSION, "SP27-1");
 });
 
 test("D8: who may read each answer (general / contact / academic / returning opinion)", () => {
@@ -349,4 +349,42 @@ test("checking one step only reports that step's questions", () => {
 	assert.deepEqual(errs, []);
 	const errs2 = validateQuestions("new_player", ["motivation", "primary_position"], { ...BASIC }, CTX);
 	assert.deepEqual(errs2.map((e) => e.id), ["primary_position", "motivation"]);
+});
+
+test("V01 privacy notice: both languages, three-sentence summary, the decided facts", () => {
+	for (const k of ["title", "summary", "more"]) assert.ok(PRIVACY[k].en?.trim() && PRIVACY[k].ko?.trim(), k);
+	assert.equal(PRIVACY.items.length, 9);
+	for (const item of PRIVACY.items) for (const lang of ["en", "ko"]) {
+		assert.equal(item[lang].length, 2, lang);
+		assert.ok(item[lang][0].trim() && item[lang][1].trim(), item.en[0]);
+	}
+	// Agenda 7: the summary is at most three sentences, in both languages.
+	const sentences = (t) => t.split(/(?<=[.!?다요])\s+(?=\S)/).filter((x) => /\S/.test(x)).length;
+	assert.equal(sentences(PRIVACY.summary.en), 3);
+	assert.equal(sentences(PRIVACY.summary.ko), 3);
+	const all = (lang) => [PRIVACY.summary[lang], ...PRIVACY.items.map((i) => i[lang].join(" "))].join(" ");
+	for (const lang of ["en", "ko"]) {
+		const text = all(lang);
+		assert.ok(text.includes(CLUB_EMAIL), `${lang}: the club email`);
+		assert.match(text, /90/, `${lang}: backups up to 90 days`);
+		assert.match(text, /30/, `${lang}: automatic recovery records up to 30 days`);
+		assert.match(text, /UIN/, `${lang}: UIN and NetID not collected`);
+		assert.match(text, /NetID/);
+		assert.match(text, /Executive Board/, `${lang}: the Executive Board named`);
+	}
+	assert.match(PRIVACY.summary.ko, /6개월/);
+	assert.match(PRIVACY.summary.ko, /1년/);
+	assert.match(PRIVACY.summary.en, /6 months/);
+	assert.match(PRIVACY.summary.en, /1 year/);
+	assert.equal(CLUB_EMAIL, "kicks.uiuc@gmail.com");
+	// Korean sentences name the board as 임원진(Executive Board), never the English alone.
+	assert.match(RETURNING_OPINION_NOTE.ko, /임원진\(Executive Board\)/);
+	assert.ok(UI.sensitiveHelp.en.includes("UIN") && UI.sensitiveHelp.ko.includes("UIN"));
+	assert.equal("privacyDraft" in UI, false, "the draft placeholder is gone");
+});
+
+test("V01: no question asks for a UIN, NetID or student ID", () => {
+	for (const q of FORM_CODES.flatMap((c) => FORMS[c].questions)) {
+		assert.doesNotMatch(`${q.id} ${q.en} ${q.ko}`, /\b(uin|netid)\b|student id|학번/i, q.id);
+	}
 });

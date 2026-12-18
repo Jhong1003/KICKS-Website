@@ -244,7 +244,7 @@ test("production build: no preview page, form text or form code", { skip: !exist
 	assert.equal(files.some((f) => f.includes("apply-preview")), false);
 	assert.equal(files.some((f) => f.includes("admin/recruitment")), false, "no admin recruiting page in the build");
 	assert.equal(files.some((f) => f.includes("admin/recovery")), false, "no recovery page in the build");
-	const markers = ["apply-preview", "data-application", "LOCAL-TEST", "Why would you like to join KICKS?", "KICKS에 지원하는 이유를 알려주세요", "open_field_absence_reason", "SP27-draft-1", "Little to no experience",
+	const markers = ["apply-preview", "data-application", "LOCAL-TEST", "Why would you like to join KICKS?", "KICKS에 지원하는 이유를 알려주세요", "open_field_absence_reason", "SP27-draft-1", '"SP27-1"', "선발 연락에만 쓰이며", "contact you about selection", "Little to no experience",
 		"/api/recruit", "X-Kicks-Recruit", "submission_requests", "kicks-recruit-fp-v1",
 		"data-turnstile", "kicks-application-mode", "turnstile/v0/api.js", "1x00000000000000000000AA", "XXXX.DUMMY.TOKEN.XXXX",
 		"X-Kicks-Recruit-Admin", "kicks-local-as", "모집 관리", "ra-publish", "recruitment.form.edit",

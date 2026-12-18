@@ -497,8 +497,8 @@ questions) exist **only as a local preview** — nothing on the live site, nothi
 or saved. /join and `recruitment.json` still use the Google Forms.
 
 - [src/lib/application/forms.js](src/lib/application/forms.js): every question —
-  id, Korean/English text (first draft; change wording only, never meaning, required
-  flag or choices, and bump `DEFINITION_VERSION`), choices, limits (code points:
+  id, Korean/English text (confirmed as `SP27-1`; change wording only, never meaning,
+  required flag or choices, and bump `DEFINITION_VERSION`), choices, limits (code points:
   names/Kakao 50, email 254, major/favorite 100, Other 200, Open Field reason 500,
   long answers 1000) and who may read the answer (`access`: general / contact /
   academic = EB only / returning_opinion = EB only, own API later).
@@ -522,8 +522,13 @@ or saved. /join and `recruitment.json` still use the Google Forms.
   (the dist/ checks need a fresh build) and
   `PLAYWRIGHT_MODULE=<playwright index.mjs> node tests/application.browser.mjs`
   (starts its own dev server on 127.0.0.1; stop any other with `npx astro dev stop`).
-- Before any real use: final wording, V01 (school rules, eligibility, privacy notice),
-  and putting the server side (B-1) and the page (B-2) live — neither is yet.
+- V01 privacy notice (`PRIVACY` in forms.js, `CLUB_EMAIL`): a three-sentence summary at
+  the top of the first step and the rest under "Details", Korean and English the same.
+  Each line states what the code does (who reads what, what a delete removes, ids-only
+  audit rows) or a decided rule (retention, backups at most 90 days, deletion requests by
+  email); change a line only with what it describes. Every free-text box (long answers,
+  "Other") carries `UI.sensitiveHelp`. Korean text names the board 임원진(Executive Board).
+- Before any real use: putting the server side (B-1) and the page (B-2) live — neither is yet.
 
 ### SP27 application server (local only, Application B-1)
 
