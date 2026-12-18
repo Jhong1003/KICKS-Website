@@ -12,6 +12,12 @@
 // (role owner | manager). For local `wrangler dev` only, env.LEAGUE_DEV_EMAIL
 // stands in for the signed-in email when the request comes from localhost.
 //
+// Own sign-in (Google session, src/lib/members/login.js) is taken first. Then the
+// rights come from the kicks-members rows for the club's current semester, not from
+// `accounts`: H (회장) or MD (경기운영팀장) = owner (enter, fix and 확정), MM (Match
+// 매니저) = manager (enter and fix), anyone else nothing. The session's address is
+// what change_log records as `by`. A failed session lookup is 503, never Access.
+//
 //   GET  /api/league/me                          -> { email, role }
 //   GET  /api/league/week?league=&week=          -> the week for the entry / approval screens
 //   POST /api/league/goal         { clientId, matchId, forTeamId, minute, scorerId, assistId, ownGoal }
@@ -23,6 +29,8 @@
 // write only on such an answer.
 //   POST /api/league/approve      { league, week, seenVersion }            (owner only)
 // POSTs also need same-origin + X-Kicks-League: 1.
+import { staffSignIn, rows } from "../../src/lib/members/login.js";
+import { loadActorById } from "../../src/lib/members/authz.js";
 import {
 	addGoal, classifyGoal, voidGoal, classifyVoid, replaceGoal, classifyReplace, setAttendance, setMatchStatus,
 	approveWeek, classifyApproval, newWriteId, runBatch,
@@ -89,12 +97,31 @@ export async function accessEmail(request, env, devEmail) {
 
 /** { email, role } of the signed-in staff member, or null. */
 export async function signedIn(request, env) {
-	const email = await accessEmail(request, env, env.LEAGUE_DEV_EMAIL);
-	if (!email) return null;
+	const who = await staffSignIn(request, env, (r, e) => accessEmail(r, e, e.LEAGUE_DEV_EMAIL));
+	if (!who) return null;
+	if (who.memberId) return sessionAccount(env, who);
+	const email = who.email;
 	const row = await env.LEAGUE_DB.prepare(
 		"SELECT role, name FROM accounts WHERE lower(account_id) = ?1 AND disabled_at IS NULL",
 	).bind(email).first();
 	return row ? { email, role: row.role, name: row.name } : null;
+}
+
+/**
+ * League rights for a Google session's member, from the kicks-members rows of the
+ * server's current semester: H or MD → owner, MM → manager, anyone else null.
+ */
+async function sessionAccount(env, who) {
+	const season = env.KICKS_CURRENT_SEASON;
+	if (!/^(SP|FA)\d\d$/.test(season ?? "")) return null;
+	const actor = await loadActorById(rows(env.MEMBERS_DB), who.memberId, season);
+	if (!actor?.active) return null;
+	const role = actor.roles.has("H") || actor.roles.has("MD") ? "owner" : actor.roles.has("MM") ? "manager" : null;
+	if (!role) return null;
+	const m = await env.MEMBERS_DB.prepare("SELECT display_name FROM members WHERE member_id = ?1").bind(who.memberId).first();
+	const account = { email: who.email, role, name: m?.display_name ?? "" };
+	Object.defineProperty(account, "viaSession", { value: true });
+	return account;
 }
 
 // ---------------------------------------------------------------------------
@@ -191,7 +218,12 @@ export async function onRequest({ request, env }) {
 	if (!env.LEAGUE_DB) return respond({ unavailable: true }, 503);
 	const url = new URL(request.url);
 	const route = url.pathname.replace(/^\/api\/league\/?/, "");
-	const me = await signedIn(request, env);
+	let me;
+	try {
+		me = await signedIn(request, env);
+	} catch {
+		return respond({ unavailable: true }, 503);
+	}
 	if (!me) return respond({ error: "sign_in" }, 401);
 
 	if (request.method === "GET") {
@@ -226,6 +258,14 @@ export async function onRequest({ request, env }) {
 	try { body = JSON.parse(text); } catch { return respond({ error: "body" }, 400); }
 	const db = env.LEAGUE_DB;
 	const base = { writeId: newWriteId(), by: me.email, at: new Date().toISOString() };
+	// change_log.account_id must name an accounts row. A session user's address gets a
+	// row that is disabled from the start, in the same batch as the write itself (so a
+	// refused or malformed request stores nothing): it only labels their changes and lets
+	// no one in through Access (signedIn above skips disabled rows). An existing row stays.
+	const write = (statements) => runBatch(db, me.viaSession
+		? [[`INSERT INTO accounts (account_id, name, role, created_at, disabled_at) VALUES (?1, ?2, 'manager', ?3, ?3)
+			ON CONFLICT (account_id) DO NOTHING`, [me.email, me.name || "-", base.at]], ...statements]
+		: statements);
 	const one = (sql, ...args) => db.prepare(sql).bind(...args).first();
 
 	/** The goal in a goal / goal/replace body, or null if it isn't a valid one. */
@@ -250,7 +290,7 @@ export async function onRequest({ request, env }) {
 		const g = await readGoal();
 		const r = g && { ...g, oldClientId: body.oldClientId, reason: typeof body.reason === "string" ? body.reason.slice(0, 200) : null };
 		if (!r || !CLIENT_ID.test(r.oldClientId ?? "") || r.oldClientId === r.clientId) return respond({ error: "bad_goal" }, 400);
-		await runBatch(db, replaceGoal(r));
+		await write(replaceGoal(r));
 		const result = classifyReplace(await one("SELECT * FROM goal_events WHERE client_id = ?1", r.clientId),
 			await one("SELECT * FROM goal_events WHERE client_id = ?1", r.oldClientId), r);
 		return respond(result, ["saved", "already_saved"].includes(result.status) ? 200 : 409);
@@ -259,7 +299,7 @@ export async function onRequest({ request, env }) {
 	if (route === "goal") {
 		const g = await readGoal();
 		if (!g) return respond({ error: "bad_goal" }, 400);
-		await runBatch(db, addGoal(g));
+		await write(addGoal(g));
 		const result = classifyGoal(await one("SELECT * FROM goal_events WHERE client_id = ?1", g.clientId), g);
 		return respond(result, ["saved", "already_saved"].includes(result.status) ? 200 : 409);
 	}
@@ -267,7 +307,7 @@ export async function onRequest({ request, env }) {
 	if (route === "goal/void") {
 		const v = { ...base, clientId: body.clientId, reason: typeof body.reason === "string" ? body.reason.slice(0, 200) : null };
 		if (!CLIENT_ID.test(v.clientId ?? "")) return respond({ error: "bad_void" }, 400);
-		await runBatch(db, voidGoal(v));
+		await write(voidGoal(v));
 		const result = classifyVoid(await one("SELECT * FROM goal_events WHERE client_id = ?1", v.clientId), v);
 		return respond(result, ["voided", "already_voided"].includes(result.status) ? 200 : 409);
 	}
@@ -284,7 +324,7 @@ export async function onRequest({ request, env }) {
 		if (!ok?.p || !ok?.t) return respond({ error: "bad_attendance" }, 400);
 		const before = await one("SELECT approved_at FROM league_weeks WHERE league_id = ?1 AND week = ?2", a.league, a.week);
 		if (!before) return respond({ error: "no_week" }, 404);
-		await runBatch(db, setAttendance(a));
+		await write(setAttendance(a));
 		const row = await one("SELECT team_id, games, write_id FROM attendance WHERE league_id = ?1 AND week = ?2 AND player_id = ?3", a.league, a.week, a.playerId);
 		if (row?.write_id === a.writeId) return respond({ status: "saved" });
 		if (row && row.games === a.games && row.team_id === a.teamId) return respond({ status: "unchanged" });
@@ -297,7 +337,7 @@ export async function onRequest({ request, env }) {
 		const STATUSES = ["scheduled", "played", "cancelled"];
 		const s = { ...base, matchId: body.matchId, status: body.status, from: body.from };
 		if (!MATCH_ID.test(s.matchId ?? "") || !STATUSES.includes(s.status) || !STATUSES.includes(s.from)) return respond({ error: "bad_status" }, 400);
-		await runBatch(db, setMatchStatus(s));
+		await write(setMatchStatus(s));
 		const row = await one("SELECT status, write_id FROM matches WHERE match_id = ?1", s.matchId);
 		if (!row) return respond({ error: "no_match" }, 404);
 		if (row.write_id === s.writeId) return respond({ status: "saved" });
@@ -321,7 +361,7 @@ export async function onRequest({ request, env }) {
 			const blocks = now.problems.filter((x) => x.level === "block");
 			if (blocks.length) return respond({ status: "blocked", problems: blocks }, 409);
 		}
-		await runBatch(db, approveWeek(p));
+		await write(approveWeek(p));
 		const result = classifyApproval(await one("SELECT * FROM league_weeks WHERE league_id = ?1 AND week = ?2", p.league, p.week), p);
 		if (result.status === "approved") {
 			result.publishedVersion = (await one("SELECT published_version FROM publish_state WHERE id = 1")).published_version;

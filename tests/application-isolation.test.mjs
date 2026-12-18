@@ -156,6 +156,8 @@ const LOGIN_FILES = [
 	"functions/api/finance.js",
 	"src/pages/admin/finance.astro",
 	"tests/finance-api.test.mjs",
+	// League records take the session: H/MD owner (확정), MM manager.
+	"functions/api/league.js",
 	"tests/recruit-records.test.mjs",
 	"tests/receipt-mail.test.mjs",
 	"tests/test_backup_scripts.py",

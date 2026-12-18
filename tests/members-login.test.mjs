@@ -625,3 +625,62 @@ test("finance with a Google session: rights from this semester's roles, the peop
 	const broken = { ...db, prepare: (sql) => (/FROM login_sessions s/.test(sql) ? { bind: () => ({ first: async () => { throw new Error("down"); } }) } : db.prepare(sql)) };
 	assert.equal((await worker.fetch(new Request(`${HOST}/api/finance/me`, { headers: asCookie(raw.h) }), { ...e, MEMBERS_DB: broken })).status, 503);
 });
+
+// ---- League records through a Google session: enter H/MD/MM, 확정 H/MD ----
+
+function leagueStandIn() {
+	const raw = new DatabaseSync(":memory:");
+	raw.exec("PRAGMA foreign_keys = ON");
+	const dir = new URL("../migrations-league/", import.meta.url);
+	for (const f of readdirSync(dir).filter((f) => f.endsWith(".sql")).sort()) raw.exec(readFileSync(new URL(f, dir), "utf8"));
+	// An accounts row for the match manager's address as owner: the session path must not read it.
+	raw.exec(`INSERT INTO accounts VALUES ('${mail("mm")}', 'listed', 'owner', 'x', NULL)`);
+	return wrap(raw);
+}
+
+test("league records with a Google session: rights from this semester's roles, the accounts list ignored", async () => {
+	const db = await staffDb();
+	for (const [k, role] of [["md", "MD"], ["tr", "TR"]]) {
+		await db.run(createMember({ memberId: idOf(k), displayName: `Test ${k}`, email: mail(k), season: S, by: "setup", at: AT, writeId: wid() }));
+		await db.run(grantRole({ memberId: idOf(k), season: S, role, by: "setup", at: AT, writeId: wid() }));
+	}
+	const e = env(db, { LEAGUE_DB: leagueStandIn(), ASSETS: { fetch() { throw new Error("no assets"); } } });
+	const raw = {};
+	for (const k of ["h", "md", "mm", "tr"]) raw[k] = (await signIn(e, { sub: `l-${k}`, email: mail(k) })).session;
+	const me = async (k, extra = {}) => { const r = await worker.fetch(new Request(`${HOST}/api/league/me`, { headers: asCookie(raw[k]) }), { ...e, ...extra }); return { status: r.status, body: await r.json() }; };
+	assert.deepEqual((await me("h")).body, { email: mail("h"), role: "owner", name: "Test h" });
+	assert.equal((await me("md")).body.role, "owner");
+	assert.equal((await me("mm")).body.role, "manager", "the accounts list says owner; the members rows decide");
+	assert.equal((await me("tr")).status, 401, "no league rights for a treasurer");
+	const approve = (k) => worker.fetch(new Request(`${HOST}/api/league/approve`, {
+		method: "POST", body: JSON.stringify({ league: "ZZ99-L1", week: 1, seenVersion: 0 }),
+		headers: { ...asCookie(raw[k]), Origin: HOST, "X-Kicks-League": "1", "Content-Type": "application/json" },
+	}), e);
+	assert.equal((await approve("mm")).status, 403, "확정 is not a match manager's");
+	// Requests that write nothing (no such week; a malformed body) store no accounts row.
+	for (const k of ["h", "md"]) assert.equal((await approve(k)).status, 404);
+	await worker.fetch(new Request(`${HOST}/api/league/goal`, { method: "POST", body: "{}", headers: { ...asCookie(raw.h), Origin: HOST, "X-Kicks-League": "1", "Content-Type": "application/json" } }), e);
+	assert.equal(e.LEAGUE_DB.raw.prepare("SELECT COUNT(*) AS n FROM accounts WHERE account_id IN (?, ?)").get(mail("h"), mail("md")).n, 0, "a refused or empty request stores no accounts row");
+	// A real write by someone not on the old accounts list goes through (change_log needs an
+	// accounts row: theirs is made disabled, so it opens nothing through Access).
+	const L = e.LEAGUE_DB.raw;
+	L.exec(`INSERT INTO seasons VALUES ('ZZ99', 'Test', 0); INSERT INTO leagues VALUES ('ZZ99-L1', 'ZZ99', 1, 0);
+		INSERT INTO teams (league_id, team_id, name, sort_order) VALUES ('ZZ99-L1', 'T1', 'Red', 0), ('ZZ99-L1', 'T2', 'Blue', 1);
+		INSERT INTO matches (match_id, league_id, week, home_team_id, away_team_id, sort_order) VALUES ('ZZ99-L1-W01-M01', 'ZZ99-L1', 1, 'T1', 'T2', 0);
+		INSERT INTO league_weeks (league_id, week) VALUES ('ZZ99-L1', 1);`);
+	const status = await worker.fetch(new Request(`${HOST}/api/league/match-status`, {
+		method: "POST", body: JSON.stringify({ matchId: "ZZ99-L1-W01-M01", status: "played", from: "scheduled" }),
+		headers: { ...asCookie(raw.md), Origin: HOST, "X-Kicks-League": "1", "Content-Type": "application/json" },
+	}), e);
+	assert.equal(status.status, 200, JSON.stringify(await status.clone().json()));
+	assert.equal(L.prepare("SELECT COUNT(*) AS n FROM change_log WHERE account_id = ?").get(mail("md")).n, 1);
+	assert.notEqual(L.prepare("SELECT disabled_at FROM accounts WHERE account_id = ?").get(mail("md")).disabled_at, null);
+	assert.equal(L.prepare("SELECT role FROM accounts WHERE account_id = ?").get(mail("mm")).role, "owner", "an existing row is left as it was");
+	for (const k of ["h", "md"]) assert.notEqual((await approve(k)).status, 403, `${k} may 확정`);
+	// Role taken back; sign-in off; a failed session lookup.
+	await db.run(revokeRole({ memberId: idOf("md"), season: S, role: "MD", by: idOf("h"), at: AT, writeId: wid() }));
+	assert.equal((await me("md")).status, 401);
+	assert.equal((await me("h", { GOOGLE_CLIENT_SECRET: undefined })).status, 401);
+	const broken = { ...db, prepare: (sql) => (/FROM login_sessions s/.test(sql) ? { bind: () => ({ first: async () => { throw new Error("down"); } }) } : db.prepare(sql)) };
+	assert.equal((await me("h", { MEMBERS_DB: broken })).status, 503);
+});
