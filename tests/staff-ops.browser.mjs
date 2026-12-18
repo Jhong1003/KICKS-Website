@@ -162,7 +162,7 @@ try {
 	}
 	{
 		const { context, page } = await as("BP");
-		await page.waitForFunction(() => /역할: CL/.test(document.getElementById("ra-me").textContent));
+		await page.waitForFunction(() => /역할: Club 매니저/.test(document.getElementById("ra-me").textContent));
 		assert.equal(await page.locator("#ra-tab-staffops").isHidden(), true);
 		await context.close();
 	}
@@ -317,7 +317,7 @@ try {
 		assert.equal(await me.locator("details select").inputValue(), "correction", "reason kept");
 		await me.locator("button", { hasText: "추가" }).click();
 		// Answered "done before": the card is redrawn with the role on it.
-		await page.waitForFunction(() => [...document.querySelectorAll(".ra-track .ra-small-btn")].some((b) => b.textContent === "MD ✕"));
+		await page.waitForFunction(() => [...document.querySelectorAll(".ra-track .ra-small-btn")].some((b) => b.textContent === "경기운영팀장 ✕"));
 		assert.equal(sent.length, 3);
 		assert.ok(sent.every((b) => b.opId === sent[0].opId), "one operation id for all three sends");
 		assert.ok(sent.every((b) => JSON.stringify({ ...b, opId: 0 }) === JSON.stringify({ ...sent[0], opId: 0 })), "the same content each time");
