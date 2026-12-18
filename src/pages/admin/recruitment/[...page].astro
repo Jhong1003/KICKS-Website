@@ -1,26 +1,26 @@
 ---
-// LOCAL ONLY: the recruiting admin page (Recruitment Admin-1) — recruiting switches,
-// the president's form editor, and the applications. Exists only under `astro dev` on
-// this computer: getStaticPaths gives no page in a build, so nothing here reaches dist/
-// or the live site. Everything goes through /api/recruit/admin/* (functions/api/
+// the recruiting admin page (Recruitment Admin-1) — recruiting switches,
+// the president's form editor, and the applications. Built for the live site and the test
+// environment (src/lib/members/test-build.js) without the local switches, which exist
+// only under `astro dev`. Everything goes through /api/recruit/admin/* (functions/api/
 // recruit-admin.js), served only by the local recruitment Worker (node
 // d1/recruit_dev.mjs → http://127.0.0.1:8798/admin/recruitment/). The server decides
 // every permission and leaves out what a person may not read; hiding a button here is
 // only for convenience. Korean only, like /admin/. Made-up data only.
 import BaseLayout from "../../../layouts/BaseLayout.astro";
 import recruitment from "../../../data/recruitment.json";
-import { MEMBERS_TEST_BUILD } from "../../../lib/members/test-build.js";
+import { MEMBERS_TEST_BUILD, MEMBERS_SERVER_BUILD } from "../../../lib/members/test-build.js";
 
 export function getStaticPaths() {
-	if (!import.meta.env.DEV && !MEMBERS_TEST_BUILD) return [];
+	if (!import.meta.env.DEV && !MEMBERS_SERVER_BUILD) return [];
 	return [{ params: { page: undefined } }];
 }
 ---
 
-<BaseLayout title={MEMBERS_TEST_BUILD ? "모집 관리 (시험) | KICKS" : "모집 관리 (로컬) | KICKS"} description="KICKS 모집 관리" noindex analytics={false} defaultLang="ko">
+<BaseLayout title={MEMBERS_TEST_BUILD ? "모집 관리 (시험) | KICKS" : MEMBERS_SERVER_BUILD ? "모집 관리 | KICKS" : "모집 관리 (로컬) | KICKS"} description="KICKS 모집 관리" noindex analytics={false} defaultLang="ko">
 	<main class="ra" data-season={recruitment.season}>
-		<p class="ra-banner" role="note">{MEMBERS_TEST_BUILD ? "시험 환경 전용 화면입니다." : "로컬 시험 전용 화면입니다."} 가상 데이터만 사용합니다.</p>
-		{!MEMBERS_TEST_BUILD && (
+		{(MEMBERS_TEST_BUILD || !MEMBERS_SERVER_BUILD) && <p class="ra-banner" role="note">{MEMBERS_TEST_BUILD ? "시험 환경 전용 화면입니다." : "로컬 시험 전용 화면입니다."} 가상 데이터만 사용합니다.</p>}
+		{!MEMBERS_SERVER_BUILD && (
 			<Fragment>
 			<div class="ra-local">
 				<label for="ra-as">시험 로그인</label>

@@ -17,7 +17,7 @@
     "binding": "ASSETS",
     // A missing page gets dist/404.html (status 404) instead of an empty white page.
     "not_found_handling": "404-page",
-    "run_worker_first": ["/api/finance", "/api/finance/*", "/api/visits", "/api/perks/*", "/api/reactions", "/api/keeper", "/api/freekick", "/api/ratings", "/api/league", "/api/league/*"]
+    "run_worker_first": ["/api/finance", "/api/finance/*", "/api/visits", "/api/perks/*", "/api/reactions", "/api/keeper", "/api/freekick", "/api/ratings", "/api/league", "/api/league/*", "/api/members/*", "/api/recruit/*"]
   },
   // Cloudflare Access app "KICKS league records" (protects /admin and
   // /api/league). Not secrets: the Worker checks sign-in tokens against them.
@@ -27,7 +27,19 @@
     // Cloudflare Access app over /admin/finance and /api/finance (not a secret).
     "FINANCE_ACCESS_AUD": "4729a3e819463562817c75a090ffaaee722056c889fb237476bc3fe93ce33927",
     // Daily cap on receipt photo reads, to stay inside the free allowance.
-    "FINANCE_AI_DAILY": "30"
+    "FINANCE_AI_DAILY": "30",
+    // Members, recruiting and recovery (worker/members.js). Each API checks sign-in
+    // against its own Access app (none of these is a secret): "KICKS 운영진"
+    // (/api/members/admin), "KICKS 모집" (/admin/recruitment, /api/recruit/admin) and
+    // "KICKS 복구" (/admin/recovery, /api/members/recovery). Roles are read for the
+    // semester named here, never one from a request. The Turnstile site key is public;
+    // its secret is the Worker secret TURNSTILE_SECRET. MEMBERS_RECOVERY_UNTIL is never
+    // in this file: it opens the recovery path for one deploy (at most 24 hours).
+    "STAFF_ACCESS_AUD": "65b33057ed8c390f2d5900cd0c3f76969d3883de07b49ef3fc849d7be3c1a52f",
+    "RECRUIT_ACCESS_AUD": "1e041b2cf2c75eba036985db47e3dbb934efdbe0831ce4501584213a6ffbf730",
+    "RECOVERY_ACCESS_AUD": "da684f056edfcbcd1e78670e289be10ce9b7a6809c79a70028ab7fa4bbc47fb2",
+    "KICKS_CURRENT_SEASON": "SP27",
+    "TURNSTILE_SITEKEY": "0x4AAAAAAG1k_JLoQwfkr6K1"
   },
   "d1_databases": [
     {
@@ -52,8 +64,19 @@
       "database_name": "kicks-finance",
       "database_id": "edbdeee8-6bb7-49cd-996f-acf954e08370",
       "migrations_dir": "migrations-finance"
+    },
+    {
+      // Members, staff roles, recruiting applications and recovery. Its own database:
+      // applications hold personal data, so it is never shared with the league,
+      // finance or visits data, the site build or the data workflows.
+      "binding": "MEMBERS_DB",
+      "database_name": "kicks-members",
+      "database_id": "65f25177-aa55-408c-8189-91cb7f080b3c",
+      "migrations_dir": "migrations-members"
     }
   ],
+  // At most 10 application sends a minute from one address (worker/members.js).
+  "ratelimits": [{ "name": "RECRUIT_SUBMIT_LIMIT", "namespace_id": "2701", "simple": { "limit": 10, "period": 60 } }],
   // Receipt photos for the club books. Private: no public URL.
   "r2_buckets": [{ "binding": "RECEIPTS", "bucket_name": "kicks-receipts" }],
   // Fills draft fields from receipt photos (at most FINANCE_AI_DAILY reads a day).

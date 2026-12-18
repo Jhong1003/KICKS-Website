@@ -1,34 +1,33 @@
 ---
-// LOCAL ONLY: the four SP27 application forms. Exists only under `astro dev` on this
-// computer: getStaticPaths gives no pages in a build, so nothing here reaches dist/ or
-// the live site. No analytics, noindex, not in the sitemap, not linked from /join.
-// Made-up data only.
+// The four SP27 application forms. noindex, no analytics, not in the sitemap, not linked
+// from /join yet (/join still opens the Google Forms until the switch, step H).
+//   * live build and members test build (src/lib/members/test-build.js): the form comes
+//     from the server's active version (GET /api/recruit/form) and is submitted to
+//     POST /api/recruit/submit with the build's own Turnstile site key; nothing else
+//     here (no preview switches, no built-in fallback);
 //   * plain `astro dev`: a preview from the built-in forms; nothing is sent or saved,
 //     and the links at the top switch the recruiting states by URL (state names only);
 //   * opened through the local recruitment Worker (node d1/recruit_dev.mjs): the form
-//     comes from the local test database and is really submitted to it (ApplicationForm).
-// Turnstile uses Cloudflare's public test site key, which always passes.
+//     comes from the local test database and is really submitted to it. Local runs use
+//     Cloudflare's public test site key, which always passes. Made-up data only there.
 import BaseLayout from "../../layouts/BaseLayout.astro";
 import T from "../../components/T.astro";
 import { FORMS, UI } from "../../lib/application/forms.js";
 import recruitment from "../../data/recruitment.json";
-import { MEMBERS_TEST_BUILD, MEMBERS_TEST_SITEKEY } from "../../lib/members/test-build.js";
+import { MEMBERS_TEST_BUILD, MEMBERS_SERVER_BUILD, MEMBERS_SITEKEY } from "../../lib/members/test-build.js";
+import ApplicationForm from "../../components/application/ApplicationForm.astro";
 
 export function getStaticPaths() {
-	if (!import.meta.env.DEV && !MEMBERS_TEST_BUILD) return [];
+	if (!import.meta.env.DEV && !MEMBERS_SERVER_BUILD) return [];
 	return Object.values(FORMS).map((f) => ({ params: { form: f.slug }, props: { formCode: f.code } }));
 }
 
-// Loaded only in dev and the members test build: a static import would put the form's script and styles into
-// the production build even though no page is made.
-// The condition is written out here, not taken from test-build.js: the bundler drops the
-// import only when it can see the whole condition is a constant false (the live build).
-/* global __KICKS_MEMBERS_TEST__ */
-const ApplicationForm = import.meta.env.DEV || (import.meta.env.MODE === "members-test" && typeof __KICKS_MEMBERS_TEST__ !== "undefined") ? (await import("../../components/application/ApplicationForm.astro")).default : null;
 const { formCode } = Astro.props;
 /** Cloudflare's public Turnstile test site key (always passes). Never a real key here. */
 const TURNSTILE_TEST_SITEKEY = "1x00000000000000000000AA";
 const form = FORMS[formCode];
+// A built page (test or live) uses its own widget's key, never the test key.
+if (MEMBERS_SERVER_BUILD && !MEMBERS_SITEKEY) throw new Error("no Turnstile site key for this build");
 const states = [
 	["기본: 모두 열림 · Open Field 전", ""],
 	["Open Field 종료 후", "?openField=after"],
@@ -40,15 +39,15 @@ const states = [
 ];
 ---
 
-<BaseLayout title={`${form.en} · ${MEMBERS_TEST_BUILD ? "test environment" : "local preview"}`} noindex analytics={false} defaultLang="ko">
+<BaseLayout title={MEMBERS_TEST_BUILD ? `${form.en} · test environment` : MEMBERS_SERVER_BUILD ? `${form.en} | KICKS` : `${form.en} · local preview`} noindex analytics={false} defaultLang="ko">
 	<main class="k-page apply-preview">
 		{MEMBERS_TEST_BUILD
 			? <p class="preview-banner" role="note" data-banner="test"><T en={UI.testEnvBanner.en} ko={UI.testEnvBanner.ko} /></p>
-			: <Fragment>
+			: !MEMBERS_SERVER_BUILD && <Fragment>
 				<p class="preview-banner" role="note" data-banner="preview"><T en={UI.previewBanner.en} ko={UI.previewBanner.ko} /></p>
 				<p class="preview-banner" role="note" data-banner="server" hidden><T en={UI.localServerBanner.en} ko={UI.localServerBanner.ko} /></p>
 			</Fragment>}
-		{!MEMBERS_TEST_BUILD && <details class="preview-tools">
+		{!MEMBERS_SERVER_BUILD && <details class="preview-tools">
 			<summary>미리보기 전환 (로컬 전용)</summary>
 			<p>양식:
 				{Object.values(FORMS).map((f) => <a href={`/apply-preview/${f.slug}/`} aria-current={f.code === formCode ? "page" : undefined}>{f.ko}</a>)}
@@ -58,7 +57,7 @@ const states = [
 			</p>
 		</details>}
 		<h1 class="k-h1 apply-title"><T en={form.en} ko={form.ko} /></h1>
-		{ApplicationForm && <ApplicationForm formCode={formCode} season={recruitment.season} turnstileSitekey={MEMBERS_TEST_SITEKEY ?? TURNSTILE_TEST_SITEKEY} />}
+		<ApplicationForm formCode={formCode} season={recruitment.season} turnstileSitekey={MEMBERS_SITEKEY ?? TURNSTILE_TEST_SITEKEY} allowPreview={!MEMBERS_SERVER_BUILD} />
 	</main>
 </BaseLayout>
 

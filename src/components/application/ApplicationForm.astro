@@ -1,7 +1,6 @@
 ---
 // One application form as a single page in steps: basic information → application
-// questions → review → receipt. LOCAL ONLY for now (src/pages/apply-preview, built
-// only under `astro dev`).
+// questions → review → receipt (src/pages/apply-preview).
 //
 // The questions are drawn in the browser from a definition (render.js):
 //   * served through the local recruitment Worker (d1/recruit_local_worker.mjs), the
@@ -24,9 +23,11 @@ interface Props {
 	season: string;
 	/** Turnstile site key (public). Local runs use Cloudflare's always-passing test key. */
 	turnstileSitekey: string;
+	/** Under `astro dev` only: with no recruitment server, run the built-in preview. A built page never does. */
+	allowPreview: boolean;
 }
 
-const { formCode, season, turnstileSitekey } = Astro.props;
+const { formCode, season, turnstileSitekey, allowPreview } = Astro.props;
 const steps = [
 	{ key: "basic", label: UI.stepBasic },
 	{ key: "questions", label: UI.stepQuestions },
@@ -34,7 +35,7 @@ const steps = [
 ];
 ---
 
-<div class="app" data-application={formCode} data-season={season} data-turnstile-sitekey={turnstileSitekey}>
+<div class="app" data-application={formCode} data-season={season} data-turnstile-sitekey={turnstileSitekey} data-allow-preview={allowPreview ? "1" : undefined}>
 	<div class="app-state" data-state role="status">
 		<div data-state-msg="loading"><T as="p" class="app-state-msg" en={UI.loading.en} ko={UI.loading.ko} /></div>
 		<div data-state-msg="error" hidden>
@@ -116,7 +117,7 @@ const steps = [
 			<h2 class="k-h2 app-step-title" tabindex="-1"><T en={UI.received.en} ko={UI.received.ko} /></h2>
 			<p class="app-ref"><T en={UI.reference.en} ko={UI.reference.ko} />: <strong data-reference></strong></p>
 			<T as="p" en={UI.after.en} ko={UI.after.ko} />
-			<div data-local-receipt hidden><T as="p" class="app-note app-note--box" en={UI.localReceipt.en} ko={UI.localReceipt.ko} /></div>
+			{allowPreview && <div data-local-receipt hidden><T as="p" class="app-note app-note--box" en={UI.localReceipt.en} ko={UI.localReceipt.ko} /></div>}
 			<div class="app-nav">
 				<button type="button" class="k-btn k-btn--line" data-again><T en={UI.again.en} ko={UI.again.ko} /></button>
 			</div>
@@ -163,7 +164,7 @@ const steps = [
 		if (loaded.kind === "ok") {
 			mode = "server";
 			({ def, ctx, availability, version, rev } = fromServer(loaded.data));
-		} else if (loaded.kind === "absent") {
+		} else if (loaded.kind === "absent" && root.dataset.allowPreview === "1") {
 			mode = "preview";
 			def = definitionFromForm(formCode);
 			const params = new URLSearchParams(location.search);
@@ -477,7 +478,8 @@ const steps = [
 		function received(reference: string, local: boolean) {
 			resetAll();
 			form.querySelector<HTMLElement>("[data-reference]")!.textContent = reference;
-			form.querySelector<HTMLElement>("[data-local-receipt]")!.hidden = !local;
+			const localNote = form.querySelector<HTMLElement>("[data-local-receipt]");
+			if (localNote) localNote.hidden = !local;
 			goTo("done");
 		}
 

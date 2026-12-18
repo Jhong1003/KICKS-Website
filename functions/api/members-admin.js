@@ -24,8 +24,9 @@
 // It sits under the recruiting admin path so the recruiting Access app (the one a new
 // staff member is added to) covers it; handleWhoami below answers it.
 //
-// NOT CONNECTED: worker/index.js does not import this file; it runs only behind
-// d1/recruit_local_worker.mjs on this computer, against a local test database.
+// Routed on the live site by worker/members.js and on the test host by
+// d1/members_test_worker.mjs, neither with any stand-in; on this computer the local
+// Worker runs it against a local test database.
 //
 // Sign-in: by default the Cloudflare Access JWT checked with accessEmail from league.js
 // against this API's own Access app (env.STAFF_ACCESS_AUD; the address check uses the

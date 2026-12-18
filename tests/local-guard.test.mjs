@@ -33,7 +33,7 @@ test("refused: --remote, remote: true, a live id or name, other bindings", () =>
 	assert.ok(localOnlyProblems([], { ...testCfg, d1_databases: [...testCfg.d1_databases, liveDb] }, live).length);
 });
 
-test("members test config is local only, and the live config has no members database", () => {
+test("members test config is local only, and never the live members database", () => {
 	const membersCfg = parseJsonc(readFileSync(MEMBERS_TARGET.config, "utf8"));
 	assert.deepEqual(localOnlyProblems([], membersCfg, live, MEMBERS_TARGET), []);
 	assert.equal(membersCfg.d1_databases[0].database_id, PLACEHOLDER_ID);
@@ -47,8 +47,15 @@ test("members test config is local only, and the live config has no members data
 	assert.ok(localOnlyProblems([], { ...membersCfg, r2_buckets: [{ binding: "RECEIPTS", bucket_name: "x" }] }, live, MEMBERS_TARGET).length);
 	assert.ok(localOnlyProblems([], { ...membersCfg, ai: { binding: "AI" } }, live, MEMBERS_TARGET).length);
 	assert.ok(localOnlyProblems([], { ...membersCfg, vars: { X: "1" } }, live, MEMBERS_TARGET).length);
-	const liveText = readFileSync("wrangler.jsonc", "utf8");
-	assert.ok(!/MEMBERS_DB|migrations-members|kicks-members/.test(liveText));
+	// The live members database (launch step E) is refused like any live one, by id and by name.
+	const liveMembers = live.d1_databases.find((d) => d.binding === "MEMBERS_DB");
+	assert.equal(liveMembers.database_name, "kicks-members");
+	assert.ok(localOnlyProblems([], withMembersDb({ database_id: liveMembers.database_id }), live, MEMBERS_TARGET).length);
+	assert.ok(localOnlyProblems([], withMembersDb({ database_name: liveMembers.database_name }), live, MEMBERS_TARGET).length);
+	const recruitCfg = parseJsonc(readFileSync(RECRUIT_TARGET.config, "utf8"));
+	const withRecruitDb = (o) => ({ ...recruitCfg, d1_databases: [{ ...recruitCfg.d1_databases[0], ...o }] });
+	assert.ok(localOnlyProblems([], withRecruitDb({ database_id: liveMembers.database_id }), live, RECRUIT_TARGET).length);
+	assert.ok(localOnlyProblems([], withRecruitDb({ database_name: liveMembers.database_name }), live, RECRUIT_TARGET).length);
 });
 
 test("recruitment test config: local, 127.0.0.1 only, its own Worker and state, only allowed variables, never in the live config", () => {
@@ -103,8 +110,8 @@ test("recruitment test config: local, 127.0.0.1 only, its own Worker and state, 
 	assert.match(readFileSync("d1/recruit_dev.mjs", "utf8"), /email: `\$\{code\.toLowerCase\(\)\}@example\.test`/);
 	// Admin-2: the made-up track leads go into the local test database only, through the same seed.
 	assert.match(readFileSync("d1/recruit_dev.mjs", "utf8"), /INSERT INTO selection_leads \(member_id, season, track, assigned_at, assigned_by\) VALUES \(\?1, \?2, \?3, \?4, 'setup'\)/);
-	assert.ok(!/recruit/.test(readFileSync("wrangler.jsonc", "utf8")));
-	assert.ok(!/recruit/.test(readFileSync("worker/index.js", "utf8")), "the live Worker has no /api/recruit route");
+	// The live Worker routes recruiting only through worker/members.js, which has none of the local stand-ins.
+	assert.doesNotMatch(readFileSync("worker/members.js", "utf8"), /recruit_local_worker|localSignIn|example\.test|kicks-local/);
 });
 
 test("JSONC: comments go, // inside strings stays", () => {
