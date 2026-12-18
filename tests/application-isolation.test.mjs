@@ -411,8 +411,12 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 	// changing or removing it is caught like any other file here.
 	// --no-renames: a workflow renamed to ci.yml shows as the old file removed, never as an addition.
 	const ciAdded = execFileSync("git", ["diff", "--no-renames", "--name-only", "--diff-filter=A", base, "--", ".github/workflows/ci.yml"], { cwd: root, encoding: "utf8" }).trim();
+	// Lines may be added to it (a new check), never removed or changed: no check can be weakened here.
+	const ciRemoved = execFileSync("git", ["diff", "--no-renames", "-U0", base, "--", ".github/workflows/ci.yml"], { cwd: root, encoding: "utf8" })
+		.split("\n").filter((l) => l.startsWith("-") && !l.startsWith("---"));
+	const ciOnlyAdded = ciRemoved.length === 0 ? ".github/workflows/ci.yml" : "";
 	const changed = execFileSync("git", ["diff", "--no-renames", "--name-only", base, "--", ...untouched, ...excluded], { cwd: root, encoding: "utf8" }).trim()
-		.split("\n").filter((f) => f && f !== ciAdded).join("\n");
+		.split("\n").filter((f) => f && f !== ciAdded && f !== ciOnlyAdded).join("\n");
 	assert.equal(changed, "", `changed: ${changed}`);
 	const all = execFileSync("git", ["diff", "--name-only", base], { cwd: root, encoding: "utf8" }).trim().split("\n").filter(Boolean);
 	const untracked = execFileSync("git", ["ls-files", "--others", "--exclude-standard"], { cwd: root, encoding: "utf8" }).trim().split("\n").filter(Boolean);

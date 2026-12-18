@@ -2263,6 +2263,9 @@ assumptions remain documented above. The core simulator still supports
 fixed scores for callers and tests, but the website does not expose them.
 Exact/no-data states are labeled without claiming 10,000 random trials.
 
+Every PR also opens the main pages (desktop and phone width) in Chrome: `node tests/pages-smoke.browser.mjs`
+(after `npm run build`; same `PLAYWRIGHT_MODULE` rule), part of the "PR checks" CI.
+
 Browser regression: after `npm run build`, run
 `node tests/league-ui.browser.mjs` with `playwright-core` available and Chrome
 installed. `PLAYWRIGHT_MODULE` can point to an external installation's
