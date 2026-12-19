@@ -125,3 +125,12 @@ test("the Worker's copy of the public league query is d1/public_snapshot.sql", (
 		.split("\n").filter((line) => !line.startsWith("--")).join("\n").trim().replace(/;$/, "");
 	assert.equal(SNAPSHOT_SQL, file);
 });
+
+test("a cancelled match is marked in the public records only once its week is approved", async () => {
+	const db = leagueDb();
+	db.raw.exec("UPDATE matches SET status = 'cancelled'");
+	assert.equal((await publicRecords(db)).data.matches[0].cancelled, 0);
+	db.raw.exec("UPDATE league_weeks SET approved_at = 'x', approved_by = 'someone@x.com', approved_version = draft_version");
+	const { data } = await publicRecords(db);
+	assert.deepEqual([data.matches[0].cancelled, data.matches[0].home_score], [1, null]);
+});

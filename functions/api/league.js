@@ -230,7 +230,8 @@ export const SNAPSHOT_SQL = `SELECT json_object(
 	'matches', json((SELECT json_group_array(json_object(
 			'match_id', match_id, 'league_id', league_id, 'week', week, 'round', round,
 			'home_team_id', home_team_id, 'away_team_id', away_team_id,
-			'home_score', CASE WHEN approved THEN home_score END, 'away_score', CASE WHEN approved THEN away_score END))
+			'home_score', CASE WHEN approved THEN home_score END, 'away_score', CASE WHEN approved THEN away_score END,
+			'cancelled', CASE WHEN approved AND status = 'cancelled' THEN 1 ELSE 0 END))
 		FROM (SELECT m.*, EXISTS (SELECT 1 FROM league_weeks w WHERE w.league_id = m.league_id AND w.week = m.week
 				AND w.approved_at IS NOT NULL) AS approved
 			FROM matches m ORDER BY m.sort_order))),
