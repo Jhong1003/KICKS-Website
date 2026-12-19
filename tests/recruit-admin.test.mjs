@@ -189,7 +189,8 @@ test("answers by reader, in the server's answer: general STAFF, academic and opi
 	const player = await apply(db, "new_player");
 	const manager = await apply(db, "new_manager"); // tracks pr, club
 	const returning = await apply(db, "returning_player");
-	const SECRETS = { contact: ["secret.applicant@example.com", "kakao_secret_1"], academic: ["Secret Major", "\"junior\"", "2028"], opinion: ["Secret opinion text."] };
+	// Whole values, never bare digits: a random id can hold "2028".
+	const SECRETS = { contact: ["secret.applicant@example.com", "kakao_secret_1"], academic: ["Secret Major", "\"junior\"", "\"year\":2028"], opinion: ["Secret opinion text."] };
 	const has = (text, part) => SECRETS[part].some((s) => text.includes(s));
 	for (const who of STAFF_CODES) {
 		for (const app of [player, manager, returning]) {
