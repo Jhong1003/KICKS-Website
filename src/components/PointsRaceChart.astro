@@ -165,23 +165,26 @@ const Wrapper = compact ? "div" : "section";
 				<div class="points-race-tooltip" data-tip hidden></div>
 			</div>
 
-			<table class="points-race-table">
-				<caption><T en="Points after each week" ko="주차별 누적 승점" /></caption>
-				<thead>
-					<tr>
-						<th scope="col"><T en="Team" ko="팀" /></th>
-						{race.weeks.map((week) => <th scope="col"><T en={`Week ${week}`} ko={`${week}주차`} /></th>)}
-					</tr>
-				</thead>
-				<tbody>
-					{race.series.map((team) => (
+			{/* For screen readers: the chart's numbers. Hidden by a div, since a table keeps its full width. */}
+			<div class="visually-hidden">
+				<table>
+					<caption><T en="Points after each week" ko="주차별 누적 승점" /></caption>
+					<thead>
 						<tr>
-							<th scope="row">{team.name}</th>
-							{team.points.slice(1).map((p) => <td>{p.points}</td>)}
+							<th scope="col"><T en="Team" ko="팀" /></th>
+							{race.weeks.map((week) => <th scope="col"><T en={`Week ${week}`} ko={`${week}주차`} /></th>)}
 						</tr>
-					))}
-				</tbody>
-			</table>
+					</thead>
+					<tbody>
+						{race.series.map((team) => (
+							<tr>
+								<th scope="row">{team.name}</th>
+								{team.points.slice(1).map((p) => <td>{p.points}</td>)}
+							</tr>
+						))}
+					</tbody>
+				</table>
+			</div>
 		</Wrapper>
 	)
 }
@@ -336,16 +339,6 @@ const Wrapper = compact ? "div" : "section";
 	.points-race--compact .points-race-chart text { font-size: 10px; }
 	.points-race--compact .points-race-grid text { font-size: 9px; }
 	.points-race--compact .points-race-bonus text { font-size: 8.5px; }
-
-	/* Screen-reader table: the same numbers as the chart. */
-	.points-race-table {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		overflow: hidden;
-		clip: rect(0 0 0 0);
-		white-space: nowrap;
-	}
 
 	/* Wider screens scale the whole SVG up, so text goes smaller in SVG units. */
 	@media (min-width: 700px) {

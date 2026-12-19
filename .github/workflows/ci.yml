@@ -60,6 +60,7 @@ jobs:
           google-chrome --version
           npm install --no-save --no-audit --no-fund playwright-core@1.63.0
           node tests/pages-smoke.browser.mjs
+          node tests/league-ui.browser.mjs
 
       - name: Python tests
         run: |
