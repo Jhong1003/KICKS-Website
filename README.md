@@ -5,7 +5,7 @@ a student-run futsal community at the University of Illinois Urbana-Champaign:
 **[kicksuiuc.com](https://kicksuiuc.com)**
 
 The club runs a weekly league (three teams, re-drawn every league) and records
-everything in a Google Sheet. This repository turns that sheet into the site:
+everything on their phones. This repository turns those records into the site:
 standings, results, player profiles and badges, published forecasts, and an
 archive that keeps every past league.
 
@@ -26,7 +26,7 @@ archive that keeps every past league.
 ## How it works
 
 ```
-Google Sheet ──► scripts/validate_data.py ──► scripts/update_data.py ──► src/data/*.json ──► Astro build ──► Cloudflare
+League database ──► scripts/validate_data.py ──► scripts/update_data.py ──► src/data/*.json ──► Astro build ──► Cloudflare
 (published CSV)   (checks the sheet;           (standings, profiles,                         (static site)
                    bad data never ships)        badges, history)
 ```
@@ -54,7 +54,7 @@ src/pages/        one route per file (league, players, teams, gallery, ...)
 src/components/   Astro components
 src/lib/          shared logic (standings, simulator, Poisson model, badges, ...)
 src/data/         generated JSON + a few hand-edited files (see AGENTS.md)
-scripts/          Google Sheet → JSON pipeline, validation, forecasts
+scripts/          League records → JSON pipeline, validation, forecasts
 forecasts/        published forecast records (append-only CSV)
 functions/, worker/   member-benefits API (Cloudflare)
 tests/            Python and Node tests
@@ -80,7 +80,7 @@ All commands are run from the root of the project, from a terminal:
 
 # 운영 가이드 (Operations)
 
-아래는 동아리 운영진이 시트와 사이트를 관리할 때 보는 문서예요.
+아래는 동아리 운영진이 기록과 사이트를 관리할 때 보는 문서예요.
 
 ## Updating League Data
 
@@ -89,8 +89,8 @@ read from `src/data/league_table.json`, `src/data/matches.json`,
 `src/data/week_summaries.json`, and `src/data/player_leaderboard.json`. The
 Players pages read from `src/data/player_profiles.json`, and league metadata
 (teams, colors, which league is the latest) comes from `src/data/leagues.json`.
-All of these are generated from the club's Google Sheet by
-`scripts/update_data.py` — don't edit them by hand.
+All of these are generated from the club's league records (the approved weeks of the
+`kicks-league` database, see `scripts/league_source.py`) by `scripts/update_data.py` — don't edit them by hand.
 
 A season can have several **leagues** (FA26 has `FA26-L1` and `FA26-L2`), each
 with its own teams, restarting at week 1. Everything is computed **per league —
@@ -104,8 +104,7 @@ most recent one with at least one scored match) and `/league/FA26-L1`,
 pip install -r requirements.txt
 ```
 
-**Every time the Google Sheet is updated** (new match results, weekly player
-stats, roster changes), regenerate the JSON files:
+**After a week is approved on `/admin/`**, regenerate the JSON files:
 
 ```sh
 python scripts/update_data.py
@@ -149,28 +148,19 @@ the numbers live in `src/data/league-config.json`, not in code):
 
 **A. 리그 시작 전 (경기 입력 전에 끝내기)**
 
-1. **`teams` 탭에 새 리그 팀 추가** — 열: `league`, `team_id`, `team_name`, `color`.
-   팀 이름은 그 리그 안에서 겹치면 안 되고, `color`는 `#rrggbb` 형식입니다
-   (비우면 회색으로 나오고 경고가 뜹니다). 새 리그는 **표의 맨 아래**에 추가하세요 —
-   리그 순서는 이 탭에 등장하는 순서(오래된 것부터)로 정해집니다.
-2. **`src/data/league-config.json`에 리그 추가** — `"FA26-L2": {}`처럼 한 줄.
+1. **`src/data/league-config.json`에 리그 추가** — `"SP27-L1": {}`처럼 한 줄.
    규칙(주차 수, 결승 주차, 승점, 주당 경기 수)이 `_default`와 같으면 `{}`로 두고,
-   다르면 다른 값만 적습니다. 예: `"FA26-L2": { "weeks": 5, "final_week": 5 }`.
-3. **`src/data/schedule.json`에 리그 주차 추가** — 주차마다 한 줄:
-   `{ "date": "2026-10-11", "title": "FA26-L2 · Week 1", "type": "league", "league": "FA26-L2", "week": 1 }`.
+   다르면 다른 값만 적습니다. 예: `"SP27-L1": { "weeks": 5, "final_week": 5 }`.
+2. **`src/data/schedule.json`에 리그 주차 추가** — 주차마다 한 줄:
+   `{ "date": "2027-01-30", "title": "SP27-L1 · Week 1", "type": "league", "league": "SP27-L1", "week": 1 }`.
    `week`는 **그 리그 안의** 번호(1부터)입니다. 날짜가 없으면 파이프라인이 실패합니다.
-4. **1~3번을 커밋·푸시** — 이게 배포된 뒤에 Sheet에 경기를 입력하세요. (순서가
-   바뀌면 검증이 "teams 탭에 없는 리그" / "schedule.json에 날짜 없음"으로 막아서
-   사이트는 안전하지만, 자동 실행 실패 메일이 옵니다.) 이때부터 `/league/FA26-L2`가
-   "upcoming"으로 생기고 리그 전환 버튼에도 나타납니다. 기본 리그는 아직 L1입니다.
-5. **`matches` 탭에 새 리그 대진 입력(선택, 미리 해도 됨)** — `league`,
-   `match_id`(`FA26-L2-W01-M01` 형식), `week`(1부터), `round`, 팀 이름은 새 리그
-   `teams` 탭의 이름. 점수는 비워 둡니다. 미리 넣어도 첫 경기 점수가 들어가기
-   전까지는 L1이 기본으로 보입니다.
-6. **`players` 탭 점검** — 새로 들어온 사람 추가(`status`는 `new`, 첫 기록이 생기면
-   `active`). **동아리를 떠난 사람만 `inactive`.** 이번 리그를 쉬는 사람은 그냥 두면
-   됩니다 (아래 D 참고). `joined_week`는 그 선수의 *첫 리그* 안에서의 주차이고,
-   그 이후 리그에서는 신경 쓰지 않아도 됩니다.
+3. **1~2번을 배포한 뒤** 팀·선수·대진을 파일 하나에 적고 `python3 d1/new_league.py <파일>`을
+   실행합니다(형식은 그 스크립트 맨 위). 이름이 선수 명단과 정확히 같은지, 빠진 게 없는지 먼저 확인하고
+   데이터베이스에 넣을 SQL을 만듭니다. 새로 온 사람은 `new_players`에 적습니다(첫 주가 확정되면 저절로 `active`).
+4. **팀을 공개해도 될 때** 그 SQL을 넣습니다(회장 확인 후). 다음 자동 업데이트부터 사이트에 팀과 명단이 나오고,
+   첫 주가 확정되기 전까지 홈 순위표는 이전 리그를 보여 줍니다.
+5. **동아리를 떠난 사람만 `inactive`.** 이번 리그를 쉬는 사람은 팀에 넣지 않으면 됩니다. 상태나 이름을 바꾸는
+   화면은 아직 없어서 SQL로 바꿉니다.
 
 6-1. **팀 페이지 주장·구호 (선택)** — `src/data/team-info.json`에 리그 id 아래
    `team_id`별로 `{ "captain": "이름" }`(players 탭과 똑같은 이름), 원하면 `motto`/`motto_en`,
@@ -184,18 +174,13 @@ the numbers live in `src/data/league-config.json`, not in code):
 
 **C. 첫 경기 날 (예: 2026-10-11)**
 
-8. **`player_stats` 탭에 그 리그 기록 입력** — 모든 행에 `league`(`FA26-L2`)와
-   그 리그 기준 `week`(1)를 넣습니다. 참가한 선수는 결석하더라도 `games` 0으로
-   한 줄을 넣어야 합니다 (참가자 기록 누락 검사).
-9. **`matches` 탭에 첫 경기 점수 입력** — 첫 점수가 들어가는 순간 사이트의 기본
-   리그(`/league`, 홈 순위표, `/players`)가 자동으로 L2로 바뀝니다. 이전 리그는
-   `/league/FA26-L1`에서 계속 볼 수 있습니다.
+8. **`/admin/`에서 경기마다 골을, 그리고 출석을 입력**합니다. 결석한 사람도 불참으로 표시해야 확정할 수 있습니다.
+9. **그 주를 확정**합니다(회장 또는 경기운영팀장). 확정한 주만 사이트에 나옵니다. 첫 주가 확정되면 홈 순위표도
+   새 리그로 바뀝니다. 이전 리그는 `/league/<리그 id>`에서 계속 볼 수 있습니다.
 
 **D. 이번 리그를 쉬는 선수**
 
-10. 그 리그에 `player_stats` 행을 **아예 넣지 않으면** 불참으로 처리됩니다 —
-    `inactive`로 바꿀 필요도, 검증 오류도 없습니다. 단, 한 번이라도 행이 생기면
-    끝난 모든 주차에 행이 있어야 합니다.
+10. 팀 명단에 넣지 않으면 됩니다 — `inactive`로 바꿀 필요가 없습니다.
 
 **E. Full Matches 영상**
 
@@ -213,8 +198,8 @@ the numbers live in `src/data/league-config.json`, not in code):
 
 ## 자동 업데이트 (GitHub Actions)
 
-`.github/workflows/update-data.yml`이 구글 시트 → JSON 파이프라인을
-자동으로 돌립니다: 시트 입력만 해두면, 검증 → `update_data.py` 재생성 →
+`.github/workflows/update-data.yml`이 리그 기록 → JSON 파이프라인을
+자동으로 돌립니다: `/admin/`에서 주를 확정해 두면, 검증 → `update_data.py` 재생성 →
 (값이 바뀌었을 때만) `main`에 커밋·푸시까지 자동으로 됩니다. Cloudflare가
 그 푸시를 보고 알아서 재배포합니다.
 
@@ -230,7 +215,8 @@ the numbers live in `src/data/league-config.json`, not in code):
 "Run workflow" 버튼. (모바일 GitHub 앱에서도 동일하게 가능합니다.)
 
 **검증 (`scripts/validate_data.py`)**: `update_data.py`를 돌리기 *전에*
-먼저 시트를 검사합니다. 오류가 하나라도 있으면 그 자리에서 실패 처리되고
+먼저 기록을 검사합니다(아래 표의 "탭"은 기록을 읽어 들이는 모양입니다). 사이트에 이미 나온 경기 결과가
+사라진 경우도 오류입니다. 오류가 하나라도 있으면 그 자리에서 실패 처리되고
 이후 단계(재생성·커밋)는 아예 실행되지 않습니다 — 잘못된 데이터가
 사이트에 올라가는 일은 없습니다. 실패하면 GitHub이 저장소 관리자에게
 자동으로 이메일을 보냅니다.

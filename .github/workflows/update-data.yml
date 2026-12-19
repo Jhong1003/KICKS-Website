@@ -1,6 +1,9 @@
 name: Update League Data
 
-# Keeps src/data/*.json in sync with the club's Google Sheet automatically.
+# Keeps src/data/*.json in sync with the league records automatically: the approved
+# weeks of the kicks-league database, read from /api/league/public (no key needed).
+# To go back to the Google Sheet: LEAGUE_SOURCE "sheet" below (first bring the Sheet up
+# to date with d1/build_from_d1.py --csv).
 # See README.md's "자동 업데이트 (GitHub Actions)" section for the full
 # writeup (schedule in local time, validation rules, how to run manually).
 
@@ -24,6 +27,9 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
+    env:
+      LEAGUE_SOURCE: d1
+      LEAGUE_SNAPSHOT: ${{ github.workspace }}/../league-snapshot.json
     steps:
       - name: Check out repo
         uses: actions/checkout@v4
@@ -36,10 +42,13 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Validate Google Sheet data
+      - name: Save one copy of the league records
+        run: python scripts/league_source.py "$LEAGUE_SNAPSHOT"
+
+      - name: Validate the records
         run: python scripts/validate_data.py
 
-      - name: Regenerate JSON from the Sheet
+      - name: Regenerate JSON from the records
         run: python scripts/update_data.py
 
       - name: Commit and push if the data changed
@@ -55,10 +64,12 @@ jobs:
             src/data/goal_events.json \
             src/data/player_leaderboard.json \
             src/data/player_profiles.json \
-            src/data/data-updates.json
+            src/data/data-updates.json \
+            src/data/league-version.json
           if git diff --cached --quiet; then
             echo "No data changes — nothing to commit."
           else
-            git commit -m "Auto-update league data from Google Sheet"
+            git commit -m "Auto-update league data"
             git push
           fi
+
