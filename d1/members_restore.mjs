@@ -12,11 +12,12 @@
 //   node d1/members_restore.mjs export   <export.sql|.sqlite> <lists.json>
 //        the three lists from the CURRENT database, taken before restoring
 //   node d1/members_restore.mjs sql      <lists.json> <out-dir> --by <M_... president>
-//        one SQL file per entry, in run order (members, records, applications)
+//        one SQL file per entry, in run order (members, records, applications), and last
+//        one that clears every join request and ticket of the copy (people ask again)
 //   node d1/members_restore.mjs rehearse <restored.sql|.sqlite> <lists.json> --by <M_...> [--season SP27]
 //        on a copy in memory: runs the files one by one, twice, and checks the result
 //   node d1/members_restore.mjs check    <export.sql|.sqlite> <lists.json> [--season SP27]
-//        after the live run (a fresh export): is anything on the lists back?
+//        right after the live run (a fresh export): is anything on the lists back?
 //        --season (the club's current semester) also counts its usable presidents
 //   node d1/members_restore.mjs schema   <export.sql|.sqlite>
 //        are the tables, indexes and triggers exactly those of migrations-members/,

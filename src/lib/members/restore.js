@@ -112,6 +112,11 @@ export function memberStatements(m, { by, at, writeId: w }) {
 			SELECT 'member', ?1, ?2, ?3, ?4, ?5
 			WHERE NOT EXISTS (SELECT 1 FROM deletion_ledger WHERE subject_type = 'member' AND subject_id = ?1)`,
 			params: [m.subject_id, m.reason_code, m.done_at, m.done_by, w] },
+		// Player links and anything waiting under their account or address (0010), while the
+		// address rows that lead to it are still there; the purge trigger may not run here.
+		{ sql: "DELETE FROM member_players WHERE member_id = ?1", params: [m.subject_id] },
+		...["join_tickets", "join_requests"].map((t) => ({ sql: `DELETE FROM ${t} WHERE sub IN (SELECT sub FROM login_identities WHERE member_id = ?1)
+			OR email IN (SELECT email FROM member_emails WHERE member_id = ?1)`, params: [m.subject_id] })),
 		{ sql: "DELETE FROM member_emails WHERE member_id = ?1", params: [m.subject_id] },
 		{ sql: "UPDATE member_terms SET reason = NULL WHERE member_id = ?1 AND reason IS NOT NULL", params: [m.subject_id] },
 		{ sql: `UPDATE role_grants SET revoked_at = coalesce(revoked_at, ?2), revoked_by = coalesce(revoked_by, ?3), revoke_reason = NULL
@@ -133,6 +138,12 @@ export function memberStatements(m, { by, at, writeId: w }) {
 			params: [at, by, m.subject_id] },
 	];
 }
+
+/**
+ * The last step after the lists: every join request and ticket of the copy goes (0010). One
+ * may have been refused since the copy was made, and no list says which; people ask again.
+ */
+const JOIN_CLEAR = [{ sql: "DELETE FROM join_requests", params: [] }, { sql: "DELETE FROM join_tickets", params: [] }];
 
 /** A stand-in for D1 that records each prepared statement as { sql, params }. */
 const RECORDER = { prepare: (sql) => ({ bind: (...params) => ({ sql, params }) }) };
@@ -164,6 +175,7 @@ export async function reapplyLists(db, lists, { by, at = new Date().toISOString(
 		// A write-id claim alone is not a change.
 		if (results.some((r, i) => !e.statements[i].sql.startsWith("INSERT INTO write_claims") && (r.meta?.changes ?? 0) > 0)) counts[e.list]++;
 	}
+	await db.batch(JOIN_CLEAR.map(({ sql, params }) => db.prepare(sql).bind(...params)));
 	return counts;
 }
 
@@ -204,15 +216,20 @@ export function renderStatement({ sql, params }) {
 /**
  * The lists as SQL files for the president to run with wrangler, one per entry, named so
  * that sorting them gives the order to run them in. Returns [{ name, sql }]. No file
- * contains anything but ids, times, codes and the statements.
+ * contains anything but ids, times, codes and the statements. The last file is JOIN_CLEAR.
  */
 export function renderSqlFiles(lists, { by, at, newWriteId }) {
 	const entries = entryStatements(lists, { by, at, newWriteId });
 	const step = { members: 1, records: 2, applications: 3 };
-	return entries.map((e, i) => ({
+	const files = entries.map((e, i) => ({
 		name: `${String(i + 1).padStart(5, "0")}-${step[e.list]}-${e.list}-${e.id}.sql`,
 		sql: `-- KICKS members restore: ${e.list} ${e.id}. To retry, render the lists again and run the new files.\n${e.statements.map(renderStatement).join("\n")}\n`,
 	}));
+	files.push({
+		name: `${String(files.length + 1).padStart(5, "0")}-4-joins-clear.sql`,
+		sql: `-- KICKS members restore: join requests and tickets of the copy are cleared; people ask again.\n${JOIN_CLEAR.map(renderStatement).join("\n")}\n`,
+	});
+	return files;
 }
 
 /**
@@ -230,10 +247,10 @@ export async function checkRestored(db, lists, { season } = {}) {
 	const n = async (sql, ...p) => Number((await db.prepare(sql).bind(...p).first())?.n ?? 0);
 	const unaudited = (from) => `(SELECT COUNT(*) FROM (${from}) x WHERE x.w IS NOT NULL AND NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.write_id = x.w))`;
 	const counts = {
-		membersNotPurged: 0, memberAddressesLeft: 0, memberReasonsLeft: 0, memberRolesLeft: 0, memberTasksLeft: 0,
+		membersNotPurged: 0, memberAddressesLeft: 0, memberReasonsLeft: 0, memberRolesLeft: 0, memberTasksLeft: 0, memberPlayersLeft: 0,
 		membersNotInLedger: 0, ledgerDiffers: 0, memberAuditMissing: 0,
 		applicationsLeft: 0, applicationRowsLeft: 0, applicationsNotInLedger: 0,
-		recordsLeft: 0, recordsNotInLedger: 0, recordLedgerMissing: 0, recordLedgerDiffers: 0, recordAuditMissing: 0, orphanRows: 0,
+		recordsLeft: 0, recordsNotInLedger: 0, recordLedgerMissing: 0, recordLedgerDiffers: 0, recordAuditMissing: 0, orphanRows: 0, joinRowsLeft: 0,
 	};
 	for (const m of l.members) {
 		const id = m.subject_id;
@@ -242,6 +259,7 @@ export async function checkRestored(db, lists, { season } = {}) {
 		counts.memberReasonsLeft += await n("SELECT COUNT(*) AS n FROM member_terms WHERE member_id = ?1 AND reason IS NOT NULL", id);
 		counts.memberRolesLeft += await n("SELECT COUNT(*) AS n FROM role_grants WHERE member_id = ?1 AND (revoked_at IS NULL OR revoke_reason IS NOT NULL)", id);
 		counts.memberTasksLeft += await n("SELECT COUNT(*) AS n FROM assignments WHERE member_id = ?1 AND revoked_at IS NULL", id);
+		counts.memberPlayersLeft += await n("SELECT COUNT(*) AS n FROM member_players WHERE member_id = ?1", id);
 		counts.membersNotInLedger += await n("SELECT 1 - COUNT(*) AS n FROM deletion_ledger WHERE subject_type = 'member' AND subject_id = ?1", id);
 		counts.ledgerDiffers += await n(`SELECT COUNT(*) AS n FROM deletion_ledger WHERE subject_type = 'member' AND subject_id = ?1
 			AND (reason_code IS NOT ?2 OR done_at IS NOT ?3 OR done_by IS NOT ?4)`, id, m.reason_code, m.done_at, m.done_by);
@@ -280,6 +298,8 @@ export async function checkRestored(db, lists, { season } = {}) {
 	// Scores and corrections whose evaluation is gone (the rows that point at nothing).
 	counts.orphanRows = await n(`SELECT (SELECT COUNT(*) FROM evaluation_scores WHERE evaluation_id NOT IN (SELECT evaluation_id FROM evaluations))
 		+ (SELECT COUNT(*) FROM evaluation_corrections WHERE evaluation_id NOT IN (SELECT evaluation_id FROM evaluations)) AS n`);
+	// Right after a restore nothing may wait here (JOIN_CLEAR).
+	counts.joinRowsLeft = await n("SELECT (SELECT COUNT(*) FROM join_requests) + (SELECT COUNT(*) FROM join_tickets) AS n");
 	const presidents = season === undefined ? null
 		: await n(`SELECT COUNT(*) AS n FROM members pm WHERE ${usableH("= pm.member_id", "?1")}`, season);
 	const problems = Object.entries(counts).filter(([, v]) => v !== 0).map(([k]) => k);
