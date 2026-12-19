@@ -1,5 +1,6 @@
-// Ordinary members joining (tables in migrations-members/0010_member_players.sql). No
-// route uses this yet, so nothing here can be reached from the site.
+// Ordinary members joining (tables in migrations-members/0010_member_players.sql). The
+// president's side is routed by functions/api/members-admin.js (the recruiting page's 회원
+// tab). The person's side (startJoin, submitJoin) has no route yet: nobody can ask to join.
 //
 // The way in: a Google account the club doesn't know gets a ticket (startJoin), which
 // opens only the name form; the name makes a request (submitJoin). The president approves
@@ -376,4 +377,84 @@ export async function unlinkPlayer(db, { linkId, memberId }, ctx) {
 		throw e;
 	}
 	return { status: "unlinked" };
+}
+
+// ---- The president's list of members ----
+
+/** The league's players, [{ playerId, name, status }]. Read only, from the league database. */
+export async function leaguePlayers(leagueDb) {
+	return (await all(leagueDb, "SELECT player_id, name, status FROM players ORDER BY name, player_id"))
+		.map((p) => ({ playerId: p.player_id, name: p.name, status: p.status }));
+}
+
+// SQL: member `m` has a role, a task or a track lead in exactly semester `season`.
+const rightsIn = (m, season) => `(${["role_grants", "assignments", "selection_leads"].map((t) =>
+	`EXISTS (SELECT 1 FROM ${t} WHERE member_id = ${m} AND revoked_at IS NULL AND season = ${season})`).join(" OR ")})`;
+
+/**
+ * Every member not purged, by name: sign-in addresses, the live player link (`linkId` is what
+ * unlinkPlayer takes) and, for each of `seasons`, the term ("active", "inactive" or null) and
+ * whether they hold a role or task then (`staff`: their activity is changed on the staff tab).
+ */
+export async function readMembers(db, { seasons, players }) {
+	const [people, emails, links, terms] = await Promise.all([
+		all(db, "SELECT member_id, display_name FROM members WHERE purged_at IS NULL ORDER BY display_name, member_id"),
+		all(db, "SELECT member_id, email FROM member_emails WHERE removed_at IS NULL ORDER BY email_id"),
+		all(db, "SELECT link_id, member_id, player_id FROM member_players WHERE unlinked_at IS NULL"),
+		Promise.all(seasons.map((s) => all(db, `SELECT m.member_id, ${rightsIn("m.member_id", "?1")} AS staff,
+			(SELECT status FROM member_terms t WHERE t.member_id = m.member_id AND t.season = ?1) AS term FROM members m WHERE m.purged_at IS NULL`, s))),
+	]);
+	const name = new Map(players.map((p) => [p.playerId, p.name]));
+	const mails = Map.groupBy(emails, (e) => e.member_id), link = new Map(links.map((l) => [l.member_id, l]));
+	const at = terms.map((list) => new Map(list.map((t) => [t.member_id, { term: t.term ?? null, staff: Boolean(Number(t.staff)) }])));
+	return people.map((p) => {
+		const l = link.get(p.member_id);
+		return {
+			memberId: p.member_id, name: p.display_name, emails: (mails.get(p.member_id) ?? []).map((e) => e.email),
+			link: l ? { linkId: Number(l.link_id), playerId: l.player_id, name: name.get(l.player_id) ?? null } : null,
+			seasons: Object.fromEntries(seasons.map((s, i) => [s, at[i].get(p.member_id) ?? { term: null, staff: false }])),
+		};
+	});
+}
+
+/**
+ * Mark members active or not for one semester ([{ memberId, from, to }], at most BULK_MAX;
+ * `from` is the term the screen showed, null = none yet), each in its own batch. Never
+ * someone with a role or task that semester: taking those back belongs to the staff tab.
+ * Returns [{ memberId, status }]: "saved" (also when it already was so), "has_role",
+ * "not_found", "stale" or "unavailable"; null when the request itself is wrong.
+ */
+export async function setTerms(db, { season, items }, ctx) {
+	const { actor, now = Date.now() } = ctx;
+	if (!is(SEASON_RE, season) || !Array.isArray(items) || !items.length || items.length > BULK_MAX
+		|| items.some((i) => !is(MEMBER_RE, i?.memberId) || ![null, "active", "inactive"].includes(i.from) || !["active", "inactive"].includes(i.to) || i.from === i.to)
+		|| new Set(items.map((i) => i.memberId)).size !== items.length) return null;
+	const look = (memberId) => first(db, `SELECT ${rightsIn("?1", "?2")} AS rights,
+		(SELECT status FROM member_terms WHERE member_id = ?1 AND season = ?2) AS term FROM members WHERE member_id = ?1 AND purged_at IS NULL`, memberId, season);
+	const one = async ({ memberId, from, to }) => {
+		const m = await look(memberId);
+		if (!m) return "not_found";
+		if (m.term === to) return "saved";
+		if (Number(m.rights)) return "has_role";
+		if ((m.term ?? null) !== from) return "stale";
+		const g = guards(ctx);
+		try {
+			await run(db, [...g.open,
+				g.check("no_rights", `NOT ${rightsIn("?2", "?3")}`, [memberId, season]),
+				...setTerm({ memberId, season, status: to, from, by: actor.memberId, at: iso(now), writeId: newWriteId() }),
+				g.check("done", "EXISTS (SELECT 1 FROM member_terms WHERE member_id = ?2 AND season = ?3 AND status = ?4)", [memberId, season, to]),
+				g.close]);
+		} catch (e) {
+			if (STALE.test(String(e?.message ?? ""))) return (await look(memberId))?.term === to ? "saved" : "stale";
+			throw e;
+		}
+		return "saved";
+	};
+	const out = [];
+	for (const item of items) {
+		let status;
+		try { status = await one(item); } catch { status = "unavailable"; }
+		out.push({ memberId: item.memberId, status });
+	}
+	return out;
 }

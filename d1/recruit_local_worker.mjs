@@ -23,7 +23,8 @@
 //
 // The president's staff operations (/api/members/admin/*, functions/api/members-admin.js)
 // and the address check (/api/recruit/admin/whoami) run here the same way, with the same
-// stand-in sign-in.
+// stand-in sign-in. The 회원 tab's players are made up too (d1/local_members.mjs): no
+// league database here.
 //
 // The first president and recovery (/api/members/recovery/*, functions/api/
 // members-recovery.js) and the address claim (/api/recruit/admin/claim) run here too,
@@ -35,6 +36,7 @@ import { handleRecruit } from "../functions/api/recruit.js";
 import { handleRecruitAdmin } from "../functions/api/recruit-admin.js";
 import { handleMembersAdmin, handleWhoami } from "../functions/api/members-admin.js";
 import { handleMembersRecovery, handleClaim } from "../functions/api/members-recovery.js";
+import { LOCAL_PLAYERS } from "./local_members.mjs";
 import recruitment from "../src/data/recruitment.json";
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
@@ -69,7 +71,7 @@ export default {
 	async fetch(request, env) {
 		const url = new URL(request.url);
 		if (!LOOPBACK.has(url.hostname)) return new Response("local test only", { status: 403 });
-		if (url.pathname.startsWith("/api/members/admin/")) return handleMembersAdmin(request, env, { signedInEmail: localSignIn, roleSeason: recruitment.season });
+		if (url.pathname.startsWith("/api/members/admin/")) return handleMembersAdmin(request, env, { signedInEmail: localSignIn, roleSeason: recruitment.season, players: LOCAL_PLAYERS });
 		if (url.pathname.startsWith("/api/members/recovery/")) {
 			return handleMembersRecovery(request, env, { signedInEmail: localSignIn, roleSeason: recruitment.season, recoveryUntil: localRecoveryUntil(request) });
 		}

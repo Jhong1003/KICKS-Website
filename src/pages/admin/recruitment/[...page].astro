@@ -7,6 +7,7 @@
 // d1/recruit_dev.mjs → http://127.0.0.1:8798/admin/recruitment/). The server decides
 // every permission and leaves out what a person may not read; hiding a button here is
 // only for convenience. Korean only, like /admin/. Made-up data only.
+import MembersTab from "../../../components/admin/MembersTab.astro";
 import BaseLayout from "../../../layouts/BaseLayout.astro";
 import recruitment from "../../../data/recruitment.json";
 import { MEMBERS_TEST_BUILD, MEMBERS_SERVER_BUILD } from "../../../lib/members/test-build.js";
@@ -80,6 +81,7 @@ export function getStaticPaths() {
 				<button type="button" role="tab" data-tab="intake" aria-selected="false" id="ra-tab-intake" hidden>수동 접수</button>
 				<button type="button" role="tab" data-tab="edit" aria-selected="false" id="ra-tab-edit" hidden>양식 편집</button>
 				<button type="button" role="tab" data-tab="staffops" aria-selected="false" id="ra-tab-staffops" hidden>운영진</button>
+				<button type="button" role="tab" data-tab="members" aria-selected="false" id="ra-tab-members" hidden>회원</button>
 			</div>
 
 			<section data-pane="status">
@@ -175,6 +177,11 @@ export function getStaticPaths() {
 				<p class="ra-note" id="so-presidents"></p>
 				<p class="ra-msg" id="so-msg" role="status"></p>
 				<div id="so-list"></div>
+				<div class="ra-field">
+					<label for="so-member">일반 회원에게 역할 주기</label>
+					<select id="so-member"></select>
+				</div>
+				<div id="so-member-card"></div>
 
 				<h3>운영진 등록</h3>
 				<p class="ra-note">순서: 실제 사람·역할·구글 계정 이메일을 본인에게 직접 확인 → 여기서 등록 → 그 사람이 kicksuiuc.com/staff/ 에서 구글 계정으로 로그인.</p>
@@ -198,6 +205,8 @@ export function getStaticPaths() {
 				<h3>최근 작업</h3>
 				<div id="so-ops"></div>
 			</section>
+
+			<MembersTab />
 		</div>
 	</main>
 </BaseLayout>
@@ -1453,9 +1462,17 @@ export function getStaticPaths() {
 	    season = pick.value;
 	    $("so-register").disabled = false;
 	    $("so-presidents").textContent = r.body.seasons.map((x) => `${x} 쓸 수 있는 회장 ${r.body.presidents[x]}명`).join(" · ");
-	    const people = r.body.people.filter((p) => { const s = p.seasons[season]; return s.term || s.roles.length || s.tasks.length || s.leads.length; });
-	    const others = r.body.people.filter((p) => !people.includes(p));
-	    $("so-list").replaceChildren(...people.map(personCard), ...(others.length ? [el("details", {}, el("summary", { text: `이 학기 기록이 없는 회원 ${others.length}명` }), ...others.map(personCard))] : []));
+	    // Staff only: ordinary members are on the 회원 tab, and get a first role from the list below.
+	    const staff = r.body.people.filter((p) => p.staff);
+	    const people = staff.filter((p) => { const s = p.seasons[season]; return s.term || s.roles.length || s.tasks.length || s.leads.length; });
+	    const others = staff.filter((p) => !people.includes(p));
+	    $("so-list").replaceChildren(...people.map(personCard), ...(others.length ? [el("details", {}, el("summary", { text: `이 학기 기록이 없는 운영진 ${others.length}명` }), ...others.map(personCard))] : []));
+	    const ordinary = r.body.people.filter((p) => !p.staff);
+	    const chosen = ordinary.some((p) => p.memberId === $("so-member").value) ? $("so-member").value : "";
+	    $("so-member").replaceChildren(el("option", { value: "", text: ordinary.length ? "회원 고르기" : "일반 회원 없음" }),
+	      ...ordinary.map((p) => el("option", { value: p.memberId, text: `${p.name} · ${p.emails[0] ?? "이메일 없음"}` })));
+	    $("so-member").value = chosen;
+	    drawMemberCard();
 	    const ops = await call("operations");
 	    if (seq !== loadSeq) return;
 	    if (!ops.body.ok) {
@@ -1465,6 +1482,11 @@ export function getStaticPaths() {
 	      $("so-ops").replaceChildren(...ops.body.operations.map((o) => el("p", { class: "ra-note", text: `${o.at} · ${KIND_LABEL[o.kind] ?? o.kind} · ${o.season} · 대상 ${o.member} · 사유 ${o.reason} · ${o.steps}단계${o.identityCheckedAt ? " · 본인 확인함" : ""}` })));
 	    }
 	  }
+	  function drawMemberCard() {
+	    const p = info?.people?.find((x) => x.memberId === $("so-member").value);
+	    $("so-member-card").replaceChildren(...(p && season ? [personCard(p)] : []));
+	  }
+	  $("so-member").addEventListener("change", drawMemberCard);
 	  $("so-season").addEventListener("change", () => load());
 	  $("so-register").addEventListener("click", async () => {
 	    const tasks = parseTasks($("so-reg-tasks").value);

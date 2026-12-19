@@ -174,21 +174,24 @@ async function soleUsablePresident(db, memberId, season) {
 /**
  * Everyone not purged, with what they hold in the current and the next semester,
  * and how many usable presidents each of the two has. For the president's screen:
- * names and sign-in addresses included.
+ * names and sign-in addresses included. `staff`: has ever held a role, task or track lead
+ * (the staff tab lists only these; ordinary members are on the 회원 tab).
  */
 export async function readStaff(db, current) {
 	const seasons = [current, nextSeason(current)];
 	// A fixed number of queries, grouped here by member and semester.
-	const [people, emails, terms, roles, tasks, leads] = await Promise.all([
+	const [people, emails, terms, roles, tasks, leads, ever] = await Promise.all([
 		all(db, "SELECT member_id, display_name FROM members WHERE purged_at IS NULL ORDER BY display_name, member_id"),
 		all(db, "SELECT member_id, email FROM member_emails WHERE removed_at IS NULL ORDER BY email_id"),
 		all(db, "SELECT member_id, season, status FROM member_terms WHERE season IN (?1, ?2)", ...seasons),
 		all(db, "SELECT member_id, season, role FROM role_grants WHERE season IN (?1, ?2) AND revoked_at IS NULL", ...seasons),
 		all(db, "SELECT member_id, season, kind, scope FROM assignments WHERE season IN (?1, ?2) AND revoked_at IS NULL ORDER BY assignment_id", ...seasons),
 		all(db, "SELECT member_id, season, track FROM selection_leads WHERE season IN (?1, ?2) AND revoked_at IS NULL", ...seasons),
+		all(db, "SELECT member_id FROM role_grants UNION SELECT member_id FROM assignments UNION SELECT member_id FROM selection_leads"),
 	]);
+	const once = new Set(ever.map((r) => r.member_id));
 	const byMember = new Map(people.map((p) => [p.member_id, {
-		memberId: p.member_id, name: p.display_name, emails: [],
+		memberId: p.member_id, name: p.display_name, emails: [], staff: once.has(p.member_id),
 		seasons: Object.fromEntries(seasons.map((x) => [x, { term: null, roles: [], tasks: [], leads: [] }])),
 	}]));
 	const slot = (r) => byMember.get(r.member_id)?.seasons[r.season];

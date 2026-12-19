@@ -1,0 +1,140 @@
+// The president's 회원 tab end to end on this computer: the recruiting admin page (astro dev
+// on 127.0.0.1:4321) through the local recruitment Worker (127.0.0.1:8798) against
+// wrangler's local D1, in Chrome via Playwright. Made-up members, players and requests only
+// (d1/local_members.mjs); the sign-in is the local Worker's stand-in.
+//
+//   PLAYWRIGHT_MODULE=<playwright index.mjs> node tests/members-tab.browser.mjs
+//
+// Starts d1/recruit_dev.mjs itself; the local test database is wiped before and after.
+import assert from "node:assert/strict";
+import { spawn, execFileSync } from "node:child_process";
+import { checkLocalOnly, RECRUIT_TARGET } from "../d1/local_guard.mjs";
+
+checkLocalOnly(process.argv.slice(2), RECRUIT_TARGET);
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright-core");
+const BASE = "http://127.0.0.1:8798", ADMIN = `${BASE}/admin/recruitment/`;
+const up = async (url) => { try { return (await fetch(url)).ok; } catch { return false; } };
+for (const url of ["http://127.0.0.1:4321/", ADMIN]) if (await up(url)) { console.error("stop the other local server first"); process.exit(1); }
+const reset = () => execFileSync(process.execPath, ["d1/recruit_dev.mjs", "reset"], { stdio: "ignore" });
+reset();
+const dev = spawn(process.execPath, ["d1/recruit_dev.mjs"], { stdio: ["ignore", "ignore", "inherit"] });
+const ok = (name) => console.log(`ok - ${name}`);
+const errors = [], outside = [];
+let browser;
+
+async function open(code, width = 1280) {
+	const context = await browser.newContext({ viewport: { width, height: 844 }, locale: "ko-KR", reducedMotion: "reduce" });
+	await context.addCookies([{ name: "kicks-local-as", value: code, url: BASE }]);
+	await context.route("**/*", (route) => /^(https?|wss?):\/\/127\.0\.0\.1(:\d+)?\//.test(route.request().url()) ? route.continue() : (outside.push(route.request().url()), route.abort()));
+	const page = await context.newPage();
+	page.on("pageerror", (e) => errors.push(String(e)));
+	page.on("response", (r) => { if (r.status() >= 500) errors.push(`${r.status()} ${r.url()}`); });
+	await page.goto(ADMIN);
+	await page.waitForFunction(() => !document.getElementById("ra-body").hidden || !document.getElementById("ra-error").hidden);
+	return page;
+}
+const said = (page, text) => page.waitForFunction((t) => document.getElementById("mt-msg").textContent.includes(t), text);
+const request = (page, name) => page.locator(`[data-request="${name}"]`);
+const member = (page, name) => page.locator(`[data-member="${name}"]`);
+
+try {
+	for (let i = 0; i < 240 && !(await up(ADMIN) && await up(`${BASE}/api/members/admin/me`)); i++) await new Promise((r) => setTimeout(r, 500));
+	browser = await chromium.launch({ channel: "chrome", headless: true });
+
+	for (const code of ["V", "MEMBER"]) {
+		const page = await open(code);
+		assert.equal(await page.locator("#ra-tab-members").isHidden(), true, code);
+		assert.equal(await page.evaluate(async () => (await fetch("/api/members/admin/members")).status), 403, code);
+		await page.context().close();
+	}
+	ok("vice president and an ordinary member: no tab, and the API refuses them");
+
+	const page = await open("H");
+	await page.click("#ra-tab-members");
+	await request(page, "김시험").waitFor();
+	assert.equal(await page.textContent("#mt-req-title"), "승인 대기 16건");
+	assert.equal(await page.textContent("#mt-approve"), "선택한 9명 승인", "only clear matches are ticked beforehand");
+	assert.equal(await request(page, "문신입").locator("input").isChecked(), false);
+	assert.equal(await request(page, "장샘플").first().locator("input").count(), 0, "same name twice: no tick");
+	assert.match(await request(page, "서가정").textContent(), /이미 다른 회원과 연결된 선수 \(서가정\)/);
+	assert.equal(await request(page, "임가짜").getByText("이 요청만 승인").count(), 0, "a registered address can't be approved");
+	ok("requests: matches ticked, the rest marked with what to look at");
+
+	await page.selectOption("#mt-day", { index: 1 });
+	await page.fill("#mt-from", "19:00");
+	await page.dispatchEvent("#mt-from", "change");
+	assert.equal(await request(page, "한시범").count(), 0, "outside the time shown");
+	await page.check("#mt-all");
+	assert.equal(await page.textContent("#mt-approve"), "선택한 10명 승인");
+	assert.equal(await page.textContent("#mt-picked"), "2명은 선수 연결 없이 승인");
+	await page.click("#mt-approve");
+	await said(page, "10명 중 10명을 처리했습니다.");
+	assert.equal(await page.textContent("#mt-req-title"), "승인 대기 6건", "the request outside the time still waits");
+	ok("approving one evening's requests together leaves the others waiting");
+
+	await request(page, "장샘플").first().getByText("이 요청만 승인").click();
+	await said(page, "장샘플 님을 승인했습니다.");
+	assert.match(await request(page, "장샘플").textContent(), /이미 다른 회원과 연결된 선수/);
+	await request(page, "장샘플").getByRole("button", { name: "거절" }).click();
+	assert.equal(await page.textContent("#mt-req-title"), "승인 대기 5건", "one press refuses nothing");
+	await request(page, "장샘플").getByRole("button", { name: "한 번 더" }).click();
+	await said(page, "거절했습니다");
+	ok("one of two with the same name approved, the other refused on the second press");
+
+	await page.click("#mt-mem-title");
+	const one = member(page, "문신입");
+	assert.equal(await one.count(), 0, "not approved yet");
+	await member(page, "배신입").locator("summary").click();
+	await member(page, "배신입").locator("select").selectOption({ label: "오연출" });
+	await member(page, "배신입").getByRole("button", { name: "연결", exact: true }).click();
+	await said(page, "연결했습니다");
+	assert.match(await member(page, "배신입").textContent(), /선수 연결: 오연출/);
+	await member(page, "배신입").locator("summary").click();
+	await member(page, "배신입").getByRole("button", { name: "선수 연결 해제" }).click();
+	await member(page, "배신입").getByRole("button", { name: "한 번 더" }).click();
+	await said(page, "풀었습니다");
+	assert.match(await member(page, "배신입").textContent(), /선수 연결 없음/);
+	ok("a newcomer linked to a player later, and the link taken back");
+
+	await page.selectOption("#mt-season", { index: 1 });
+	await page.selectOption("#mt-show", "unchecked");
+	const waiting = await page.locator("[data-member]").count();
+	assert.ok(waiting > 10, "more than one part");
+	await page.check("#mt-mall");
+	await page.click("#mt-activate");
+	await said(page, `${waiting}명 중 ${waiting}명을 처리했습니다.`);
+	assert.equal(await page.locator("[data-member]").count(), 0);
+	ok("next semester: everyone not yet checked marked active together, in parts of ten");
+
+	await page.click("#ra-tab-staffops");
+	await page.waitForFunction(() => /쓸 수 있는 회장/.test(document.getElementById("so-presidents").textContent));
+	assert.equal(await page.locator("#so-list", { hasText: "김시험" }).count(), 0, "the staff tab lists staff only");
+	assert.equal(await page.locator("#so-list", { hasText: "Test MD" }).count(), 1);
+	await page.selectOption("#so-member", { label: "김시험 · m7@example.test" });
+	const card = page.locator("#so-member-card");
+	await card.locator("summary").click();
+	await card.locator('input[value="MM"]').check();
+	await card.getByRole("button", { name: "추가", exact: true }).click();
+	await page.locator("#so-list", { hasText: "김시험" }).waitFor();
+	ok("staff tab: staff only; an ordinary member given a first role moves there");
+	await page.context().close();
+
+	const phone = await open("H", 375);
+	await phone.click("#ra-tab-members");
+	await request(phone, "문신입").waitFor();
+	for (const view of ["#mt-req-title", "#mt-mem-title"]) {
+		await phone.click(view);
+		assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${view}: nothing sticks out`);
+	}
+	ok("phone width: nothing sticks out sideways");
+	assert.deepEqual(errors, []);
+	assert.deepEqual(outside, []);
+	ok("no page error, no 5xx, nothing sent outside this computer");
+} finally {
+	await browser?.close();
+	const ended = new Promise((r) => dev.once("exit", r));
+	dev.kill("SIGTERM");
+	await ended;
+	await new Promise((r) => setTimeout(r, 1000));
+	reset();
+}

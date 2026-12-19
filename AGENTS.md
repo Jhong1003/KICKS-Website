@@ -454,11 +454,25 @@ keeps the original `done_at`/`done_by` and records the reapply in the audit log)
   (`MEMBERS_TARGET`). Tests: `node --test tests/members-authz.test.mjs` (made-up
   people only).
 
-### Ordinary members joining (My KICKS, step 1)
+### Ordinary members joining (My KICKS, steps 1–2)
 
-Rules only: **no route, page or switch uses them yet**, so nobody can ask to join. Own Google account →
-name → waiting → the president approves; before approval there is no member, link or session.
+Own Google account → name → waiting → the president approves; before approval there is no
+member, link or session. The president's screen is there; **the person's side has no route
+yet** (step 3), so nobody can ask to join.
 
+- Screen: the 회원 tab ([src/components/admin/MembersTab.astro](src/components/admin/MembersTab.astro))
+  of /admin/recruitment/, H only, over `/api/members/admin/members`, `join/approve`,
+  `join/approve-list`, `join/reject`, `player/link`, `player/unlink`, `terms`
+  (functions/api/members-admin.js). Players are read from `LEAGUE_DB` on every call (none =
+  503, so the test site, which has no league database, can't show it). 승인 대기: filter by day
+  and time (Chicago), only exact-name matches ticked beforehand, approved in parts of 10; a
+  flagged request is settled on its own. 회원: link / unlink, and `setTerms`, activity for this or
+  the next semester, several at once, never for someone with a role or task that semester.
+- The 운영진 tab lists only people who ever held a role, task or lead (`staff` in `readStaff`);
+  an ordinary member gets a first role from "일반 회원에게 역할 주기" there.
+- Try it: `node d1/recruit_dev.mjs` adds made-up players, members and requests
+  ([d1/local_members.mjs](d1/local_members.mjs)). Browser test:
+  `PLAYWRIGHT_MODULE=<playwright index.mjs> node tests/members-tab.browser.mjs` (wipes its state).
 - Tables [migrations-members/0010_member_players.sql](migrations-members/0010_member_players.sql):
   `member_players` (a member's league player, kept across semesters, one live link each way, old
   ones kept as history), `join_tickets` (30 minutes between the first sign-in and the name form,

@@ -172,11 +172,17 @@ const LOGIN_FILES = [
 	"tests/test_backup_scripts.py",
 ];
 
-/** Ordinary members joining (Foundation B, step 1): one migration, its rules and tests; no route. */
+/**
+ * Ordinary members joining (Foundation B): step 1, one migration, its rules and tests; step 2,
+ * the president's 회원 tab (routes in members-admin.js) with its made-up local data and tests.
+ */
 const JOIN_MEMBER_FILES = [
 	"migrations-members/0010_member_players.sql",
 	"src/lib/members/join.js",
 	"tests/members-join.test.mjs",
+	"src/components/admin/MembersTab.astro",
+	"d1/local_members.mjs",
+	"tests/members-tab.browser.mjs",
 ];
 
 /** Application B-1: the server side, run only by the local-only Worker and the tests. */
@@ -314,6 +320,17 @@ test("the recruiting admin page and API: built without the local switch, no stan
 	assert.match(read("src/lib/members/authz.js"), /^\s*"members\.ops": \{ roles: \["H"\] \},$/m, "staff operations stay president-only");
 	assert.match(read("src/lib/members/authz.js"), /^\s*"members\.join\.manage": \{ roles: \["H"\] \},$/m, "join requests and player links are the president's");
 	assert.match(read("src/lib/members/authz.js"), /^\s*"recruitment\.retention\.manage": \{ roles: \["H"\] \},$/m, "retention stays president-only");
+});
+
+test("the 회원 tab: the president's API only, nothing kept in the browser, no way to ask to join yet", () => {
+	const tab = read("src/components/admin/MembersTab.astro");
+	assert.doesNotMatch(tab, /localStorage|sessionStorage|console\.|innerHTML|document\.cookie/);
+	assert.deepEqual([...tab.matchAll(/\bfetch\(([^,]+),/g)].map((m) => m[1].trim()), ["API + path"]);
+	assert.match(tab, /const API = "\/api\/members\/admin\/";/);
+	for (const f of ["functions/api/members-admin.js", "functions/api/auth.js", "worker/index.js", "worker/members.js"]) {
+		assert.doesNotMatch(read(f), /startJoin|submitJoin|local_members/, f);
+	}
+	assert.doesNotMatch(read("src/lib/members/join.js"), /\bfetch\s*\(|console\.|process\.env/);
 });
 
 test("the recovery page and API: built without the local switches, its own API only, closed by default, no role opens it", () => {

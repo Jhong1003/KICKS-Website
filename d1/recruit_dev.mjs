@@ -25,6 +25,8 @@
 // player applicant's withdrawal (withdrawal task).
 // Staff operations (the president's 운영진 tab): NH is active next semester with H only,
 // for trying a handover; the president registers anyone else from the tab.
+// Members (the president's 회원 tab): made-up players, members and waiting join requests
+// from d1/local_members.mjs.
 // Recovery (/admin/recovery/): OP is the made-up recovery operator. The made-up staff
 // above are put in directly, not by a first registration, so the local database is
 // marked as set up with OP as the operator (the first registration itself is tried by
@@ -32,6 +34,7 @@
 // database). Open the path with the page's "시험: 복구 경로 열기".
 import { spawn, execFileSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
+import { seedLocalMembers } from "./local_members.mjs";
 import { checkLocalOnly, RECRUIT_TARGET, RECRUIT_ENV, RECRUIT_LOCAL_ARGS, recruitDevArgs } from "./local_guard.mjs";
 
 checkLocalOnly(process.argv.slice(2), RECRUIT_TARGET);
@@ -125,6 +128,7 @@ if (command === "reset") {
 		const { changes } = await seedRecruitment(proxy.env.MEMBERS_DB, SEASON);
 		if (changes > 0) await updateRecruitment(proxy.env.MEMBERS_DB, SEASON, { windows: { player: "open", pr: "open", club: "open", match: "open" } });
 		await seedLocalPeople(proxy.env.MEMBERS_DB, SEASON);
+		await seedLocalMembers(proxy.env.MEMBERS_DB, SEASON, { memberId: `M_TESTH${"0".repeat(11)}`, email: "h@example.test" });
 	} finally {
 		await proxy.dispose();
 	}
