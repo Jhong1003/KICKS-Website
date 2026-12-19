@@ -1,4 +1,4 @@
-"""Validate the club's Google Sheet before scripts/update_data.py turns it
+"""Validate the league records (the kicks-league database, or the Google Sheet) before scripts/update_data.py turns it
 into the site's JSON. Every rule here is documented in README.md's
 "자동 업데이트 (GitHub Actions)" section — keep both in sync if you change
 a rule.
@@ -36,6 +36,7 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import league_source  # noqa: E402
 from update_data import GAMES_PER_WEEK, LEAGUE_WEEK_DATES, league_rules, load_sheets  # noqa: E402 (needs sys.path set first)
 
 # ---------------------------------------------------------------------------
@@ -379,7 +380,8 @@ def check_team_goal_diff_within_own_goal_budget(
 
 
 def check_active_players_missing_weeks(
-    matches: pd.DataFrame, player_stats: pd.DataFrame, players: pd.DataFrame, league_order: list[str]
+    matches: pd.DataFrame, player_stats: pd.DataFrame, players: pd.DataFrame, league_order: list[str],
+    joins_at_first_row: bool = False,
 ) -> CheckResult:
     """Rule: an active player who takes part in a league must have a
     player_stats row for every fully played week of it.
@@ -405,6 +407,11 @@ def check_active_players_missing_weeks(
     An active player with rows but no joined_week is skipped with a
     warning rather than assumed to have been here since week 1 — guessing
     would reintroduce exactly the false alarms this is meant to remove.
+
+    joins_at_first_row (records from D1): someone joins a league with their first
+    row in it, whatever joined_week says. There a week can't be approved until
+    everyone of the week before is marked, and an approved week can't be reopened,
+    so a player who comes in later must not stop every update after that.
 
     A player who isn't `active` any more is still checked, between their
     first and last recorded week of each league: a missing week *inside*
@@ -448,6 +455,13 @@ def check_active_players_missing_weeks(
         name = player_row["player"]
         if name not in leagues_of.index:
             continue  # no rows anywhere yet (e.g. hasn't played) — nothing to check
+        if joins_at_first_row:
+            for league in leagues_of[name]:
+                first = int(player_stats[(player_stats["league"] == league) & (player_stats["player"] == name)]["week"].min())
+                for week in sorted(finished.get(league, [])):
+                    if week >= first and (league, name, week) not in have_row:
+                        errors.append(f"[{league}] player_stats: {week}주차가 끝났는데 '{name}'의 기록이 없습니다 ({first}주차부터 참가)")
+            continue
         joined = player_row.get("joined_week")
         if pd.isna(joined):
             warnings.append(
@@ -545,7 +559,7 @@ def check_team_changes(player_stats: pd.DataFrame, approved: list[dict]) -> Chec
                     errors.append(
                         f"player_stats: '{player}'이(가) {int(previous['week'])}주차 {previous['team']} → "
                         f"{int(row['week'])}주차 {row['team']}로 팀이 바뀌었는데 src/data/transfers.json에 없는 이동입니다 — "
-                        "실제 이적이면 transfers.json에 추가하고, 아니면 시트의 team을 고쳐주세요"
+                        "실제 이적이면 transfers.json에 추가하고, 아니면 그 주 출석의 팀을 고쳐주세요"
                     )
             previous = row
     return errors, []
@@ -743,7 +757,7 @@ def _report(errors: list[str], warnings: list[str]) -> None:
         print()
 
     if errors:
-        print(f"❌ 오류 {len(errors)}건 — 시트를 수정한 뒤 다시 실행해주세요:")
+        print(f"❌ 오류 {len(errors)}건 — 기록을 고친 뒤 다시 실행해주세요:")
         for message in errors:
             print(f"  - {message}")
         sys.exit(1)
@@ -751,7 +765,7 @@ def _report(errors: list[str], warnings: list[str]) -> None:
     print("✅ 검증 통과 — 오류 없음.")
 
 
-def run_all_checks(sheets: dict[str, pd.DataFrame], strict: bool) -> CheckResult:
+def run_all_checks(sheets: dict[str, pd.DataFrame], strict: bool, joins_at_first_row: bool = False) -> CheckResult:
     """Every rule, in order, on already-loaded sheets. main() and the
     fault-injection harness (qa/fault_injection.py) both call this, so what
     gets measured is exactly what runs in the pipeline."""
@@ -790,7 +804,7 @@ def run_all_checks(sheets: dict[str, pd.DataFrame], strict: bool) -> CheckResult
                 scoped(matches, l), scoped(player_stats, l), strict, teams_of.get(l, set())
             ),
         ),
-        check_active_players_missing_weeks(matches, player_stats, players, league_order),
+        check_active_players_missing_weeks(matches, player_stats, players, league_order, joins_at_first_row),
         check_duplicate_player_weeks(player_stats),
         check_absent_with_stats(player_stats),
         _per_league(leagues, lambda l: check_assists_within_goals(scoped(player_stats, l))),
@@ -803,11 +817,26 @@ def run_all_checks(sheets: dict[str, pd.DataFrame], strict: bool) -> CheckResult
     )
 
 
+def check_published_results_kept(matches: pd.DataFrame) -> list[str]:
+    """Nothing the site already shows a score for may lose it (league_source.lost_results)."""
+    path = Path(__file__).resolve().parent.parent / "src" / "data" / "matches.json"
+    lost = league_source.lost_results(matches, json.loads(path.read_text(encoding="utf-8")) if path.exists() else [])
+    if not lost:
+        return []
+    return [f"사이트에 이미 나온 경기 결과 {len(lost)}개가 사라졌습니다 ({', '.join(lost[:5])}{' …' if len(lost) > 5 else ''}) — "
+            "데이터베이스를 너무 옛날로 되돌렸거나 다른 원본을 읽고 있을 수 있습니다. 정말 지운 게 맞으면 LEAGUE_ALLOW_LOST=1로 실행해주세요"]
+
+
 def main() -> None:
     sheets = load_sheets()
     strict = _is_strict()
     print(f"검증 모드: {'엄격 (수동 실행/로컬)' if strict else '완화 (자동 스케줄 실행)'}\n")
-    _report(*run_all_checks(sheets, strict))
+    errors, warnings = run_all_checks(sheets, strict, joins_at_first_row=league_source.source() == "d1")
+    if os.environ.get("LEAGUE_ALLOW_LOST") != "1":
+        errors = check_published_results_kept(sheets["matches"]) + errors
+        if league_source.source() == "d1" and (older := league_source.older_than_published(league_source.load_snapshot())):
+            errors.insert(0, older)
+    _report(errors, warnings)
 
 
 if __name__ == "__main__":
