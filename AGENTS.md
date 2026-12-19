@@ -1,7 +1,7 @@
 ## Project Context
 
 KICKS (Korean-Inspired Community for Kicking Sports) is a UIUC futsal community. This repo is the club's public site plus
-the offline pipeline that turns the club's Google Sheet into the data the
+the offline pipeline that turns the club's league records into the data the
 site reads.
 
 ### Tech stack
@@ -143,14 +143,23 @@ no-JS fallback and first paint.
 
 ### Moving league data to SQL (D1)
 
-The Sheet is still the source of truth; nothing on the site reads D1 league
-data yet. League records go in their **own D1 database, `kicks-league`**
+**Since 2026-12-19 the site is built from D1**, not the Sheet: the data workflow reads
+the approved weeks from `GET /api/league/public` (open to anyone, no key: only what the
+site shows; `d1/public_snapshot.sql`, the same text in functions/api/league.js) through
+[scripts/league_source.py](scripts/league_source.py), turns them back into the Sheet's tabs
+and runs the same validation and pipeline. `LEAGUE_SOURCE=sheet` (in update-data.yml, or
+locally) reads the Sheet instead; it holds FA26 only, so first bring it up to date with
+`python3 d1/build_from_d1.py --csv <folder>`. `validate_data.py` refuses records in which a
+result the site already shows is gone, or whose `published_version` is lower than the
+site's (`src/data/league-version.json`, generated); `LEAGUE_ALLOW_LOST=1` allows both, for
+a database put back on purpose. A correction made with SQL must raise `published_version`. The Sheet is an
+old record now: what is typed there doesn't reach the site. League records go in their **own D1 database, `kicks-league`**
 (migrations in `migrations-league/`), never in `kicks-visits`: perks,
 reactions, game boards and the private ratings stay apart, so a league
-restore never touches them. Steps, each gated by its checks passing: schema
-and write rules → remote D1 + public read → one match end to end on a phone
-(Access login, owner approval, correction) → publish safety and SP27 setup
-→ a full-week rehearsal and a restore drill → switch the source to D1.
+restore never touches them. Not tried yet: a real match night (SP27-L1 week 1 is the
+first). An approved week can't be reopened on the page: a correction, a player's status or
+name is SQL, run with the owner's go-ahead. A match that is never played has no answer yet
+either: the page has no cancel button, and the pipeline wants every match of a week scored.
 
 - Schema: [migrations-league/0001_league_core.sql](migrations-league/0001_league_core.sql) —
   seasons, leagues, teams, players, matches (`status` scheduled / played /
@@ -180,8 +189,7 @@ and write rules → remote D1 + public read → one match end to end on a phone
   Attendance and match-status writes carry `from` (what the phone saw before
   the change); a row that has changed since is left alone and the answer is
   `changed_elsewhere`, so an old request sent late never undoes a newer one.
-  확정 is not yet "on the site": the site still reads the Sheet, so the admin
-  page says 확정됨 · 사이트 반영 전. A goal stores
+  An approved week is on the site from the next data update. A goal stores
   the team whose score went up (`for_team_id`); the scorer's team that week
   comes from attendance.
 - **API** [functions/api/league.js](functions/api/league.js) (`/api/league/*`,
@@ -257,14 +265,16 @@ and write rules → remote D1 + public read → one match end to end on a phone
   colours, players by exact name, `new_players`, weeks, rounds per week, or
   explicit `fixtures`) → `d1/out/new_league_<id>.sql`, checked first on a
   throwaway copy with every constraint on; nothing is guessed (unknown names
-  stop it). The drawn teams go into `league_rosters` (migration 0003): week 1
+  stop it), players and teams from the live records. The drawn teams go into `league_rosters` (migration 0003): week 1
   has no earlier week, so the admin page offers that roster and 확정 waits
-  for everyone on it. Warns when schedule.json / league-config.json disagree.
-- **Shadow build** [d1/build_from_d1.py](d1/build_from_d1.py): builds the
-  site files from the D1 snapshot (wrangler, a saved export, or `--api` with
-  `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`) into a temp folder and
-  compares with the committed src/data; writes nothing unless `--write` (the
-  switch, not used yet).
+  for everyone on it; until week 1 is approved the site shows that roster too (week 1
+  rows with 0 games), so load the SQL only when the teams may be seen. Warns when schedule.json / league-config.json disagree.
+- **Comparing** [d1/build_from_d1.py](d1/build_from_d1.py): builds the site files from
+  D1 (wrangler, `--site`, or a saved copy) into a temp folder and compares them with the
+  committed src/data; writes nothing there.
+- **Loading an export back**: a `wrangler d1 export` file doesn't load into D1 as it is
+  (tables come after rows that refer to them); put it through
+  [scripts/backup/restore_order.py](scripts/backup/restore_order.py) first.
 - **Backup and restore** (Korean runbook): [docs/league-d1-backup.md](docs/league-d1-backup.md) —
   the three D1 databases and the R2 receipts, exported inside an encrypted work
   space and kept only as `age`-encrypted archives (never plain files, never the
@@ -904,7 +914,10 @@ plan.
   its receipt from the club Gmail's Sent folder. Nothing here can, since only `gmail.send` is granted.
 - Tests: `node --test tests/receipt-mail.test.mjs` (Google is a stand-in fetch).
 
-### Google Sheets → Python → JSON pipeline
+### League records → Python → JSON pipeline
+
+(The records come from D1 since 2026-12-19, see "Moving league data to SQL (D1)". Where
+this file says the Sheet and its tabs, it is the shape the records are read in.)
 
 The League pages (standings, match results/fixtures, player leaderboard)
 read from `src/data/league_table.json`, `src/data/matches.json`,
@@ -999,8 +1012,8 @@ Sheet, while `player_id` doesn't.
 
 [.github/workflows/update-data.yml](.github/workflows/update-data.yml) runs
 the whole pipeline unattended: validate → regenerate → commit-and-push only
-if the JSON actually changed. Cloudflare deploys on that push, so a Sheet
-edit alone is enough to update the live site.
+if the JSON actually changed. Cloudflare deploys on that push, so
+확정 on /admin/ alone is enough to update the live site.
 
 - **Triggers**: `schedule` (3x/day baseline, plus every 30 min from Saturday
   9pm to Sunday 3am Central, after league matches — see the cron comments in the workflow file
@@ -1025,8 +1038,7 @@ edit alone is enough to update the live site.
   Workflow permissions must be "Read and write permissions", or the
   commit step's push is rejected. Also check `main` isn't branch-protected
   in a way that blocks `github-actions[bot]`.
-- Needs no secrets — the Sheet is read via the same public "publish to
-  web" CSV links `update_data.py` already uses.
+- Needs no secrets — the approved records are open at `/api/league/public`.
 
 ### Leagues
 

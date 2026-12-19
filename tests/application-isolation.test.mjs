@@ -407,6 +407,9 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 		"src/pages/admin/recruitment/[...page].astro", "src/lib/members/authz.js",
 		// The league records entry screen (/admin/) is league work, not recruiting: its look may change.
 		"src/pages/admin/index.astro",
+		// The league data workflow is league work too; a recruiting branch still may not touch it
+		// (it isn't among the approved files below).
+		".github/workflows/update-data.yml",
 		// The club money page (/admin/finance/) is finance work, not recruiting: its wording may change.
 		"src/pages/admin/finance.astro"].map((f) => `:(exclude)${f}`);
 	// The pull request check (.github/workflows/ci.yml) may be added; once it is on main,

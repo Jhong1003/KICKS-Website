@@ -21,7 +21,7 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parent.parent
 PUBLIC_URL = "https://kicksuiuc.com/api/league/public"
-DEFAULT_SOURCE = "sheet"
+DEFAULT_SOURCE = "d1"  # since 2026-12-19; the Sheet is the old record
 TABLES = ("teams", "players", "matches", "attendance", "goal_events")
 
 
