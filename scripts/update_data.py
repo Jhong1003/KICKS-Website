@@ -165,7 +165,11 @@ def _merge_goal_events(player_stats: pd.DataFrame, goal_events: pd.DataFrame) ->
 
 
 def load_sheets() -> dict[str, pd.DataFrame]:
-    """Download the published sheet tabs as DataFrames."""
+    """The league records as DataFrames, one per tab, from D1 or the Sheet (league_source.py)."""
+    import league_source
+
+    if league_source.source() == "d1":
+        return prepare_sheets(league_source.load_d1_sheets())
     return prepare_sheets({name: pd.read_csv(url) for name, url in SHEET_URLS.items()})
 
 
@@ -1521,6 +1525,11 @@ def main() -> None:
     )
 
     update_metadata(DATA_DIR)
+
+    import league_source
+
+    if league_source.source() == "d1":
+        league_source.save_version(league_source.load_snapshot())
 
 
 if __name__ == "__main__":

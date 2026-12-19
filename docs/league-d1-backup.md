@@ -156,25 +156,28 @@
 
    "Shadow run" 결과에서 바뀌는 파일이 예상한 것뿐인지 봅니다.
 
-## D1에 다시 넣는 복구 연습 (회장 승인 후, 아직 해 본 적 없음)
+## D1에 다시 넣는 복구 연습
 
-실제 데이터베이스는 건드리지 않고, 보호 백업의 리그 SQL을 새 연습용 데이터베이스에 넣어서 사이트가 똑같이 나오는지
-확인합니다. 연습용 데이터베이스를 만들고 지우는 일이라 별도 승인이 필요합니다. 평문 SQL은 `/tmp`가 아니라
-암호화 작업 공간 안에서만 다룹니다.
+실제 데이터베이스는 건드리지 않고, 리그 SQL을 새 연습용 데이터베이스에 넣어서 사이트가 똑같이 나오는지 확인합니다.
+평문 SQL은 `/tmp`가 아니라 암호화 작업 공간(또는 메모리 디스크) 안에서만 다룹니다. `wrangler d1 export` 파일은
+표 순서 때문에 D1에 그대로 들어가지 않으니(`no such table: main.players`) **먼저 순서를 바로잡습니다.**
 
 ```
+python3 -I scripts/backup/restore_order.py <작업공간>/kicks-league.sql <작업공간>/ordered.sql
 npx wrangler d1 create kicks-league-restore-drill
-npx wrangler d1 execute kicks-league-restore-drill --remote --file <작업공간>/<복구폴더>/x/<백업ID>/db/kicks-league.sql
+npx wrangler d1 execute kicks-league-restore-drill --remote --file <작업공간>/ordered.sql
 grep -v '^\s*--' d1/public_snapshot.sql > <작업공간>/snapshot.sql
-npx wrangler d1 execute kicks-league-restore-drill --remote --json --file <작업공간>/snapshot.sql > <작업공간>/drill_snapshot.json
+npx wrangler d1 execute kicks-league-restore-drill --remote --json --command "$(cat <작업공간>/snapshot.sql)" > <작업공간>/drill_snapshot.json
 python3 d1/build_from_d1.py --snapshot <작업공간>/drill_snapshot.json
 ```
 
-마지막 줄이 "Shadow run: D1 gives exactly the site the Sheet gives now"이면 성공입니다.
+마지막 줄이 "Shadow run: D1 gives exactly the site's data as it is now"이면 성공입니다.
 끝나면 연습용 데이터베이스를 지웁니다. 이름을 꼭 확인하세요(`kicks-league`가 아니라 `kicks-league-restore-drill`).
 
 ```
 npx wrangler d1 delete kicks-league-restore-drill
 ```
 
-연습한 날짜와 결과(걸린 시간, 문제 여부)는 운영 문서에 적습니다.
+**2026-12-19 연습 결과: 성공.** 백업 → 새 데이터베이스 → 사이트 파일 8개 모두 같음 → 일부러 기록을 망가뜨림(6개가 달라짐)
+→ Time Travel로 되돌림 → 다시 모두 같음. 26초 걸렸습니다. 실제 `kicks-league`의 되돌리기는 실행하지 않았고, 하루 전
+시점을 찾을 수 있는 것만 확인했습니다.

@@ -22,7 +22,9 @@ The file says what the board decided; nothing is guessed. Example
   week. To use a different plan, give `"fixtures": {"1": [["T1","T2"], ...], ...}`
   (per week, in order; rounds are filled three matches at a time).
 - Writes d1/out/new_league_<league>.sql and checks it first on a throwaway
-  copy of the league data (from the Sheet) with every constraint on.
+  copy of the live league records (read from /api/league/public) with every
+  constraint on. The teams show on the site from the next data update after the
+  SQL is loaded, so load it only when they may be seen.
 
     python3 d1/new_league.py d1/leagues/SP27-L1.json
     npx wrangler d1 execute kicks-league --remote --file d1/out/new_league_SP27-L1.sql
@@ -39,6 +41,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sheet_to_d1 as s2d  # noqa: E402
+import league_source  # noqa: E402  (sheet_to_d1 put scripts/ on the path)
 
 
 def fail(message: str) -> None:
@@ -78,7 +81,6 @@ def build_sql(spec: dict, players: list[dict]) -> tuple[str, dict]:
         fail(f"not on the players list and not in new_players: {', '.join(unknown)}")
 
     next_id = max((int(p["player_id"][1:]) for p in players), default=0) + 1
-    next_order = max((p["sort_order"] for p in players), default=-1) + 1
     new_ids = {}
     for name in new_names:
         new_ids[name] = f"P{next_id:03d}"
@@ -89,10 +91,10 @@ def build_sql(spec: dict, players: list[dict]) -> tuple[str, dict]:
     lines = [f"-- New league {league}, written by d1/new_league.py. Run once.",
              f"INSERT OR IGNORE INTO seasons (season_id, name, sort_order) VALUES ({q(spec['season'])}, "
              f"{q(spec.get('season_name'))}, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM seasons));",
-             f"INSERT INTO leagues (league_id, season_id, number, sort_order) VALUES ({q(league)}, {q(spec['season'])}, "
+             f"INSERT OR IGNORE INTO leagues (league_id, season_id, number, sort_order) VALUES ({q(league)}, {q(spec['season'])}, "
              f"{int(spec['number'])}, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM leagues));"]
-    for i, name in enumerate(new_names):
-        lines.append(f"INSERT INTO players (player_id, name, status, sort_order) VALUES ({q(new_ids[name])}, {q(name)}, 'new', {next_order + i});")
+    for name in new_names:
+        lines.append(f"INSERT INTO players (player_id, name, status, sort_order) VALUES ({q(new_ids[name])}, {q(name)}, 'new', (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM players));")
     for i, team in enumerate(spec["teams"]):
         lines.append(f"INSERT INTO teams (league_id, team_id, name, color, sort_order) VALUES ({q(league)}, {q(team['id'])}, "
                      f"{q(team['name'])}, {q(team.get('color'))}, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM teams));")
@@ -103,6 +105,9 @@ def build_sql(spec: dict, players: list[dict]) -> tuple[str, dict]:
                          f"({q(league)}, {q(ids[name])}, {q(team['id'])}, {order});")
             order += 1
     plan = fixtures_for(spec)
+    empty = [w for w in range(1, spec["weeks"] + 1) if not plan.get(w)]
+    if empty or any(w not in range(1, spec["weeks"] + 1) for w in plan):
+        fail(f"the fixtures must cover weeks 1 to {spec['weeks']} exactly (no matches in week {empty or 'outside them'})")
     team_ids = {t["id"] for t in spec["teams"]}
     for week in range(1, spec["weeks"] + 1):
         lines.append(f"INSERT INTO league_weeks (league_id, week) VALUES ({q(league)}, {week});")
@@ -124,14 +129,15 @@ def main() -> int:
         return 1
     spec = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 
-    # A throwaway copy of the league data as it is now (from the Sheet), all migrations, every constraint on.
-    raw = s2d.load_raw_sheets()
+    # A throwaway copy of the league records as they are now, all migrations, every constraint on.
+    raw = s2d.sheets_from_snapshot(league_source.load_snapshot())
     conn = sqlite3.connect(":memory:")
     s2d.load_into(conn, s2d.build_rows(raw))
     conn.row_factory = sqlite3.Row
-    players = [dict(r) for r in conn.execute("SELECT player_id, name, sort_order FROM players")]
-    if conn.execute("SELECT 1 FROM leagues WHERE league_id = ?", (spec.get("league"),)).fetchone():
-        fail(f"{spec['league']} is already on the Sheet")
+    players = [dict(r) for r in conn.execute("SELECT player_id, name FROM players")]
+    # schedule.json alone already makes a `leagues` row; teams mean it has been set up.
+    if conn.execute("SELECT 1 FROM teams WHERE league_id = ?", (spec.get("league"),)).fetchone():
+        fail(f"{spec['league']} already has its teams")
 
     sql, summary = build_sql(spec, players)
     try:
