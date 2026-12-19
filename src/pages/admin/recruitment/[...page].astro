@@ -346,6 +346,8 @@ export function getStaticPaths() {
 	    if (filter.options.length === 1) filter.append(...FORMS.map((f) => el("option", { value: f, text: FORM_LABEL[f] })));
 	    const editForm = $("ra-edit-form");
 	    if (!editForm.options.length) editForm.append(...FORMS.map((f) => el("option", { value: f, text: FORM_LABEL[f] })));
+	    // The open tab isn't theirs any more: back to the first one.
+	    if (document.querySelector('[data-tab][aria-selected="true"]')?.hidden) return selectTab("status");
 	    await loadStatus();
 	  }
 	  $("ra-claim-send").addEventListener("click", async () => {

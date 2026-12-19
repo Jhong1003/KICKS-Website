@@ -131,8 +131,8 @@
 	    ticked.clear();
 	    chosen.clear();
 	    $("mt-views").hidden = true;
-	    for (const id of ["mt-requests", "mt-members", "mt-day"]) $(id).replaceChildren();
-	    $("mt-find").value = "";
+	    for (const id of ["mt-requests", "mt-members", "mt-day", "mt-season"]) $(id).replaceChildren();
+	    for (const id of ["mt-find", "mt-from", "mt-to", "mt-show"]) $(id).value = "";
 	    $("mt-req-title").textContent = "승인 대기";
 	    $("mt-mem-title").textContent = "회원";
 	  }
@@ -181,9 +181,10 @@
 	      say(`처리 중… ${i}/${items.length}`);
 	      const r = await send(items.slice(i, i + PART));
 	      if (!r.ok) {
-	        const left = items.length - i, part = Math.min(PART, left);
-	        if (r.code === "unavailable") unclear = part;
-	        unsent = left - unclear;
+	        // No clear answer: this part may have been saved. A clear refusal: it was not.
+	        const left = items.length - i, part = r.code === "unavailable" ? Math.min(PART, left) : 0;
+	        unclear += part;
+	        unsent = left - part;
 	        problems.push(textOf(r.code));
 	        break;
 	      }
@@ -195,7 +196,7 @@
 	    }
 	    return [`${items.length}명 중 ${done}명을 처리했습니다.`,
 	      unclear && `${unclear}명은 처리됐는지 확인하지 못했으니 아래 목록에서 확인해 주세요.`,
-	      unsent && `${unsent}명은 보내지 않았습니다.`, ...problems].filter(Boolean).join(" ");
+	      unsent && `${unsent}명은 처리하지 않았습니다.`, ...problems].filter(Boolean).join(" ");
 	  }
 	  /** A button that acts on its second press. */
 	  function twice(label, again, run) {
@@ -375,7 +376,11 @@
 	  }
 	  $("mt-retry").addEventListener("click", load);
 	  $("ra-tab-members").addEventListener("click", () => { if (!busy) load(); });
-	  document.addEventListener("ra-signed-in", (e) => { $("ra-tab-members").hidden = !e.detail.roles.includes("H"); });
+	  document.addEventListener("ra-signed-in", (e) => {
+	    const h = e.detail.roles.includes("H");
+	    $("ra-tab-members").hidden = !h;
+	    if (!h) { wipe(); say(""); }
+	  });
 	})();
 </script>
 

@@ -139,6 +139,35 @@ try {
 	await page.unroute("**/api/members/admin/terms");
 	ok("an answer lost on the way is said to be unclear, and the fresh list shows the truth");
 
+	// First part: one member unclear. Second part: no answer. The rest is never sent.
+	await page.selectOption("#mt-season", { index: 1 });
+	await page.selectOption("#mt-show", "");
+	await page.evaluate(() => {
+		window.realFetch = window.fetch;
+		let n = 0;
+		window.fetch = async (url, init) => {
+			if (!String(url).endsWith("/terms")) return window.realFetch(url, init);
+			if (++n > 1) throw new TypeError("no answer");
+			const { items } = JSON.parse(init.body);
+			return new Response(JSON.stringify({ ok: true, results: items.map((x, i) => ({ memberId: x.memberId, status: i ? "saved" : "unavailable" })) }), { headers: { "Content-Type": "application/json" } });
+		};
+	});
+	await page.route("**/api/members/admin/members", async (route) => {
+		const r = await route.fetch(), body = await r.json();
+		for (const m of body.members) m.seasons[body.seasons[1]] = { term: null, rev: null, staff: false };
+		return route.fulfill({ response: r, json: body });
+	});
+	await page.click("#ra-tab-members");
+	await page.waitForFunction(() => document.querySelectorAll("[data-member] input").length > 16);
+	const all = await page.locator("[data-member] input").count();
+	await page.check("#mt-mall");
+	await page.click("#mt-activate");
+	await said(page, `${all}명 중 7명을 처리했습니다. 9명은 처리됐는지 확인하지 못했으니`);
+	assert.match(await page.textContent("#mt-msg"), new RegExp(`${all - 16}명은 처리하지 않았습니다`));
+	await page.evaluate(() => { window.fetch = window.realFetch; });
+	await page.unroute("**/api/members/admin/members");
+	ok("mixed failures: done, unclear and not-sent each counted right");
+
 	// No longer the president: the next answer clears every name and address.
 	await page.selectOption("#mt-show", "");
 	assert.ok(await page.locator("[data-member]").count() > 0);
@@ -148,7 +177,19 @@ try {
 	assert.equal(await page.locator("[data-member], [data-request]").count(), 0);
 	assert.doesNotMatch(await page.locator("#mt-root").innerHTML(), /@example\.test/);
 	assert.equal(await page.locator("#mt-views").isHidden(), true);
-	ok("rights lost while the tab is open: names and addresses go from the screen");
+	assert.equal(await page.locator("#mt-show").inputValue(), "");
+	// The same, noticed by the recruiting page's own sign-in check.
+	await page.context().addCookies([{ name: "kicks-local-as", value: "H", url: BASE }]);
+	await page.reload();
+	await page.waitForSelector("#ra-tab-members:not([hidden])");
+	await page.click("#ra-tab-members");
+	await request(page, "배신입").or(page.locator("[data-request]")).first().waitFor();
+	await page.context().addCookies([{ name: "kicks-local-as", value: "V", url: BASE }]);
+	await page.dispatchEvent("#ra-season", "change");
+	await page.waitForSelector("#ra-tab-members", { state: "hidden" });
+	assert.equal(await page.locator('[data-tab][aria-selected="true"]').getAttribute("data-tab"), "status");
+	assert.doesNotMatch(await page.locator("#mt-root").innerHTML(), /@example\.test/);
+	ok("rights lost while the tab is open, noticed either way: names and addresses go from the screen");
 	await page.context().close();
 
 	const phone = await open("H", 375);
