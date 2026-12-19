@@ -514,11 +514,12 @@ assumptions remain documented above. The core simulator still supports
 fixed scores for callers and tests, but the website does not expose them.
 Exact/no-data states are labeled without claiming 10,000 random trials.
 
-Browser regression: after `npm run build`, run
-`node tests/league-ui.browser.mjs` with `playwright-core` available and Chrome
-installed. `PLAYWRIGHT_MODULE` can point to an external installation's
-`index.mjs`, avoiding changes to project dependencies. The check uses a
-local temporary HTTP server, closed automatically after completion.
+The same CI step runs `node tests/league-ui.browser.mjs` (after `npm run build`, same
+rule): every league's page in Chrome — tabs, direct and week links, back/forward,
+standings, scores, player ranks, title chances, phone widths, no JavaScript. What each
+page must show is worked out from `src/data`, so never write a league, week, team or
+number into it: it has to pass before a league's first match, in the middle and after
+its end.
 
 ### Recruitment status, data update time, and not-found navigation
 
