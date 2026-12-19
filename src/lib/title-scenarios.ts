@@ -13,6 +13,7 @@
 // (at most MAX_SCENARIO_MATCHES of them, 3^9 = 19,683 for a normal week). Once
 // the league is finished the page keeps the picture from the eve of the final
 // week (scenarioSetup's "archive" mode), with the real results filled in.
+import { allSettled } from "./league-banner.ts";
 import type { League, LeagueRules } from "./leagues";
 import { buildSimulationModel, matchPoints, type FutureMatch, type MatchRecord } from "./championship-simulator.ts";
 import type { TeamStanding } from "./standings.ts";
@@ -221,7 +222,7 @@ export function scenarioSetup(
 	try {
 		const own = matches.filter((match) => match.league === league.id);
 		const finalWeek = league.rules.weeks;
-		const finished = own.length > 0 && own.every((match) => match.status === "completed");
+		const finished = allSettled(own);
 		const toModel = (sim: ReturnType<typeof buildSimulationModel>): ScenarioModel => ({
 			rules: league.rules,
 			base: sim.base.map(({ team_id, points, participation_rate }) => ({ team_id, points, participation_rate })),
@@ -231,12 +232,15 @@ export function scenarioSetup(
 			const model = toModel(buildSimulationModel(league, matches, standings));
 			return scenarioAvailable(model) ? { mode: "live", model, actual: {} } : { mode: "unavailable", reason: "not-final-week" };
 		}
-		const eve = own.map((match) => match.week === finalWeek ? { ...match, status: "scheduled", home_score: null, away_score: null } : match);
-		const eveStandings = history.filter((row) => row.league === league.id && row.week === finalWeek - 1);
+		const eve = own.map((match) => match.week === finalWeek && match.status !== "cancelled" ? { ...match, status: "scheduled", home_score: null, away_score: null } : match);
+		// Normally the week before the final; earlier if that whole week was cancelled.
+		const before = history.filter((row) => row.league === league.id && row.week < finalWeek);
+		const eveWeek = Math.max(...before.map((row) => row.week));
+		const eveStandings = before.filter((row) => row.week === eveWeek);
 		const model = toModel(buildSimulationModel(league, eve, eveStandings));
 		if (!scenarioAvailable(model)) return { mode: "unavailable", reason: "not-final-week" };
 		const actual: FixedOutcomes = {};
-		for (const match of own.filter((entry) => entry.week === finalWeek)) {
+		for (const match of own.filter((entry) => entry.week === finalWeek && entry.status === "completed")) {
 			const h = match.home_score!, a = match.away_score!;
 			actual[match.match_id] = h > a ? "H" : h < a ? "A" : "D";
 		}

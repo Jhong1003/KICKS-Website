@@ -76,6 +76,8 @@ export function buildSimulationModel(
 			throw new Error("경기 ID, 주차 또는 팀 정보가 리그 설정과 맞지 않습니다.");
 		}
 		knownIds.add(match.match_id);
+		// A cancelled match is never played: it only takes its slot below, so none is filled in for it.
+		if (match.status === "cancelled") continue;
 		if (match.status === "completed") {
 			if (!match.home_team_id || !match.away_team_id || !validScore(match.home_score) || !validScore(match.away_score)) {
 				throw new Error("완료 경기의 팀 또는 스코어가 누락되었습니다.");
@@ -106,16 +108,21 @@ export function buildSimulationModel(
 		}
 		// Check partial TBD entries can fit the remaining slots without discarding known teams.
 		unknown.sort((a, b) => Number(Boolean(b.home_team_id || b.away_team_id)) - Number(Boolean(a.home_team_id || a.away_team_id)));
-		function fits(index: number, available: FutureMatch[]): boolean {
-			if (index === unknown.length) return true;
-			const match = unknown[index];
-			return available.some((slot, i) => {
-				const known = match.home_team_id ?? match.away_team_id;
-				return (!known || slot.home === known || slot.away === known) && fits(index + 1, available.filter((_, j) => j !== i));
-			});
+		/** The slot each of them takes, or null if they don't all fit. */
+		function fit(index: number, available: FutureMatch[]): FutureMatch[] | null {
+			if (index === unknown.length) return [];
+			const known = unknown[index].home_team_id ?? unknown[index].away_team_id;
+			for (const slot of available) {
+				if (known && slot.home !== known && slot.away !== known) continue;
+				const rest = fit(index + 1, available.filter((other) => other !== slot));
+				if (rest) return [slot, ...rest];
+			}
+			return null;
 		}
-		if (!fits(0, slots)) throw new Error(`Week ${week}: 미정 대진과 남은 팀 조합이 일치하지 않습니다.`);
-		remaining.push(...slots);
+		const taken = fit(0, slots);
+		if (!taken) throw new Error(`Week ${week}: 미정 대진과 남은 팀 조합이 일치하지 않습니다.`);
+		// A cancelled match takes its slot with it; the rest are played.
+		remaining.push(...slots.filter((slot) => unknown[taken.indexOf(slot)]?.status !== "cancelled"));
 	}
 	const strengths = teamStrengths(ids, scored);
 	return { league, base, remaining: remaining.sort((a, b) => a.week - b.week), completed,

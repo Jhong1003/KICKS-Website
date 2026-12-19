@@ -259,7 +259,7 @@ const careerRows = player.leagues.map((section) => {
 												</td>
 												<td class="k-left"><T en={date.en} ko={date.ko} /></td>
 												<td class="k-left">{getTeamName(week.team_id, league)}</td>
-												<td>{week.games === 0 ? "–" : week.goals}</td>
+												<td>{week.cancelled ? <T en="Off" ko="취소" /> : week.games === 0 ? "–" : week.goals}</td>
 												<td>{week.games === 0 ? "–" : week.assists}</td>
 												<td class="k-strong">{week.games === 0 ? "–" : week.goals + week.assists}</td>
 											</tr>

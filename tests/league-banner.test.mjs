@@ -1,7 +1,7 @@
 // Homepage league banner (src/lib/league-banner.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bannerMode, weekSummary, daysUntil, dDayLabel } from "../src/lib/league-banner.ts";
+import { allSettled, bannerMode, weekSummary, daysUntil, dDayLabel } from "../src/lib/league-banner.ts";
 
 const m = (week, hs, as, league = "L") => ({ league, week, home_score: hs, away_score: as });
 
@@ -39,4 +39,13 @@ test("D-day labels", () => {
 	assert.equal(dDayLabel("2026-10-10", "2026-10-09"), "D-1");
 	assert.equal(dDayLabel("2026-10-10", "2026-10-10"), "D-DAY");
 	assert.equal(dDayLabel("2026-10-10", "2026-10-11"), null);
+});
+
+test("a cancelled match doesn't keep a league open, and a league of only cancelled ones never finished", () => {
+	const m = (status, score = null) => ({ league: "L", week: 1, home_score: score, away_score: score, status });
+	assert.equal(bannerMode("L", [m("completed", 1), m("cancelled")]), "finale");
+	assert.equal(bannerMode("L", [m("completed", 1), m("cancelled"), m("scheduled")]), "week");
+	assert.equal(bannerMode("L", [m("cancelled")]), "kickoff");
+	assert.equal(allSettled([m("cancelled")]), false);
+	assert.equal(allSettled([]), false);
 });

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { titleStatus } from '../src/lib/championship-simulator.ts';
+import { buildSimulationModel, titleStatus } from '../src/lib/championship-simulator.ts';
 import { analyseScenarios, conditionText, decodeScenario, encodeScenario, scenarioAvailable, scenarioSetup } from '../src/lib/title-scenarios.ts';
 const read = path => JSON.parse(fs.readFileSync(new URL(path, import.meta.url), 'utf8'));
 const rules = read('../src/data/league-config.json')._default;
@@ -92,4 +92,22 @@ test('real data: live league and finished league archive', () => {
    for (const row of table.filter(r => r.league === league.id)) assert.equal(final.points[row.team_id], row.points);
   }
  }
+});
+
+test('a cancelled match is neither played nor still to play', () => {
+ const league = read('../src/data/leagues.json').find((l) => l.started);
+ const table = read('../src/data/league_table.json'), history = read('../src/data/standings_history.json');
+ const own = read('../src/data/matches.json').filter((m) => m.league === league.id && m.status === 'completed');
+ const off = own.find((m) => m.week === league.rules.weeks);
+ if (!off || own.length < league.rules.weeks * league.rules.matches_per_week) return; // needs a finished league
+ const matches = own.map((m) => m === off ? { ...m, status: 'cancelled', home_score: null, away_score: null } : m);
+ const model = buildSimulationModel(league, matches, table);
+ assert.equal(model.remaining.length, 0, 'no match is filled in for it');
+ assert.equal(model.completed, own.length - 1);
+ const undecided = matches.map((m) => m.status === 'cancelled' ? { ...m, home_team_id: null, away_team_id: null } : m);
+ assert.equal(buildSimulationModel(league, undecided, table).remaining.length, 0, 'nor one whose teams were never set');
+ const setup = scenarioSetup(league, matches, table, history);
+ assert.equal(setup.mode, 'archive');
+ assert.equal(setup.model.remaining.length, league.rules.matches_per_week - 1);
+ assert.equal(Object.keys(setup.actual).length, league.rules.matches_per_week - 1);
 });

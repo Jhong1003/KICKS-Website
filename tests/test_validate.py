@@ -28,7 +28,7 @@ def stats(*rows):
 
 def finished_matches(league, weeks):
     return pd.DataFrame([
-        dict(league=league, week=w, home_team="A", away_team="B", home_score=1, away_score=0) for w in weeks
+        dict(league=league, week=w, home_team="A", away_team="B", home_score=1, away_score=0, cancelled=False) for w in weeks
     ])
 
 
@@ -82,7 +82,7 @@ class GoalMinuteTests(unittest.TestCase):
 
     MATCHES = pd.DataFrame([
         dict(league="FA26-L2", week=1, match_id="FA26-L2-W01-M01",
-             home_team="A", away_team="B", home_score=2, away_score=0),
+             home_team="A", away_team="B", home_score=2, away_score=0, cancelled=False),
     ])
     STATS = stats(
         ("FA26-L2", 1, "P", "A", 6, 0, 0, 0),

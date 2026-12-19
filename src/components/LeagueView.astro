@@ -21,7 +21,7 @@ import { recentForm, teamResults, type TeamMatch } from "../lib/team-stats";
 import { getLeagueFinale } from "../lib/finale";
 import { captainName } from "../lib/hall-of-fame";
 import { matchTimelines, type TimelineGoal } from "../lib/match-timeline";
-import { isRowShown } from "../lib/finale";
+import { isLeagueFinished, isRowShown } from "../lib/finale";
 
 const updates = updatesData as Record<string, { updated_at: string }>;
 const updateLabel = (iso: string, lang: string) => new Intl.DateTimeFormat(lang === "ko" ? "ko-KR" : "en-US", {
@@ -42,7 +42,7 @@ interface MatchRecord {
 	away_team_id: string | null;
 	home_score: number | null;
 	away_score: number | null;
-	status: "completed" | "scheduled";
+	status: "completed" | "scheduled" | "cancelled";
 }
 
 const { league } = Astro.props;
@@ -79,8 +79,8 @@ const matches = inLeague(matchesData as MatchRecord[]).map((match) => ({
 	away_team: teamName(match.away_team_id),
 }));
 // Same rule as the pipeline's Champion badge (_champions in update_data.py):
-// a league is finished once every fixture has a score.
-const finished = matches.length > 0 && matches.every((match) => match.home_score !== null && match.away_score !== null);
+// a league is finished once every fixture has a score or was cancelled.
+const finished = isLeagueFinished(league.id);
 const weekSummaries = inLeague(weekSummariesData).map((row) => ({ ...row, team: teamName(row.team_id), color: getTeamColor(row.team_id, league) }));
 // Inactive players stay listed in a finished league they played through to
 // the end (isShownInLeague); ranks are renumbered over the visible rows.

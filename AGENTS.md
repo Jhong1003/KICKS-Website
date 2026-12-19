@@ -158,8 +158,14 @@ old record now: what is typed there doesn't reach the site. League records go in
 reactions, game boards and the private ratings stay apart, so a league
 restore never touches them. Not tried yet: a real match night (SP27-L1 week 1 is the
 first). An approved week can't be reopened on the page: a correction, a player's status or
-name is SQL, run with the owner's go-ahead. A match that is never played has no answer yet
-either: the page has no cancel button, and the pipeline wants every match of a week scored.
+name is SQL, run with the owner's go-ahead. **A cancelled match counts as
+never planned** (the club's rule, 2026-12-19): 경기 취소 on its screen (before kick-off, two taps;
+취소 되돌리기 until 확정). It keeps its row with status `cancelled` in matches.json, shown as
+취소, and is in no result, table, point, goal or game count; a week or league is finished
+without it (`is_settled` in update_data.py, `allSettled` in src/lib/league-banner.ts), and
+playing all of the team's other games is a full week attended (`full_games`; the page
+never changes attendance for a cancellation, the data update takes the games off). So never
+write "every match completed": ask that none is still `scheduled`.
 
 - Schema: [migrations-league/0001_league_core.sql](migrations-league/0001_league_core.sql) —
   seasons, leagues, teams, players, matches (`status` scheduled / played /
@@ -217,9 +223,8 @@ either: the page has no cancel button, and the pipeline wants every match of a w
   (saves the corrected goal, voids the old one) and 삭제 (two taps, no reason asked; the
   goal is voided). The goal popup: the team's colour along the top, the goal time with
   − / +, then ① who scored (big team-tinted buttons; own goal and "don't know" below),
-  ② who passed (도움 없음 first). No status buttons: every match is timed with 킥오프 → 경기 종료, and
-  경기 종료 marks it played (the server still accepts `cancelled`, shown as
-  취소됨 if ever set); 출석 (tap a name: present = the team's games that week, absent =
+  ② who passed (도움 없음 first). No other status buttons (경기 취소 apart): every match is timed with 킥오프 → 경기 종료, and
+  경기 종료 marks it played (a cancelled one reads 취소됨); 출석 (tap a name: present = the team's games that week, absent =
   0; present is a filled olive chip with ✓, absent grey with 불참, not yet
   entered plain white; a full-width 전원 출석 per team marks only those not
   entered yet, so a 불참 stays; last week's squad is offered unmarked; 확정

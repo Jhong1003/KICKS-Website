@@ -80,7 +80,7 @@ function textOn(hex) {
 }
 const isFinished = (leagueId) => {
 	const ms = matches.filter((m) => m.league === leagueId);
-	return ms.length > 0 && ms.every((m) => m.status === "completed");
+	return ms.some((m) => m.status === "completed") && ms.every((m) => m.status !== "scheduled");
 };
 // Same rule as isShownInLeague in src/lib/finale.ts: inactive players count in a
 // finished league they played through to its last week.

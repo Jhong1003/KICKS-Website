@@ -50,7 +50,7 @@ interface MatchRecord {
 	away_team_id: string | null;
 	home_score: number | null;
 	away_score: number | null;
-	status: "completed" | "scheduled";
+	status: "completed" | "scheduled" | "cancelled";
 }
 
 const { league, team } = Astro.props;
@@ -290,14 +290,14 @@ const initialOf = (teamId: string | null) => (teamId ? getTeamName(teamId, leagu
 								{week.played > 0 ? (
 									<T en={`${week.record.W}W ${week.record.D}D ${week.record.L}L`} ko={`${week.record.W}승 ${week.record.D}무 ${week.record.L}패`} />
 								) : (
-									<T en="Upcoming" ko="예정" />
+									week.matches.every((match) => match.status === "cancelled") ? <T en="Cancelled" ko="취소" /> : <T en="Upcoming" ko="예정" />
 								)}
 							</span>
 							<span class="tp-cells">
 								{week.matches.map((match) => (
 									<span class={`tp-cell tp-cell--${match.result ?? "none"}`}>
 										<span class="tp-cell-opp" style={`color: ${getTeamColor(match.opponentId, league)}`}>{initialOf(match.opponentId)}</span>
-										<span class="tp-cell-result">{match.result ? <T en={RESULT_TEXT[match.result].en} ko={RESULT_TEXT[match.result].ko} /> : "–"}</span>
+										<span class="tp-cell-result">{match.result ? <T en={RESULT_TEXT[match.result].en} ko={RESULT_TEXT[match.result].ko} /> : match.status === "cancelled" ? <T en="Off" ko="취소" /> : "–"}</span>
 										<span class="tp-cell-score">{match.ours !== null ? `${match.ours}-${match.theirs}` : ""}</span>
 									</span>
 								))}
