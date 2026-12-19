@@ -65,7 +65,7 @@
 | `treasurer` (회계 담당) | 장부, 회비, 정산 승인·송금, SORF, 잔액 대조, CSV, 모든 영수증 |
 | `staff` (운영진) | 자기 정산 요청 올리기·철회, 자기 요청과 자기가 올린 영수증만 보기 |
 
-로그인은 회계 전용 Cloudflare Access 앱("KICKS finance", 리그 앱과 따로)으로 하고, 무엇을 할 수 있는지는 회계 DB의 `people` 명단에서만 정합니다. 리그 기록 권한이 있다고 회계를 볼 수 있는 것은 아닙니다.
+로그인은 구글 계정으로 하고(2026-12-18에 Cloudflare Access를 뗐습니다), 회계를 열 수 있는 사람은 회원 DB의 이번 학기 역할로 정합니다: 회장, 부회장, 재무장. `people` 명단은 정산 요청의 이름을 고르는 데 씁니다. 리그 기록 권한이 있다고 회계를 볼 수 있는 것은 아닙니다.
 
 ## 처음 한 번 설정
 
@@ -73,26 +73,23 @@
 2. R2 버킷 만들기: `npx wrangler r2 bucket create kicks-receipts` (공개 접근은 켜지 않습니다).
 3. 마이그레이션: `npx wrangler d1 migrations apply kicks-finance --remote`
 3-1. (사진 자동으로 읽기) `wrangler.jsonc`에 `"ai": { "binding": "AI" }`를 넣습니다. 하루에 읽는 사진 수는 `vars`의 `FINANCE_AI_DAILY`(기본 30)로 정합니다. Workers 무료 플랜이면 무료 한도를 넘는 요청은 실패만 하고 비용은 나가지 않습니다. 유료 플랜이면 무료 한도를 넘는 만큼 청구되므로, 첫 주에 대시보드에서 사진 한 장에 쓰는 양을 보고 `FINANCE_AI_DAILY`를 무료 한도 안으로 맞춥니다. 설정하지 않으면 '자동으로 읽기'만 꺼지고 나머지는 그대로 됩니다.
-4. Cloudflare Access에 회계 전용 앱을 새로 만듭니다 (리그 앱과 따로).
-   - 이름 "KICKS finance", 경로 네 개: `kicksuiuc.com/admin/finance`, `kicksuiuc.com/api/finance`, `www.kicksuiuc.com/admin/finance`, `www.kicksuiuc.com/api/finance` (www를 빠뜨리면 그쪽 관리자 화면이 로그인 없이 열립니다)
-   - 정책: Allow, Include **승인한 이메일 목록**(Emails). 리그 앱의 목록과 따로 관리합니다. 목록에 있는 사람만 이메일 인증 코드를 받아 들어올 수 있고, 들어온 뒤 무엇을 볼 수 있는지는 아래 명단(`people`)이 정합니다. Include를 Everyone으로 두지 않습니다. 그러면 이메일만 인증하면 누구나 화면까지 들어오고, 그때마다 Zero Trust 좌석(무료 50석)을 하나씩 차지합니다.
-   - 앱의 Application Audience (AUD) Tag를 `wrangler.jsonc`의 `vars`에 `FINANCE_ACCESS_AUD`로 넣습니다. 리그 앱의 `ACCESS_AUD`와 다른 값이라, 한쪽 로그인으로 다른 쪽이 열리지 않습니다.
+4. 구글 로그인이 켜져 있어야 합니다 (`AGENTS.md`의 "Staff sign-in with Google").
 5. 명단 등록 (아래).
 
 ## 사람 추가·변경·권한 회수
 
-평소에는 설정 탭의 "회계 화면을 쓰는 사람"에서 회장이 추가·역할 변경·빼기를 합니다(회장이 최소 한 명은 남아야 합니다). 처음 회장 한 명을 넣을 때나 화면을 쓸 수 없을 때만 아래 명령을 씁니다. 이메일은 소문자로 적습니다.
+평소에는 설정 탭의 "정산에 쓰는 사람 명단"에서 회장이 추가·역할 변경·빼기를 합니다(회장이 최소 한 명은 남아야 합니다). 처음 회장 한 명을 넣을 때나 화면을 쓸 수 없을 때만 아래 명령을 씁니다. 이메일은 소문자로 적습니다.
 
 ```sh
 # 추가
 npx wrangler d1 execute kicks-finance --remote --command "INSERT INTO people (email, name, role, added_at) VALUES ('name@example.com', '이름', 'treasurer', datetime('now'))"
 # 역할 변경
 npx wrangler d1 execute kicks-finance --remote --command "UPDATE people SET role = 'staff' WHERE email = 'name@example.com'"
-# 운영진 교체: 바로 접근이 막힙니다. 기록에 남은 이름은 그대로입니다.
+# 명단에서 빼기 (로그인 권한은 바뀌지 않습니다). 기록에 남은 이름은 그대로입니다.
 npx wrangler d1 execute kicks-finance --remote --command "UPDATE people SET disabled_at = datetime('now') WHERE email = 'name@example.com'"
 ```
 
-Access 정책의 이메일 목록과 `people` 명단은 따로 있습니다. 새 운영진은 회장이 개별로 확인한 뒤 두 곳 모두에 추가하고, 운영진이 바뀌면 두 곳 모두에서 뺍니다. 한쪽에만 있으면 로그인이 안 되거나, 로그인은 되는데 아무것도 볼 수 없습니다.
+이 명단은 로그인 권한을 주거나 막지 않습니다. 회계 로그인 권한은 모집 관리의 운영진 화면에서 회장이 역할을 주고 회수합니다.
 
 ## 백업
 
