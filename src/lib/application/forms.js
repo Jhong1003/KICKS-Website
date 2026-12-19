@@ -480,8 +480,8 @@ export const PRIVACY = Object.freeze({
 			ko: ["작업 기록", "지원서를 처리한 작업 기록(누가 언제 어떤 작업을 했는지)은 식별 번호로만 남으며, 이름·연락처·답변 내용은 포함하지 않습니다."],
 		},
 		{
-			en: ["Staff sign-in", "Staff sign in through Cloudflare Access, and staff sign-in email addresses are kept in Cloudflare's access logs."],
-			ko: ["운영진 로그인", "운영진 로그인에는 Cloudflare Access를 사용하며, 운영진의 로그인 이메일이 Cloudflare의 접속 기록에 남습니다."],
+			en: ["Staff sign-in", "Staff sign in with their Google account. The site's privacy policy says what we keep for that."],
+			ko: ["운영진 로그인", "운영진은 구글 계정으로 로그인합니다. 이때 보관하는 정보는 사이트의 개인정보처리방침에 적혀 있습니다."],
 		},
 		{
 			en: ["Questions", `To check, correct, withdraw or delete your application, email ${CLUB_EMAIL}.`],
