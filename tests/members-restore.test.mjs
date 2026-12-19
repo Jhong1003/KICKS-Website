@@ -210,7 +210,7 @@ test("restore: applied to an older copy, as batches or as SQL files run one by o
 
 		const b = restored(dir, backup, "files");
 		const sql = renderSqlFiles(lists, { by: mid("h"), at: "2027-11-22T00:00:00.000Z", newWriteId: ids() });
-		assert.deepEqual(sql.map((f) => f.name.split("-").slice(1, 3).join("-")), ["1-members", "2-records", "3-applications"]);
+		assert.deepEqual(sql.map((f) => f.name.split("-").slice(1, 3).join("-")), ["1-members", "2-records", "3-applications", "4-joins"]);
 		runFiles(b, sql);
 		assert.deepEqual((await checkRestored(b, lists)).problems, []);
 		assert.deepEqual(state(b), state(a), "files and batches end the same");
@@ -298,7 +298,7 @@ test("restore: records removed and then the whole application deleted: records r
 		assert.equal(original.length, 1, "the live database keeps the row after the application went");
 
 		const sql = renderSqlFiles(lists, { by: mid("h"), at: "2027-11-22T00:00:00.000Z", newWriteId: fresh("d")() });
-		assert.deepEqual(sql.map((f) => f.name.split("-").slice(1, 3).join("-")), ["2-records", "3-applications"]);
+		assert.deepEqual(sql.map((f) => f.name.split("-").slice(1, 3).join("-")), ["2-records", "3-applications", "4-joins"]);
 		const b = restored(dir, backup, "files");
 		runFiles(b, sql);
 		assert.deepEqual(state(b).record_deletions, original, "back with the original when and who");
@@ -450,7 +450,7 @@ test("command line: writes outside the repository only, never over a file; rehea
 		assert.equal(tool("sql", listsPath, join(dir, "sql")).status, 1, "--by is required");
 		const sq = tool("sql", listsPath, join(dir, "sql"), "--by", mid("h"));
 		assert.equal(sq.status, 0, sq.stderr);
-		assert.deepEqual(readdirSync(join(dir, "sql")).length, 3);
+		assert.deepEqual(readdirSync(join(dir, "sql")).length, 4);
 		assert.equal(statSync(join(dir, "sql")).mode & 0o777, 0o700, "a folder only its owner can read");
 		assert.equal(tool("sql", listsPath, join(dir, "sql"), "--by", mid("h")).status, 1, "never into a folder that exists");
 		mkdirSync(join(dir, "empty"));

@@ -468,15 +468,15 @@ name → waiting → the president approves; before approval there is no member,
   is told never depends on the name or on who is registered), `listRequests` (time, the player whose
   name is exactly the same, flags to look at), `approveRequest`, `approveRequests` (at most 10 a
   call, one batch each, only unflagged ones or a name that is nobody's yet, linked to a player
-  later), `rejectRequest`, `linkPlayer`, `unlinkPlayer`. President only (`members.join.manage`),
+  later), `rejectRequest`, `linkPlayer`, `unlinkPlayer` (by `link_id`, the link the screen showed). President only (`members.join.manage`),
   checked again inside each batch. A request makes a new member or gives an account to one with
-  no role, task, lead or live address: never staff. The staff sign-in must be tried first for an
+  no role, task, lead or live address: never staff, nor the recovery operator. The staff sign-in must be tried first for an
   address on the staff list, or the request waits as `address_taken`. Audit rows never carry a
   player id.
 - A purge deletes the player links (history too) and anything waiting under that account or address:
-  a trigger, and again in `memberStatements` after a restore. Any request still waiting in a restored
-  copy may have been refused since: run `DELETE FROM join_requests; DELETE FROM join_tickets;` on it
-  (people ask again). A copy from before 0010 needs the migrations applied before the lists.
+  a trigger, and again in `memberStatements` after a restore. The last restore file clears every
+  waiting request and ticket of the copy (one may have been refused since; people ask again), and
+  `check`, run right after, fails while any is left. A copy from before 0010 needs the migrations applied before the lists.
 - Tests: `node --test tests/members-join.test.mjs`.
 
 ### Staff sign-in with Google (own sign-in, step 1)

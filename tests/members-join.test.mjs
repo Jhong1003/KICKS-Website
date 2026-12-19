@@ -13,7 +13,7 @@ import {
 import { createMember, grantRole, assign, setTerm, removeEmail, purgeMember, reapplyEntry } from "../src/lib/members/writes.js";
 import { openSession, readSession, sha256hex, randomToken, rows } from "../src/lib/members/login.js";
 import { ACTIONS, decide, loadActorById } from "../src/lib/members/authz.js";
-import { exportLists, reapplyLists, checkRestored } from "../src/lib/members/restore.js";
+import { exportLists, reapplyLists, renderSqlFiles, checkRestored } from "../src/lib/members/restore.js";
 
 const MIGRATIONS = new URL("../migrations-members/", import.meta.url);
 const files = readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql")).sort();
@@ -70,6 +70,10 @@ const count = (db, table, where = "1", ...p) => Number(db.raw.prepare(`SELECT CO
 const dump = (db) => JSON.stringify(db.raw.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name <> 'sqlite_sequence' ORDER BY name").all()
 	.map(({ name }) => [name, db.raw.prepare(`SELECT * FROM "${name}"`).all()]));
 
+/** Takes back the member's live link, as a screen showing it would. */
+const unlink = (db, memberId, c = ctx()) => unlinkPlayer(db, { memberId,
+	linkId: db.raw.prepare("SELECT link_id FROM member_players WHERE member_id = ? AND unlinked_at IS NULL").get(memberId)?.link_id ?? 999 }, c);
+
 /** Signs in with a made-up Google account and asks to join. Returns the request id. */
 async function ask(db, who, name, { email = mail(who), now = NOW } = {}) {
 	const s = await startJoin(db, { sub: `sub-${who}`, email, season: S, now });
@@ -82,9 +86,9 @@ async function join(db, who, name, playerId = null) {
 	assert.equal(r.status, "approved", r.status);
 	return r.memberId;
 }
-async function signIn(db, who, now = NOW) {
+async function signIn(db, who, { now = NOW, authoritative = false } = {}) {
 	const raw = randomToken();
-	const r = await openSession(db, { sub: `sub-${who}`, email: mail(who), authoritative: false, season: S, sessionHash: await sha256hex(raw), now, writeId: wid() });
+	const r = await openSession(db, { sub: `sub-${who}`, email: mail(who), authoritative, season: S, sessionHash: await sha256hex(raw), now, writeId: wid() });
 	return { ...r, raw };
 }
 
@@ -141,6 +145,19 @@ test("a request nobody settled goes after 30 days, and the list is limited", asy
 	const s = await startJoin(db, { sub: "sub-b", email: mail("b"), season: S, now: late });
 	assert.deepEqual(await submitJoin(db, { ticket: s.ticket, name: "라마바", now: late }), { status: "full" });
 	assert.equal(count(db, "join_tickets", "sub = 'sub-b'"), 1, "the ticket stays good");
+});
+
+test("two tabs: a ticket asked for while a request goes in is not left behind, nor any after a refusal", async () => {
+	const db = await setup();
+	const me = { sub: "sub-a", email: mail("a"), season: S, now: NOW };
+	const s = await startJoin(db, me);
+	db.before = async () => { assert.equal((await submitJoin(db, { ticket: s.ticket, name: "가나다", now: NOW })).status, "pending"); };
+	assert.deepEqual(await startJoin(db, me), { state: "pending" });
+	assert.equal(count(db, "join_tickets"), 0);
+	const id = db.raw.prepare("SELECT request_id FROM join_requests").get().request_id;
+	db.raw.prepare("INSERT INTO join_tickets VALUES (?, 'sub-a', ?, '2027-01-20T01:30:00Z')").run("a".repeat(64), mail("a"));
+	assert.deepEqual(await rejectRequest(db, { requestId: id }, ctx()), { status: "rejected" });
+	assert.equal(count(db, "join_tickets") + count(db, "join_requests"), 0);
 });
 
 test("the list: time, candidate by exact name, and what to look at", async () => {
@@ -228,7 +245,7 @@ test("only a usable president: checked inside every batch", async () => {
 	const a = await ask(db, "a", "라마바");
 	const acts = [
 		(c) => approveRequest(db, { requestId: a, playerId: "P002" }, c), (c) => rejectRequest(db, { requestId: a }, c),
-		(c) => linkPlayer(db, { memberId: mid("mm"), playerId: "P003" }, c), (c) => unlinkPlayer(db, { memberId: member, playerId: "P001" }, c),
+		(c) => linkPlayer(db, { memberId: mid("mm"), playerId: "P003" }, c), (c) => unlink(db, member, c),
 	];
 	const before = dump(db);
 	for (const act of acts) {
@@ -256,7 +273,7 @@ test("something changes between the look and the batch: nothing is written", asy
 		assert.deepEqual(await approveRequest(db, { requestId: a, playerId: "P001" }, ctx()), { status: "stale" });
 		assert.equal(dump(db), after);
 		assert.ok(count(db, "members") - members <= 1);
-		await unlinkPlayer(db, { memberId: mid("mm"), playerId: "P001" }, ctx());
+		await unlink(db, mid("mm"));
 	}
 });
 
@@ -289,6 +306,16 @@ test("several at once: another request with the same name arriving meanwhile sto
 	assert.equal(count(db, "members"), 3);
 });
 
+test("several at once: a same-name request that has run out stops nobody", async () => {
+	const db = await setup();
+	const a = await ask(db, "a", "가나다");
+	const old = new Date(NOW - REQUEST_DAYS * DAY).toISOString();
+	const batch = db.batch;
+	let calls = 0;
+	db.batch = async (list) => { if (++calls === 2) db.raw.prepare("INSERT INTO join_requests VALUES (?, 'sub-x', 'x@example.test', '가나다', ?)").run("e".repeat(32), old.slice(0, 19) + "Z"); return batch(list); };
+	assert.equal((await approveRequests(db, [{ requestId: a, playerId: "P001" }], ctx()))[0].status, "approved");
+});
+
 test("several at once: a database error on one is that one's answer", async () => {
 	const db = await setup();
 	const a = await ask(db, "a", "가나다"), b = await ask(db, "b", "라마바");
@@ -316,6 +343,18 @@ test("a request never reaches a member with a role, a task, a lead or an account
 	await db.run(assign({ memberId: plain, season: S, kind: "contact", scope: "player", by: mid("h"), at: AT, writeId: wid() }));
 	assert.deepEqual(await to(plain), { status: "has_role" });
 	db.raw.prepare("UPDATE assignments SET revoked_at = ?, revoked_by = 'setup' WHERE member_id = ?").run(AT, plain);
+	const lead = () => db.raw.prepare("INSERT INTO selection_leads (member_id, season, track, assigned_at, assigned_by, write_id) VALUES (?, ?, 'player', ?, 'setup', ?)").run(plain, S, AT, wid());
+	const noLead = () => db.raw.prepare("UPDATE selection_leads SET revoked_at = ?, revoked_by = 'setup' WHERE revoked_at IS NULL").run(AT);
+	lead();
+	assert.deepEqual(await to(plain), { status: "has_role" });
+	noLead();
+	db.before = async () => { lead(); };
+	assert.deepEqual(await to(plain), { status: "stale" });
+	noLead();
+	// The recovery operator holds no role that shows it.
+	db.raw.prepare("INSERT INTO recovery_state (id, initialized_at, operator_member) VALUES (1, ?, ?)").run(AT, plain);
+	assert.deepEqual(await to(plain), { status: "has_role" });
+	db.raw.exec("DROP TRIGGER recovery_state_no_delete; DELETE FROM recovery_state");
 	// A role given between the look and the batch stops it too.
 	db.before = () => db.run(grantRole({ memberId: plain, season: S, role: "H", by: mid("h"), at: AT, writeId: wid() }));
 	assert.deepEqual(await to(plain), { status: "stale" });
@@ -344,14 +383,20 @@ test("an account once approved for the wrong person can be approved again as som
 	const db = await setup();
 	const wrong = await join(db, "a", "가나다", "P001");
 	const s = await signIn(db, "a");
-	await unlinkPlayer(db, { memberId: wrong, playerId: "P001" }, ctx());
+	await unlink(db, wrong);
 	await db.run(removeEmail({ memberId: wrong, email: mail("a"), season: S, by: mid("h"), at: AT, writeId: wid() }));
 	assert.equal(await readSession(db, s.raw, NOW), null);
+	assert.equal((await signIn(db, "a", { authoritative: true })).error, "not_staff");
 	const right = await join(db, "a", "라마바", "P002");
 	assert.notEqual(right, wrong);
 	assert.equal(await readSession(db, s.raw, NOW), null, "the session from before doesn't come back");
-	assert.equal((await signIn(db, "a")).memberId, right);
+	for (const authoritative of [false, true]) assert.equal((await signIn(db, "a", { authoritative })).memberId, right);
 	await join(db, "b", "가나다", "P001");
+	// That address later belongs to another member: the old account can't follow it there.
+	await db.run(removeEmail({ memberId: right, email: mail("a"), season: S, by: mid("h"), at: AT, writeId: wid() }));
+	await db.run(createMember({ memberId: mid("other"), displayName: "Other", email: mail("a"), season: S, by: mid("h"), at: AT, writeId: wid() }));
+	for (const authoritative of [false, true]) assert.ok((await signIn(db, "a", { authoritative })).error);
+	assert.equal(count(db, "login_identities", "member_id = ?", mid("other")), 0);
 });
 
 test("links: one live link each way, staff included, taken back as shown and kept as history", async () => {
@@ -365,14 +410,19 @@ test("links: one live link each way, staff included, taken back as shown and kep
 	assert.deepEqual(await linkPlayer(db, { memberId: mid("mm"), playerId: "P001" }, ctx()), { status: "player_linked" });
 	assert.deepEqual(await linkPlayer(db, { memberId: mid("mm"), playerId: "P999" }, ctx()), { status: "unknown_player" });
 	assert.deepEqual(await linkPlayer(db, { memberId: mid("none"), playerId: "P002" }, ctx()), { status: "not_found" });
-	assert.deepEqual(await unlinkPlayer(db, { memberId: id, playerId: "P002" }, ctx()), { status: "not_linked" });
+	const linkId = db.raw.prepare("SELECT link_id FROM member_players").get().link_id;
+	assert.deepEqual(await unlinkPlayer(db, { memberId: mid("mm"), linkId }, ctx()), { status: "not_linked" });
+	for (const bad of [0, "1", null, 1.5]) assert.deepEqual(await unlinkPlayer(db, { memberId: id, linkId: bad }, ctx()), { status: "invalid" });
 	assert.equal(dump(db), before);
 	assert.throws(() => db.raw.prepare("INSERT INTO member_players (member_id, player_id, linked_at, linked_by, write_id) VALUES (?, 'P001', ?, 'x', 'w')").run(mid("mm"), AT), /UNIQUE/);
 	assert.throws(() => db.raw.prepare("INSERT INTO member_players (member_id, player_id, linked_at, linked_by, write_id) VALUES (?, 'P1x2', ?, 'x', 'w')").run(mid("mm"), AT), /CHECK/);
-	assert.deepEqual(await unlinkPlayer(db, pair, ctx()), { status: "unlinked" });
-	assert.deepEqual(await unlinkPlayer(db, pair, ctx()), { status: "not_linked" });
+	assert.deepEqual(await unlinkPlayer(db, { memberId: id, linkId }, ctx()), { status: "unlinked" });
+	// The same pair linked again: an old tab still showing the first link undoes nothing.
+	assert.deepEqual(await linkPlayer(db, pair, ctx()), { status: "linked" });
+	assert.deepEqual(await unlinkPlayer(db, { memberId: id, linkId }, ctx()), { status: "not_linked" });
+	assert.deepEqual(await unlink(db, id), { status: "unlinked" });
 	assert.deepEqual(await linkPlayer(db, { memberId: mid("mm"), playerId: "P001" }, ctx()), { status: "linked" });
-	assert.equal(count(db, "member_players", "player_id = 'P001'"), 2);
+	assert.equal(count(db, "member_players", "player_id = 'P001'"), 3);
 	assert.equal(count(db, "op_guards"), 0);
 });
 
@@ -381,15 +431,17 @@ test("purge removes the links, history included, and anything still waiting; als
 	/** A member with a link, an old link, and a request under their address from another account. */
 	const person = async (db) => {
 		const id = await join(db, "a", "가나다", "P001");
-		await unlinkPlayer(db, { memberId: id, playerId: "P001" }, ctx());
+		await unlink(db, id);
 		await linkPlayer(db, { memberId: id, playerId: "P002" }, ctx());
 		await ask(db, "a2", "가나다", { email: mail("a") });
 		await ask(db, "b", "Test Kim");
+		await startJoin(db, { sub: "sub-c", email: mail("c"), season: S, now: NOW });
 		return id;
 	};
-	const gone = (db, id) => {
+	const gone = (db, id, restored = false) => {
 		assert.equal(count(db, "member_players", "member_id = ?", id) + count(db, "login_identities", "member_id = ?", id), 0);
-		assert.deepEqual(db.raw.prepare("SELECT name FROM join_requests").all().map((r) => r.name), ["Test Kim"], "others keep theirs");
+		assert.deepEqual(db.raw.prepare("SELECT name FROM join_requests").all().map((r) => r.name), restored ? [] : ["Test Kim"],
+			"others keep theirs, but after a restore nothing waits: it may have been refused since");
 		assert.deepEqual(db.raw.prepare("PRAGMA foreign_key_check").all(), []);
 	};
 	const live = await setup(), id = await person(live);
@@ -407,11 +459,19 @@ test("purge removes the links, history included, and anything still waiting; als
 		return db;
 	};
 	const copy = await older();
-	assert.ok((await checkRestored(copy, lists)).problems.includes("memberPlayersLeft"));
+	for (const p of ["memberPlayersLeft", "joinRowsLeft"]) assert.ok((await checkRestored(copy, lists)).problems.includes(p), p);
 	await reapplyLists(copy, lists, { by: mid("h"), newWriteId: wid });
-	gone(copy, id);
+	gone(copy, id, true);
+	assert.equal(count(copy, "join_tickets"), 0);
 	assert.deepEqual((await checkRestored(copy, lists)).problems, []);
 	const other = await older();
 	await other.run(reapplyEntry(entry, { by: mid("h"), at: AT, writeId: wid() }));
 	gone(other, id);
+	// The same through the SQL files, run one statement after another as wrangler would.
+	const byFile = await older();
+	const made = renderSqlFiles(lists, { by: mid("h"), at: AT, newWriteId: wid });
+	assert.match(made.at(-1).name, /-4-joins-clear\.sql$/);
+	for (const f of made) byFile.raw.exec(f.sql);
+	gone(byFile, id, true);
+	assert.deepEqual((await checkRestored(byFile, lists)).problems, []);
 });

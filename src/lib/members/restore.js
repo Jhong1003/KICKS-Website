@@ -139,6 +139,12 @@ export function memberStatements(m, { by, at, writeId: w }) {
 	];
 }
 
+/**
+ * The last step after the lists: every join request and ticket of the copy goes (0010). One
+ * may have been refused since the copy was made, and no list says which; people ask again.
+ */
+const JOIN_CLEAR = [{ sql: "DELETE FROM join_requests", params: [] }, { sql: "DELETE FROM join_tickets", params: [] }];
+
 /** A stand-in for D1 that records each prepared statement as { sql, params }. */
 const RECORDER = { prepare: (sql) => ({ bind: (...params) => ({ sql, params }) }) };
 
@@ -169,6 +175,7 @@ export async function reapplyLists(db, lists, { by, at = new Date().toISOString(
 		// A write-id claim alone is not a change.
 		if (results.some((r, i) => !e.statements[i].sql.startsWith("INSERT INTO write_claims") && (r.meta?.changes ?? 0) > 0)) counts[e.list]++;
 	}
+	await db.batch(JOIN_CLEAR.map(({ sql, params }) => db.prepare(sql).bind(...params)));
 	return counts;
 }
 
@@ -209,15 +216,20 @@ export function renderStatement({ sql, params }) {
 /**
  * The lists as SQL files for the president to run with wrangler, one per entry, named so
  * that sorting them gives the order to run them in. Returns [{ name, sql }]. No file
- * contains anything but ids, times, codes and the statements.
+ * contains anything but ids, times, codes and the statements. The last file is JOIN_CLEAR.
  */
 export function renderSqlFiles(lists, { by, at, newWriteId }) {
 	const entries = entryStatements(lists, { by, at, newWriteId });
 	const step = { members: 1, records: 2, applications: 3 };
-	return entries.map((e, i) => ({
+	const files = entries.map((e, i) => ({
 		name: `${String(i + 1).padStart(5, "0")}-${step[e.list]}-${e.list}-${e.id}.sql`,
 		sql: `-- KICKS members restore: ${e.list} ${e.id}. To retry, render the lists again and run the new files.\n${e.statements.map(renderStatement).join("\n")}\n`,
 	}));
+	files.push({
+		name: `${String(files.length + 1).padStart(5, "0")}-4-joins-clear.sql`,
+		sql: `-- KICKS members restore: join requests and tickets of the copy are cleared; people ask again.\n${JOIN_CLEAR.map(renderStatement).join("\n")}\n`,
+	});
+	return files;
 }
 
 /**
@@ -238,7 +250,7 @@ export async function checkRestored(db, lists, { season } = {}) {
 		membersNotPurged: 0, memberAddressesLeft: 0, memberReasonsLeft: 0, memberRolesLeft: 0, memberTasksLeft: 0, memberPlayersLeft: 0,
 		membersNotInLedger: 0, ledgerDiffers: 0, memberAuditMissing: 0,
 		applicationsLeft: 0, applicationRowsLeft: 0, applicationsNotInLedger: 0,
-		recordsLeft: 0, recordsNotInLedger: 0, recordLedgerMissing: 0, recordLedgerDiffers: 0, recordAuditMissing: 0, orphanRows: 0,
+		recordsLeft: 0, recordsNotInLedger: 0, recordLedgerMissing: 0, recordLedgerDiffers: 0, recordAuditMissing: 0, orphanRows: 0, joinRowsLeft: 0,
 	};
 	for (const m of l.members) {
 		const id = m.subject_id;
@@ -286,6 +298,8 @@ export async function checkRestored(db, lists, { season } = {}) {
 	// Scores and corrections whose evaluation is gone (the rows that point at nothing).
 	counts.orphanRows = await n(`SELECT (SELECT COUNT(*) FROM evaluation_scores WHERE evaluation_id NOT IN (SELECT evaluation_id FROM evaluations))
 		+ (SELECT COUNT(*) FROM evaluation_corrections WHERE evaluation_id NOT IN (SELECT evaluation_id FROM evaluations)) AS n`);
+	// Right after a restore nothing may wait here (JOIN_CLEAR).
+	counts.joinRowsLeft = await n("SELECT (SELECT COUNT(*) FROM join_requests) + (SELECT COUNT(*) FROM join_tickets) AS n");
 	const presidents = season === undefined ? null
 		: await n(`SELECT COUNT(*) AS n FROM members pm WHERE ${usableH("= pm.member_id", "?1")}`, season);
 	const problems = Object.entries(counts).filter(([, v]) => v !== 0).map(([k]) => k);

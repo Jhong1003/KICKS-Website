@@ -72,13 +72,18 @@ export async function startJoin(db, { sub, email, season, now = Date.now() }) {
 	const known = await first(db, `SELECT (SELECT t.status FROM member_terms t JOIN login_identities i ON i.member_id = t.member_id
 		WHERE i.sub = ?1 AND t.season = ?2) AS term WHERE ${liveAccount("?1")}`, sub, season);
 	if (known) return { state: known.term === "active" ? "member" : "season_pending" };
-	if (await first(db, "SELECT 1 AS x FROM join_requests WHERE sub = ?1 AND requested_at > ?2", sub, requestCutoff(now))) return { state: "pending" };
+	const waiting = () => first(db, "SELECT 1 AS x FROM join_requests WHERE sub = ?1 AND requested_at > ?2", sub, requestCutoff(now));
+	if (await waiting()) return { state: "pending" };
 	const ticket = randomToken();
 	await run(db, [
 		["DELETE FROM join_tickets WHERE sub = ?1 OR expires_at <= ?2", [sub, iso(now)]],
-		["INSERT INTO join_tickets (ticket_hash, sub, email, expires_at) VALUES (?1, ?2, ?3, ?4)",
-			[await sha256hex(ticket), sub, address, iso(now + TICKET_MINUTES * 60_000)]],
+		// Not while a request waits or the account is known by now (another tab got there first):
+		// no ticket is left behind to ask again with once that request is refused.
+		[`INSERT INTO join_tickets (ticket_hash, sub, email, expires_at) SELECT ?1, ?2, ?3, ?4
+		  WHERE NOT EXISTS (SELECT 1 FROM join_requests WHERE sub = ?2 AND requested_at > ?5) AND NOT ${liveAccount("?2")}`,
+			[await sha256hex(ticket), sub, address, iso(now + TICKET_MINUTES * 60_000), requestCutoff(now)]],
 	]);
+	if (await waiting()) return { state: "pending" };
 	return { state: "name", ticket };
 }
 
@@ -164,9 +169,11 @@ const claim = (w, at) => ["INSERT INTO write_claims (write_id, at) VALUES (?1, ?
 const audit = (w, at, by, action, type, id) =>
 	["INSERT INTO audit_log (at, actor, action, target_type, target_id, write_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6)", [at, by, action, type, id, w]];
 
-// SQL: member `m` has a role, a task or a track lead in semester `season` or a later one.
+// SQL: member `m` has a role, a task or a track lead in semester `season` or a later one, or
+// is the recovery operator, whose right is in no role.
 const hasRights = (m, season) => `(${["role_grants", "assignments", "selection_leads"].map((t) =>
-	`EXISTS (SELECT 1 FROM ${t} WHERE member_id = ${m} AND revoked_at IS NULL AND ${seasonOrderSql("season")} >= ${seasonOrderSql(season)})`).join(" OR ")})`;
+	`EXISTS (SELECT 1 FROM ${t} WHERE member_id = ${m} AND revoked_at IS NULL AND ${seasonOrderSql("season")} >= ${seasonOrderSql(season)})`).join(" OR ")}
+	OR EXISTS (SELECT 1 FROM recovery_state WHERE operator_member = ${m}))`;
 const hasAddress = (m) => `EXISTS (SELECT 1 FROM member_emails WHERE member_id = ${m} AND removed_at IS NULL)`;
 
 /** How a request was settled before: { status: "approved", memberId }, "rejected", or null. */
@@ -214,7 +221,7 @@ export async function approveRequest(db, { requestId, playerId = null, memberId 
 		g.check("request", `EXISTS (SELECT 1 FROM join_requests WHERE request_id = ?2 AND requested_at > ?3) AND NOT ${liveAccount("?4")}`, [requestId, cutoff, r.sub]),
 		g.check("address", "NOT EXISTS (SELECT 1 FROM member_emails WHERE email = ?2 AND removed_at IS NULL)", [r.email]),
 		// In a list approved together, a name that another request has by now needs a look.
-		...(alone ? [g.check("only_one", "NOT EXISTS (SELECT 1 FROM join_requests WHERE name = ?2 AND request_id <> ?3)", [r.name, requestId])] : []),
+		...(alone ? [g.check("only_one", "NOT EXISTS (SELECT 1 FROM join_requests WHERE name = ?2 AND request_id <> ?3 AND requested_at > ?4)", [r.name, requestId, cutoff])] : []),
 	];
 	const id = memberId ?? newMemberId();
 	if (memberId) {
@@ -303,6 +310,7 @@ export async function rejectRequest(db, { requestId }, ctx) {
 		await run(db, [...g.open,
 			g.check("request", "EXISTS (SELECT 1 FROM join_requests WHERE request_id = ?2)", [requestId]),
 			claim(w, at),
+			["DELETE FROM join_tickets WHERE sub IN (SELECT sub FROM join_requests WHERE request_id = ?1)", [requestId]],
 			["DELETE FROM join_requests WHERE request_id = ?1", [requestId]],
 			audit(w, at, actor.memberId, "join.reject", "join_request", requestId),
 			g.close]);
@@ -344,22 +352,25 @@ export async function linkPlayer(db, { memberId, playerId }, ctx) {
 	return { status: "linked" };
 }
 
-/** Take a link back, exactly the pair the screen showed: it stops counting at once. */
-export async function unlinkPlayer(db, { memberId, playerId }, ctx) {
+/**
+ * Take a link back: exactly the link the screen showed (`linkId`, member_players.link_id), so
+ * an old tab never undoes the same pair linked again since. It stops counting at once.
+ */
+export async function unlinkPlayer(db, { linkId, memberId }, ctx) {
 	const { actor, season, now = Date.now() } = ctx;
-	if (!is(SEASON_RE, season) || !is(MEMBER_RE, memberId) || !is(PLAYER_RE, playerId)) return { status: "invalid" };
-	const live = "SELECT 1 AS x FROM member_players WHERE member_id = ?1 AND player_id = ?2 AND unlinked_at IS NULL";
-	if (!(await first(db, live, memberId, playerId))) return { status: "not_linked" };
+	if (!is(SEASON_RE, season) || !Number.isSafeInteger(linkId) || linkId < 1 || !is(MEMBER_RE, memberId)) return { status: "invalid" };
+	const live = "SELECT 1 AS x FROM member_players WHERE link_id = ?1 AND member_id = ?2 AND unlinked_at IS NULL";
+	if (!(await first(db, live, linkId, memberId))) return { status: "not_linked" };
 	const at = iso(now), w = newWriteId(), g = guards(ctx);
 	try {
 		await run(db, [...g.open,
-			g.check("link", "EXISTS (SELECT 1 FROM member_players WHERE member_id = ?2 AND player_id = ?3 AND unlinked_at IS NULL)", [memberId, playerId]),
+			g.check("link", "EXISTS (SELECT 1 FROM member_players WHERE link_id = ?2 AND member_id = ?3 AND unlinked_at IS NULL)", [linkId, memberId]),
 			claim(w, at),
-			["UPDATE member_players SET unlinked_at = ?3, unlinked_by = ?4, write_id = ?5 WHERE member_id = ?1 AND player_id = ?2 AND unlinked_at IS NULL",
-				[memberId, playerId, at, actor.memberId, w]],
+			["UPDATE member_players SET unlinked_at = ?3, unlinked_by = ?4, write_id = ?5 WHERE link_id = ?1 AND member_id = ?2 AND unlinked_at IS NULL",
+				[linkId, memberId, at, actor.memberId, w]],
 			audit(w, at, actor.memberId, "player.unlink", "member", memberId), g.close]);
 	} catch (e) {
-		if (STALE.test(String(e?.message ?? ""))) return { status: (await first(db, live, memberId, playerId)) ? "stale" : "not_linked" };
+		if (STALE.test(String(e?.message ?? ""))) return { status: (await first(db, live, linkId, memberId)) ? "stale" : "not_linked" };
 		throw e;
 	}
 	return { status: "unlinked" };
