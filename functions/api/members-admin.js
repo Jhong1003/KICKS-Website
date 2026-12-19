@@ -5,6 +5,15 @@
 //   GET  /api/members/admin/operations   the operations so far (ids and codes only)
 //   GET  /api/members/admin/audit        the audit log (readAudit in audit.js)
 //   POST /api/members/admin/op           { opId, kind, … }  one operation, one batch
+//   GET  /api/members/admin/members      the 회원 tab: waiting requests, members, the league's players
+//   POST /api/members/admin/join/approve       { requestId, playerId }   one request (playerId null = link later)
+//   POST /api/members/admin/join/approve-list  { items: [{ requestId, playerId }] }  at most BULK_MAX
+//   POST /api/members/admin/join/reject        { requestId }
+//   POST /api/members/admin/player/link        { memberId, playerId, lastLink }
+//   POST /api/members/admin/player/unlink      { linkId, memberId }
+//   POST /api/members/admin/terms              { season, items: [{ memberId, rev, to }] }  this or the next semester
+//        (src/lib/members/join.js; `members.join.manage`. The players come from the league
+//        database (LEAGUE_DB), read only; without it these routes answer 503.)
 //   POST /api/members/admin/signin-check  {}  a usable president signing in through this
 //                                        app while recovery is needed (what "resume" on
 //                                        the recovery path waits for); grants nothing
@@ -44,6 +53,7 @@ import { loadAdminActor, rowsOf } from "../../src/lib/application/admin.js";
 import { decide } from "../../src/lib/members/authz.js";
 import { readAudit } from "../../src/lib/members/audit.js";
 import { SEASON_RE, nextSeason, readStaff, readOperations, runOp } from "../../src/lib/members/ops.js";
+import { approveRequest, approveRequests, leaguePlayers, linkPlayer, listRequests, readMembers, rejectRequest, setTerms, unlinkPlayer } from "../../src/lib/members/join.js";
 import { recoveryNeeded, recordSignin } from "../../src/lib/members/recovery.js";
 
 const HEADERS = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
@@ -66,6 +76,23 @@ const OUTCOME = {
 	not_staff: [422, "not_staff"], no_application: [422, "no_application"], records_deleted: [409, "records_deleted"],
 };
 
+/** HTTP answer for each join.js status that did nothing; the others are the wanted outcome. */
+const JOIN_REFUSED = {
+	invalid: [400, "bad_request"], gone: [404, "gone"], not_found: [404, "not_found"], unknown_player: [422, "unknown_player"],
+	already_member: [409, "already_member"], address_taken: [409, "address_taken"], player_linked: [409, "player_linked"],
+	member_linked: [409, "member_linked"], stale: [409, "stale"],
+};
+/** The 회원 tab's POST routes: the keys each takes, and what it runs. */
+const JOIN_POST = {
+	"join/approve": [["requestId", "playerId"], approveRequest],
+	"join/approve-list": [["items"], async (db, body, ctx) => ({ results: await approveRequests(db, body.items, ctx) })],
+	"join/reject": [["requestId"], rejectRequest],
+	"player/link": [["memberId", "playerId", "lastLink"], linkPlayer],
+	"player/unlink": [["linkId", "memberId"], unlinkPlayer],
+	terms: [["season", "items"], async (db, body, ctx) => ({
+		results: [ctx.season, nextSeason(ctx.season)].includes(body.season) ? await setTerms(db, body, ctx) : null })],
+};
+
 const staffAccess = (request, env) => accessEmail(request, { ...env, ACCESS_AUD: env?.STAFF_ACCESS_AUD }, null);
 const recruitAccess = (request, env) => accessEmail(request, { ...env, ACCESS_AUD: env?.RECRUIT_ACCESS_AUD }, null);
 
@@ -78,11 +105,12 @@ export async function handleWhoami(request, env, deps = {}) {
 	return email ? json({ ok: true, email }) : refuse(401, "signed_out");
 }
 
-/** Routes /api/members/admin/*. deps: { signedInEmail?(request, env), roleSeason? }. */
+/** Routes /api/members/admin/*. deps: { signedInEmail?(request, env), roleSeason?, players? (the local Worker's made-up list) }. */
 export async function handleMembersAdmin(request, env, deps = {}) {
 	const url = new URL(request.url);
 	const route = url.pathname.startsWith(PREFIX) ? url.pathname.slice(PREFIX.length) : null;
-	const routes = { me: ["GET"], staff: ["GET"], operations: ["GET"], audit: ["GET"], op: ["POST"], "signin-check": ["POST"] };
+	const routes = { me: ["GET"], staff: ["GET"], operations: ["GET"], audit: ["GET"], op: ["POST"], "signin-check": ["POST"],
+		members: ["GET"], ...Object.fromEntries(Object.keys(JOIN_POST).map((r) => [r, ["POST"]])) };
 	if (route === "login") {
 		if (request.method !== "GET") return refuse(405, "method");
 		return new Response(LOGIN_NOTE, { headers: { ...HEADERS, "Content-Type": "text/plain; charset=utf-8" } });
@@ -119,7 +147,8 @@ export async function handleMembersAdmin(request, env, deps = {}) {
 			return refuse(503, "unavailable");
 		}
 		if (!sameMember(who, actor)) return refuse(401, "signed_out");
-		const d = decide(actor, "members.ops");
+		const joining = route === "members" || Object.hasOwn(JOIN_POST, route);
+		const d = decide(actor, joining ? "members.join.manage" : "members.ops");
 		if (!d.allow) return refuse(STATUS_FOR[d.status] ?? 403, d.status === "lookup_failed" ? "unavailable" : "no_permission");
 
 		if (route === "signin-check") {
@@ -127,6 +156,20 @@ export async function handleMembersAdmin(request, env, deps = {}) {
 			return json({ ok: true, recorded: await recordSignin(db, actor.memberId, email, current) });
 		}
 
+		if (joining) {
+			const players = deps.players ?? await leaguePlayers(env.LEAGUE_DB);
+			if (route === "members") {
+				const seasons = [current, nextSeason(current)];
+				const [requests, list] = await Promise.all([listRequests(db, { players }), readMembers(db, { seasons, players })]);
+				return json({ ok: true, seasons, requests, ...list, players });
+			}
+			const [keys, act] = JOIN_POST[route];
+			if (Object.keys(body).some((k) => !keys.includes(k))) return refuse(400, "bad_request");
+			const result = await act(db, body, { actor, actorEmail: email, season: current, players });
+			if (result.results === null) return refuse(400, "bad_request");
+			const no = JOIN_REFUSED[result.status];
+			return no ? refuse(no[0], no[1]) : json({ ok: true, ...result });
+		}
 		if (route === "me") return json({ ok: true, memberId: actor.memberId, current, next: nextSeason(current) });
 		if (route === "staff") return json({ ok: true, ...(await readStaff(db, current)) });
 		if (route === "operations") return json({ ok: true, operations: await readOperations(db, url.searchParams.get("limit") ?? 50) });

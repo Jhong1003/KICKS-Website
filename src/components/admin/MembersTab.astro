@@ -1,0 +1,421 @@
+---
+// The president's 회원 tab on the recruiting admin page: requests to join, members, their
+// player links and their activity per semester (/api/members/admin/members, join/*,
+// player/*, terms; src/lib/members/join.js). Shown only when the recruiting page says this
+// person is a president; the server decides again on every request. Text set as text,
+// nothing kept in the browser. Every action can be sent again: the server answers a repeat
+// from the first result. Times are Chicago's, wherever the page is opened.
+---
+
+<section data-pane="members" id="mt-root" hidden>
+	<div class="ra-recover" id="mt-login" hidden>
+		<p>로그인이 만료되었습니다. 새 탭에서 로그인한 뒤 돌아와 '다시 불러오기'를 눌러 주세요.</p>
+		<a href="/staff/" target="_blank" rel="noopener">운영진 로그인 열기 (새 탭)</a>
+		<button type="button" id="mt-retry">다시 불러오기</button>
+	</div>
+	<p class="ra-msg" id="mt-msg" role="status"></p>
+
+	<div id="mt-views" hidden>
+	<div class="mt-switch" role="group" aria-label="볼 목록">
+		<button type="button" id="mt-req-title" aria-pressed="true">승인 대기</button>
+		<button type="button" id="mt-mem-title" aria-pressed="false">회원</button>
+	</div>
+
+	<div id="mt-req-view">
+	<p class="ra-note">선수는 요청한 이름이 선수 기록의 이름과 똑같을 때만 자동으로 골라집니다. 이름만 비교한 것이라 본인인지는 직접 판단해 주세요.</p>
+	<div class="mt-filter" id="mt-filter">
+		<label class="mt-day">날짜<select id="mt-day"></select></label>
+		<label>시작<input type="time" id="mt-from" /></label>
+		<label>끝<input type="time" id="mt-to" /></label>
+	</div>
+	<label class="ra-check" id="mt-all-box"><input type="checkbox" id="mt-all" />보이는 요청 모두 선택</label>
+	<div id="mt-requests"></div>
+	<div class="mt-bar" id="mt-bar">
+		<button type="button" class="k-btn" id="mt-approve">선택한 요청 승인</button>
+		<span class="ra-note" id="mt-picked"></span>
+	</div>
+
+	</div>
+
+	<div id="mt-mem-view" hidden>
+	<div class="mt-filter">
+		<label>학기<select id="mt-season"></select></label>
+		<label>보기<select id="mt-show">
+			<option value="">전체</option>
+			<option value="nolink">선수 연결 없음</option>
+			<option value="unchecked">이 학기 활동 확인 전</option>
+			<option value="active">이 학기 활동</option>
+			<option value="inactive">이 학기 비활동</option>
+		</select></label>
+		<label class="mt-find">이름 찾기<input type="text" id="mt-find" autocomplete="off" /></label>
+	</div>
+	<label class="ra-check" id="mt-mall-box"><input type="checkbox" id="mt-mall" />활동 확인 전인 회원 모두 선택</label>
+	<div id="mt-members"></div>
+	<div class="mt-bar" id="mt-mbar">
+		<button type="button" class="k-btn" id="mt-activate">선택한 회원을 활동으로</button>
+	</div>
+	</div>
+	</div>
+</section>
+
+<script is:inline>
+	(() => {
+	  const API = "/api/members/admin/";
+	  const PART = 8; // BULK_MAX in src/lib/members/join.js
+	  const FLAG = {
+	    no_player: "같은 이름의 선수 없음",
+	    several_players: "같은 이름의 선수가 여러 명",
+	    same_name: "같은 이름의 요청이 또 있음",
+	    player_linked: "이미 다른 회원과 연결된 선수",
+	    address_taken: "이미 등록된 이메일이라 승인할 수 없음"
+	  };
+	  const TEXT = {
+	    signed_out: "로그인이 필요합니다.",
+	    no_permission: "회장만 할 수 있습니다.",
+	    bad_request: "입력이 올바르지 않습니다.",
+	    gone: "이미 없어진 요청입니다.",
+	    not_found: "찾을 수 없는 회원입니다.",
+	    unknown_player: "선수 명단에 없는 선수입니다.",
+	    already_member: "이미 회원인 계정입니다.",
+	    address_taken: "이미 등록된 이메일이라 승인할 수 없습니다.",
+	    player_linked: "이미 다른 회원과 연결된 선수입니다. 그 연결을 먼저 풀어 주세요.",
+	    member_linked: "이미 다른 선수와 연결된 회원입니다. 그 연결을 먼저 풀어 주세요.",
+	    needs_look: "확인할 점이 있어 따로 승인해야 합니다.",
+	    has_role: "이 학기에 역할이나 업무가 있어 운영진 탭에서 바꿔야 합니다.",
+	    stale: "그사이 다른 곳에서 바뀌어 저장하지 않았습니다. 최신 상태를 확인하고 다시 해 주세요.",
+	    recovery_needed: "회장 복구가 필요한 상태라 지금은 쓸 수 없습니다.",
+	    unavailable: "서버에 연결하지 못했습니다. 다시 눌러도 두 번 처리되지 않습니다."
+	  };
+	  const $ = (id) => document.getElementById(id);
+	  function el(tag, props = {}, ...kids) {
+	    const node = document.createElement(tag);
+	    for (const [k, v] of Object.entries(props)) {
+	      if (k === "text") node.textContent = v;
+	      else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+	      else if (k in node) node[k] = v;
+	      else node.setAttribute(k, v);
+	    }
+	    for (const kid of kids) if (kid) node.append(kid);
+	    return node;
+	  }
+	  const textOf = (code) => TEXT[code] ?? `오류가 났습니다 (${code}).`;
+	  const say = (text) => { $("mt-msg").textContent = text; };
+	  async function call(path, body) {
+	    const init = body === void 0 ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-Kicks-Members-Admin": "1" }, body: JSON.stringify(body) };
+	    try {
+	      const res = await fetch(API + path, { ...init, credentials: "same-origin", cache: "no-store", redirect: "manual" });
+	      const answer = await res.json();
+	      if (answer.code === "signed_out") $("mt-login").hidden = false;
+	      if (["signed_out", "no_permission", "recovery_needed"].includes(answer.code)) wipe();
+	      return answer;
+	    } catch {
+	      return { ok: false, code: "unavailable" };
+	    }
+	  }
+
+	  let data = null, busy = false, seq = 0;
+	  // What the president changed by hand: requests ticked or not, members ticked.
+	  const ticked = new Map(), chosen = new Set();
+	  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+	  const dayName = new Intl.DateTimeFormat("ko-KR", { timeZone: "UTC", month: "long", day: "numeric", weekday: "short" });
+	  function local(iso) {
+	    const p = Object.fromEntries(parts.formatToParts(new Date(iso)).map((x) => [x.type, x.value]));
+	    return { day: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
+	  }
+	  const dayLabel = (day) => dayName.format(new Date(`${day}T12:00:00Z`));
+
+	  /** No right to see this any more: names and addresses go from the screen at once. */
+	  function wipe() {
+	    seq++;
+	    data = null;
+	    ticked.clear();
+	    chosen.clear();
+	    $("mt-views").hidden = true;
+	    for (const id of ["mt-requests", "mt-members", "mt-day", "mt-season"]) $(id).replaceChildren();
+	    for (const id of ["mt-find", "mt-from", "mt-to", "mt-show"]) $(id).value = "";
+	    $("mt-req-title").textContent = "승인 대기";
+	    $("mt-mem-title").textContent = "회원";
+	  }
+
+	  async function load() {
+	    const mine = ++seq;
+	    if (!data) say("불러오는 중…");
+	    const r = await call("members");
+	    if (!r.ok) return say(textOf(r.code)), false;
+	    if (mine !== seq) return false;
+	    if (!data) say("");
+	    $("mt-login").hidden = true;
+	    data = r;
+	    data.linkedBy = new Map(r.members.filter((m) => m.link).map((m) => [m.link.playerId, m.name]));
+	    for (const q of r.requests) Object.assign(q, local(q.requestedAt));
+	    const term = $("mt-season"), before = term.value;
+	    term.replaceChildren(...r.seasons.map((s, i) => el("option", { value: s, text: `${s} (${i ? "다음 학기" : "이번 학기"})` })));
+	    if (before && !r.seasons.includes(before)) chosen.clear();
+	    term.value = r.seasons.includes(before) ? before : r.seasons[0];
+	    $("mt-views").hidden = false;
+	    drawDays();
+	    drawRequests();
+	    drawMembers();
+	    return true;
+	  }
+
+	  /** Runs one action at a time, then shows the newest state and says how it went. */
+	  async function act(work) {
+	    if (busy) return;
+	    busy = true;
+	    $("mt-root").inert = true;
+	    let text;
+	    try { text = await work(); } finally { busy = false; $("mt-root").inert = false; }
+	    const fresh = await load();
+	    if (fresh || data) say(fresh ? text : `${text} 목록을 새로 불러오지 못했습니다.`);
+	  }
+	  const single = (path, body, done) => act(async () => {
+	    const r = await call(path, body);
+	    return r.ok ? done(r) : textOf(r.code);
+	  });
+	  /** Sends a long list in parts; stops at the first part that gets no clear answer, which may still have been saved. */
+	  async function inParts(items, send, good, name) {
+	    let done = 0, unclear = 0, unsent = 0;
+	    const problems = [];
+	    for (let i = 0; i < items.length; i += PART) {
+	      say(`처리 중… ${i}/${items.length}`);
+	      const r = await send(items.slice(i, i + PART));
+	      if (!r.ok) {
+	        // No clear answer: this part may have been saved. A clear refusal: it was not.
+	        const left = items.length - i, part = r.code === "unavailable" ? Math.min(PART, left) : 0;
+	        unclear += part;
+	        unsent = left - part;
+	        problems.push(textOf(r.code));
+	        break;
+	      }
+	      for (const x of r.results) {
+	        if (x.status === good) done++;
+	        else if (x.status === "unavailable") unclear++;
+	        else problems.push(`${name(x)}: ${x.status === "rejected" ? "이미 거절된 요청입니다." : textOf(x.status)}`);
+	      }
+	    }
+	    return [`${items.length}명 중 ${done}명을 처리했습니다.`,
+	      unclear && `${unclear}명은 처리됐는지 확인하지 못했으니 아래 목록에서 확인해 주세요.`,
+	      unsent && `${unsent}명은 처리하지 않았습니다.`, ...problems].filter(Boolean).join(" ");
+	  }
+	  /** A button that acts on its second press. */
+	  function twice(label, again, run) {
+	    let armed = false;
+	    const b = el("button", { type: "button", class: "ra-small-btn", text: label, onclick: () => {
+	      if (!armed) {
+	        armed = true; b.textContent = again;
+	        setTimeout(() => { armed = false; b.textContent = label; }, 5000);
+	        return;
+	      }
+	      run();
+	    } });
+	    return b;
+	  }
+	  function playerSelect(value, none) {
+	    const free = data.players.filter((p) => p.playerId === value || !data.linkedBy.has(p.playerId))
+	      .sort((a, b) => (a.status === "inactive") - (b.status === "inactive") || a.name.localeCompare(b.name, "ko"));
+	    const label = (p) => [p.name, data.players.some((o) => o !== p && o.name === p.name) && p.playerId, p.status === "inactive" && "(떠난 선수)"].filter(Boolean).join(" ");
+	    return el("select", { "aria-label": "연결할 선수" }, el("option", { value: "", text: none }),
+	      ...free.map((p) => el("option", { value: p.playerId, selected: p.playerId === value, text: label(p) })));
+	  }
+
+	  // ---- Requests ----
+	  function drawDays() {
+	    const pick = $("mt-day"), before = pick.value;
+	    const days = Map.groupBy(data.requests, (r) => r.day);
+	    pick.replaceChildren(el("option", { value: "", text: `전체 (${data.requests.length}건)` }),
+	      ...[...days].reverse().map(([day, list]) => el("option", { value: day, text: `${dayLabel(day)} (${list.length}건)` })));
+	    pick.value = days.has(before) ? before : "";
+	    if (pick.value !== before) $("mt-from").value = $("mt-to").value = "";
+	  }
+	  const canTick = (r) => r.ready || r.flags.join() === "no_player";
+	  const isTicked = (r) => canTick(r) && (ticked.get(r.requestId) ?? r.ready);
+	  const shown = () => data.requests.filter((r) => {
+	    const day = $("mt-day").value, from = $("mt-from").value, to = $("mt-to").value;
+	    return (!day || r.day === day) && (!from || r.time >= from) && (!to || r.time <= to);
+	  });
+	  function countRequests() {
+	    const can = shown().filter(canTick), on = can.filter(isTicked);
+	    $("mt-all").checked = can.length > 0 && on.length === can.length;
+	    $("mt-all").indeterminate = on.length > 0 && on.length < can.length;
+	    $("mt-approve").disabled = !on.length;
+	    $("mt-approve").textContent = on.length ? `선택한 ${on.length}명 승인` : "선택한 요청 승인";
+	    const later = on.filter((r) => !r.playerId).length;
+	    $("mt-picked").textContent = later ? `${later}명은 선수 연결 없이 승인` : "";
+	  }
+	  function requestRow(r) {
+	    const blocked = r.flags.includes("address_taken");
+	    const suggested = r.flags.includes("player_linked") ? "" : r.playerId ?? "";
+	    const player = playerSelect(suggested, "선수 연결 없이 (나중에 연결)");
+	    const one = el("button", { type: "button", class: "ra-small-btn", text: "이 요청만 승인", onclick: () => single("join/approve", { requestId: r.requestId, playerId: player.value || null },
+	      (x) => x.status === "approved" ? `${r.name} 님을 승인했습니다.` : `${r.name}: 이미 거절된 요청입니다.`) });
+	    const no = twice("거절", "한 번 더 누르면 거절", () => single("join/reject", { requestId: r.requestId },
+	      (x) => x.status === "rejected" ? `${r.name} 님의 요청을 거절했습니다. 요청은 다시 보낼 수 있습니다.` : `${r.name}: 이미 승인된 요청입니다.`));
+	    const box = canTick(r) ? el("input", { type: "checkbox", checked: isTicked(r), "aria-label": `${r.name} 선택`, onchange: (e) => {
+	      ticked.set(r.requestId, e.target.checked);
+	      // Approved together = with the matched player, so the choice below goes back to it.
+	      if (e.target.checked) player.value = suggested;
+	      countRequests();
+	    } }) : null;
+	    player.addEventListener("change", () => {
+	      if (!box || player.value === suggested) return;
+	      box.checked = false;
+	      ticked.set(r.requestId, false);
+	      countRequests();
+	    });
+	    const tools = el("div", { class: "mt-tools" }, !blocked && player, !blocked && one, no);
+	    const flags = r.flags.map((f) => f === "player_linked" ? `${FLAG[f]} (${data.linkedBy.get(r.playerId) ?? "확인 필요"})` : FLAG[f]);
+	    return el("div", { class: "mt-row", "data-request": r.name },
+	      el("span", { class: "mt-tick" }, box),
+	      el("div", { class: "mt-main" },
+	        el("p", { class: "mt-name" }, el("strong", { text: r.name }), el("span", { class: "ra-note", text: `${dayLabel(r.day)} ${r.time}` })),
+	        el("p", { class: "ra-note mt-mail", text: r.email }),
+	        flags.length ? el("p", { class: canTick(r) ? "ra-note" : "ra-flag", text: flags.join(" · ") }) : el("p", { class: "mt-ok", text: "선수 기록과 이름 일치" }),
+	        box ? el("details", {}, el("summary", { text: "따로 처리" }), tools) : tools));
+	  }
+	  function drawRequests() {
+	    const list = shown(), any = data.requests.length > 0;
+	    $("mt-req-title").textContent = `승인 대기 ${data.requests.length}건`;
+	    $("mt-filter").hidden = !any;
+	    $("mt-all-box").hidden = $("mt-bar").hidden = !list.some(canTick);
+	    $("mt-requests").replaceChildren(...(list.length ? list.map(requestRow) : [el("p", { class: "ra-note", text: any ? "이 시간에는 요청이 없습니다." : "기다리는 요청이 없습니다." })]));
+	    countRequests();
+	  }
+	  $("mt-day").addEventListener("change", () => {
+	    const list = data.requests.filter((r) => r.day === $("mt-day").value);
+	    $("mt-from").value = list.length ? list[0].time : "";
+	    $("mt-to").value = list.length ? list.at(-1).time : "";
+	    drawRequests();
+	  });
+	  for (const id of ["mt-from", "mt-to"]) $(id).addEventListener("change", drawRequests);
+	  $("mt-all").addEventListener("change", (e) => {
+	    for (const r of shown().filter(canTick)) ticked.set(r.requestId, e.target.checked);
+	    drawRequests();
+	  });
+	  $("mt-approve").addEventListener("click", () => {
+	    const list = shown().filter(isTicked), names = new Map(list.map((r) => [r.requestId, r.name]));
+	    if (list.length) act(() => inParts(list.map((r) => ({ requestId: r.requestId, playerId: r.playerId })),
+	      (items) => call("join/approve-list", { items }), "approved", (x) => names.get(x.requestId)));
+	  });
+
+	  // ---- Members ----
+	  const semester = () => $("mt-season").value;
+	  const term = (m) => m.seasons[semester()];
+	  const canChoose = (m) => term(m).term === null && !term(m).staff;
+	  function shownMembers() {
+	    const show = $("mt-show").value, find = $("mt-find").value.normalize("NFC").trim().toLowerCase();
+	    return data.members.filter((m) => (!find || m.name.toLowerCase().includes(find) || (m.link?.name ?? "").toLowerCase().includes(find))
+	      && (show === "" || (show === "nolink" ? !m.link : show === "unchecked" ? term(m).term === null : term(m).term === show)));
+	  }
+	  function countMembers() {
+	    const can = shownMembers().filter(canChoose), on = can.filter((m) => chosen.has(m.memberId));
+	    $("mt-mall").checked = can.length > 0 && on.length === can.length;
+	    $("mt-mall").indeterminate = on.length > 0 && on.length < can.length;
+	    $("mt-activate").disabled = !on.length;
+	    $("mt-activate").textContent = on.length ? `선택한 ${on.length}명을 ${semester()} 활동으로` : `선택한 회원을 ${semester()} 활동으로`;
+	  }
+	  function memberRow(m) {
+	    const t = term(m), season = semester();
+	    const tools = el("div", { class: "mt-tools" });
+	    if (m.link) {
+	      tools.append(twice("선수 연결 해제", "한 번 더 누르면 해제", () => single("player/unlink", { linkId: m.link.linkId, memberId: m.memberId },
+	        (r) => r.status === "unlinked" ? `${m.name} 님의 선수 연결을 풀었습니다.` : `${m.name}: 그 연결은 이미 풀렸거나 새로 바뀌었습니다. 지금 상태를 확인해 주세요.`)));
+	    } else {
+	      const same = data.players.filter((p) => p.name === m.name && p.status !== "inactive");
+	      const player = playerSelect(same.length === 1 && !data.linkedBy.has(same[0].playerId) ? same[0].playerId : "", "선수 고르기");
+	      tools.append(player, el("button", { type: "button", class: "ra-small-btn", text: "연결", onclick: () => {
+	        if (!player.value) return say("연결할 선수를 골라 주세요.");
+	        single("player/link", { memberId: m.memberId, playerId: player.value, lastLink: data.lastLink }, () => `${m.name} 님을 선수와 연결했습니다.`);
+	      } }));
+	    }
+	    if (!t.staff) {
+	      const to = t.term === "active" ? "inactive" : "active";
+	      const run = () => single("terms", { season, items: [{ memberId: m.memberId, rev: t.rev, to }] },
+	        (r) => r.results[0].status === "saved" ? `${m.name} 님의 ${season} 활동 상태를 바꿨습니다.` : textOf(r.results[0].status));
+	      const label = `${season} ${to === "active" ? "활동" : "비활동"}으로`;
+	      tools.append(to === "active" ? el("button", { type: "button", class: "ra-small-btn", text: label, onclick: run }) : twice(label, "한 번 더 누르면 비활동", run));
+	    }
+	    const state = t.term === "active" ? "활동" : t.term === "inactive" ? "비활동" : "활동 확인 전";
+	    return el("div", { class: "mt-row", "data-member": m.name },
+	      el("span", { class: "mt-tick" }, canChoose(m) && el("input", { type: "checkbox", checked: chosen.has(m.memberId), "aria-label": `${m.name} 선택`,
+	        onchange: (e) => { chosen[e.target.checked ? "add" : "delete"](m.memberId); countMembers(); } })),
+	      el("div", { class: "mt-main" },
+	        el("p", { class: "mt-name" }, el("strong", { text: m.name }), el("span", { class: "ra-note", text: [state, t.staff && "운영진"].filter(Boolean).join(" · ") })),
+	        el("p", { class: "ra-note mt-mail", text: m.emails.join(", ") || "로그인 이메일 없음" }),
+	        el("p", { class: m.link ? "mt-ok" : "ra-note", text: m.link ? `선수 연결: ${m.link.name ?? "선수 명단에 없는 선수"}` : "선수 연결 없음" }),
+	        el("details", {}, el("summary", { text: "바꾸기" }), tools)));
+	  }
+	  function drawMembers() {
+	    const list = shownMembers();
+	    $("mt-mem-title").textContent = `회원 ${data.members.length}명`;
+	    $("mt-mall-box").hidden = $("mt-mbar").hidden = !list.some(canChoose);
+	    $("mt-members").classList.toggle("mt-plain", !list.some(canChoose));
+	    $("mt-members").replaceChildren(...(list.length ? list.map(memberRow) : [el("p", { class: "ra-note", text: "해당하는 회원이 없습니다." })]));
+	    countMembers();
+	  }
+	  $("mt-season").addEventListener("change", () => { chosen.clear(); drawMembers(); });
+	  $("mt-show").addEventListener("change", drawMembers);
+	  $("mt-find").addEventListener("input", drawMembers);
+	  $("mt-mall").addEventListener("change", (e) => {
+	    for (const m of shownMembers().filter(canChoose)) chosen[e.target.checked ? "add" : "delete"](m.memberId);
+	    drawMembers();
+	  });
+	  $("mt-activate").addEventListener("click", () => {
+	    const list = shownMembers().filter((m) => canChoose(m) && chosen.has(m.memberId)), names = new Map(list.map((m) => [m.memberId, m.name])), season = semester();
+	    if (list.length) act(() => inParts(list.map((m) => ({ memberId: m.memberId, rev: null, to: "active" })),
+	      (items) => call("terms", { season, items }), "saved", (x) => names.get(x.memberId)));
+	  });
+
+	  for (const [id, view] of [["mt-req-title", "mt-req-view"], ["mt-mem-title", "mt-mem-view"]]) {
+	    $(id).addEventListener("click", () => {
+	      for (const [b, v] of [["mt-req-title", "mt-req-view"], ["mt-mem-title", "mt-mem-view"]]) {
+	        $(b).setAttribute("aria-pressed", String(b === id));
+	        $(v).hidden = v !== view;
+	      }
+	    });
+	  }
+	  $("mt-retry").addEventListener("click", load);
+	  $("ra-tab-members").addEventListener("click", () => { if (!busy) load(); });
+	  document.addEventListener("ra-signed-in", (e) => {
+	    const h = e.detail.roles.includes("H");
+	    $("ra-tab-members").hidden = !h;
+	    if (!h) { wipe(); say(""); }
+	  });
+	})();
+</script>
+
+<style is:inline>
+	.mt-switch { display: flex; gap: 8px; margin: 4px 0 12px; }
+	.mt-switch button { min-height: 44px; padding: 0 16px; border: 1px solid var(--k-line); background: #fff; font: inherit; font-weight: 600; color: var(--k-ink); cursor: pointer; }
+	.mt-switch button[aria-pressed="true"] { border-color: var(--k-olive); background: var(--k-olive); color: #fff; }
+	/* Stays in sight under the tabs: the buttons that answer here can be far down the list. */
+	.ra #mt-msg { position: sticky; top: 46px; z-index: 4; margin: 0; padding: 8px 0; background: #fff; font-weight: 600; }
+	.ra #mt-msg:empty { padding: 0; min-height: 0; }
+	.mt-plain .mt-row { grid-template-columns: 1fr; }
+	.mt-plain .mt-tick { display: none; }
+	.mt-filter { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin: 10px 0; }
+	.mt-filter label { display: grid; gap: 4px; font-weight: 600; font-size: 0.9rem; }
+	.ra .mt-filter select, .ra .mt-filter input { width: 100%; min-width: 0; font-weight: 400; }
+	.ra input[type="time"] { min-height: 40px; padding: 6px 8px; border: 1px solid var(--k-line); border-radius: 0; background: #fff; font: inherit; color: var(--k-ink); }
+	.mt-row { display: grid; grid-template-columns: 24px 1fr; gap: 10px; padding: 12px 0; border-top: 1px solid var(--k-line); }
+	.mt-row p { margin: 0; }
+	.mt-tick input { width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--k-olive); }
+	.mt-main { display: grid; gap: 3px; min-width: 0; }
+	.mt-name { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+	.mt-name .ra-note { white-space: nowrap; }
+	.mt-mail { overflow-wrap: anywhere; }
+	.mt-ok { color: var(--k-olive); font-size: 0.85rem; font-weight: 600; }
+	.mt-row .ra-flag { font-size: 0.85rem; }
+	.mt-row summary { width: fit-content; padding: 4px 0; font-size: 0.85rem; cursor: pointer; }
+	.mt-tools { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 0; }
+	.mt-tools .ra-small-btn, .ra .mt-tools select { min-height: 40px; }
+	.mt-tools select { flex: 1 1 200px; max-width: 300px; }
+	.mt-bar { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 10px 0; border-top: 1px solid var(--k-line); background: #fff; }
+	.ra #mt-root .ra-check input { accent-color: var(--k-olive); }
+	@media (max-width: 560px) {
+		.ra #mt-msg { top: 62px; }
+		.mt-filter { grid-template-columns: 1fr 1fr; }
+		.mt-day, .mt-find { grid-column: 1 / -1; }
+	}
+	.mt-bar .k-btn:disabled { opacity: 0.45; cursor: default; }
+</style>

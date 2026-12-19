@@ -7,11 +7,13 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
 import {
-	startJoin, submitJoin, listRequests, approveRequest, approveRequests, rejectRequest, linkPlayer, unlinkPlayer, cleanName,
+	leaguePlayers, readMembers, setTerms, startJoin, submitJoin, listRequests, approveRequest, approveRequests, rejectRequest, linkPlayer, unlinkPlayer, cleanName,
 	BULK_MAX, MAX_PENDING, REQUEST_DAYS, TICKET_MINUTES,
 } from "../src/lib/members/join.js";
 import { createMember, grantRole, assign, setTerm, removeEmail, purgeMember, reapplyEntry } from "../src/lib/members/writes.js";
 import { openSession, readSession, sha256hex, randomToken, rows } from "../src/lib/members/login.js";
+import { handleMembersAdmin } from "../functions/api/members-admin.js";
+import { readStaff } from "../src/lib/members/ops.js";
 import { ACTIONS, decide, loadActorById } from "../src/lib/members/authz.js";
 import { exportLists, reapplyLists, renderSqlFiles, checkRestored } from "../src/lib/members/restore.js";
 
@@ -81,6 +83,8 @@ async function ask(db, who, name, { email = mail(who), now = NOW } = {}) {
 	assert.deepEqual(await submitJoin(db, { ticket: s.ticket, name, now }), { status: "pending" });
 	return db.raw.prepare("SELECT request_id FROM join_requests WHERE sub = ?").get(`sub-${who}`).request_id;
 }
+/** Links as a fresh screen would (the newest link it knows of). */
+const link = (db, o, c = ctx()) => linkPlayer(db, { lastLink: Number(db.raw.prepare("SELECT coalesce(max(link_id), 0) AS n FROM member_players").get().n), ...o }, c);
 async function join(db, who, name, playerId = null) {
 	const r = await approveRequest(db, { requestId: await ask(db, who, name), playerId }, ctx());
 	assert.equal(r.status, "approved", r.status);
@@ -259,7 +263,7 @@ test("only a usable president: checked inside every batch", async () => {
 	const a = await ask(db, "a", "라마바");
 	const acts = [
 		(c) => approveRequest(db, { requestId: a, playerId: "P002" }, c), (c) => rejectRequest(db, { requestId: a }, c),
-		(c) => linkPlayer(db, { memberId: mid("mm"), playerId: "P003" }, c), (c) => unlink(db, member, c),
+		(c) => link(db, { memberId: mid("mm"), playerId: "P003" }, c), (c) => unlink(db, member, c),
 	];
 	const before = dump(db);
 	for (const act of acts) {
@@ -277,7 +281,7 @@ test("something changes between the look and the batch: nothing is written", asy
 	const db = await setup();
 	const a = await ask(db, "a", "가나다");
 	const cases = [
-		() => linkPlayer(db, { memberId: mid("mm"), playerId: "P001" }, ctx()),
+		() => link(db, { memberId: mid("mm"), playerId: "P001" }, ctx()),
 		() => db.run(createMember({ memberId: mid("new"), displayName: "Other", email: mail("a"), season: S, by: "setup", at: AT, writeId: wid() })),
 	];
 	for (const change of cases) {
@@ -417,13 +421,13 @@ test("links: one live link each way, staff included, taken back as shown and kep
 	const db = await setup();
 	const id = await join(db, "a", "신입생");
 	const pair = { memberId: id, playerId: "P001" };
-	assert.deepEqual(await linkPlayer(db, pair, ctx()), { status: "linked" });
+	assert.deepEqual(await link(db, pair), { status: "linked" });
 	const before = dump(db);
-	assert.deepEqual(await linkPlayer(db, pair, ctx()), { status: "linked" });
-	assert.deepEqual(await linkPlayer(db, { memberId: id, playerId: "P002" }, ctx()), { status: "member_linked" });
-	assert.deepEqual(await linkPlayer(db, { memberId: mid("mm"), playerId: "P001" }, ctx()), { status: "player_linked" });
-	assert.deepEqual(await linkPlayer(db, { memberId: mid("mm"), playerId: "P999" }, ctx()), { status: "unknown_player" });
-	assert.deepEqual(await linkPlayer(db, { memberId: mid("none"), playerId: "P002" }, ctx()), { status: "not_found" });
+	assert.deepEqual(await linkPlayer(db, { ...pair, lastLink: 0 }, ctx()), { status: "linked" }, "the same request sent again");
+	assert.deepEqual(await link(db, { memberId: id, playerId: "P002" }, ctx()), { status: "member_linked" });
+	assert.deepEqual(await link(db, { memberId: mid("mm"), playerId: "P001" }, ctx()), { status: "player_linked" });
+	assert.deepEqual(await link(db, { memberId: mid("mm"), playerId: "P999" }, ctx()), { status: "unknown_player" });
+	assert.deepEqual(await link(db, { memberId: mid("none"), playerId: "P002" }, ctx()), { status: "not_found" });
 	const linkId = db.raw.prepare("SELECT link_id FROM member_players").get().link_id;
 	assert.deepEqual(await unlinkPlayer(db, { memberId: mid("mm"), linkId }, ctx()), { status: "not_linked" });
 	for (const bad of [0, "1", null, 1.5]) assert.deepEqual(await unlinkPlayer(db, { memberId: id, linkId: bad }, ctx()), { status: "invalid" });
@@ -432,10 +436,10 @@ test("links: one live link each way, staff included, taken back as shown and kep
 	assert.throws(() => db.raw.prepare("INSERT INTO member_players (member_id, player_id, linked_at, linked_by, write_id) VALUES (?, 'P1x2', ?, 'x', 'w')").run(mid("mm"), AT), /CHECK/);
 	assert.deepEqual(await unlinkPlayer(db, { memberId: id, linkId }, ctx()), { status: "unlinked" });
 	// The same pair linked again: an old tab still showing the first link undoes nothing.
-	assert.deepEqual(await linkPlayer(db, pair, ctx()), { status: "linked" });
+	assert.deepEqual(await link(db, pair), { status: "linked" });
 	assert.deepEqual(await unlinkPlayer(db, { memberId: id, linkId }, ctx()), { status: "not_linked" });
 	assert.deepEqual(await unlink(db, id), { status: "unlinked" });
-	assert.deepEqual(await linkPlayer(db, { memberId: mid("mm"), playerId: "P001" }, ctx()), { status: "linked" });
+	assert.deepEqual(await link(db, { memberId: mid("mm"), playerId: "P001" }, ctx()), { status: "linked" });
 	assert.equal(count(db, "member_players", "player_id = 'P001'"), 3);
 	assert.equal(count(db, "op_guards"), 0);
 });
@@ -446,7 +450,7 @@ test("purge removes the links, history included, and anything still waiting; als
 	const person = async (db) => {
 		const id = await join(db, "a", "가나다", "P001");
 		await unlink(db, id);
-		await linkPlayer(db, { memberId: id, playerId: "P002" }, ctx());
+		await link(db, { memberId: id, playerId: "P002" }, ctx());
 		await ask(db, "a2", "가나다", { email: mail("a") });
 		await ask(db, "b", "Test Kim");
 		await startJoin(db, { sub: "sub-c", email: mail("c"), season: S, now: NOW });
@@ -488,4 +492,154 @@ test("purge removes the links, history included, and anything still waiting; als
 	for (const f of made) byFile.raw.exec(f.sql);
 	gone(byFile, id, true);
 	assert.deepEqual((await checkRestored(byFile, lists)).problems, []);
+});
+
+// ---- Step 2: the president's 회원 tab ----
+
+const NEXT = "FA27";
+const termOf = (db, memberId, season) => db.raw.prepare("SELECT status FROM member_terms WHERE member_id = ? AND season = ?").get(memberId, season)?.status ?? null;
+
+test("members list: terms per semester, the live link with its id, staff marked; the staff tab knows who was ever staff", async () => {
+	const db = await setup();
+	const a = await join(db, "a", "가나다", "P001");
+	const b = await join(db, "b", "신입");
+	const { members: list } = await readMembers(db, { seasons: [S, NEXT], players: PLAYERS });
+	const of = (id) => list.find((m) => m.memberId === id);
+	for (const m of list) for (const x of Object.values(m.seasons)) { assert.equal(x.rev === null, x.term === null); delete x.rev; }
+	assert.deepEqual(of(a).seasons, { [S]: { term: "active", staff: false }, [NEXT]: { term: null, staff: false } });
+	assert.equal(of(a).link.name, "가나다");
+	assert.equal((await unlinkPlayer(db, { linkId: of(a).link.linkId, memberId: a }, ctx())).status, "unlinked");
+	assert.equal(of(b).link, null);
+	assert.deepEqual(of(mid("mm")).seasons[S], { term: "active", staff: true });
+	const staff = Object.fromEntries((await readStaff(db, S)).people.map((p) => [p.memberId, p.staff]));
+	assert.deepEqual([staff[a], staff[b], staff[mid("h")], staff[mid("mm")]], [false, false, true, true]);
+	db.raw.prepare("UPDATE role_grants SET revoked_at = ?, revoked_by = 'x' WHERE member_id = ?").run(AT, mid("mm"));
+	assert.equal((await readStaff(db, S)).people.find((p) => p.memberId === mid("mm")).staff, true, "kept on the staff tab once the role is gone");
+	await db.run(purgeMember({ memberId: b, reasonCode: "request", season: S, by: mid("h"), at: AT, writeId: wid() }));
+	assert.equal((await readMembers(db, { seasons: [S], players: PLAYERS })).members.some((m) => m.memberId === b), false);
+});
+
+test("activity for a semester: several at once, a repeat writes nothing more, never over staff or a newer state", async () => {
+	const db = await setup();
+	const a = await join(db, "a", "가나다", "P001"), b = await join(db, "b", "신입");
+	const set = (items, c = ctx(), season = NEXT) => setTerms(db, { season, items }, c);
+	const rev = (memberId, season = NEXT) => db.raw.prepare("SELECT write_id FROM member_terms WHERE member_id = ? AND season = ?").get(memberId, season)?.write_id ?? null;
+	const on = (memberId) => ({ memberId, rev: null, to: "active" });
+	assert.deepEqual((await set([on(a), on(b), on("M_NOBODY0000000000")])).map((r) => r.status), ["saved", "saved", "not_found"]);
+	assert.equal(termOf(db, a, NEXT), "active");
+	assert.equal(count(db, "audit_log", "action = 'term.active' AND target_id = ?", a), 1);
+	const before = dump(db);
+	assert.deepEqual((await set([on(a), on(b)])).map((r) => r.status), ["saved", "saved"]);
+	assert.equal(dump(db), before, "a repeat changes nothing");
+	const old = rev(a);
+	assert.deepEqual(await set([{ memberId: a, rev: old, to: "inactive" }]), [{ memberId: a, status: "saved" }]);
+	assert.deepEqual(await set([on(a)]), [{ memberId: a, status: "stale" }], "an old screen doesn't undo it");
+	assert.deepEqual(await set([{ memberId: a, rev: rev(a), to: "active" }]), [{ memberId: a, status: "saved" }]);
+	assert.deepEqual(await set([{ memberId: a, rev: old, to: "inactive" }]), [{ memberId: a, status: "stale" }], "nor one from before it went there and back");
+	for (const k of ["h", "mm"]) assert.deepEqual(await set([{ memberId: mid(k), rev: rev(mid(k), S), to: "inactive" }], ctx(), S), [{ memberId: mid(k), status: "has_role" }]);
+	assert.equal(termOf(db, mid("h"), S), "active");
+
+	// A role given between the look and the batch stops it; so does the president losing theirs.
+	db.before = () => { db.raw.prepare("INSERT INTO role_grants (member_id, season, role, granted_at, granted_by, write_id) VALUES (?, ?, 'MM', ?, 'x', ?)").run(b, NEXT, AT, wid()); };
+	const off = [{ memberId: b, rev: rev(b), to: "inactive" }];
+	assert.deepEqual(await set(off), [{ memberId: b, status: "stale" }]);
+	assert.equal(termOf(db, b, NEXT), "active");
+	const c = await join(db, "c", "셋째");
+	db.before = () => { db.raw.prepare("UPDATE role_grants SET revoked_at = ?, revoked_by = 'x' WHERE member_id = ?").run(AT, mid("h")); };
+	assert.deepEqual(await set([on(c)]), [{ memberId: c, status: "stale" }]);
+	assert.equal(termOf(db, c, NEXT), null);
+	assert.equal(count(db, "op_guards"), 0);
+	for (const bad of [[], null, [on(a), on(a)], [{ memberId: a, rev: null, to: "gone" }], [{ memberId: a, to: "active" }], [{ memberId: "x", rev: null, to: "active" }],
+		Array.from({ length: BULK_MAX + 1 }, (_, i) => on(mid(`z${i}`)))]) assert.equal(await set(bad), null);
+});
+
+test("an old screen's link is refused once either side was linked since, even if taken back again", async () => {
+	const db = await setup();
+	const a = await join(db, "a", "신입"), b = await join(db, "b", "둘째");
+	const { lastLink } = await readMembers(db, { seasons: [S], players: PLAYERS });
+	assert.equal((await link(db, { memberId: a, playerId: "P001" })).status, "linked");
+	assert.equal((await unlink(db, a)).status, "unlinked");
+	for (const o of [{ memberId: a, playerId: "P001" }, { memberId: a, playerId: "P002" }, { memberId: b, playerId: "P001" }]) {
+		assert.equal((await linkPlayer(db, { ...o, lastLink }, ctx())).status, "stale");
+	}
+	assert.equal((await linkPlayer(db, { memberId: b, playerId: "P002", lastLink }, ctx())).status, "linked", "others are not held up");
+	assert.equal((await linkPlayer(db, { memberId: a, playerId: "P001" }, ctx())).status, "invalid");
+	assert.equal(count(db, "member_players", "unlinked_at IS NULL"), 1);
+});
+
+test("a full part stays under D1's 50 queries a request, even when every batch fails", async () => {
+	const db = await setup();
+	const items = [];
+	for (let i = 0; i < BULK_MAX; i++) items.push({ requestId: await ask(db, `q${i}`, `이름${i}`, { now: Date.now() }), playerId: null });
+	let queries = 0;
+	const counted = (d, fail) => ({
+		prepare: (sql) => { const wrapS = (s) => ({ bind: (...p) => wrapS(s.bind(...p)), first: () => { queries++; return s.first(); }, all: () => { queries++; return s.all(); }, s }); return wrapS(d.prepare(sql)); },
+		batch: (l) => { queries++; return fail && l.length > 5 ? Promise.reject(new Error("CHECK constraint failed: ok = 1")) : d.batch(l.map((x) => x.s)); },
+	});
+	const league = new DatabaseSync(":memory:");
+	league.exec("CREATE TABLE players (player_id TEXT, name TEXT, status TEXT)");
+	for (const fail of [true, false]) {
+		queries = 0;
+		const env = { MEMBERS_DB: counted(db, fail), LEAGUE_DB: counted(wrap(league)), KICKS_CURRENT_SEASON: S };
+		const res = await handleMembersAdmin(new Request("https://kicksuiuc.com/api/members/admin/join/approve-list", { method: "POST", body: JSON.stringify({ items }),
+			headers: { Origin: "https://kicksuiuc.com", "Content-Type": "application/json", "X-Kicks-Members-Admin": "1" } }), env, { signedInEmail: () => mail("h") });
+		assert.deepEqual([...new Set((await res.json()).results.map((r) => r.status))], [fail ? "stale" : "approved"]);
+		assert.ok(queries <= 46, `${queries} queries`);
+	}
+});
+
+test("the 회원 tab's routes: president only, from the same origin, players read from the league database", async () => {
+	const db = await setup();
+	const member = await join(db, "a", "가나다", "P001");
+	const ORIGIN = "https://kicksuiuc.com";
+	const league = new DatabaseSync(":memory:");
+	league.exec("CREATE TABLE players (player_id TEXT, name TEXT, status TEXT)");
+	for (const p of PLAYERS) league.prepare("INSERT INTO players VALUES (?, ?, ?)").run(p.playerId, p.name, p.status);
+	const env = { MEMBERS_DB: db, LEAGUE_DB: wrap(league), KICKS_CURRENT_SEASON: S };
+	const call = async (as, path, body, { headers = {}, e = env } = {}) => {
+		const init = body === undefined ? { headers } : { method: "POST", body: JSON.stringify(body),
+			headers: { Origin: ORIGIN, "Content-Type": "application/json", "X-Kicks-Members-Admin": "1", ...headers } };
+		const r = await handleMembersAdmin(new Request(`${ORIGIN}/api/members/admin/${path}`, init), e, { signedInEmail: () => as && mail(as) });
+		return [r.status, await r.json()];
+	};
+	const id = (who, name) => ask(db, who, name, { now: Date.now() });
+	const r1 = await id("b", "라마바"), r2 = await id("c", "신입"), r3 = await id("d", "Test Kim"), r4 = await id("e", "다섯째");
+	const posts = { "join/approve": { requestId: r1, playerId: "P002" }, "join/approve-list": { items: [{ requestId: r2, playerId: null }, { requestId: r3, playerId: "P003" }] },
+		"join/reject": { requestId: r4 }, "player/link": { memberId: mid("mm"), playerId: "P004", lastLink: 1 }, "player/unlink": { linkId: 1, memberId: member },
+		terms: { season: NEXT, items: [{ memberId: member, rev: null, to: "active" }] } };
+	const before = dump(db);
+	for (const [as, status] of [["v", 403], ["mm", 403], ["a", 403], ["nobody", 403], [null, 401]]) {
+		assert.equal((await call(as, "members"))[0], status, `${as} members`);
+		for (const [path, body] of Object.entries(posts)) assert.equal((await call(as, path, body))[0], status, `${as} ${path}`);
+	}
+	for (const [path, body] of Object.entries(posts)) {
+		assert.equal((await call("h", path, body, { headers: { Origin: "https://evil.test" } }))[0], 403, path);
+		assert.equal((await call("h", path, body, { headers: { "X-Kicks-Members-Admin": "0" } }))[0], 403, path);
+		assert.equal((await call("h", path, { ...body, extra: 1 }))[0], 400, path);
+		assert.equal((await call("h", path))[0], 405, path);
+		assert.equal((await call("h", path, body, { e: { ...env, LEAGUE_DB: undefined } }))[0], 503, `${path} without the players`);
+	}
+	assert.equal((await call("h", "terms", { ...posts.terms, season: "SP28" }))[0], 400, "only this and the next semester");
+	assert.equal(dump(db), before, "nothing refused wrote anything");
+
+	const [status, screen] = await call("h", "members");
+	assert.equal(status, 200);
+	assert.deepEqual(screen.seasons, [S, NEXT]);
+	assert.deepEqual(screen.requests.map((r) => [r.name, r.playerId, r.ready]), [["라마바", "P002", true], ["신입", null, false], ["Test Kim", "P003", true], ["다섯째", null, false]].sort((x, y) =>
+		screen.requests.findIndex((r) => r.name === x[0]) - screen.requests.findIndex((r) => r.name === y[0])));
+	assert.doesNotMatch(JSON.stringify(screen), /sub-/, "Google's account ids stay on the server");
+	assert.equal((await leaguePlayers(env.LEAGUE_DB)).length, PLAYERS.length);
+
+	assert.equal((await call("h", "join/approve", posts["join/approve"]))[1].status, "approved");
+	assert.equal((await call("h", "join/approve", posts["join/approve"]))[1].status, "approved", "sent again");
+	assert.deepEqual((await call("h", "join/approve-list", posts["join/approve-list"]))[1].results.map((r) => r.status), ["approved", "approved"]);
+	assert.equal((await call("h", "join/reject", posts["join/reject"]))[1].status, "rejected");
+	assert.equal((await call("h", "player/link", posts["player/link"]))[1].status, "linked");
+	assert.deepEqual(await call("h", "player/link", { memberId: mid("v"), playerId: "P004", lastLink: 99 }), [409, { ok: false, code: "player_linked" }]);
+	const [, after] = await call("h", "members");
+	assert.equal((await call("h", "player/unlink", { memberId: member, linkId: after.members.find((m) => m.memberId === member).link.linkId }))[1].status, "unlinked");
+	assert.deepEqual((await call("h", "terms", posts.terms))[1].results, [{ memberId: member, status: "saved" }]);
+	assert.equal(after.requests.length, 0);
+	db.raw.prepare("INSERT INTO recovery_state (id, initialized_at, operator_member, needs_recovery_since) VALUES (1, ?, ?, ?)").run(AT, mid("v"), AT);
+	assert.equal((await call("h", "members"))[1].code, "recovery_needed");
 });

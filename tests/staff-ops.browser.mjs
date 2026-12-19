@@ -181,7 +181,7 @@ try {
 		await off.click();
 		assert.equal(count("member_terms", "status = 'inactive'"), 0, "the first press only arms it");
 		await off.click();
-		await page.waitForFunction(() => /세션도 취소해 주세요/.test(document.getElementById("so-msg").textContent));
+		await page.waitForFunction(() => /다음 요청부터 바로 막힙니다/.test(document.getElementById("so-msg").textContent));
 		const bpId = sql("SELECT member_id FROM members WHERE display_name = 'Browser Person'")[0].member_id;
 		assert.equal(count("role_grants", `member_id = '${bpId}' AND revoked_at IS NULL`), 0);
 		assert.equal(count("assignments", `member_id = '${bpId}' AND revoked_at IS NULL`), 0);
@@ -195,7 +195,7 @@ try {
 		assert.equal(await page.locator("#ra-body").isHidden(), true);
 		await context.close();
 	}
-	ok("the last president can't take their own H away; offboarding (two presses) takes every right, reminds to revoke Access sessions, and the person is shut out");
+	ok("the last president can't take their own H away; offboarding (two presses) takes every right, and the person is shut out");
 
 	// ── Round-1 fixes: semester switch, unreadable answer, next-semester-only person ──
 	{
@@ -234,7 +234,7 @@ try {
 		const card2 = card(page, "Next Only");
 		await card2.locator('button[data-act="offboard"]').click();
 		await card2.locator('button[data-act="offboard"]').click();
-		await page.waitForFunction(() => /세션도 취소해 주세요/.test(document.getElementById("so-msg").textContent));
+		await page.waitForFunction(() => /다음 요청부터 바로 막힙니다/.test(document.getElementById("so-msg").textContent));
 		assert.equal(count("role_grants", "revoked_at IS NULL AND member_id = (SELECT member_id FROM members WHERE display_name = 'Next Only')"), 0);
 		await context.close();
 	}
@@ -249,11 +249,11 @@ try {
 		await btn.click();
 		await btn.click();
 		await page.selectOption("#so-season", { index: 1 });
-		await page.waitForFunction(() => /세션도 취소해 주세요/.test(document.getElementById("so-msg").textContent));
+		await page.waitForFunction(() => /다음 요청부터 바로 막힙니다/.test(document.getElementById("so-msg").textContent));
 		assert.equal(count("member_terms", `member_id = '${id("V")}' AND status = 'inactive'`), 1);
 		await context.close();
 	}
-	ok("an offboard still answered (with the Access reminder) when the semester is switched while it is on its way");
+	ok("an offboard still answered when the semester is switched while it is on its way");
 
 	// ── Staff app sign-in missing or expired ───────────────────────────────────────
 	// Cloudflare Access answers a request without that app's sign-in with a redirect to its
