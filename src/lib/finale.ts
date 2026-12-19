@@ -8,6 +8,7 @@
 // end (isShownInLeague), same as the leaderboard on /league. Nothing
 // here is hand-edited: it all comes from the generated JSON.
 
+import { allSettled } from "./league-banner";
 import leaderboardData from "../data/player_leaderboard.json";
 import leagueTableData from "../data/league_table.json";
 import matchesData from "../data/matches.json";
@@ -46,10 +47,12 @@ interface LeaderboardRow {
 	status: string;
 }
 
-/** Same rule as the pipeline's Champion badge (_champions in update_data.py). */
+/**
+ * Nothing left to play: every fixture has a score or was cancelled, and at least one was
+ * played. Same rule as the pipeline's Champion badge (_finished_leagues in update_data.py).
+ */
 export function isLeagueFinished(leagueId: string): boolean {
-	const matches = (matchesData as MatchRow[]).filter((match) => match.league === leagueId);
-	return matches.length > 0 && matches.every((match) => match.home_score !== null && match.away_score !== null);
+	return allSettled((matchesData as MatchRow[]).filter((match) => match.league === leagueId));
 }
 
 interface MatchWeekRow extends MatchRow {

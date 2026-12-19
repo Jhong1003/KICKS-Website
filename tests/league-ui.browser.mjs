@@ -42,7 +42,7 @@ function expected(league) {
 	const weeks = [...new Set(matches.map((m) => m.week))].sort((a, b) => b - a);
 	return {
 		matches, done, rows, weeks,
-		finished: matches.length > 0 && matches.every((m) => m.home_score !== null && m.away_score !== null),
+		finished: done.length > 0 && matches.every((m) => m.status !== "scheduled"),
 		// Standings order, teams without a row after them.
 		teamIds: [...new Set([...rows.map((r) => r.team_id), ...league.teams.map((t) => t.team_id)])],
 		tableTeams: (rows.length ? rows.map((r) => r.team_id) : league.teams.map((t) => t.team_id)).map(teamName),
@@ -125,7 +125,7 @@ async function checkLeague(context, league, base) {
 		assert.equal(await panel.isVisible(), true);
 		assert.equal(await panel.locator(".match-card").count(), ofWeek.length, `week ${week}: every match`);
 		assert.deepEqual((await panel.locator(".match-score").allTextContents()).map((t) => t.trim()).sort(),
-			ofWeek.map((m) => (m.status === "completed" ? `${m.home_score} – ${m.away_score}` : "vs")).sort(), `week ${week}: scores`);
+			ofWeek.map((m) => (m.status === "completed" ? `${m.home_score} – ${m.away_score}` : m.status === "cancelled" ? "Cancelled취소" : "vs")).sort(), `week ${week}: scores`);
 	}
 	if (want.weeks.length > 1) { // the week stays in the address while tabs change
 		const week = want.weeks.at(-1);
@@ -151,7 +151,7 @@ async function checkLeague(context, league, base) {
 	assert.equal(await sim.locator("[role=alert]").count(), 0, "the title chances can be worked out");
 	const model = JSON.parse(await sim.getAttribute("data-model"));
 	const rules = league.rules;
-	assert.equal(model.remaining.length, rules.weeks * rules.matches_per_week - want.done.length, "matches remaining");
+	assert.equal(model.remaining.length, rules.weeks * rules.matches_per_week - want.matches.filter((m) => m.status !== "scheduled").length, "matches remaining");
 	assert.deepEqual(await sim.locator("[data-team-id]").evaluateAll((els) => els.map((e) => e.dataset.teamId)), want.teamIds, "standings order, never by chance");
 	assert.equal(await sim.locator("form, input").count(), 0);
 	const credits = async () => (await sim.locator("[data-credit]").allInnerTexts()).map((t) => t.trim());

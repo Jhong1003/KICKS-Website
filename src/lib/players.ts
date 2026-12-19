@@ -32,6 +32,8 @@ export interface WeeklyStat {
 	assists: number;
 	/** Own goals that week, never part of goals (read by the career timeline). */
 	own_goals?: number;
+	/** Every match of their team that week was cancelled, so 0 games isn't an absence. */
+	cancelled?: true;
 }
 
 export interface PersonalBestWeek {

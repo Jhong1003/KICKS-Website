@@ -51,7 +51,8 @@ const scored = leagueMatches.filter((m) => m.status === "completed");
 const weekMatches = scored.filter((m) => m.week === week).sort((a, b) => a.match_id.localeCompare(b.match_id));
 if (!weekMatches.length) throw new Error(`${leagueId} week ${week} has no scored matches`);
 
-const isFinal = week === league.rules.weeks && leagueMatches.every((m) => m.status === "completed");
+// The last week played, once nothing is left (a cancelled match counts as never planned).
+const isFinal = leagueMatches.every((m) => m.status !== "scheduled") && week === Math.max(...scored.map((m) => m.week));
 const leagueNo = leagueId.match(/L(\d+)$/)?.[1] ?? leagueId;
 const season = leagueId.split("-")[0];
 const ww = String(week).padStart(2, "0");
@@ -443,7 +444,7 @@ const scoredWeeks = (id) =>
 // The site only gets a week once every fixture in it is scored, so a report
 // is never published halfway through match-night data entry.
 const completeWeeks = (id) =>
-	scoredWeeks(id).filter((w) => matches.filter((m) => m.league === id && m.week === w).every((m) => m.status === "completed"));
+	scoredWeeks(id).filter((w) => matches.filter((m) => m.league === id && m.week === w).every((m) => m.status !== "scheduled"));
 
 // ESM import ignores NODE_PATH, so fall back to require() for a global install.
 async function launch() {

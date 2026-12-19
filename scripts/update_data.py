@@ -185,6 +185,11 @@ def prepare_sheets(sheets: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
     if "minute" not in sheets["goal_events"].columns:
         sheets["goal_events"]["minute"] = pd.NA
 
+    # A cancelled match counts as never planned (the club's rule, 2026-12-19): no result, and a
+    # week or league is finished without it. Only D1 records it; on the Sheet none is.
+    matches = sheets["matches"]
+    matches["cancelled"] = matches["cancelled"].eq(1) if "cancelled" in matches.columns else False
+
     # own_goals is a newer player_stats column (blank/absent means 0) -
     # default it in here, once, so every caller (this script and
     # validate_data.py) can just assume the column exists.
@@ -285,6 +290,7 @@ def resolve_ids(sheets: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
             "Names not found on the players/teams tabs (run validate_data.py for row numbers): "
             + ", ".join(sorted(unknown))
         )
+    stats = with_full_games(stats, matches)
     return {**sheets, "matches": matches, "player_stats": stats, "players": players, "teams": teams}
 
 
@@ -301,6 +307,42 @@ def _match_points(goals_for: float, goals_against: float, league: str, week: int
     if goals_for == goals_against:
         return rules["draw_points"]
     return LOSS_POINTS
+
+
+def is_settled(matches: pd.DataFrame) -> bool:
+    """Nothing left to play: every match has a score or was cancelled."""
+    return bool((matches[["home_score", "away_score"]].notna().all(axis=1) | matches["cancelled"]).all())
+
+
+def with_full_games(player_stats: pd.DataFrame, matches: pd.DataFrame) -> pd.DataFrame:
+    """Add `full_games`: how many games that player's team had that week, GAMES_PER_WEEK less
+    its cancelled ones. Playing them all is a full week attended, and a week with none left
+    (0) isn't a week anyone missed. `games` is cut down to it: the admin page records someone
+    present with all of the week's matches, whatever is cancelled before or after."""
+    off = matches[matches["cancelled"]]
+    sides = pd.concat([off[["league", "week", side]].rename(columns={side: "team_id"}) for side in ("home_team_id", "away_team_id")])
+    cancelled = sides.groupby(["league", "week", "team_id"]).size().to_dict()
+    player_stats = player_stats.copy()
+    player_stats["full_games"] = [
+        max(0, GAMES_PER_WEEK - cancelled.get(key, 0))
+        for key in zip(player_stats["league"], player_stats["week"], player_stats["team_id"])
+    ]
+    if cancelled:
+        over = player_stats["games"] > player_stats["full_games"]
+        player_stats.loc[over, "games"] = player_stats.loc[over, "full_games"]
+    return player_stats
+
+
+def _weeks_attended(rows: pd.DataFrame) -> int:
+    """Full weeks attended, from games: GAMES_PER_WEEK games, or all of a week cut short."""
+    rows = rows[rows["full_games"] > 0]
+    return int((rows["games"] * GAMES_PER_WEEK / rows["full_games"]).sum() / GAMES_PER_WEEK)
+
+
+def _weeks_played(league_stats: pd.DataFrame, rows: pd.DataFrame) -> int:
+    """Weeks the league has played, less the ones this player's team had every match cancelled."""
+    played = set(league_stats.loc[league_stats["full_games"] > 0, "week"])
+    return len(played - set(rows.loc[rows["full_games"] == 0, "week"]))
 
 
 def _team_match_rows(matches: pd.DataFrame) -> pd.DataFrame:
@@ -478,6 +520,8 @@ def build_matches(matches: pd.DataFrame) -> list[dict]:
     """All matches (played and upcoming) in sheet order, with a status flag."""
     matches = matches.copy()
     matches["status"] = np.where(matches["home_score"].notna() & matches["away_score"].notna(), "completed", "scheduled")
+    matches.loc[matches["cancelled"], "status"] = "cancelled"
+    matches = matches.drop(columns=["cancelled"])
     matches["date"] = [_week_date(league, int(week)) for league, week in zip(matches["league"], matches["week"])]
     # Scores come in as float64 (the column holds NaN for upcoming fixtures);
     # cast the played ones to int so completed matches show whole numbers.
@@ -712,13 +756,12 @@ def build_leaderboard(player_stats: pd.DataFrame, players: pd.DataFrame) -> list
 
     records: list[dict] = []
     for league, league_stats in player_stats.groupby("league", sort=False):
-        weeks_played = int(league_stats["week"].nunique())
         league_stats = league_stats.fillna({"games": 0, "goals": 0, "assists": 0})
 
         current_team = league_stats.sort_values("week").groupby("player_id")["team_id"].last()
 
         totals = league_stats.groupby("player_id", as_index=False).agg(
-            games=("games", "sum"), goals=("goals", "sum"), assists=("assists", "sum")
+            goals=("goals", "sum"), assists=("assists", "sum")
         )
         totals["team_id"] = totals["player_id"].map(current_team)
         totals["status"] = totals["player_id"].map(statuses).fillna("active")
@@ -726,10 +769,10 @@ def build_leaderboard(player_stats: pd.DataFrame, players: pd.DataFrame) -> list
         totals["goals"] = totals["goals"].astype(int)
         totals["assists"] = totals["assists"].astype(int)
         totals["attacking_points"] = totals["goals"] + totals["assists"]
-        totals["weeks_attended"] = (totals["games"] / GAMES_PER_WEEK).astype(int)
-        totals["weeks_played"] = weeks_played
+        rows_of = dict(tuple(league_stats.groupby("player_id")))
+        totals["weeks_attended"] = [_weeks_attended(rows_of[p]) for p in totals["player_id"]]
+        totals["weeks_played"] = [_weeks_played(league_stats, rows_of[p]) for p in totals["player_id"]]
         totals["id"] = totals["player_id"].map(names).apply(_player_slug)
-        totals = totals.drop(columns=["games"])
 
         # Full ties fall back to name order (display only, not a real tiebreaker).
         totals["_name"] = totals["player_id"].map(names)
@@ -930,7 +973,7 @@ def _badges(
         badges.append("off_the_mark")
     if assists >= 1:
         badges.append("provider")
-    if not attended.empty and len(attended) == len(rows):
+    if not attended.empty and len(attended) == int((rows["full_games"] > 0).sum()):
         badges.append("iron_man")
     # Rare
     if (weekly_points >= ON_FIRE_POINTS).any():
@@ -1043,12 +1086,12 @@ def _defender_badges(
 
 
 def _finished_leagues(matches: pd.DataFrame) -> set[str]:
-    """Leagues where every fixture has a score (same rule as isLeagueFinished
-    in src/lib/finale.ts)."""
+    """Leagues with nothing left to play: every fixture has a score or was cancelled,
+    and at least one was played (same rule as isLeagueFinished in src/lib/finale.ts)."""
     return {
         league
         for league, league_matches in matches.groupby("league")
-        if league_matches[["home_score", "away_score"]].notna().all().all()
+        if is_settled(league_matches) and league_matches["home_score"].notna().any()
     }
 
 
@@ -1194,7 +1237,7 @@ def _league_section(
     rows = rows.sort_values("week")
     goals = int(rows["goals"].sum())
     assists = int(rows["assists"].sum())
-    weeks_attended = int((rows["games"].sum()) / GAMES_PER_WEEK)
+    weeks_attended = _weeks_attended(rows)
 
     segments = _team_segments(rows)
     current_team_id = segments[-1]["team_id"]
@@ -1220,6 +1263,8 @@ def _league_section(
                 # Kept apart from goals, as everywhere; read only by the
                 # career timeline's "first own goal" line.
                 "own_goals": int(row["own_goals"]),
+                # Only there when every match of their team was cancelled: not an absence.
+                **({"cancelled": True} if row["full_games"] == 0 else {}),
             }
             for _, row in rows.iterrows()
         ],
@@ -1313,7 +1358,7 @@ def build_player_profiles(
     (consecutive in `league_order`), awarded in the second one; History Maker
     is scoring a club milestone goal (see _milestone_scorers).
     """
-    weeks_played = player_stats.groupby("league")["week"].nunique().to_dict()
+    league_rows = dict(tuple(player_stats.groupby("league")))
     player_stats = player_stats.fillna({"games": 0, "goals": 0, "assists": 0, "own_goals": 0})
     by_id = players.set_index("player_id")
     positions = by_id[["primary_position", "secondary_position"]]
@@ -1337,7 +1382,7 @@ def build_player_profiles(
             _league_section(
                 league,
                 rows,
-                int(weeks_played[league]),
+                _weeks_played(league_rows[league], rows),
                 primary_position=primary_position,
                 max_match_goals=max_match_goals.get((league, player_id), 0),
                 goal_roles=goal_roles.get((league, player_id), {}),

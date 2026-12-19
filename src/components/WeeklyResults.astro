@@ -12,7 +12,7 @@ interface Match {
 	away_team: string;
 	home_score: number | null;
 	away_score: number | null;
-	status: "completed" | "scheduled";
+	status: "completed" | "scheduled" | "cancelled";
 	date: string;
 }
 
@@ -168,7 +168,9 @@ const REACTIONS = [
 														{match.home_score} – {match.away_score}
 													</span>
 												) : (
-													<span class="match-score match-score--vs">vs</span>
+													<span class="match-score match-score--vs">
+														{match.status === "cancelled" ? <T en="Cancelled" ko="취소" /> : "vs"}
+													</span>
 												)}
 												<span class={teamClass(awayWins, homeWins)}>{match.away_team}</span>
 											</div>

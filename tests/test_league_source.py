@@ -105,6 +105,81 @@ class LeagueFromD1(unittest.TestCase):
         with self.assertRaises(AssertionError):
             self.build()
 
+    def play(self, week, cancelled=()):
+        """A whole week approved, every match 0-0; cancelled = positions of the ones called off."""
+        ids = [m for m, in self.db.execute("SELECT match_id FROM matches WHERE week = ? ORDER BY sort_order", (week,))]
+        for i, match in enumerate(ids):
+            off = i in cancelled
+            self.db.execute("UPDATE matches SET status = ?, home_score = ?, away_score = ? WHERE match_id = ?",
+                            ("cancelled" if off else "played", None if off else 0, None if off else 0, match))
+        for i, (player, team) in enumerate(self.db.execute("SELECT player_id, team_id FROM league_rosters ORDER BY sort_order").fetchall()):
+            self.db.execute("INSERT INTO attendance (league_id, week, player_id, team_id, games, sort_order) VALUES (?, ?, ?, ?, 6, ?)",
+                            (L, week, player, team, week * 100 + i))
+        self.db.execute("UPDATE league_weeks SET approved_at = 'x', approved_by = 'x', approved_version = draft_version WHERE week = ?", (week,))
+
+    def test_a_cancelled_match_counts_as_never_planned(self):
+        for week in (1, 2, 3):
+            self.play(week)
+        self.play(4, cancelled=(0,))  # everyone still marked with 6 games, as if cancelled afterwards
+        home, away = self.db.execute("SELECT home_team_id, away_team_id FROM matches WHERE status = 'cancelled'").fetchone()
+        site = self.build()
+        matches = {m["match_id"]: m for m in site["matches.json"]}
+        self.assertEqual(sorted(m["status"] for m in matches.values()), ["cancelled"] + ["completed"] * 35)
+        self.assertFalse(any("cancelled" in m for m in matches.values()), "no extra field")
+        for row in site["league_table.json"]:
+            played = 23 if row["team_id"] in (home, away) else 24
+            self.assertEqual((row["played"], row["draws"], row["points"], row["participation_rate"]), (played, played, played, 1.0))
+        for p in site["player_profiles.json"]:
+            section = p["leagues"][0]
+            self.assertEqual((section["season_totals"]["weeks_attended"], section["season_totals"]["weeks_played"]), (4, 4))
+            self.assertIn("iron_man", section["badges"])
+            self.assertIn("champion" if section["current_team_id"] not in (home, away) else "iron_man", section["badges"])
+            self.assertEqual(section["weekly_stats"][3]["games"], 5 if section["current_team_id"] in (home, away) else 6)
+        self.assertTrue(all((r["weeks_attended"], r["weeks_played"]) == (4, 4) for r in site["player_leaderboard.json"]))
+
+    def test_a_week_cancelled_as_a_whole_is_not_a_week_anyone_missed(self):
+        self.play(1)
+        self.play(2, cancelled=range(9))
+        self.play(3)
+        self.play(4, cancelled=range(9))
+        site = self.build()
+        self.assertEqual({r["week"] for r in site["standings_history.json"]}, {1, 3})
+        for p in site["player_profiles.json"]:
+            section = p["leagues"][0]
+            self.assertEqual((section["season_totals"]["weeks_attended"], section["season_totals"]["weeks_played"]), (2, 2))
+            self.assertIn("iron_man", section["badges"])
+            self.assertIn("champion", section["badges"], "all level: shared, and the league is finished")
+
+    def test_a_team_with_all_its_matches_cancelled_was_not_absent(self):
+        self.play(1)
+        off = [i for i, sides in enumerate(self.db.execute("SELECT home_team_id, away_team_id FROM matches WHERE week = 2 ORDER BY sort_order")) if "T1" in sides]
+        self.play(2, cancelled=off)
+        for p in self.build()["player_profiles.json"]:
+            section = p["leagues"][0]
+            theirs = section["current_team_id"] == "T1"
+            week = section["weekly_stats"][1]
+            self.assertEqual((week["games"], week.get("cancelled", False)), (0, True) if theirs else (3, False))
+            self.assertEqual((section["season_totals"]["weeks_attended"], section["season_totals"]["weeks_played"]), (1, 1) if theirs else (2, 2))
+            self.assertIn("iron_man", section["badges"])
+
+    def test_a_league_with_every_match_cancelled_has_no_champion(self):
+        for week in (1, 2, 3, 4):
+            self.play(week, cancelled=range(9))
+        site = self.build()
+        self.assertEqual(site["league_table.json"], [])
+        self.assertTrue(all("champion" not in p["leagues"][0]["badges"] for p in site["player_profiles.json"]))
+
+    def test_a_cancellation_shows_only_once_its_week_is_approved(self):
+        before = self.snapshot()
+        self.db.execute("UPDATE matches SET status = 'cancelled' WHERE week = 2")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_records_without_a_whole_week_are_refused(self):
+        tabs = s2d.sheets_from_snapshot(self.snapshot())
+        tabs["matches"] = tabs["matches"][tabs["matches"]["week"] != 3].reset_index(drop=True)
+        errors, _ = vd.run_all_checks(ud.prepare_sheets(tabs), True, joins_at_first_row=True)
+        self.assertEqual(errors, [f"[{L}] matches: 3주차 경기가 하나도 없습니다"])
+
     def test_a_published_result_may_change_but_not_disappear(self):
         match, _ = self.play_week_1()
         tabs = lambda: s2d.sheets_from_snapshot(self.snapshot())["matches"]  # noqa: E731

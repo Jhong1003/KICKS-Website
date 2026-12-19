@@ -19,6 +19,7 @@ export interface BannerMatch {
 	week: number;
 	home_score: number | null;
 	away_score: number | null;
+	status?: string;
 }
 
 export interface BannerTableRow {
@@ -37,14 +38,19 @@ export interface BannerProfile {
 
 const scored = (m: BannerMatch) => m.home_score !== null && m.away_score !== null;
 
+/** These matches are over: each has a score or was cancelled (a cancelled match counts as never planned), and one at least was played. */
+export const allSettled = (matches: { home_score: number | null; away_score: number | null; status?: string }[]): boolean =>
+	matches.some((m) => m.home_score !== null) &&
+	matches.every((m) => m.status === "cancelled" || (m.home_score !== null && m.away_score !== null));
+
 /**
- * kickoff: no scored match in the league yet. finale: every fixture scored.
+ * kickoff: no scored match in the league yet. finale: every fixture scored or cancelled.
  * Otherwise week. (A league with no fixtures at all counts as kickoff.)
  */
 export function bannerMode(leagueId: string, matches: BannerMatch[]): BannerMode {
 	const own = matches.filter((m) => m.league === leagueId);
 	if (!own.some(scored)) return "kickoff";
-	return own.every(scored) ? "finale" : "week";
+	return allSettled(own) ? "finale" : "week";
 }
 
 export interface WeekSummary {

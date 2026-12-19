@@ -94,7 +94,8 @@ test('checked-in data totals match simulator base without double counting', () =
    const base=model.base.find(r=>r.team_id===row.team_id);
    for(const field of rules.ranking_criteria) assert.equal(base[field],row[field]);
   }
-  assert.equal(model.completed+model.remaining.length,l.rules.weeks*l.rules.matches_per_week);
+  const cancelled=matches.filter(m=>m.league===l.id&&m.status==='cancelled').length;
+  assert.equal(model.completed+model.remaining.length+cancelled,l.rules.weeks*l.rules.matches_per_week);
  }
 });
 
@@ -139,4 +140,13 @@ test('team strengths: a team that has outscored others gets more title credit', 
   assert.ok(model.strengths.defense.T1 < model.strengths.defense.T3);
   const result = await simulate(model, {}, 4000, rng(7));
   assert.ok(result.credits.T1 > result.credits.T2 && result.credits.T1 > result.credits.T3);
+});
+test('a cancelled match without teams leaves the slot another undecided match needs', () => {
+ const base = { league: 'A', week: 1, away_team_id: null, home_score: null, away_score: null };
+ const full = (id, home, away) => ({ ...base, match_id: id, home_team_id: home, away_team_id: away, status: 'scheduled' });
+ const week = ['a','b','c'].slice(0, rules.matches_per_pair_per_week).flatMap((n, i) => [full(`${n}1`,'T1','T2'), full(`${n}2`,'T1','T3'), full(`${n}3`,'T2','T3')]).slice(2);
+ const model = buildSimulationModel({ ...league, rules: { ...rules, weeks: 1 } }, [...week,
+  { ...base, match_id: 'off', home_team_id: null, status: 'cancelled' }, { ...base, match_id: 'tbd', home_team_id: 'T2', status: 'scheduled' }], []);
+ assert.equal(model.remaining.length, rules.matches_per_week - 1);
+ assert.equal(model.remaining.filter((m) => m.home === 'T1' && m.away === 'T2').length, rules.matches_per_pair_per_week, 'T2 still plays its match');
 });

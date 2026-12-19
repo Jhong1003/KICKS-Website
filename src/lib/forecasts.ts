@@ -75,12 +75,12 @@ export const forecasts: Forecast[] = parse(forecastsCsv);
 
 /**
  * The week whose forecasts a league shows: the earliest week with a fixture
- * not yet completed, or the league's last week once every fixture is done.
+ * still to play, or the league's last week once every fixture is done.
  */
 export function forecastTargetWeek(leagueId: string, fixtures: { league: string; week: number; status: string }[]): number | null {
 	const weeks = fixtures.filter((f) => f.league === leagueId);
 	if (weeks.length === 0) return null;
-	const open = weeks.filter((f) => f.status !== "completed").map((f) => f.week);
+	const open = weeks.filter((f) => f.status === "scheduled").map((f) => f.week);
 	return open.length > 0 ? Math.min(...open) : Math.max(...weeks.map((f) => f.week));
 }
 

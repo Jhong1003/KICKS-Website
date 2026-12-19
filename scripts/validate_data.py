@@ -37,7 +37,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import league_source  # noqa: E402
-from update_data import GAMES_PER_WEEK, LEAGUE_WEEK_DATES, league_rules, load_sheets  # noqa: E402 (needs sys.path set first)
+from update_data import GAMES_PER_WEEK, LEAGUE_WEEK_DATES, is_settled, league_rules, load_sheets  # noqa: E402 (needs sys.path set first)
 
 # ---------------------------------------------------------------------------
 # Config — the rules themselves live in the check_* functions below. What
@@ -159,12 +159,14 @@ def check_team_names(
     return errors, []
 
 
-def check_games_values(player_stats: pd.DataFrame) -> CheckResult:
+def check_games_values(player_stats: pd.DataFrame, matches: pd.DataFrame) -> CheckResult:
     """Rule: games must be within 0..GAMES_PER_WEEK. Exactly 0 or
     GAMES_PER_WEEK is the normal case (absent all week / present all
     week); anything else in between is unusual but not necessarily wrong
-    (partial attendance), so it's a warning, not an error."""
+    (partial attendance), so it's a warning, not an error. In a week with
+    cancelled matches, all of the team's remaining games is normal too."""
     errors, warnings = [], []
+    off = matches[matches["cancelled"]]
     for idx, row in player_stats.iterrows():
         games = row["games"]
         if pd.isna(games):
@@ -172,7 +174,8 @@ def check_games_values(player_stats: pd.DataFrame) -> CheckResult:
         where = f"player_stats {_sheet_row(idx)}행 ({row['week']}주차, {row['player']})"
         if games < 0 or games > GAMES_PER_WEEK:
             errors.append(f"{where}: games 값이 {games} — 0~{GAMES_PER_WEEK} 범위를 벗어났습니다")
-        elif games not in (0, GAMES_PER_WEEK):
+        elif games not in (0, GAMES_PER_WEEK, GAMES_PER_WEEK - ((off["week"] == row["week"]) & (
+                (off["home_team"] == row["team"]) | (off["away_team"] == row["team"]))).sum()):
             warnings.append(
                 f"{where}: games 값이 {games} — 보통 0 또는 {GAMES_PER_WEEK}인데 다른 값입니다 "
                 "(오류는 아니니 확인만 해주세요)"
@@ -236,8 +239,16 @@ def check_matches_per_week(matches: pd.DataFrame) -> CheckResult:
     matches_per_week rows (league-config.json), regardless of whether
     scores are filled in yet — this is a row-count/structure check, not a
     "did they play" check. A week number past the league's `weeks` is also
-    an error."""
+    an error, and so is a week with no matches at all: fixtures of every week
+    are there from the start, so one that is gone means half the records. A
+    cancelled match keeps its row."""
     errors = []
+    for league, weeks in matches.groupby("league")["week"]:
+        missing = sorted(set(range(1, league_rules(league)["weeks"] + 1)) - {int(week) for week in weeks})
+        if missing:
+            errors.append(f"[{league}] matches: {', '.join(map(str, missing))}주차 경기가 하나도 없습니다")
+    for match_id in matches.loc[matches["cancelled"] & matches["home_score"].notna(), "match_id"]:
+        errors.append(f"matches: {match_id}는 취소된 경기인데 점수가 있습니다")
     for (league, week), count in matches.groupby(["league", "week"]).size().items():
         rules = league_rules(league)
         if count != rules["matches_per_week"]:
@@ -285,7 +296,7 @@ def check_team_goal_sums(matches: pd.DataFrame, player_stats: pd.DataFrame, stri
     weeks = sorted(set(matches["week"].unique()) | set(player_stats["week"].unique()))
     for week in weeks:
         week_matches = matches[matches["week"] == week]
-        is_complete = not week_matches[["home_score", "away_score"]].isna().any().any()
+        is_complete = is_settled(week_matches)
         if not is_complete and not strict:
             warnings.append(f"{week}주차: 아직 경기 결과가 다 채워지지 않아 득점 합계 검증을 건너뜁니다")
             continue
@@ -364,7 +375,7 @@ def check_team_goal_diff_within_own_goal_budget(
                 )
                 continue
 
-            is_complete = not team_matches[["home_score", "away_score"]].isna().any().any()
+            is_complete = is_settled(team_matches)
             if not is_complete and not strict:
                 continue  # incomplete-week note already logged by check_team_goal_sums
 
@@ -426,7 +437,7 @@ def check_active_players_missing_weeks(
 
     finished: dict[str, list[int]] = {}
     for (league, week), group in matches.groupby(["league", "week"]):
-        if not group[["home_score", "away_score"]].isna().any().any():
+        if is_settled(group):
             finished.setdefault(league, []).append(int(week))
 
     have_row = set(zip(player_stats["league"], player_stats["player"], player_stats["week"]))
@@ -793,7 +804,7 @@ def run_all_checks(sheets: dict[str, pd.DataFrame], strict: bool, joins_at_first
         check_player_names_known(player_stats, players),
         check_player_ids(players),
         check_matches_per_week(matches),
-        _per_league(leagues, lambda l: check_games_values(scoped(player_stats, l))),
+        _per_league(leagues, lambda l: check_games_values(scoped(player_stats, l), scoped(matches, l))),
         _per_league(leagues, lambda l: check_scores_valid(scoped(matches, l))),
         _per_league(
             leagues, lambda l: check_team_goal_sums(scoped(matches, l), scoped(player_stats, l), strict)

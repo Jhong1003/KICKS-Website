@@ -85,10 +85,10 @@ function autoTarget() {
 	const league = readJson("src/data/leagues.json")
 		.map((l) => l.id)
 		.reverse()
-		.find((id) => matches.some((m) => m.league === id && m.status !== "completed"));
+		.find((id) => matches.some((m) => m.league === id && m.status === "scheduled"));
 	if (!league) return "Every league is finished.";
 	const own = matches.filter((m) => m.league === league);
-	const week = Math.min(...own.filter((m) => m.status !== "completed").map((m) => m.week));
+	const week = Math.min(...own.filter((m) => m.status === "scheduled").map((m) => m.week));
 	if (own.some((m) => m.week === week && m.status === "completed")) return `${league} week ${week} is being played (some scores are in).`;
 	const isPublished = (path) => readCsv(path).rows.some((r) => r.league === league && Number(r.week) === week && r.status === "published");
 	if (isPublished("forecasts/forecasts.csv") || isPublished("forecasts/title_forecasts.csv")) return `${league} week ${week} is already published.`;
@@ -147,7 +147,7 @@ function main() {
 	const allMatches = readJson("src/data/matches.json");
 	const own = allMatches.filter((m) => m.league === leagueId);
 	const earlier = own.filter((m) => m.week < week);
-	const unscored = earlier.filter((m) => m.status !== "completed");
+	const unscored = earlier.filter((m) => m.status === "scheduled");
 	if (unscored.length) throw new Error(`Weeks before ${week} aren't fully scored yet (${unscored.length} matches). Enter the results first.`);
 	if (earlier.length !== (week - 1) * league.rules.matches_per_week) throw new Error(`Expected ${(week - 1) * league.rules.matches_per_week} matches before week ${week}, found ${earlier.length}.`);
 	const later = own.filter((m) => m.week >= week && m.status === "completed");
@@ -188,8 +188,10 @@ function main() {
 		}
 	}
 
-	const standings = readJson("src/data/standings_history.json")
-		.filter((r) => r.league === leagueId && r.week === week - 1)
+	// Normally week N-1; earlier if that whole week was cancelled.
+	const before = readJson("src/data/standings_history.json").filter((r) => r.league === leagueId && r.week < week);
+	const lastWeek = Math.max(...before.map((r) => r.week));
+	const standings = before.filter((r) => r.week === lastWeek)
 		.map((r) => ({ ...r, league: leagueId }));
 	const model = buildSimulationModel(league, asOf, standings);
 
