@@ -1,7 +1,7 @@
 ---
 // Club money (회계): president and treasurer keep one ledger per semester;
 // every other listed staff member only sends their own reimbursement requests.
-// Behind the same Cloudflare Access sign-in as /admin, but who may do what is
+// Google sign-in (functions/api/auth.js), but who may do what is
 // the finance database's own `people` list (functions/api/finance.js).
 // Nothing here is stored in the browser: every number comes from the server.
 import BaseLayout from "../../layouts/BaseLayout.astro";
@@ -1451,7 +1451,7 @@ const players = (profiles as any[])
 		const isPres = me.role === "president";
 		// Someone added by name only (no email) can't log in; they are there so a request can be filed for them.
 		const nameOnly = (p) => !!p.name_only;
-		const setEmail = (p) => openDialog(`${p.name}에게 이메일 붙이기`, el("p", { class: "fin-note" }, "이 이메일로 로그인할 수 있게 됩니다. 이 사람 이름으로 올린 정산 요청도 그대로 따라갑니다."),
+		const setEmail = (p) => openDialog(`${p.name}에게 이메일 붙이기`, el("p", { class: "fin-note" }, "이 사람 이름으로 올린 정산 요청도 그대로 따라갑니다. 로그인 권한은 여기가 아니라 모집 관리의 운영진 화면에서 정합니다."),
 			form(async (fd, _f, b) => { const r = await act("people/set-email", { key: p.email, email: fd.get("email") }, b); if (r.ok) closeDialog(); },
 				field("로그인 이메일", input({ type: "email", name: "email", maxlength: "120", required: true })),
 				el("div", { class: "fin-acts is-wide" }, el("button", { class: "fin-btn is-primary" }, "붙이기"), btn("닫기", closeDialog, "is-quiet"))));
@@ -1461,17 +1461,17 @@ const players = (profiles as any[])
 			td(!isPres || p.disabled_at ? "" : el("div", { class: "fin-acts" },
 				nameOnly(p) ? btn("이메일 붙이기", () => setEmail(p), "is-quiet")
 					: (() => { const s = select("role", Object.entries(ROLE), p.role); s.addEventListener("change", (ev) => act("people/update", { email: p.email, role: s.value }, ev.currentTarget)); return s; })(),
-				btn("빼기", () => openDialog(`${p.name}을(를) 회계 명단에서 뺄까요?`, el("p", { class: "fin-note" }, "바로 회계 화면을 쓸 수 없게 됩니다. 이 사람이 남긴 기록은 그대로 남습니다."),
+				btn("빼기", () => openDialog(`${p.name}을(를) 회계 명단에서 뺄까요?`, el("p", { class: "fin-note" }, "이 명단에서만 빠집니다. 회계 로그인 권한(회장·부회장·재무장)은 모집 관리의 운영진 화면에서 회수합니다. 이 사람이 남긴 기록은 그대로 남습니다."),
 					el("div", { class: "fin-acts" }, btn("빼기", (ev) => act("people/update", { email: p.email, disabled: true }, ev.currentTarget), "is-danger"), btn("닫기", closeDialog, "is-quiet"))), "is-quiet")))));
 		return [
-			el("h2", {}, "회계 화면을 쓰는 사람"),
-			guide("회장·재무장은 장부 전체를 보고 처리합니다. 운영진은 자기 정산 요청만 올리고 볼 수 있습니다.",
+			el("h2", {}, "정산에 쓰는 사람 명단"),
+			guide("정산 요청의 '누구 돈인가요'에서 고르는 명단입니다. 여기에 있어도 로그인 권한이 생기지 않습니다.",
 				"사람을 추가하거나 빼는 것은 회장만 할 수 있습니다.",
-				"추가한 사람은 그 이메일로 받은 인증 코드로 로그인하면 바로 쓸 수 있습니다.",
-				"운영진이 바뀌면 이전 담당자는 '빼기'로 바로 접근을 막으세요. 그 사람이 남긴 기록은 그대로 남습니다.",
-				"이메일을 모르거나 이미 나간 사람에게 돈을 돌려줘야 하면 '이름만 추가'로 넣습니다. 로그인은 못 하고, 정산 요청의 '누구 돈인가요'에서 고를 수만 있습니다. 나중에 이메일을 알게 되면 '이메일 붙이기'를 누릅니다."),
+				"회계 화면은 이번 학기 회장·부회장·재무장만 구글 로그인으로 엽니다. 그 권한은 모집 관리의 '운영진' 탭에서 주고 회수합니다.",
+				"'빼기'는 이 명단에서만 뺍니다. 로그인을 막으려면 모집 관리의 '운영진' 탭에서 회수하세요. 남긴 기록은 그대로 남습니다.",
+				"이메일을 모르거나 이미 나간 사람에게 돈을 돌려줘야 하면 '이름만 추가'로 넣습니다. 나중에 이메일을 알게 되면 '이메일 붙이기'를 누릅니다."),
 			isPres ? table(["이름", "이메일", "역할", "바꾸기"], rows, "명단이 비어 있습니다.") : table(["이름", "역할", ""], rows, "명단이 비어 있습니다."),
-			isPres ? el("details", { class: "fin-more" }, el("summary", {}, "+ 이름만 추가 (이메일 없이, 로그인 안 함)"),
+			isPres ? el("details", { class: "fin-more" }, el("summary", {}, "+ 이름만 추가 (이메일 없이)"),
 				form(async (fd, f, b) => { const r = await act("people/add", { noEmail: true, name: fd.get("name") }, b); if (r.ok) f.reset(); },
 					field("이름", input({ name: "name", maxlength: "40", required: true, placeholder: "예: 노윤오" })), el("button", { class: "fin-btn is-primary" }, "추가"))) : null,
 			isPres ? el("details", { class: "fin-more" }, el("summary", {}, "+ 사람 추가"),
