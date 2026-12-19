@@ -467,6 +467,37 @@ const matchMinutes = {
 		return { time, controls: el("div", {}, controls, reset) };
 	}
 
+	/**
+	 * 경기 취소, for a match that won't be played: only before kick-off and with no goals (a
+	 * started one is 리셋 first), two taps; 취소 되돌리기 takes it back until the week is
+	 * confirmed. Attendance isn't touched: the data update leaves cancelled matches out.
+	 */
+	function cancelControl(m, st, closed) {
+		if (closed || st === "played") return null;
+		const set = (to) => {
+			enqueue({ id: newId(), kind: "status", key: m.match_id, path: "match-status", label: `${matchLabel(m)} ${to === "cancelled" ? "취소" : "취소 되돌리기"}`, body: { matchId: m.match_id, status: to, from: st } });
+		};
+		if (st === "cancelled") {
+			return el("div", {},
+				el("p", { class: "adm-note adm-goal-none" }, "취소된 경기예요. 순위와 기록에서 없던 경기로 처리돼요."),
+				el("button", { type: "button", class: "adm-clock-reset", onclick: () => set("scheduled") }, "취소 되돌리기"));
+		}
+		if (clockOf(m.match_id).state !== "idle" || goalsFor(m.match_id).some((g) => !g.voiding)) return null;
+		return el("button", {
+			type: "button", class: "adm-clock-reset",
+			onclick: (e) => {
+				const b = e.currentTarget;
+				if (b.dataset.armed !== "1") {
+					b.dataset.armed = "1";
+					b.textContent = "한 번 더 누르면 취소 (없던 경기로 처리)";
+					setTimeout(() => { if (b.isConnected) { b.dataset.armed = ""; b.textContent = "경기 취소"; } }, 3000);
+					return;
+				}
+				set("cancelled");
+			},
+		}, "경기 취소");
+	}
+
 	/** Black or white text, whichever reads better on a team colour. */
 	function inkOn(hex) {
 		const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || "");
@@ -537,10 +568,11 @@ const matchMinutes = {
 				? el("div", { class: "adm-add" }, scoreBox(m.home_team_id, hs), scoreBox(m.away_team_id, as))
 				: el("div", { class: "adm-add" }, goalBtn(m.home_team_id, hs), goalBtn(m.away_team_id, as)),
 			clock.controls,
+			cancelControl(m, st, closed),
 			goals.length
 				? el("div", { class: "adm-goal-list" }, el("h3", {}, `골 기록 ${goals.length}`), el("ul", { class: "adm-goals" }, goals.map((g) => goalRow(g, m, closed))))
-				: el("p", { class: "adm-note adm-goal-none" }, "아직 골이 없어요."),
-			// No status buttons: 킥오프 → 경기 종료 is how every match is timed, and 경기 종료 marks it 끝남.
+				: st === "cancelled" ? null : el("p", { class: "adm-note adm-goal-none" }, "아직 골이 없어요."),
+			// No other status buttons: 킥오프 → 경기 종료 is how every match is timed, and 경기 종료 marks it 끝남.
 		);
 	}
 
@@ -598,8 +630,12 @@ const matchMinutes = {
 		render();
 	}
 
-	/** Games a team plays this week: every match of theirs that isn't cancelled (usually 6). */
-	const teamGames = (teamId) => W.matches.filter((m) => statusOf(m) !== "cancelled" && [m.home_team_id, m.away_team_id].includes(teamId)).length;
+	/**
+	 * What being present is worth: every match the team has this week (usually 6), cancelled ones
+	 * included. Those come off in the data update (with_full_games in update_data.py), so a
+	 * cancellation made, refused or taken back later never leaves a wrong count here.
+	 */
+	const teamGames = (teamId) => W.matches.filter((m) => [m.home_team_id, m.away_team_id].includes(teamId)).length;
 
 	/** This week's attendance with this phone's unsent changes on top; games null = not marked yet. */
 	function attendanceRows() {
@@ -625,13 +661,6 @@ const matchMinutes = {
 		body: { league: W.league, week: W.week, playerId: p.player_id, teamId, games: present ? teamGames(teamId) : 0,
 			from: p.games == null ? null : { games: p.games, teamId: p.team_id } },
 	});
-
-	/** After a match is cancelled or un-cancelled, present players' game counts follow it. */
-	function syncPresentGames(teamIds) {
-		for (const p of attendanceRows()) {
-			if (teamIds.includes(p.team_id) && p.games > 0 && p.games !== teamGames(p.team_id)) saveAttendance(p, p.team_id, true);
-		}
-	}
 
 	let addOpen = false; // "명단에 없는 선수" opened
 
