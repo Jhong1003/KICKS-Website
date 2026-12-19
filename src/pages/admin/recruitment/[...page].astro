@@ -160,7 +160,7 @@ export function getStaticPaths() {
 			</section>
 
 			<section data-pane="staffops" hidden>
-				<p class="ra-note">회장만 쓰는 화면입니다. 회원 DB만 바뀌고, Cloudflare Access 허용 목록과 세션은 Zero Trust 대시보드에서 따로 바꿔야 합니다.</p>
+				<p class="ra-note">회장만 쓰는 화면입니다. 여기서 바꾼 역할과 이메일이 구글 로그인 권한에 바로 적용됩니다(경기 기록, 회계, 모집).</p>
 				<div class="ra-grid">
 					<div class="ra-field">
 						<label for="so-season">학기</label>
@@ -177,7 +177,7 @@ export function getStaticPaths() {
 				<div id="so-list"></div>
 
 				<h3>운영진 등록</h3>
-				<p class="ra-note">순서: 실제 사람·역할·이메일 확인 → Access 허용 목록에 이메일 추가 → 그 사람이 /api/recruit/admin/whoami 에 로그인해 보여 주는 이메일 확인 → 여기서 등록.</p>
+				<p class="ra-note">순서: 실제 사람·역할·구글 계정 이메일을 본인에게 직접 확인 → 여기서 등록 → 그 사람이 kicksuiuc.com/staff/ 에서 구글 계정으로 로그인.</p>
 				<div class="ra-grid">
 					<div class="ra-field"><label for="so-name">이름</label><input type="text" id="so-name" maxlength="50" /></div>
 					<div class="ra-field"><label for="so-email">로그인 이메일</label><input type="email" id="so-email" maxlength="254" /></div>
@@ -1420,7 +1420,7 @@ export function getStaticPaths() {
 	        if (!armed) { armed = true; btn.textContent = "한 번 더 누르면 회수합니다"; return; }
 	        armed = false;
 	        if (await runOp({ kind: "offboard", memberId: p.memberId, reason: reason.value }, msgId)) {
-	          say("so-msg", "회수했습니다. Access 허용 목록에서 이메일을 빼고, Zero Trust에서 이 사람의 세션도 취소해 주세요(이미 받은 로그인은 만료 전까지 남습니다).", true);
+	          say("so-msg", "회수했습니다. 이미 로그인해 있어도 다음 요청부터 바로 막힙니다.", true);
 	        }
 	      } });
 	      card.append(el("div", { class: "ra-decide" }, reason, btn));
@@ -1483,8 +1483,7 @@ export function getStaticPaths() {
 	  $("ra-tab-staffops").addEventListener("click", () => load());
 	  // Asked only once the recruiting page says this person is a president this semester
 	  // (no needless refused request for everyone else); the server decides again.
-	  // A president always gets the tab: the staff app has its own Access sign-in, and when
-	  // it is missing or expired the tab says so (with a link) instead of disappearing.
+	  // A president always gets the tab: when the sign-in is missing or expired the tab says so instead of disappearing.
 	  async function checkMe() {
 	    const r = await call("me");
 	    if (!r.body.ok) {

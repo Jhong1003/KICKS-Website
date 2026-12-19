@@ -441,12 +441,13 @@ keeps the original `done_at`/`done_by` and records the reapply in the audit log)
 
 ### Staff sign-in with Google (own sign-in, step 1)
 
-The club's own staff sign-in, meant to replace Cloudflare Access later. **On since
+The club's own staff sign-in, which replaced Cloudflare Access. **On since
 2026-12-18 on the live site, and the only sign-in the live Worker accepts**: wrangler.jsonc
 sets the Access team and audiences to empty (not missing: `keep_vars` would keep the old
 values on the live Worker), so every API refuses Access tokens (`accessEmail` gives
-null), wherever the sections here still describe the Access sign-in. The Access apps
-themselves are a separate layer in front, set in Cloudflare, not here. Off (404)
+null), wherever the sections here still describe the Access sign-in. The Access apps in front were
+removed on 2026-12-18 too (settings kept outside the repo), so the pages under /admin open
+for anyone as empty shells and every API answers 401 without a session. Off (404)
 unless `GOOGLE_CLIENT_ID` (var), `GOOGLE_CLIENT_SECRET` (Worker secret, never in the repo)
 and `MEMBERS_DB` are set, and only on kicksuiuc.com / www. The Google Cloud project for it
 is its own, apart from the receipt e-mail's.
