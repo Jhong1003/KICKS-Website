@@ -18,6 +18,7 @@
 // 매니저) = manager (enter and fix), anyone else nothing. The session's address is
 // what change_log records as `by`. A failed session lookup is 503, never Access.
 //
+//   GET  /api/league/public                      -> the approved records the site is built from (no sign-in)
 //   GET  /api/league/me                          -> { email, role }
 //   GET  /api/league/week?league=&week=          -> the week for the entry / approval screens
 //   POST /api/league/goal         { clientId, matchId, forTeamId, minute, scorerId, assistId, ownGoal }
@@ -211,6 +212,67 @@ export function weekProblems(matches, goals, attendance, squad = attendance) {
 // Handler
 // ---------------------------------------------------------------------------
 
+// The same text as d1/public_snapshot.sql, where it is explained: change both together
+// (tests/worker.test.mjs compares them).
+export const SNAPSHOT_SQL = `SELECT json_object(
+	'published_version', (SELECT published_version FROM publish_state WHERE id = 1),
+	'teams', json((SELECT json_group_array(json_object(
+			'league_id', league_id, 'team_id', team_id, 'name', name, 'color', color))
+		FROM (SELECT * FROM teams ORDER BY sort_order))),
+	'players', json((SELECT json_group_array(json_object(
+			'player_id', player_id, 'name', name,
+			'status', CASE WHEN status = 'new' AND EXISTS (SELECT 1 FROM attendance a
+				JOIN league_weeks w ON w.league_id = a.league_id AND w.week = a.week
+				WHERE a.player_id = p.player_id AND w.approved_at IS NOT NULL) THEN 'active' ELSE status END,
+			'primary_position', primary_position, 'secondary_position', secondary_position,
+			'joined_week', joined_week, 'sheet_team', sheet_team))
+		FROM (SELECT * FROM players ORDER BY sort_order) p)),
+	'matches', json((SELECT json_group_array(json_object(
+			'match_id', match_id, 'league_id', league_id, 'week', week, 'round', round,
+			'home_team_id', home_team_id, 'away_team_id', away_team_id,
+			'home_score', CASE WHEN approved THEN home_score END, 'away_score', CASE WHEN approved THEN away_score END))
+		FROM (SELECT m.*, EXISTS (SELECT 1 FROM league_weeks w WHERE w.league_id = m.league_id AND w.week = m.week
+				AND w.approved_at IS NOT NULL) AS approved
+			FROM matches m ORDER BY m.sort_order))),
+	'attendance', json((SELECT json_group_array(json_object(
+			'league_id', a.league_id, 'week', a.week, 'player_id', a.player_id, 'team_id', a.team_id,
+			'games', a.games, 'goals', t.goals, 'assists', t.assists, 'own_goals', t.own_goals))
+		FROM (SELECT a.league_id, a.week, a.player_id, a.team_id, a.games, 0 AS drawn, a.sort_order
+				FROM attendance a JOIN league_weeks w ON w.league_id = a.league_id AND w.week = a.week
+				WHERE w.approved_at IS NOT NULL
+			UNION ALL
+			SELECT r.league_id, 1, r.player_id, r.team_id, 0, 1, r.sort_order
+				FROM league_rosters r
+				WHERE NOT EXISTS (SELECT 1 FROM league_weeks w WHERE w.league_id = r.league_id AND w.approved_at IS NOT NULL)
+			ORDER BY drawn, sort_order) a
+		LEFT JOIN weekly_totals t ON a.drawn = 0 AND t.league_id = a.league_id AND t.week = a.week AND t.player_id = a.player_id)),
+	'goal_events', json((SELECT json_group_array(json_object(
+			'match_id', match_id, 'scorer_player_id', scorer_player_id, 'assist_player_id', assist_player_id,
+			'own_goal', own_goal, 'minute', minute, 'elapsed_s', elapsed_s))
+		FROM (SELECT g.* FROM goal_events g JOIN matches m ON m.match_id = g.match_id
+			JOIN league_weeks w ON w.league_id = m.league_id AND w.week = m.week
+			WHERE w.approved_at IS NOT NULL AND g.voided_at IS NULL ORDER BY g.sort_order)))
+) AS snapshot`;
+
+/**
+ * The approved records (d1/public_snapshot.sql), for the data workflow
+ * (scripts/league_source.py). Open to anyone: names, teams, results and attendance of
+ * approved weeks, all of which the site shows; never drafts, accounts or the change log.
+ * Kept for a minute at the edge, so repeated calls don't each read the database.
+ */
+async function publicSnapshot(request, env) {
+	const cache = globalThis.caches?.default;
+	const key = new Request(new URL("/api/league/public", request.url));
+	const kept = await cache?.match(key);
+	if (kept) return kept;
+	const row = await env.LEAGUE_DB.prepare(SNAPSHOT_SQL).first();
+	const response = new Response(row.snapshot, {
+		headers: { ...headers, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=60", "X-Robots-Tag": "noindex" },
+	});
+	await cache?.put(key, response.clone());
+	return response;
+}
+
 const intOrNull = (v, lo, hi) => (v === null || v === undefined ? null : Number.isInteger(v) && v >= lo && v <= hi ? v : undefined);
 const idOrNull = (v) => (v === null || v === undefined || v === "" ? null : typeof v === "string" && ID.test(v) ? v : undefined);
 
@@ -218,6 +280,9 @@ export async function onRequest({ request, env }) {
 	if (!env.LEAGUE_DB) return respond({ unavailable: true }, 503);
 	const url = new URL(request.url);
 	const route = url.pathname.replace(/^\/api\/league\/?/, "");
+	if (route === "public" && request.method === "GET") {
+		try { return await publicSnapshot(request, env); } catch { return respond({ unavailable: true }, 503); }
+	}
 	let me;
 	try {
 		me = await signedIn(request, env);
@@ -315,7 +380,7 @@ export async function onRequest({ request, env }) {
 	if (route === "attendance") {
 		const f = body.from;
 		const from = f === null ? null : f && typeof f === "object" && Number.isInteger(f.games) && ID.test(f.teamId ?? "") ? { games: f.games, teamId: f.teamId } : undefined;
-		const a = { ...base, league: body.league, week: body.week, playerId: body.playerId, teamId: body.teamId, games: intOrNull(body.games, 0, 12), from };
+		const a = { ...base, league: body.league, week: body.week, playerId: body.playerId, teamId: body.teamId, games: intOrNull(body.games, 0, 6), from };
 		if (!LEAGUE_ID.test(a.league ?? "") || !Number.isInteger(a.week) || !ID.test(a.playerId ?? "") || !ID.test(a.teamId ?? "") || a.games == null || from === undefined) {
 			return respond({ error: "bad_attendance" }, 400);
 		}

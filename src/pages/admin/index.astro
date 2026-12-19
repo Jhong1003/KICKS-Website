@@ -314,7 +314,7 @@ const matchMinutes = {
 		const closed = W.approved;
 		const q = readQueue();
 		fill($("adm-pill"), closed
-			? el("span", { class: "adm-pill is-done" }, "확정됨 · 사이트 반영 전")
+			? el("span", { class: "adm-pill is-done" }, "확정됨 · 사이트에 공개")
 			: el("span", { class: "adm-pill" }, "입력 중 · 공개 전"));
 		fill($("adm-state"),
 			closed ? el("p", { class: "adm-note" }, "확정된 주차는 고칠 수 없어요. 틀린 게 있으면 회장에게 말해 주세요.") : null,
@@ -719,7 +719,7 @@ const matchMinutes = {
 			),
 		];
 		if (closed) {
-			out.push(el("p", { class: "adm-pill is-done" }, "확정됨 · 사이트 반영 전"));
+			out.push(el("p", { class: "adm-pill is-done" }, "확정됨 · 사이트에 공개"));
 		} else {
 			out.push(el("h2", {}, "확정 전에 꼭 고칠 것"));
 			out.push(blocks.length ? el("ul", { class: "adm-problems is-block" }, blocks.map((p) => el("li", {}, PROBLEM[p.code]?.(p) ?? p.code))) : el("p", { class: "adm-note" }, "없어요."));
@@ -733,7 +733,7 @@ const matchMinutes = {
 						e.currentTarget.disabled = true;
 						msg.textContent = "확정하는 중…";
 						const r = await post("approve", { league: W.league, week: W.week, seenVersion: W.draftVersion });
-						if (r.ok) msg.textContent = "확정했어요. 사이트에는 아직 반영되지 않아요.";
+						if (r.ok) msg.textContent = "확정했어요. 다음 자동 업데이트 때 사이트에 나와요(토요일 밤에는 30분쯤, 평소에는 하루 세 번).";
 						else if (r.data.status === "stale") msg.textContent = "보는 사이에 새 기록이 들어왔어요. 다시 불러왔으니 한 번 더 확인하고 확정해 주세요.";
 						else if (r.data.status === "blocked") msg.textContent = "확정 전에 꼭 고칠 게 남아 있어요.";
 						else msg.textContent = "확정하지 못했어요. 다시 시도해 주세요.";

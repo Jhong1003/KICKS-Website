@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import worker from '../worker/index.js';
+import { SNAPSHOT_SQL } from '../functions/api/league.js';
 
 const config = JSON.parse(readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8')
   .replace(/^\s*\/\/.*$/gm, ''));
@@ -76,4 +78,50 @@ test('static paths preserve request and response through ASSETS fallback', async
     const env = { ASSETS: { fetch(actual) { assert.equal(actual, request); return expected; } } };
     assert.equal(await worker.fetch(request, env), expected);
   }
+});
+
+// ---- The approved league records, open to anyone (the data workflow reads them) ----
+function leagueDb() {
+	const db = new DatabaseSync(":memory:");
+	const dir = new URL("../migrations-league/", import.meta.url);
+	for (const f of readdirSync(dir).filter((f) => f.endsWith(".sql")).sort()) db.exec(readFileSync(new URL(f, dir), "utf8"));
+	db.exec(`
+		INSERT INTO seasons VALUES ('SP27', 'x', 0);
+		INSERT INTO leagues VALUES ('SP27-L1', 'SP27', 1, 0);
+		INSERT INTO players (player_id, name, status, sort_order) VALUES ('P001', 'A', 'active', 0), ('P002', 'B', 'new', 1);
+		INSERT INTO teams (league_id, team_id, name, sort_order) VALUES ('SP27-L1', 'T1', 'Red', 0), ('SP27-L1', 'T2', 'Blue', 1);
+		INSERT INTO matches (match_id, league_id, week, home_team_id, away_team_id, sort_order) VALUES ('SP27-L1-W01-M01', 'SP27-L1', 1, 'T1', 'T2', 0);
+		INSERT INTO league_weeks (league_id, week) VALUES ('SP27-L1', 1);
+		INSERT INTO accounts VALUES ('someone@x.com', 'Someone', 'owner', 'x', NULL);
+	`);
+	return { raw: db, prepare: (sql) => ({ async first() { return db.prepare(sql).get() ?? null; } }) };
+}
+const publicRecords = async (LEAGUE_DB, init) => {
+	const res = await worker.fetch(new Request("https://kicksuiuc.com/api/league/public?x=1", init), { LEAGUE_DB });
+	return { res, data: await res.json() };
+};
+
+test("approved league records are open to anyone; drafts, accounts and the change log are not in them", async () => {
+	const db = leagueDb();
+	const before = await publicRecords(db);
+	assert.equal(before.res.status, 200);
+	assert.equal(before.res.headers.get("X-Robots-Tag"), "noindex");
+	assert.deepEqual(Object.keys(before.data).sort(), ["attendance", "goal_events", "matches", "players", "published_version", "teams"]);
+	db.raw.exec(`INSERT INTO attendance (league_id, week, player_id, team_id, games, sort_order) VALUES ('SP27-L1', 1, 'P002', 'T1', 6, 0);
+		INSERT INTO goal_events (client_id, match_id, for_team_id, minute, scorer_player_id, own_goal, sort_order) VALUES ('g1', 'SP27-L1-W01-M01', 'T1', 3, 'P002', 0, 0);`);
+	const draft = await publicRecords(db);
+	assert.deepEqual(draft.data, before.data, "a week that isn't approved stays out");
+	assert.ok(!JSON.stringify(draft.data).includes("someone@"), "no account");
+	db.raw.exec("UPDATE league_weeks SET approved_at = 'x', approved_by = 'someone@x.com', approved_version = draft_version");
+	const { data } = await publicRecords(db);
+	assert.deepEqual([data.attendance.length, data.goal_events.length, data.players[1].status], [1, 1, "active"]);
+	assert.ok(!JSON.stringify(data).includes("@"));
+	assert.equal((await publicRecords(db, { method: "POST" })).res.status, 401, "reading only");
+	assert.equal((await publicRecords({ prepare() { throw Error("down"); } })).res.status, 503);
+});
+
+test("the Worker's copy of the public league query is d1/public_snapshot.sql", () => {
+	const file = readFileSync(new URL("../d1/public_snapshot.sql", import.meta.url), "utf8")
+		.split("\n").filter((line) => !line.startsWith("--")).join("\n").trim().replace(/;$/, "");
+	assert.equal(SNAPSHOT_SQL, file);
 });
