@@ -38,7 +38,11 @@
     "TURNSTILE_SITEKEY": "0x4AAAAAAG1k_JLoQwfkr6K1",
     // The staff Google sign-in's OAuth client (public). Sign-in stays off unless the Worker
     // secret GOOGLE_CLIENT_SECRET is set too.
-    "GOOGLE_CLIENT_ID": "303623894180-c191dc7ttm8o93gkt6jj6hvi0hkqtddg.apps.googleusercontent.com"
+    "GOOGLE_CLIENT_ID": "303623894180-c191dc7ttm8o93gkt6jj6hvi0hkqtddg.apps.googleusercontent.com",
+    // One receipt e-mail per application, from the club Gmail (receipt-mail.js). "off"
+    // stops it: set it to "off", don't remove it, since keep_vars would keep the old value.
+    // The Gmail keys are Worker secrets (GMAIL_*), never in this file.
+    "RECEIPT_MAIL": "on"
   },
   "d1_databases": [
     {
