@@ -466,3 +466,16 @@ test("permissions: H/V settle sends, the president alone tests and resumes", () 
 	assert.deepEqual(ACTIONS["recruitment.mail.admin"].roles, ["H"]);
 	assert.equal(ACTIONS["recruitment.mail.manage"].assignment, undefined);
 });
+
+test("receipt text: each form is named once, and a message without a form reads naturally", () => {
+	const names = { new_player: ["신입 선수", "new player"], returning_player: ["기존 선수", "returning player"], new_manager: ["신입 매니저", "new manager"], returning_manager: ["기존 매니저", "returning manager"] };
+	for (const [form, [ko, en]] of Object.entries(names)) {
+		const { body } = receiptText({ season: S, form });
+		assert.ok(body.includes(`\r\n${S} ${ko} 지원서가 잘 접수`), form);
+		assert.ok(body.includes(`your ${S} ${en} application. Thank`), form);
+	}
+	const { body } = receiptText({ season: "TEST", form: null });
+	assert.ok(body.includes("\r\nTEST 지원서가 잘 접수"));
+	assert.ok(body.includes("your TEST application. Thank"));
+	assert.doesNotMatch(body, /지원서 지원서|application application|undefined|null/);
+});
