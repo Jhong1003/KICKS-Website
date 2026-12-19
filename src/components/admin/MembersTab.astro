@@ -15,6 +15,7 @@
 	</div>
 	<p class="ra-msg" id="mt-msg" role="status"></p>
 
+	<div id="mt-views" hidden>
 	<div class="mt-switch" role="group" aria-label="볼 목록">
 		<button type="button" id="mt-req-title" aria-pressed="true">승인 대기</button>
 		<button type="button" id="mt-mem-title" aria-pressed="false">회원</button>
@@ -54,12 +55,13 @@
 		<button type="button" class="k-btn" id="mt-activate">선택한 회원을 활동으로</button>
 	</div>
 	</div>
+	</div>
 </section>
 
 <script is:inline>
 	(() => {
 	  const API = "/api/members/admin/";
-	  const PART = 10; // BULK_MAX in src/lib/members/join.js
+	  const PART = 8; // BULK_MAX in src/lib/members/join.js
 	  const FLAG = {
 	    no_player: "같은 이름의 선수 없음",
 	    several_players: "같은 이름의 선수가 여러 명",
@@ -104,6 +106,7 @@
 	      const res = await fetch(API + path, { ...init, credentials: "same-origin", cache: "no-store", redirect: "manual" });
 	      const answer = await res.json();
 	      if (answer.code === "signed_out") $("mt-login").hidden = false;
+	      if (["signed_out", "no_permission", "recovery_needed"].includes(answer.code)) wipe();
 	      return answer;
 	    } catch {
 	      return { ok: false, code: "unavailable" };
@@ -121,18 +124,35 @@
 	  }
 	  const dayLabel = (day) => dayName.format(new Date(`${day}T12:00:00Z`));
 
+	  /** No right to see this any more: names and addresses go from the screen at once. */
+	  function wipe() {
+	    seq++;
+	    data = null;
+	    ticked.clear();
+	    chosen.clear();
+	    $("mt-views").hidden = true;
+	    for (const id of ["mt-requests", "mt-members", "mt-day"]) $(id).replaceChildren();
+	    $("mt-find").value = "";
+	    $("mt-req-title").textContent = "승인 대기";
+	    $("mt-mem-title").textContent = "회원";
+	  }
+
 	  async function load() {
 	    const mine = ++seq;
 	    if (!data) say("불러오는 중…");
 	    const r = await call("members");
-	    if (mine !== seq) return false;
 	    if (!r.ok) return say(textOf(r.code)), false;
+	    if (mine !== seq) return false;
 	    if (!data) say("");
 	    $("mt-login").hidden = true;
 	    data = r;
 	    data.linkedBy = new Map(r.members.filter((m) => m.link).map((m) => [m.link.playerId, m.name]));
 	    for (const q of r.requests) Object.assign(q, local(q.requestedAt));
-	    if (!$("mt-season").options.length) $("mt-season").append(...r.seasons.map((s, i) => el("option", { value: s, text: `${s} (${i ? "다음 학기" : "이번 학기"})` })));
+	    const term = $("mt-season"), before = term.value;
+	    term.replaceChildren(...r.seasons.map((s, i) => el("option", { value: s, text: `${s} (${i ? "다음 학기" : "이번 학기"})` })));
+	    if (before && !r.seasons.includes(before)) chosen.clear();
+	    term.value = r.seasons.includes(before) ? before : r.seasons[0];
+	    $("mt-views").hidden = false;
 	    drawDays();
 	    drawRequests();
 	    drawMembers();
@@ -147,26 +167,35 @@
 	    let text;
 	    try { text = await work(); } finally { busy = false; $("mt-root").inert = false; }
 	    const fresh = await load();
-	    say(fresh ? text : `${text} 목록을 새로 불러오지 못했습니다.`);
+	    if (fresh || data) say(fresh ? text : `${text} 목록을 새로 불러오지 못했습니다.`);
 	  }
 	  const single = (path, body, done) => act(async () => {
 	    const r = await call(path, body);
 	    return r.ok ? done(r) : textOf(r.code);
 	  });
-	  /** Sends a long list in parts; stops at the first part that gets no clear answer. */
+	  /** Sends a long list in parts; stops at the first part that gets no clear answer, which may still have been saved. */
 	  async function inParts(items, send, good, name) {
-	    let done = 0;
+	    let done = 0, unclear = 0, unsent = 0;
 	    const problems = [];
 	    for (let i = 0; i < items.length; i += PART) {
 	      say(`처리 중… ${i}/${items.length}`);
 	      const r = await send(items.slice(i, i + PART));
-	      if (!r.ok) { problems.push(textOf(r.code)); break; }
+	      if (!r.ok) {
+	        const left = items.length - i, part = Math.min(PART, left);
+	        if (r.code === "unavailable") unclear = part;
+	        unsent = left - unclear;
+	        problems.push(textOf(r.code));
+	        break;
+	      }
 	      for (const x of r.results) {
 	        if (x.status === good) done++;
+	        else if (x.status === "unavailable") unclear++;
 	        else problems.push(`${name(x)}: ${x.status === "rejected" ? "이미 거절된 요청입니다." : textOf(x.status)}`);
 	      }
 	    }
-	    return [`${items.length}명 중 ${done}명을 처리했습니다.`, ...problems].join(" ");
+	    return [`${items.length}명 중 ${done}명을 처리했습니다.`,
+	      unclear && `${unclear}명은 처리됐는지 확인하지 못했으니 아래 목록에서 확인해 주세요.`,
+	      unsent && `${unsent}명은 보내지 않았습니다.`, ...problems].filter(Boolean).join(" ");
 	  }
 	  /** A button that acts on its second press. */
 	  function twice(label, again, run) {
@@ -184,8 +213,9 @@
 	  function playerSelect(value, none) {
 	    const free = data.players.filter((p) => p.playerId === value || !data.linkedBy.has(p.playerId))
 	      .sort((a, b) => (a.status === "inactive") - (b.status === "inactive") || a.name.localeCompare(b.name, "ko"));
+	    const label = (p) => [p.name, data.players.some((o) => o !== p && o.name === p.name) && p.playerId, p.status === "inactive" && "(떠난 선수)"].filter(Boolean).join(" ");
 	    return el("select", { "aria-label": "연결할 선수" }, el("option", { value: "", text: none }),
-	      ...free.map((p) => el("option", { value: p.playerId, selected: p.playerId === value, text: p.status === "inactive" ? `${p.name} (떠난 선수)` : p.name })));
+	      ...free.map((p) => el("option", { value: p.playerId, selected: p.playerId === value, text: label(p) })));
 	  }
 
 	  // ---- Requests ----
@@ -220,7 +250,18 @@
 	      (x) => x.status === "approved" ? `${r.name} 님을 승인했습니다.` : `${r.name}: 이미 거절된 요청입니다.`) });
 	    const no = twice("거절", "한 번 더 누르면 거절", () => single("join/reject", { requestId: r.requestId },
 	      (x) => x.status === "rejected" ? `${r.name} 님의 요청을 거절했습니다. 요청은 다시 보낼 수 있습니다.` : `${r.name}: 이미 승인된 요청입니다.`));
-	    const box = canTick(r) ? el("input", { type: "checkbox", checked: isTicked(r), "aria-label": `${r.name} 선택`, onchange: (e) => { ticked.set(r.requestId, e.target.checked); countRequests(); } }) : null;
+	    const box = canTick(r) ? el("input", { type: "checkbox", checked: isTicked(r), "aria-label": `${r.name} 선택`, onchange: (e) => {
+	      ticked.set(r.requestId, e.target.checked);
+	      // Approved together = with the matched player, so the choice below goes back to it.
+	      if (e.target.checked) player.value = suggested;
+	      countRequests();
+	    } }) : null;
+	    player.addEventListener("change", () => {
+	      if (!box || player.value === suggested) return;
+	      box.checked = false;
+	      ticked.set(r.requestId, false);
+	      countRequests();
+	    });
 	    const tools = el("div", { class: "mt-tools" }, !blocked && player, !blocked && one, no);
 	    const flags = r.flags.map((f) => f === "player_linked" ? `${FLAG[f]} (${data.linkedBy.get(r.playerId) ?? "확인 필요"})` : FLAG[f]);
 	    return el("div", { class: "mt-row", "data-request": r.name },
@@ -276,17 +317,19 @@
 	    const t = term(m), season = semester();
 	    const tools = el("div", { class: "mt-tools" });
 	    if (m.link) {
-	      tools.append(twice("선수 연결 해제", "한 번 더 누르면 해제", () => single("player/unlink", { linkId: m.link.linkId, memberId: m.memberId }, () => `${m.name} 님의 선수 연결을 풀었습니다.`)));
+	      tools.append(twice("선수 연결 해제", "한 번 더 누르면 해제", () => single("player/unlink", { linkId: m.link.linkId, memberId: m.memberId },
+	        (r) => r.status === "unlinked" ? `${m.name} 님의 선수 연결을 풀었습니다.` : `${m.name}: 그 연결은 이미 풀렸거나 새로 바뀌었습니다. 지금 상태를 확인해 주세요.`)));
 	    } else {
-	      const player = playerSelect(data.players.find((p) => p.name === m.name && p.status !== "inactive" && !data.linkedBy.has(p.playerId))?.playerId ?? "", "선수 고르기");
+	      const same = data.players.filter((p) => p.name === m.name && p.status !== "inactive");
+	      const player = playerSelect(same.length === 1 && !data.linkedBy.has(same[0].playerId) ? same[0].playerId : "", "선수 고르기");
 	      tools.append(player, el("button", { type: "button", class: "ra-small-btn", text: "연결", onclick: () => {
 	        if (!player.value) return say("연결할 선수를 골라 주세요.");
-	        single("player/link", { memberId: m.memberId, playerId: player.value }, () => `${m.name} 님을 선수와 연결했습니다.`);
+	        single("player/link", { memberId: m.memberId, playerId: player.value, lastLink: data.lastLink }, () => `${m.name} 님을 선수와 연결했습니다.`);
 	      } }));
 	    }
 	    if (!t.staff) {
 	      const to = t.term === "active" ? "inactive" : "active";
-	      const run = () => single("terms", { season, items: [{ memberId: m.memberId, from: t.term, to }] },
+	      const run = () => single("terms", { season, items: [{ memberId: m.memberId, rev: t.rev, to }] },
 	        (r) => r.results[0].status === "saved" ? `${m.name} 님의 ${season} 활동 상태를 바꿨습니다.` : textOf(r.results[0].status));
 	      const label = `${season} ${to === "active" ? "활동" : "비활동"}으로`;
 	      tools.append(to === "active" ? el("button", { type: "button", class: "ra-small-btn", text: label, onclick: run }) : twice(label, "한 번 더 누르면 비활동", run));
@@ -318,7 +361,7 @@
 	  });
 	  $("mt-activate").addEventListener("click", () => {
 	    const list = shownMembers().filter((m) => canChoose(m) && chosen.has(m.memberId)), names = new Map(list.map((m) => [m.memberId, m.name])), season = semester();
-	    if (list.length) act(() => inParts(list.map((m) => ({ memberId: m.memberId, from: null, to: "active" })),
+	    if (list.length) act(() => inParts(list.map((m) => ({ memberId: m.memberId, rev: null, to: "active" })),
 	      (items) => call("terms", { season, items }), "saved", (x) => names.get(x.memberId)));
 	  });
 

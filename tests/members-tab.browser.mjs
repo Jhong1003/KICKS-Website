@@ -60,6 +60,13 @@ try {
 	assert.equal(await request(page, "임가짜").getByText("이 요청만 승인").count(), 0, "a registered address can't be approved");
 	ok("requests: matches ticked, the rest marked with what to look at");
 
+	// A player picked by hand takes the request out of the ones approved together.
+	await request(page, "한시범").locator("summary").click();
+	await request(page, "한시범").locator("select").selectOption("");
+	assert.equal(await page.textContent("#mt-approve"), "선택한 8명 승인");
+	await request(page, "한시범").locator("input").check();
+	assert.equal(await request(page, "한시범").locator("select").inputValue(), "P911", "ticked again: back to the matched player");
+
 	await page.selectOption("#mt-day", { index: 1 });
 	await page.fill("#mt-from", "19:00");
 	await page.dispatchEvent("#mt-from", "change");
@@ -104,7 +111,7 @@ try {
 	await page.click("#mt-activate");
 	await said(page, `${waiting}명 중 ${waiting}명을 처리했습니다.`);
 	assert.equal(await page.locator("[data-member]").count(), 0);
-	ok("next semester: everyone not yet checked marked active together, in parts of ten");
+	ok("next semester: everyone not yet checked marked active together, in parts");
 
 	await page.click("#ra-tab-staffops");
 	await page.waitForFunction(() => /쓸 수 있는 회장/.test(document.getElementById("so-presidents").textContent));
@@ -117,6 +124,31 @@ try {
 	await card.getByRole("button", { name: "추가", exact: true }).click();
 	await page.locator("#so-list", { hasText: "김시험" }).waitFor();
 	ok("staff tab: staff only; an ordinary member given a first role moves there");
+
+	// An answer lost after the server did the work: not counted as done or as failed.
+	await page.click("#ra-tab-members");
+	await page.click("#mt-mem-title");
+	await page.selectOption("#mt-season", { index: 0 });
+	await page.selectOption("#mt-show", "");
+	await page.selectOption("#mt-show", "unchecked");
+	await member(page, "Test NH").locator("input").check();
+	await page.route("**/api/members/admin/terms", async (route) => { await route.fetch(); return route.abort("connectionreset"); });
+	await page.click("#mt-activate");
+	await said(page, "1명은 처리됐는지 확인하지 못했으니");
+	assert.equal(await member(page, "Test NH").count(), 0, "the fresh list shows it was saved");
+	await page.unroute("**/api/members/admin/terms");
+	ok("an answer lost on the way is said to be unclear, and the fresh list shows the truth");
+
+	// No longer the president: the next answer clears every name and address.
+	await page.selectOption("#mt-show", "");
+	assert.ok(await page.locator("[data-member]").count() > 0);
+	await page.context().addCookies([{ name: "kicks-local-as", value: "V", url: BASE }]);
+	await page.click("#ra-tab-members");
+	await said(page, "회장만 할 수 있습니다.");
+	assert.equal(await page.locator("[data-member], [data-request]").count(), 0);
+	assert.doesNotMatch(await page.locator("#mt-root").innerHTML(), /@example\.test/);
+	assert.equal(await page.locator("#mt-views").isHidden(), true);
+	ok("rights lost while the tab is open: names and addresses go from the screen");
 	await page.context().close();
 
 	const phone = await open("H", 375);

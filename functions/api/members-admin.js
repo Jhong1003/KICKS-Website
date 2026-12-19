@@ -9,9 +9,9 @@
 //   POST /api/members/admin/join/approve       { requestId, playerId }   one request (playerId null = link later)
 //   POST /api/members/admin/join/approve-list  { items: [{ requestId, playerId }] }  at most BULK_MAX
 //   POST /api/members/admin/join/reject        { requestId }
-//   POST /api/members/admin/player/link        { memberId, playerId }
+//   POST /api/members/admin/player/link        { memberId, playerId, lastLink }
 //   POST /api/members/admin/player/unlink      { linkId, memberId }
-//   POST /api/members/admin/terms              { season, items: [{ memberId, from, to }] }  this or the next semester
+//   POST /api/members/admin/terms              { season, items: [{ memberId, rev, to }] }  this or the next semester
 //        (src/lib/members/join.js; `members.join.manage`. The players come from the league
 //        database (LEAGUE_DB), read only; without it these routes answer 503.)
 //   POST /api/members/admin/signin-check  {}  a usable president signing in through this
@@ -87,7 +87,7 @@ const JOIN_POST = {
 	"join/approve": [["requestId", "playerId"], approveRequest],
 	"join/approve-list": [["items"], async (db, body, ctx) => ({ results: await approveRequests(db, body.items, ctx) })],
 	"join/reject": [["requestId"], rejectRequest],
-	"player/link": [["memberId", "playerId"], linkPlayer],
+	"player/link": [["memberId", "playerId", "lastLink"], linkPlayer],
 	"player/unlink": [["linkId", "memberId"], unlinkPlayer],
 	terms: [["season", "items"], async (db, body, ctx) => ({
 		results: [ctx.season, nextSeason(ctx.season)].includes(body.season) ? await setTerms(db, body, ctx) : null })],
@@ -160,8 +160,8 @@ export async function handleMembersAdmin(request, env, deps = {}) {
 			const players = deps.players ?? await leaguePlayers(env.LEAGUE_DB);
 			if (route === "members") {
 				const seasons = [current, nextSeason(current)];
-				const [requests, members] = await Promise.all([listRequests(db, { players }), readMembers(db, { seasons, players })]);
-				return json({ ok: true, seasons, requests, members, players });
+				const [requests, list] = await Promise.all([listRequests(db, { players }), readMembers(db, { seasons, players })]);
+				return json({ ok: true, seasons, requests, ...list, players });
 			}
 			const [keys, act] = JOIN_POST[route];
 			if (Object.keys(body).some((k) => !keys.includes(k))) return refuse(400, "bad_request");

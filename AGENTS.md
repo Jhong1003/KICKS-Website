@@ -465,7 +465,7 @@ yet** (step 3), so nobody can ask to join.
   `join/approve-list`, `join/reject`, `player/link`, `player/unlink`, `terms`
   (functions/api/members-admin.js). Players are read from `LEAGUE_DB` on every call (none =
   503, so the test site, which has no league database, can't show it). 승인 대기: filter by day
-  and time (Chicago), only exact-name matches ticked beforehand, approved in parts of 10; a
+  and time (Chicago), only exact-name matches ticked beforehand, approved in parts of `BULK_MAX`; a
   flagged request is settled on its own. 회원: link / unlink, and `setTerms`, activity for this or
   the next semester, several at once, never for someone with a role or task that semester.
 - The 운영진 tab lists only people who ever held a role, task or lead (`staff` in `readStaff`);
@@ -480,7 +480,7 @@ yet** (step 3), so nobody can ask to join.
   deleted when approved or refused, and from day 30 on by the next request or list).
 - Rules [src/lib/members/join.js](src/lib/members/join.js): `startJoin` / `submitJoin` (what the person
   is told never depends on the name or on who is registered), `listRequests` (time, the player whose
-  name is exactly the same, flags to look at), `approveRequest`, `approveRequests` (at most 10 a
+  name is exactly the same, flags to look at), `approveRequest`, `approveRequests` (at most `BULK_MAX` a
   call, one batch each, only unflagged ones or a name that is nobody's yet, linked to a player
   later), `rejectRequest`, `linkPlayer`, `unlinkPlayer` (by `link_id`, the link the screen showed). President only (`members.join.manage`),
   checked again inside each batch. A request makes a new member or gives an account to one with

@@ -27,8 +27,11 @@ export const TICKET_MINUTES = 30;
 export const REQUEST_DAYS = 30;
 /** Requests waiting at once, so made-up ones can't pile up without end. */
 export const MAX_PENDING = 300;
-/** Requests settled in one call: the page sends a longer list in parts. */
-export const BULK_MAX = 10;
+/**
+ * Requests settled in one call: the page sends a longer list in parts. At worst 4 queries each
+ * plus about 10, under D1's 50 per request on the free plan (a batch counts as one).
+ */
+export const BULK_MAX = 8;
 const NAME_MAX = 50;
 
 const SEASON_RE = /^(SP|FA)\d\d$/;
@@ -328,11 +331,14 @@ export async function rejectRequest(db, { requestId }, ctx) {
 
 /**
  * Link a member to their player, staff included: "linked" (again for the same pair),
- * "member_linked" / "player_linked" (take that link back first), or a reason.
+ * "member_linked" / "player_linked" (take that link back first), or a reason. `lastLink` is
+ * the newest link the screen knew of (readMembers): when either side was linked since, even if
+ * taken back again, it is "stale", so an old screen never brings back an undone link.
  */
-export async function linkPlayer(db, { memberId, playerId }, ctx) {
+export async function linkPlayer(db, { memberId, playerId, lastLink }, ctx) {
 	const { actor, season, players, now = Date.now() } = ctx;
-	if (!is(SEASON_RE, season) || !is(MEMBER_RE, memberId) || !is(PLAYER_RE, playerId)) return { status: "invalid" };
+	if (!is(SEASON_RE, season) || !is(MEMBER_RE, memberId) || !is(PLAYER_RE, playerId)
+		|| !Number.isSafeInteger(lastLink) || lastLink < 0) return { status: "invalid" };
 	if (!players.some((p) => p.playerId === playerId)) return { status: "unknown_player" };
 	const look = async () => {
 		if (!(await first(db, "SELECT 1 AS x FROM members WHERE member_id = ?1 AND purged_at IS NULL", memberId))) return "not_found";
@@ -347,6 +353,7 @@ export async function linkPlayer(db, { memberId, playerId }, ctx) {
 	try {
 		await run(db, [...g.open,
 			g.check("member", "EXISTS (SELECT 1 FROM members WHERE member_id = ?2 AND purged_at IS NULL)", [memberId]),
+			g.check("seen", "NOT EXISTS (SELECT 1 FROM member_players WHERE (member_id = ?2 OR player_id = ?3) AND link_id > ?4)", [memberId, playerId, lastLink]),
 			claim(w, at), ...linkRows(memberId, playerId, w, at, actor.memberId), g.close]);
 	} catch (e) {
 		if (STALE.test(String(e?.message ?? ""))) return { status: (await look()) ?? "stale" };
@@ -392,34 +399,38 @@ const rightsIn = (m, season) => `(${["role_grants", "assignments", "selection_le
 	`EXISTS (SELECT 1 FROM ${t} WHERE member_id = ${m} AND revoked_at IS NULL AND season = ${season})`).join(" OR ")})`;
 
 /**
- * Every member not purged, by name: sign-in addresses, the live player link (`linkId` is what
- * unlinkPlayer takes) and, for each of `seasons`, the term ("active", "inactive" or null) and
- * whether they hold a role or task then (`staff`: their activity is changed on the staff tab).
+ * { members, lastLink }. Every member not purged, by name: sign-in addresses, the live player link (`linkId` is what
+ * unlinkPlayer takes) and, for each of `seasons`, the term ("active", "inactive" or null), its
+ * `rev` (what setTerms takes: new on every change, null = no term yet) and whether they hold a role or task then (`staff`: their activity is changed on the staff tab).
  */
 export async function readMembers(db, { seasons, players }) {
+	// Read first: a link made while the rest is read is then newer than `lastLink`, never hidden by it.
+	const lastLink = Number((await first(db, "SELECT coalesce(max(link_id), 0) AS n FROM member_players")).n);
 	const [people, emails, links, terms] = await Promise.all([
 		all(db, "SELECT member_id, display_name FROM members WHERE purged_at IS NULL ORDER BY display_name, member_id"),
 		all(db, "SELECT member_id, email FROM member_emails WHERE removed_at IS NULL ORDER BY email_id"),
 		all(db, "SELECT link_id, member_id, player_id FROM member_players WHERE unlinked_at IS NULL"),
 		Promise.all(seasons.map((s) => all(db, `SELECT m.member_id, ${rightsIn("m.member_id", "?1")} AS staff,
-			(SELECT status FROM member_terms t WHERE t.member_id = m.member_id AND t.season = ?1) AS term FROM members m WHERE m.purged_at IS NULL`, s))),
+			t.status AS term, t.write_id AS rev FROM members m LEFT JOIN member_terms t ON t.member_id = m.member_id AND t.season = ?1
+			WHERE m.purged_at IS NULL`, s))),
 	]);
 	const name = new Map(players.map((p) => [p.playerId, p.name]));
 	const mails = Map.groupBy(emails, (e) => e.member_id), link = new Map(links.map((l) => [l.member_id, l]));
-	const at = terms.map((list) => new Map(list.map((t) => [t.member_id, { term: t.term ?? null, staff: Boolean(Number(t.staff)) }])));
-	return people.map((p) => {
+	const at = terms.map((list) => new Map(list.map((t) => [t.member_id, { term: t.term ?? null, rev: t.rev ?? null, staff: Boolean(Number(t.staff)) }])));
+	const members = people.map((p) => {
 		const l = link.get(p.member_id);
 		return {
 			memberId: p.member_id, name: p.display_name, emails: (mails.get(p.member_id) ?? []).map((e) => e.email),
 			link: l ? { linkId: Number(l.link_id), playerId: l.player_id, name: name.get(l.player_id) ?? null } : null,
-			seasons: Object.fromEntries(seasons.map((s, i) => [s, at[i].get(p.member_id) ?? { term: null, staff: false }])),
+			seasons: Object.fromEntries(seasons.map((s, i) => [s, at[i].get(p.member_id) ?? { term: null, rev: null, staff: false }])),
 		};
 	});
+	return { members, lastLink };
 }
 
 /**
- * Mark members active or not for one semester ([{ memberId, from, to }], at most BULK_MAX;
- * `from` is the term the screen showed, null = none yet), each in its own batch. Never
+ * Mark members active or not for one semester ([{ memberId, rev, to }], at most BULK_MAX;
+ * `rev` is the term's the screen showed, null = none yet), each in its own batch. Never
  * someone with a role or task that semester: taking those back belongs to the staff tab.
  * Returns [{ memberId, status }]: "saved" (also when it already was so), "has_role",
  * "not_found", "stale" or "unavailable"; null when the request itself is wrong.
@@ -427,21 +438,22 @@ export async function readMembers(db, { seasons, players }) {
 export async function setTerms(db, { season, items }, ctx) {
 	const { actor, now = Date.now() } = ctx;
 	if (!is(SEASON_RE, season) || !Array.isArray(items) || !items.length || items.length > BULK_MAX
-		|| items.some((i) => !is(MEMBER_RE, i?.memberId) || ![null, "active", "inactive"].includes(i.from) || !["active", "inactive"].includes(i.to) || i.from === i.to)
+		|| items.some((i) => !is(MEMBER_RE, i?.memberId) || !(i.rev === null || (typeof i.rev === "string" && i.rev && i.rev.length <= 100)) || !["active", "inactive"].includes(i.to))
 		|| new Set(items.map((i) => i.memberId)).size !== items.length) return null;
-	const look = (memberId) => first(db, `SELECT ${rightsIn("?1", "?2")} AS rights,
-		(SELECT status FROM member_terms WHERE member_id = ?1 AND season = ?2) AS term FROM members WHERE member_id = ?1 AND purged_at IS NULL`, memberId, season);
-	const one = async ({ memberId, from, to }) => {
+	const look = (memberId) => first(db, `SELECT ${rightsIn("?1", "?2")} AS rights, t.status AS term, t.write_id AS rev
+		FROM members m LEFT JOIN member_terms t ON t.member_id = m.member_id AND t.season = ?2 WHERE m.member_id = ?1 AND m.purged_at IS NULL`, memberId, season);
+	const one = async ({ memberId, rev, to }) => {
 		const m = await look(memberId);
 		if (!m) return "not_found";
 		if (m.term === to) return "saved";
 		if (Number(m.rights)) return "has_role";
-		if ((m.term ?? null) !== from) return "stale";
+		if ((m.rev ?? null) !== rev) return "stale";
 		const g = guards(ctx);
 		try {
 			await run(db, [...g.open,
 				g.check("no_rights", `NOT ${rightsIn("?2", "?3")}`, [memberId, season]),
-				...setTerm({ memberId, season, status: to, from, by: actor.memberId, at: iso(now), writeId: newWriteId() }),
+				g.check("seen", "(SELECT write_id FROM member_terms WHERE member_id = ?2 AND season = ?3) IS ?4", [memberId, season, rev]),
+				...setTerm({ memberId, season, status: to, from: m.term ?? null, by: actor.memberId, at: iso(now), writeId: newWriteId() }),
 				g.check("done", "EXISTS (SELECT 1 FROM member_terms WHERE member_id = ?2 AND season = ?3 AND status = ?4)", [memberId, season, to]),
 				g.close]);
 		} catch (e) {
