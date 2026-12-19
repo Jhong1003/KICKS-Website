@@ -77,19 +77,20 @@ export function encodeHeader(text) {
 
 /** The receipt's subject and text (Korean, then English): the semester and the kind of form only. Exported for tests. */
 export function receiptText({ season, form }) {
-	const label = FORM_LABEL[form] ?? { ko: "지원서", en: "application" };
+	const label = FORM_LABEL[form]; // none = the president's test: "TEST 지원서", "TEST application"
+	const ko = label ? `${season} ${label.ko}` : season, en = label ? `${season} ${label.en}` : season;
 	const subject = `[KICKS] ${season} 지원서 접수 안내 / Application received`;
 	const body = [
 		"안녕하세요, KICKS입니다.",
 		"",
-		`${season} ${label.ko} 지원서가 잘 접수되었습니다. 관심 가지고 지원해 주셔서 감사합니다!`,
+		`${ko} 지원서가 잘 접수되었습니다. 관심 가지고 지원해 주셔서 감사합니다!`,
 		"인터뷰, 오픈필드 등 다음 일정은 카카오톡 또는 이메일로 따로 안내해 드리겠습니다.",
 		"",
 		"---",
 		"",
 		"Hello from KICKS,",
 		"",
-		`We've received your ${season} ${label.en} application. Thank you for applying!`,
+		`We've received your ${en} application. Thank you for applying!`,
 		"We'll reach out separately by KakaoTalk or email about next steps, such as interviews and the Open Field.",
 		"",
 		"KICKS",
