@@ -160,6 +160,20 @@ test("two tabs: a ticket asked for while a request goes in is not left behind, n
 	assert.equal(count(db, "join_tickets") + count(db, "join_requests"), 0);
 });
 
+test("approved or refused in between: the answer is the state by then, never a ticket that doesn't work", async () => {
+	const db = await setup();
+	const me = { sub: "sub-a", email: mail("a"), season: S, now: NOW };
+	const meanwhile = (settle) => async () => settle(await ask(db, "a", "가나다"));
+	db.before = meanwhile((requestId) => rejectRequest(db, { requestId }, ctx()));
+	const s = await startJoin(db, me);
+	assert.equal(s.state, "name");
+	assert.equal((await submitJoin(db, { ticket: s.ticket, name: "가나다", now: NOW })).status, "pending");
+	await rejectRequest(db, { requestId: db.raw.prepare("SELECT request_id FROM join_requests").get().request_id }, ctx());
+	db.before = meanwhile((requestId) => approveRequest(db, { requestId, playerId: "P001" }, ctx()));
+	assert.deepEqual(await startJoin(db, me), { state: "member" });
+	assert.equal(count(db, "join_tickets"), 0);
+});
+
 test("the list: time, candidate by exact name, and what to look at", async () => {
 	const db = await setup();
 	await join(db, "z", "가나다", "P001");

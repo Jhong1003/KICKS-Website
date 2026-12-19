@@ -69,22 +69,24 @@ const liveAccount = (sub) => `EXISTS (SELECT 1 FROM login_identities li
 export async function startJoin(db, { sub, email, season, now = Date.now() }) {
 	if (!is(SEASON_RE, season) || typeof sub !== "string" || !sub) throw new Error("startJoin: sub and season");
 	const address = normalizeEmail(email);
-	const known = await first(db, `SELECT (SELECT t.status FROM member_terms t JOIN login_identities i ON i.member_id = t.member_id
-		WHERE i.sub = ?1 AND t.season = ?2) AS term WHERE ${liveAccount("?1")}`, sub, season);
-	if (known) return { state: known.term === "active" ? "member" : "season_pending" };
-	const waiting = () => first(db, "SELECT 1 AS x FROM join_requests WHERE sub = ?1 AND requested_at > ?2", sub, requestCutoff(now));
-	if (await waiting()) return { state: "pending" };
-	const ticket = randomToken();
-	await run(db, [
-		["DELETE FROM join_tickets WHERE sub = ?1 OR expires_at <= ?2", [sub, iso(now)]],
-		// Not while a request waits or the account is known by now (another tab got there first):
-		// no ticket is left behind to ask again with once that request is refused.
-		[`INSERT INTO join_tickets (ticket_hash, sub, email, expires_at) SELECT ?1, ?2, ?3, ?4
-		  WHERE NOT EXISTS (SELECT 1 FROM join_requests WHERE sub = ?2 AND requested_at > ?5) AND NOT ${liveAccount("?2")}`,
-			[await sha256hex(ticket), sub, address, iso(now + TICKET_MINUTES * 60_000), requestCutoff(now)]],
-	]);
-	if (await waiting()) return { state: "pending" };
-	return { state: "name", ticket };
+	// Looked at again when another tab or the president got there between the look and the batch.
+	for (let tries = 0; tries < 3; tries++) {
+		const known = await first(db, `SELECT (SELECT t.status FROM member_terms t JOIN login_identities i ON i.member_id = t.member_id
+			WHERE i.sub = ?1 AND t.season = ?2) AS term WHERE ${liveAccount("?1")}`, sub, season);
+		if (known) return { state: known.term === "active" ? "member" : "season_pending" };
+		if (await first(db, "SELECT 1 AS x FROM join_requests WHERE sub = ?1 AND requested_at > ?2", sub, requestCutoff(now))) return { state: "pending" };
+		const ticket = randomToken();
+		const done = await run(db, [
+			["DELETE FROM join_tickets WHERE sub = ?1 OR expires_at <= ?2", [sub, iso(now)]],
+			// Not while a request waits or the account is known by now: no ticket is left behind to
+			// ask again with once that request is refused.
+			[`INSERT INTO join_tickets (ticket_hash, sub, email, expires_at) SELECT ?1, ?2, ?3, ?4
+			  WHERE NOT EXISTS (SELECT 1 FROM join_requests WHERE sub = ?2 AND requested_at > ?5) AND NOT ${liveAccount("?2")}`,
+				[await sha256hex(ticket), sub, address, iso(now + TICKET_MINUTES * 60_000), requestCutoff(now)]],
+		]);
+		if (Number(done[1].meta.changes)) return { state: "name", ticket };
+	}
+	throw new Error("startJoin: kept changing");
 }
 
 /**
