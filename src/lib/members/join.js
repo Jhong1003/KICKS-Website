@@ -1,0 +1,366 @@
+// Ordinary members joining (tables in migrations-members/0010_member_players.sql). No
+// route uses this yet, so nothing here can be reached from the site.
+//
+// The way in: a Google account the club doesn't know gets a ticket (startJoin), which
+// opens only the name form; the name makes a request (submitJoin). The president approves
+// requests, one or several at a time, or refuses them. Before approval there is no member,
+// no link and no session, so nothing can be read. What the person asking is told never
+// depends on the name they typed or on who is already registered.
+//
+// Approval goes by Google's account id (`sub`), checked by a person, so any Google account
+// works here, unlike the staff sign-in, which finds people by address (googleOwnsAddress in
+// login.js). It only ever makes a new member, or gives an account to a member who holds no
+// role or task and has no live address: a request never reaches anyone's staff rights.
+//
+// Every president action is one batch: the president is checked again inside it (op_guards,
+// as in ops.js), then each condition the answer relied on, and a false one rolls all of it
+// back. A request is settled under the write id `join-<request id>`, so it is settled once
+// and a repeat is answered from that. Audit rows hold ids only, never a player id: it
+// would name someone whose details were removed.
+import { STAFF, normalizeEmail } from "./authz.js";
+import { createMember, addEmail, setTerm, seasonOrderSql, usableH } from "./writes.js";
+import { iso, randomToken, sha256hex } from "./login.js";
+import { newMemberId } from "./ops.js";
+
+export const TICKET_MINUTES = 30;
+export const REQUEST_DAYS = 30;
+/** Requests waiting at once, so made-up ones can't pile up without end. */
+export const MAX_PENDING = 300;
+/** Requests settled in one call: the page sends a longer list in parts. */
+export const BULK_MAX = 10;
+const NAME_MAX = 50;
+
+const SEASON_RE = /^(SP|FA)\d\d$/;
+const ID_RE = /^[0-9a-f]{32}$/;
+const MEMBER_RE = /^M_[0-9A-Z]{16}$/;
+const PLAYER_RE = /^P\d{3,7}$/;
+const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
+const is = (re, v) => typeof v === "string" && re.test(v);
+
+const all = async (db, sql, ...p) => (await db.prepare(sql).bind(...p).all()).results ?? [];
+const first = async (db, sql, ...p) => (await db.prepare(sql).bind(...p).first()) ?? null;
+const run = (db, list) => db.batch(list.map(([sql, p]) => db.prepare(sql).bind(...p)));
+const randomHex = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+const newWriteId = () => `mj-${randomHex()}`;
+const requestCutoff = (now) => iso(now - REQUEST_DAYS * 86400_000);
+
+/** A name as stored and compared: composed Hangul, single spaces. Null when it can't be one. */
+export function cleanName(name) {
+	if (typeof name !== "string") return null;
+	const n = name.normalize("NFC").replace(/\s+/g, " ").trim();
+	if (!n || [...n].length > NAME_MAX || /[\p{Cc}\p{Cf}\p{Co}\p{Cs}]/u.test(n)) return null;
+	return n;
+}
+
+// SQL: this Google account (`sub`) signs a member in: its address row is live, the member isn't purged.
+const liveAccount = (sub) => `EXISTS (SELECT 1 FROM login_identities li
+	JOIN member_emails le ON le.email_id = li.email_id AND le.removed_at IS NULL AND le.member_id = li.member_id
+	JOIN members lm ON lm.member_id = li.member_id AND lm.purged_at IS NULL WHERE li.sub = ${sub})`;
+
+// ---- The person asking ----
+
+/**
+ * After Google has vouched for { sub, email } (googleIdentity in login.js):
+ *   { state: "member" }          — known, active this semester: the normal sign-in goes on
+ *   { state: "season_pending" }  — known, not (yet) active this semester
+ *   { state: "pending" }         — a request is waiting
+ *   { state: "name", ticket }    — unknown: the name form opens with this ticket, once
+ */
+export async function startJoin(db, { sub, email, season, now = Date.now() }) {
+	if (!is(SEASON_RE, season) || typeof sub !== "string" || !sub) throw new Error("startJoin: sub and season");
+	const address = normalizeEmail(email);
+	const known = await first(db, `SELECT (SELECT t.status FROM member_terms t JOIN login_identities i ON i.member_id = t.member_id
+		WHERE i.sub = ?1 AND t.season = ?2) AS term WHERE ${liveAccount("?1")}`, sub, season);
+	if (known) return { state: known.term === "active" ? "member" : "season_pending" };
+	if (await first(db, "SELECT 1 AS x FROM join_requests WHERE sub = ?1 AND requested_at > ?2", sub, requestCutoff(now))) return { state: "pending" };
+	const ticket = randomToken();
+	await run(db, [
+		["DELETE FROM join_tickets WHERE sub = ?1 OR expires_at <= ?2", [sub, iso(now)]],
+		["INSERT INTO join_tickets (ticket_hash, sub, email, expires_at) VALUES (?1, ?2, ?3, ?4)",
+			[await sha256hex(ticket), sub, address, iso(now + TICKET_MINUTES * 60_000)]],
+	]);
+	return { state: "name", ticket };
+}
+
+/**
+ * The typed name with the ticket: { status: "pending" }, "invalid_name" (the ticket stays
+ * good), "expired" (no such ticket any more: sign in again) or "full".
+ */
+export async function submitJoin(db, { ticket, name, now = Date.now() }) {
+	const clean = cleanName(name);
+	if (!clean) return { status: "invalid_name" };
+	if (!is(TOKEN_RE, ticket)) return { status: "expired" };
+	const hash = await sha256hex(ticket), at = iso(now);
+	const mine = await first(db, "SELECT sub FROM join_tickets WHERE ticket_hash = ?1 AND expires_at > ?2", hash, at);
+	if (!mine) return { status: "expired" };
+	await run(db, [
+		["DELETE FROM join_requests WHERE requested_at <= ?1", [requestCutoff(now)]],
+		[`INSERT INTO join_requests (request_id, sub, email, name, requested_at)
+		  SELECT ?1, t.sub, t.email, ?2, ?3 FROM join_tickets t
+		  WHERE t.ticket_hash = ?4 AND t.expires_at > ?3 AND NOT ${liveAccount("t.sub")}
+		    AND NOT EXISTS (SELECT 1 FROM join_requests r WHERE r.sub = t.sub)
+		    AND (SELECT COUNT(*) FROM join_requests) < ?5`, [randomHex(), clean, at, hash, MAX_PENDING]],
+		// Used up once its request is in.
+		["DELETE FROM join_tickets WHERE ticket_hash = ?1 AND EXISTS (SELECT 1 FROM join_requests r WHERE r.sub = join_tickets.sub)", [hash]],
+	]);
+	if (await first(db, "SELECT 1 AS x FROM join_requests WHERE sub = ?1", mine.sub)) return { status: "pending" };
+	return { status: await first(db, "SELECT 1 AS x FROM join_tickets WHERE ticket_hash = ?1", hash)
+		&& !(await first(db, `SELECT 1 AS x WHERE ${liveAccount("?1")}`, mine.sub)) ? "full" : "expired" };
+}
+
+// ---- The president ----
+
+/**
+ * The waiting requests, oldest first, for the president's screen. `players` is the league's
+ * list, [{ playerId, name, status }]. Each request carries `playerId` when its name is
+ * exactly one current player's, and `flags`, what to look at before approving:
+ *   no_player, several_players, same_name (another request has this name), player_linked
+ *   (someone already is that player), address_taken (a member, perhaps staff, has the address).
+ * `ready` = no flags: the page ticks only these beforehand.
+ */
+export async function listRequests(db, { players, now = Date.now() }) {
+	const cutoff = requestCutoff(now);
+	await run(db, [["DELETE FROM join_requests WHERE requested_at <= ?1", [cutoff]], ["DELETE FROM join_tickets WHERE expires_at <= ?1", [iso(now)]]]);
+	const [requests, links] = await Promise.all([
+		all(db, `SELECT request_id, name, email, requested_at,
+			EXISTS (SELECT 1 FROM member_emails e WHERE e.email = r.email AND e.removed_at IS NULL) AS taken
+			FROM join_requests r ORDER BY requested_at, request_id`),
+		all(db, "SELECT player_id FROM member_players WHERE unlinked_at IS NULL"),
+	]);
+	const linked = new Set(links.map((l) => l.player_id));
+	const byName = Map.groupBy(players.filter((p) => p.status !== "inactive"), (p) => cleanName(p.name));
+	const asked = Map.groupBy(requests, (r) => r.name);
+	return requests.map((r) => {
+		const found = byName.get(r.name) ?? [];
+		const playerId = found.length === 1 ? found[0].playerId : null;
+		const flags = [
+			!found.length && "no_player", found.length > 1 && "several_players", asked.get(r.name).length > 1 && "same_name",
+			playerId && linked.has(playerId) && "player_linked", Number(r.taken) && "address_taken",
+		].filter(Boolean);
+		return { requestId: r.request_id, name: r.name, email: r.email, requestedAt: r.requested_at, playerId, flags, ready: !flags.length };
+	});
+}
+
+const STALE = /constraint failed/i;
+
+/** The checks every president batch starts with, and the line that clears them at its end. */
+function guards({ actor, actorEmail, season }) {
+	const tag = `mj-${randomHex()}`;
+	const check = (step, condition, params = []) =>
+		[`INSERT INTO op_guards (op_id, step, ok) SELECT ?1, '${step}', CASE WHEN ${condition} THEN 1 ELSE 0 END`, [tag, ...params]];
+	return {
+		check,
+		open: [
+			check("actor", usableH("= ?2", "?3"), [actor.memberId, season]),
+			check("actor_address", "EXISTS (SELECT 1 FROM member_emails WHERE member_id = ?2 AND email = ?3 AND removed_at IS NULL)",
+				[actor.memberId, normalizeEmail(actorEmail)]),
+			check("not_recovering", "NOT EXISTS (SELECT 1 FROM recovery_state WHERE needs_recovery_since IS NOT NULL)"),
+		],
+		close: ["DELETE FROM op_guards WHERE op_id = ?1", [tag]],
+	};
+}
+
+const claim = (w, at) => ["INSERT INTO write_claims (write_id, at) VALUES (?1, ?2)", [w, at]];
+const audit = (w, at, by, action, type, id) =>
+	["INSERT INTO audit_log (at, actor, action, target_type, target_id, write_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6)", [at, by, action, type, id, w]];
+
+// SQL: member `m` has a role, a task or a track lead in semester `season` or a later one.
+const hasRights = (m, season) => `(${["role_grants", "assignments", "selection_leads"].map((t) =>
+	`EXISTS (SELECT 1 FROM ${t} WHERE member_id = ${m} AND revoked_at IS NULL AND ${seasonOrderSql("season")} >= ${seasonOrderSql(season)})`).join(" OR ")})`;
+const hasAddress = (m) => `EXISTS (SELECT 1 FROM member_emails WHERE member_id = ${m} AND removed_at IS NULL)`;
+
+/** How a request was settled before: { status: "approved", memberId }, "rejected", or null. */
+async function settled(db, requestId) {
+	const row = await first(db, "SELECT action, target_id FROM audit_log WHERE write_id = ?1", `join-${requestId}`);
+	if (!row) return null;
+	return row.action === "join.approve" ? { status: "approved", memberId: row.target_id } : { status: "rejected" };
+}
+
+/** The player link rows of one batch. The partial unique indexes keep one link each way. */
+const linkRows = (memberId, playerId, w, at, by) => [
+	["INSERT INTO member_players (member_id, player_id, linked_at, linked_by, write_id) VALUES (?1, ?2, ?3, ?4, ?5)", [memberId, playerId, at, by, w]],
+	audit(w, at, by, "player.link", "member", memberId),
+];
+
+/**
+ * Approve one request: the member, address, Google link, active semester and player link
+ * go in together, and the request goes. ctx = { actor, actorEmail, season, players, now }
+ * (who may call it is decided before: authz.js `members.join.manage`).
+ *   playerId — the player picked, or null to link one later (a newcomer, a manager)
+ *   memberId — give this account to an existing member instead of making one
+ * Answers { status: "approved", memberId }, "rejected" (settled before), a reason nothing
+ * was done, or "stale" (changed in between: nothing was written, look again).
+ */
+export async function approveRequest(db, { requestId, playerId = null, memberId = null }, ctx, { alone = false } = {}) {
+	const { actor, season, players, now = Date.now() } = ctx;
+	if (!is(SEASON_RE, season) || !is(ID_RE, requestId) || (playerId !== null && !is(PLAYER_RE, playerId))
+		|| (memberId !== null && !is(MEMBER_RE, memberId))) return { status: "invalid" };
+	const before = await settled(db, requestId);
+	if (before) return before;
+	const cutoff = requestCutoff(now);
+	const r = await first(db, `SELECT r.sub, r.email, r.name, ${liveAccount("r.sub")} AS known,
+		EXISTS (SELECT 1 FROM member_emails WHERE email = r.email AND removed_at IS NULL) AS taken,
+		EXISTS (SELECT 1 FROM member_players WHERE player_id = ?3 AND unlinked_at IS NULL) AS linked
+		FROM join_requests r WHERE r.request_id = ?1 AND r.requested_at > ?2`, requestId, cutoff, playerId);
+	if (!r) return (await settled(db, requestId)) ?? { status: "gone" };
+	if (Number(r.known)) return { status: "already_member" };
+	if (Number(r.taken)) return { status: "address_taken" };
+	if (playerId && !players.some((p) => p.playerId === playerId)) return { status: "unknown_player" };
+	if (playerId && Number(r.linked)) return { status: "player_linked" };
+
+	const at = iso(now), by = actor.memberId, w = `join-${requestId}`;
+	const g = guards(ctx);
+	const list = [...g.open,
+		g.check("request", `EXISTS (SELECT 1 FROM join_requests WHERE request_id = ?2 AND requested_at > ?3) AND NOT ${liveAccount("?4")}`, [requestId, cutoff, r.sub]),
+		g.check("address", "NOT EXISTS (SELECT 1 FROM member_emails WHERE email = ?2 AND removed_at IS NULL)", [r.email]),
+		// In a list approved together, a name that another request has by now needs a look.
+		...(alone ? [g.check("only_one", "NOT EXISTS (SELECT 1 FROM join_requests WHERE name = ?2 AND request_id <> ?3)", [r.name, requestId])] : []),
+	];
+	const id = memberId ?? newMemberId();
+	if (memberId) {
+		const m = await first(db, `SELECT (SELECT status FROM member_terms WHERE member_id = ?1 AND season = ?2) AS term,
+			${hasRights("?1", "?2")} AS rights, ${hasAddress("?1")} AS address,
+			(SELECT player_id FROM member_players WHERE member_id = ?1 AND unlinked_at IS NULL) AS player
+			FROM members WHERE member_id = ?1 AND purged_at IS NULL`, id, season);
+		if (!m) return { status: "not_found" };
+		if (Number(m.rights)) return { status: "has_role" };
+		if (Number(m.address)) return { status: "has_account" };
+		if (m.term === "inactive") return { status: "inactive" };
+		if (m.player && playerId) return { status: "member_linked" };
+		list.push(g.check("member", `NOT ${hasRights("?2", "?3")} AND NOT ${hasAddress("?2")}`, [id, season]),
+			...addEmail({ memberId: id, email: r.email, by, at, writeId: newWriteId() }));
+		if (m.term == null) list.push(...setTerm({ memberId: id, season, status: "active", from: null, by, at, writeId: newWriteId() }));
+	} else {
+		list.push(...createMember({ memberId: id, displayName: r.name, email: r.email, season, by, at, writeId: newWriteId() }));
+	}
+	list.push(
+		claim(w, at),
+		// An account whose old address was removed is moved; every session from before ends.
+		["UPDATE login_sessions SET ended_at = ?2 WHERE sub = ?1 AND ended_at IS NULL", [r.sub, at]],
+		[`INSERT INTO login_identities (sub, email_id, member_id, linked_at, write_id)
+		  SELECT ?1, email_id, member_id, ?4, ?5 FROM member_emails WHERE member_id = ?2 AND email = ?3 AND removed_at IS NULL
+		  ON CONFLICT (sub) DO UPDATE SET email_id = excluded.email_id, member_id = excluded.member_id, linked_at = excluded.linked_at, write_id = excluded.write_id`,
+			[r.sub, id, r.email, at, w]],
+	);
+	if (playerId) {
+		const lw = newWriteId();
+		list.push(claim(lw, at), ...linkRows(id, playerId, lw, at, by));
+	}
+	list.push(
+		["DELETE FROM join_requests WHERE request_id = ?1", [requestId]],
+		["DELETE FROM join_tickets WHERE sub = ?1", [r.sub]],
+		audit(w, at, by, "join.approve", "member", id),
+		g.check("done", `${liveAccount("?2")} AND EXISTS (SELECT 1 FROM login_identities WHERE sub = ?2 AND member_id = ?3)
+			AND EXISTS (SELECT 1 FROM member_terms WHERE member_id = ?3 AND season = ?4 AND status = 'active')`, [r.sub, id, season]),
+		g.close,
+	);
+	try {
+		await run(db, list);
+	} catch (e) {
+		const now2 = await settled(db, requestId);
+		if (now2) return now2;
+		if (STALE.test(String(e?.message ?? ""))) return { status: "stale" };
+		throw e;
+	}
+	return { status: "approved", memberId: id };
+}
+
+/**
+ * Approve several ([{ requestId, playerId }], at most BULK_MAX), each in its own batch, so
+ * one that can't go through stops none of the others. Only requests with nothing to look
+ * at: the player its name gives, or no player when the name is nobody's yet. Anything else
+ * is "needs_look" and is approved on its own. Returns [{ requestId, status, memberId? }].
+ */
+export async function approveRequests(db, items, ctx) {
+	if (!Array.isArray(items) || !items.length || items.length > BULK_MAX
+		|| new Set(items.map((i) => i?.requestId)).size !== items.length) return null;
+	const waiting = new Map((await listRequests(db, ctx)).map((r) => [r.requestId, r]));
+	const out = [];
+	for (const item of items) {
+		const requestId = item?.requestId, playerId = item?.playerId ?? null;
+		const r = waiting.get(requestId);
+		const clear = !r || (r.ready && playerId === r.playerId) || (r.flags.join() === "no_player" && playerId === null);
+		let res;
+		try {
+			res = clear ? await approveRequest(db, { requestId, playerId }, ctx, { alone: true }) : { status: "needs_look" };
+		} catch {
+			res = { status: "unavailable" };
+		}
+		out.push({ requestId, ...res });
+	}
+	return out;
+}
+
+/** Refuse a request: the row goes at once and the person may ask again. */
+export async function rejectRequest(db, { requestId }, ctx) {
+	const { actor, season, now = Date.now() } = ctx;
+	if (!is(SEASON_RE, season) || !is(ID_RE, requestId)) return { status: "invalid" };
+	const before = await settled(db, requestId);
+	if (before) return before;
+	if (!(await first(db, "SELECT 1 AS x FROM join_requests WHERE request_id = ?1", requestId))) return (await settled(db, requestId)) ?? { status: "gone" };
+	const at = iso(now), w = `join-${requestId}`, g = guards(ctx);
+	try {
+		await run(db, [...g.open,
+			g.check("request", "EXISTS (SELECT 1 FROM join_requests WHERE request_id = ?2)", [requestId]),
+			claim(w, at),
+			["DELETE FROM join_requests WHERE request_id = ?1", [requestId]],
+			audit(w, at, actor.memberId, "join.reject", "join_request", requestId),
+			g.close]);
+	} catch (e) {
+		const now2 = await settled(db, requestId);
+		if (now2) return now2;
+		if (STALE.test(String(e?.message ?? ""))) return { status: "stale" };
+		throw e;
+	}
+	return { status: "rejected" };
+}
+
+/**
+ * Link a member to their player, staff included: "linked" (again for the same pair),
+ * "member_linked" / "player_linked" (take that link back first), or a reason.
+ */
+export async function linkPlayer(db, { memberId, playerId }, ctx) {
+	const { actor, season, players, now = Date.now() } = ctx;
+	if (!is(SEASON_RE, season) || !is(MEMBER_RE, memberId) || !is(PLAYER_RE, playerId)) return { status: "invalid" };
+	if (!players.some((p) => p.playerId === playerId)) return { status: "unknown_player" };
+	const look = async () => {
+		if (!(await first(db, "SELECT 1 AS x FROM members WHERE member_id = ?1 AND purged_at IS NULL", memberId))) return "not_found";
+		const rows = await all(db, "SELECT member_id, player_id FROM member_players WHERE unlinked_at IS NULL AND (member_id = ?1 OR player_id = ?2)", memberId, playerId);
+		if (rows.some((r) => r.member_id === memberId && r.player_id === playerId)) return "linked";
+		if (rows.some((r) => r.member_id === memberId)) return "member_linked";
+		return rows.length ? "player_linked" : null;
+	};
+	const before = await look();
+	if (before) return { status: before };
+	const at = iso(now), w = newWriteId(), g = guards(ctx);
+	try {
+		await run(db, [...g.open,
+			g.check("member", "EXISTS (SELECT 1 FROM members WHERE member_id = ?2 AND purged_at IS NULL)", [memberId]),
+			claim(w, at), ...linkRows(memberId, playerId, w, at, actor.memberId), g.close]);
+	} catch (e) {
+		if (STALE.test(String(e?.message ?? ""))) return { status: (await look()) ?? "stale" };
+		throw e;
+	}
+	return { status: "linked" };
+}
+
+/** Take a link back, exactly the pair the screen showed: it stops counting at once. */
+export async function unlinkPlayer(db, { memberId, playerId }, ctx) {
+	const { actor, season, now = Date.now() } = ctx;
+	if (!is(SEASON_RE, season) || !is(MEMBER_RE, memberId) || !is(PLAYER_RE, playerId)) return { status: "invalid" };
+	const live = "SELECT 1 AS x FROM member_players WHERE member_id = ?1 AND player_id = ?2 AND unlinked_at IS NULL";
+	if (!(await first(db, live, memberId, playerId))) return { status: "not_linked" };
+	const at = iso(now), w = newWriteId(), g = guards(ctx);
+	try {
+		await run(db, [...g.open,
+			g.check("link", "EXISTS (SELECT 1 FROM member_players WHERE member_id = ?2 AND player_id = ?3 AND unlinked_at IS NULL)", [memberId, playerId]),
+			claim(w, at),
+			["UPDATE member_players SET unlinked_at = ?3, unlinked_by = ?4, write_id = ?5 WHERE member_id = ?1 AND player_id = ?2 AND unlinked_at IS NULL",
+				[memberId, playerId, at, actor.memberId, w]],
+			audit(w, at, actor.memberId, "player.unlink", "member", memberId), g.close]);
+	} catch (e) {
+		if (STALE.test(String(e?.message ?? ""))) return { status: (await first(db, live, memberId, playerId)) ? "stale" : "not_linked" };
+		throw e;
+	}
+	return { status: "unlinked" };
+}

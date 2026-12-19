@@ -69,6 +69,9 @@ export const ACTIONS = Object.freeze({
 	// Staff operations (src/lib/members/ops.js): registering staff, roles and tasks given
 	// or taken back, offboarding — the president only (operator decision 2026-12-16).
 	"members.ops": { roles: ["H"] },
+	// Ordinary members (src/lib/members/join.js): join requests seen, approved and refused,
+	// and members linked to their league player, the president only. No route uses it yet.
+	"members.join.manage": { roles: ["H"] },
 	// §7: manager role and task changes H, V; everything else (board roles, accounts,
 	// removals) H only. What each one returns is limited in audit.js, not only here.
 	"audit.read_manager": { roles: ["H", "V"] },

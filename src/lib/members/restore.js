@@ -112,6 +112,11 @@ export function memberStatements(m, { by, at, writeId: w }) {
 			SELECT 'member', ?1, ?2, ?3, ?4, ?5
 			WHERE NOT EXISTS (SELECT 1 FROM deletion_ledger WHERE subject_type = 'member' AND subject_id = ?1)`,
 			params: [m.subject_id, m.reason_code, m.done_at, m.done_by, w] },
+		// Player links and anything waiting under their account or address (0010), while the
+		// address rows that lead to it are still there; the purge trigger may not run here.
+		{ sql: "DELETE FROM member_players WHERE member_id = ?1", params: [m.subject_id] },
+		...["join_tickets", "join_requests"].map((t) => ({ sql: `DELETE FROM ${t} WHERE sub IN (SELECT sub FROM login_identities WHERE member_id = ?1)
+			OR email IN (SELECT email FROM member_emails WHERE member_id = ?1)`, params: [m.subject_id] })),
 		{ sql: "DELETE FROM member_emails WHERE member_id = ?1", params: [m.subject_id] },
 		{ sql: "UPDATE member_terms SET reason = NULL WHERE member_id = ?1 AND reason IS NOT NULL", params: [m.subject_id] },
 		{ sql: `UPDATE role_grants SET revoked_at = coalesce(revoked_at, ?2), revoked_by = coalesce(revoked_by, ?3), revoke_reason = NULL
@@ -230,7 +235,7 @@ export async function checkRestored(db, lists, { season } = {}) {
 	const n = async (sql, ...p) => Number((await db.prepare(sql).bind(...p).first())?.n ?? 0);
 	const unaudited = (from) => `(SELECT COUNT(*) FROM (${from}) x WHERE x.w IS NOT NULL AND NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.write_id = x.w))`;
 	const counts = {
-		membersNotPurged: 0, memberAddressesLeft: 0, memberReasonsLeft: 0, memberRolesLeft: 0, memberTasksLeft: 0,
+		membersNotPurged: 0, memberAddressesLeft: 0, memberReasonsLeft: 0, memberRolesLeft: 0, memberTasksLeft: 0, memberPlayersLeft: 0,
 		membersNotInLedger: 0, ledgerDiffers: 0, memberAuditMissing: 0,
 		applicationsLeft: 0, applicationRowsLeft: 0, applicationsNotInLedger: 0,
 		recordsLeft: 0, recordsNotInLedger: 0, recordLedgerMissing: 0, recordLedgerDiffers: 0, recordAuditMissing: 0, orphanRows: 0,
@@ -242,6 +247,7 @@ export async function checkRestored(db, lists, { season } = {}) {
 		counts.memberReasonsLeft += await n("SELECT COUNT(*) AS n FROM member_terms WHERE member_id = ?1 AND reason IS NOT NULL", id);
 		counts.memberRolesLeft += await n("SELECT COUNT(*) AS n FROM role_grants WHERE member_id = ?1 AND (revoked_at IS NULL OR revoke_reason IS NOT NULL)", id);
 		counts.memberTasksLeft += await n("SELECT COUNT(*) AS n FROM assignments WHERE member_id = ?1 AND revoked_at IS NULL", id);
+		counts.memberPlayersLeft += await n("SELECT COUNT(*) AS n FROM member_players WHERE member_id = ?1", id);
 		counts.membersNotInLedger += await n("SELECT 1 - COUNT(*) AS n FROM deletion_ledger WHERE subject_type = 'member' AND subject_id = ?1", id);
 		counts.ledgerDiffers += await n(`SELECT COUNT(*) AS n FROM deletion_ledger WHERE subject_type = 'member' AND subject_id = ?1
 			AND (reason_code IS NOT ?2 OR done_at IS NOT ?3 OR done_by IS NOT ?4)`, id, m.reason_code, m.done_at, m.done_by);

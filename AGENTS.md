@@ -447,12 +447,37 @@ keeps the original `done_at`/`done_by` and records the reapply in the audit log)
   semester's usable presidents (`usableH`; 0 = recovery's grant_h). A .sql export is run
   under SQLite's authorizer (no ATTACH, DETACH, load_extension, other PRAGMAs) after a text
   scan that also refuses VACUUM; paths and database errors are never printed.
-  `verify_restore.py` checks the members tables and all 28 triggers.
+  `verify_restore.py` checks the members tables and all 29 triggers.
   Tests: `node --test tests/members-restore.test.mjs`.
 - Local test D1 only: [wrangler.members-test.jsonc](wrangler.members-test.jsonc)
   (placeholder id, `MEMBERS_DB` only), checked by `d1/local_guard.mjs`
   (`MEMBERS_TARGET`). Tests: `node --test tests/members-authz.test.mjs` (made-up
   people only).
+
+### Ordinary members joining (My KICKS, step 1)
+
+Rules only: **no route, page or switch uses them yet**, so nobody can ask to join. Own Google account →
+name → waiting → the president approves; before approval there is no member, link or session.
+
+- Tables [migrations-members/0010_member_players.sql](migrations-members/0010_member_players.sql):
+  `member_players` (a member's league player, kept across semesters, one live link each way, old
+  ones kept as history), `join_tickets` (30 minutes between the first sign-in and the name form,
+  hash only, used once), `join_requests` (one per Google account: name, address, Google id;
+  deleted when approved or refused, and from day 30 on by the next request or list).
+- Rules [src/lib/members/join.js](src/lib/members/join.js): `startJoin` / `submitJoin` (what the person
+  is told never depends on the name or on who is registered), `listRequests` (time, the player whose
+  name is exactly the same, flags to look at), `approveRequest`, `approveRequests` (at most 10 a
+  call, one batch each, only unflagged ones or a name that is nobody's yet, linked to a player
+  later), `rejectRequest`, `linkPlayer`, `unlinkPlayer`. President only (`members.join.manage`),
+  checked again inside each batch. A request makes a new member or gives an account to one with
+  no role, task, lead or live address: never staff. The staff sign-in must be tried first for an
+  address on the staff list, or the request waits as `address_taken`. Audit rows never carry a
+  player id.
+- A purge deletes the player links (history too) and anything waiting under that account or address:
+  a trigger, and again in `memberStatements` after a restore. Any request still waiting in a restored
+  copy may have been refused since: run `DELETE FROM join_requests; DELETE FROM join_tickets;` on it
+  (people ask again). A copy from before 0010 needs the migrations applied before the lists.
+- Tests: `node --test tests/members-join.test.mjs`.
 
 ### Staff sign-in with Google (own sign-in, step 1)
 
