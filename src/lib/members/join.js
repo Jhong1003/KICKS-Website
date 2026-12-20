@@ -94,13 +94,18 @@ export async function startJoin(db, { sub, email, season, now = Date.now() }) {
 	throw new Error("startJoin: kept changing");
 }
 
-/** The Google address a ticket was given to, for the name form of the person holding it, or null. */
-export async function ticketAddress(db, ticket, now = Date.now()) {
+/**
+ * Where a ticket stands: { state: "name", email } while it can be used, { state: "pending" }
+ * while the request made with it waits, or null (unknown, too old, or settled: sign in again).
+ */
+export async function ticketState(db, ticket, now = Date.now()) {
 	if (!is(TOKEN_RE, ticket)) return null;
-	return (await first(db, "SELECT email FROM join_tickets WHERE ticket_hash = ?1 AND expires_at > ?2", await sha256hex(ticket), iso(now)))?.email ?? null;
+	const open = await first(db, "SELECT email FROM join_tickets WHERE ticket_hash = ?1 AND expires_at > ?2", await sha256hex(ticket), iso(now));
+	if (open) return { state: "name", email: open.email };
+	return (await first(db, "SELECT 1 AS x FROM join_requests WHERE request_id = ?1 AND requested_at > ?2", await formId(ticket), requestCutoff(now))) ? { state: "pending" } : null;
 }
 
-/** Which ticket a name form was drawn for: goes to the page and back, and can't be used as the ticket. */
+/** A ticket's public id: the name form carries it and its request gets it. It can't be used as the ticket. */
 export const formId = async (ticket) => (await sha256hex(`form:${ticket}`)).slice(0, 32);
 
 /** The person leaves the name form: the ticket is gone. */
@@ -125,7 +130,7 @@ export async function submitJoin(db, { ticket, name, now = Date.now() }) {
 		  SELECT ?1, t.sub, t.email, ?2, ?3 FROM join_tickets t
 		  WHERE t.ticket_hash = ?4 AND t.expires_at > ?3 AND NOT ${liveAccount("t.sub")}
 		    AND NOT EXISTS (SELECT 1 FROM join_requests r WHERE r.sub = t.sub)
-		    AND (SELECT COUNT(*) FROM join_requests) < ?5`, [randomHex(), clean, at, hash, MAX_PENDING]],
+		    AND (SELECT COUNT(*) FROM join_requests) < ?5`, [await formId(ticket), clean, at, hash, MAX_PENDING]],
 		// Used up once its request is in.
 		["DELETE FROM join_tickets WHERE ticket_hash = ?1 AND EXISTS (SELECT 1 FROM join_requests r WHERE r.sub = join_tickets.sub)", [hash]],
 	]);

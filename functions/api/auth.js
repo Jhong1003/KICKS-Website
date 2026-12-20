@@ -28,9 +28,13 @@ import {
 	memberJoinOpen, safeNext, MEMBER_NEXT, MEMBER_STATE,
 } from "../../src/lib/members/login.js";
 import { loadActorById } from "../../src/lib/members/authz.js";
-import { startJoin, submitJoin, ticketAddress, formId, dropTicket, TICKET_MINUTES, REQUEST_DAYS } from "../../src/lib/members/join.js";
+import { startJoin, submitJoin, ticketState, formId, dropTicket, REQUEST_DAYS } from "../../src/lib/members/join.js";
 
-/** Where someone without a session stands: the name form's ticket, or one of these two words. */
+/**
+ * Where someone without a session stands: the name form's ticket (also once it is used, the
+ * server knows its request), or one of these two words. Only a sign-in or a sign-out writes
+ * it: a late answer to a name form must not touch what a newer sign-in left here.
+ */
 export const JOIN_COOKIE = "__Host-kicks-join";
 const WAITING = ["pending", "season_pending"];
 const BODY_MAX = 2000;
@@ -117,7 +121,7 @@ async function finishMember(request, env, who, now) {
 			if (state === "member") continue; // approved just now: the session opens on the second look
 			await endSession(db, old, now);
 			return toMemberPage(null, [...done, clearCookie(SESSION_COOKIE),
-				state === "name" ? cookie(JOIN_COOKIE, ticket, TICKET_MINUTES * 60) : cookie(JOIN_COOKIE, state, REQUEST_DAYS * 86400)]);
+				cookie(JOIN_COOKIE, state === "name" ? ticket : state, REQUEST_DAYS * 86400)]);
 		}
 	} catch { /* below */ }
 	try {
@@ -140,8 +144,8 @@ async function handleJoin(request, env, url, now) {
 			return json({ ok: true, state: "member", season, name: member?.display_name ?? null });
 		}
 		if (WAITING.includes(held)) return json({ ok: true, state: held, season });
-		const email = await ticketAddress(db, held, now);
-		return json(email ? { ok: true, state: "name", season, email, form: await formId(held) } : { ok: true, state: "signed_out", season });
+		const mine = await ticketState(db, held, now);
+		return json({ ok: true, state: mine?.state ?? "signed_out", season, ...(mine?.state === "name" ? { email: mine.email, form: await formId(held) } : {}) });
 	}
 	if (request.method !== "POST") return json({ ok: false, code: "method" }, 405);
 	if (!ownRequest(request, url)) return json({ ok: false, code: "forbidden" }, 403);
@@ -159,10 +163,10 @@ async function handleJoin(request, env, url, now) {
 	// The form on screen was drawn for another ticket: never this name for that account.
 	if (held && !WAITING.includes(held) && body.form !== await formId(held)) return json({ ok: false, code: "changed" }, 409);
 	const { status } = await submitJoin(db, { ticket: held, name: body.name, now });
-	if (status === "pending") return json({ ok: true, state: "pending", season }, 200, { "Set-Cookie": cookie(JOIN_COOKIE, "pending", REQUEST_DAYS * 86400) });
+	if (status === "pending") return json({ ok: true, state: "pending", season });
 	if (status === "invalid_name") return json({ ok: false, code: status }, 422);
 	if (status === "full") return json({ ok: false, code: status }, 503);
-	return json({ ok: false, code: "expired" }, 409, { "Set-Cookie": clearCookie(JOIN_COOKIE) });
+	return json({ ok: false, code: "expired" }, 409);
 }
 
 /** deps: { hosts?, fetch?, verifyIdToken?, now? } — stand-ins for tests and the test Worker. */
@@ -180,7 +184,15 @@ export async function handleAuth(request, env, deps = {}) {
 	// attempt; an answer that doesn't belong to the attempt is refused below either way.
 	const fromMembers = member && (path === "/auth/login" ? safeNext(url.searchParams.get("next"), true) === MEMBER_NEXT
 		: path === "/auth/callback" && (url.searchParams.get("state") ?? "").endsWith(MEMBER_STATE));
-	const refuse = (code, status) => (fromMembers ? toMemberPage(code) : errorPage(code, status));
+	const sent = attempt && (attempt.next === MEMBER_NEXT ? attempt.state + MEMBER_STATE : attempt.state);
+	const given = url.searchParams.get("state");
+	const ours = Boolean(sent) && typeof given === "string" && given.length === sent.length && (await sameHash(given, sent));
+	const refuse = (code, status) => {
+		const res = fromMembers ? toMemberPage(code) : errorPage(code, status);
+		// An answer to an older sign-in: the newer one, begun in another tab, goes on.
+		if (member && attempt && !ours) res.headers.delete("Set-Cookie");
+		return res;
+	};
 
 	if (path === "/auth/login" || path === "/auth/callback") {
 		if (request.method !== "GET") return json({ ok: false, code: "method" }, 405);
@@ -196,9 +208,7 @@ export async function handleAuth(request, env, deps = {}) {
 	if (path === "/auth/callback") {
 		if (!attempt) return refuse("expired");
 		if (url.searchParams.get("error")) return refuse("cancelled");
-		const state = url.searchParams.get("state");
-		const sent = attempt.next === MEMBER_NEXT ? attempt.state + MEMBER_STATE : attempt.state;
-		if (typeof state !== "string" || state.length !== sent.length || !(await sameHash(state, sent))) return fromMembers ? toMemberPage("bad_request", []) : errorPage("bad_request");
+		if (!ours) return refuse("bad_request");
 		const who = await googleIdentity({ code: url.searchParams.get("code"), attempt, origin: url.origin, env, deps });
 		if (who.error) return refuse(who.error, 403);
 		if (fromMembers) return finishMember(request, env, who, now);

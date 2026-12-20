@@ -136,14 +136,18 @@ test("the whole way: sign in, name, waiting, approved, signed in, signed out; no
 	assert.equal((await b.state()).state, "pending");
 	assert.equal(b.jar.has(SESSION_COOKIE), false);
 	assert.equal(count(db, "login_sessions"), 0);
-	assert.deepEqual(await b.ask("다른 이름"), [409, { ok: false, code: "expired" }], "the ticket was used up");
+	assert.deepEqual(await b.ask("다른 이름", { form: open.form }), [409, { ok: false, code: "expired" }], "the ticket was used up");
 	assert.equal(count(db, "join_requests"), 1);
+	const fresh = browser(e);
+	fresh.jar.set(JOIN_COOKIE, ticket);
+	assert.equal((await fresh.state()).state, "pending");
 	// An answer lost on the way: the same ticket sent again says the same as the first time, or sign in again.
 	await b.signIn(who("a"));
 	assert.equal((await b.state()).state, "pending", "signing in again shows it still waits");
 
 	assert.equal((await approveRequest(db, { requestId: requestId(db, "a"), playerId: "P001" }, ctx())).status, "approved");
 	assert.equal((await b.state()).state, "pending", "until the next sign-in");
+	assert.equal((await fresh.state()).state, "signed_out", "the browser that asked: settled, so sign in");
 	assert.equal(await b.signIn(who("a")), "/my/");
 	assert.deepEqual(await b.state(), { ok: true, state: "member", season: S, name: "가나다" });
 	assert.equal(b.jar.has(JOIN_COOKIE), false);
@@ -265,7 +269,6 @@ test("the name form: our own page only, one field, a small body; expired and ful
 	b.now = Date.now() + (TICKET_MINUTES + 1) * 60_000;
 	assert.equal((await b.state()).state, "signed_out");
 	assert.deepEqual(await b.ask("가나다", { form }), [409, { ok: false, code: "expired" }]);
-	assert.equal(b.jar.has(JOIN_COOKIE), false);
 	b.now = undefined;
 	await b.signIn(who("a"));
 	const add = db.raw.prepare("INSERT INTO join_requests (request_id, sub, email, name, requested_at) VALUES (?, ?, ?, 'x', ?)");
@@ -327,4 +330,27 @@ test("two sign-ins at once: the older answer is refused and leaves the newer one
 	assert.equal((await b.go(`/auth/callback?code=c&state=${member}`)).headers.get("Location"), "/my/?e=bad_request");
 	assert.equal(b.jar.get(LOGIN_COOKIE), newer);
 	assert.equal(e.LOGIN_LIMIT.keys.length, used);
+	assert.equal((await b.go(`/auth/callback?error=access_denied&state=${member}`)).headers.get("Location"), "/my/?e=cancelled");
+	const full = await handleAuth(new Request(`${HOST}/auth/callback?code=c&state=${member}`, { headers: { Cookie: `${LOGIN_COOKIE}=${newer}` } }), env(db, { JOIN_LIMIT: limiter(false) }));
+	assert.equal(full.headers.get("Location"), "/my/?e=rate_limited");
+	assert.deepEqual(full.headers.getSetCookie(), []);
+	assert.equal(b.jar.get(LOGIN_COOKIE), newer, "cancelled or over the limit: the same");
+	// The other way round, too.
+	const staff = new URL((await b.go("/auth/login?next=/staff/")).headers.get("Location")).searchParams.get("state");
+	await b.go("/auth/login?next=/my/");
+	const mine = b.jar.get(LOGIN_COOKIE);
+	assert.equal((await b.go(`/auth/callback?error=access_denied&state=${staff}`)).status, 400);
+	assert.equal(b.jar.get(LOGIN_COOKIE), mine);
+});
+
+test("a late answer to a name form never touches the browser's cookies", async () => {
+	const db = await setup(), b = browser(env(db));
+	await b.signIn(who("a"));
+	const { form } = await b.state();
+	for (const expected of [200, 409]) {
+		const res = await b.go("/api/auth/join", { body: { name: "가나다", form } });
+		assert.equal(res.status, expected);
+		assert.deepEqual(res.headers.getSetCookie(), []);
+	}
+	assert.equal((await b.state()).state, "pending");
 });

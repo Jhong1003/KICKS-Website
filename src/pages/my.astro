@@ -63,6 +63,7 @@ const errors = {
 				<p class="my-note"><T en="Tap the menu (⋯ or ⋮) and choose “Open in browser”. Or type this address in Safari or Chrome:" ko="메뉴(⋯ 또는 ⋮)에서 ‘브라우저에서 열기’를 눌러 주세요. 또는 Safari나 Chrome에 이 주소를 적어 주세요." /></p>
 				<p class="my-address">kicksuiuc.com/my</p>
 			</div>
+			<button class="my-leave" type="button" data-out data-in-app-out hidden><T en="Sign out" ko="로그아웃" /></button>
 		</section>
 
 		<section class="my-card" data-state="signed_out" hidden>
@@ -141,6 +142,8 @@ const errors = {
 		const shown = app && ["signed_out", "pending", "season_pending"].includes(state) ? "in_app" : state;
 		for (const s of all("[data-state]")) s.hidden = s.dataset.state !== shown;
 		for (const d of all("[data-app]")) d.hidden = d.dataset.app !== app;
+		for (const b of all("[data-in-app-out]")) b.hidden = state === "signed_out";
+		root.classList.remove("my-away");
 		for (const s of all("[data-season]")) s.textContent = a.season ?? "";
 		for (const s of all("[data-email]")) s.textContent = a.email ?? "";
 		for (const s of all("[data-name]")) s.textContent = a.name ?? "";
@@ -182,7 +185,11 @@ const errors = {
 				show(a.state, a, true);
 			} else {
 				showError(a.code ?? "unavailable");
-				if (a.code === "expired" || a.code === "changed") await load(true);
+				if (a.code === "expired" || a.code === "changed") {
+					await load(true);
+					// Pressed again after a lost answer: the request was in all along.
+					if (!root.querySelector<HTMLElement>('[data-state="pending"]')!.hidden) showError(null);
+				}
 				if (a.code === "invalid_name") input.focus();
 			}
 		} catch {
@@ -221,12 +228,19 @@ const errors = {
 	// The browser may keep a copy of this page for its back button: one with nothing in it,
 	// and the state asked for again.
 	window.addEventListener("pagehide", () => { asked++; show("loading"); });
+	// Back from another tab, where someone may have signed out or in: nothing shows until the
+	// server has said who this is now. What is typed stays while it is still the same form.
+	document.addEventListener("visibilitychange", () => {
+		if (document.hidden) root.classList.add("my-away");
+		else load();
+	});
 	window.addEventListener("pageshow", (event) => { if (event.persisted) load(); });
 	load();
 </script>
 
 <style>
 	.my { max-width: 560px; }
+	.my-away { visibility: hidden; }
 	.my-card { margin-top: 20px; padding: 24px; border: 1px solid var(--k-line); background: #fff; }
 	.my-card p { margin: 12px 0 0; line-height: 1.6; }
 	.my-card .k-h2 { margin: 0; }

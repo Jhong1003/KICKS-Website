@@ -63,7 +63,16 @@ try {
 	await page.fill("#my-name", "   ");
 	await page.click("#my-form button");
 	await page.getByText("이름을 적어 주세요. 50자까지").waitFor();
+	// The answer is lost on the way; the same press again finds the request already in.
+	await page.route("**/api/auth/join", async (route) => {
+		if (route.request().method() !== "POST") return route.continue();
+		await route.fetch();
+		await route.abort();
+	});
 	await page.fill("#my-name", "오연출");
+	await page.click("#my-form button");
+	await page.getByText("지금은 안 돼요.").waitFor();
+	await page.unroute("**/api/auth/join");
 	await page.click("#my-form button");
 	await state(page, "pending");
 	await tidy(page);
@@ -120,9 +129,21 @@ try {
 	await one.getByText("이 브라우저에서 다시 로그인했어요.").waitFor();
 	await state(one, "name");
 	assert.equal(await one.inputValue("#my-name"), "", "the name typed before is cleared");
+	// Signed out in one tab: the other shows nothing of it once it is looked at again.
+	const look = (p, hidden) => p.evaluate((h) => { Object.defineProperty(document, "hidden", { value: h, configurable: true }); document.dispatchEvent(new Event("visibilitychange")); }, hidden);
+	await one.fill("#my-name", "둘째");
+	await look(one, true);
+	assert.equal(await one.locator("#my-name").isVisible(), false);
+	await look(one, false);
+	await one.locator("#my-name").waitFor();
+	assert.equal(await one.inputValue("#my-name"), "둘째", "the same form: what was typed stays");
+	await look(two, true);
 	await one.locator("[data-out]:visible").click();
 	await state(one, "signed_out");
 	assert.equal(await one.textContent("[data-email]"), "");
+	await look(two, false);
+	await state(two, "signed_out");
+	assert.equal(await two.textContent("[data-email]"), "");
 	ok("a form drawn before another sign-in is refused and cleared; the name form can be left");
 
 	for (const [ua, words] of [["KAKAOTALK 10.8.0", "브라우저로 열기"], ["Instagram 300.0", "브라우저에서 열기"]]) {
@@ -131,6 +152,10 @@ try {
 		await inApp.getByText(words).first().waitFor();
 		assert.equal(await inApp.locator('a[href^="/auth/login"]:visible').count(), 0, "no sign-in button that can't work");
 		await tidy(inApp);
+		assert.equal(await inApp.locator("[data-out]:visible").count(), 0);
+		await inApp.route("**/api/auth/join", (route) => route.fulfill({ json: { ok: true, state: "season_pending", season: "SP27" } }));
+		await inApp.reload();
+		await inApp.locator("[data-out]:visible").waitFor();
 		await inApp.context().close();
 	}
 	ok("inside KakaoTalk and Instagram: open it in Safari or Chrome instead");
