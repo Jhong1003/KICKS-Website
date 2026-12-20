@@ -251,9 +251,10 @@ const matchMinutes = {
 			showError(e.message === "sign_in"
 				? "운영진 계정으로 로그인해야 볼 수 있어요. 계정이 없으면 회장에게 이메일을 알려 주세요."
 				: "서버에 연결하지 못했어요. 잠시 후 새로고침해 주세요.");
-			if (e.message === "sign_in") offerGoogle($("adm-error"), "/admin/");
+			if (e.message === "sign_in") { offerGoogle($("adm-error"), "/admin/"); setCanFix(false); }
 			return;
 		}
+		setCanFix(me.canCorrect);
 		$("adm-me").textContent = `운영진 전용 · ${me.name || me.email} (${me.role === "owner" ? "회장" : me.role === "editor" ? "부회장" : "매니저"})`;
 		$("adm-tab-approve").hidden = me.role !== "owner";
 		$("adm-tab-names").hidden = !me.canCorrect;
@@ -276,7 +277,21 @@ const matchMinutes = {
 		$("adm-body").hidden = false;
 		await reloadWeek();
 		flush();
+		// From a league page's 수정하기: open 기록 고치기 on that week straight away.
+		if (params.get("fix") === "1") {
+			const url = new URL(location.href);
+			url.searchParams.delete("fix");
+			history.replaceState(history.state, "", url);
+			// Only the week the link names: a stale link that fell back to another week opens nothing.
+			const asked = W && W.league === params.get("league") && W.week === Number(params.get("week"));
+			if (asked && W.approved && W.byGoal && me.canCorrect) startFix();
+		}
 		setInterval(() => { if (document.visibilityState === "visible" && $("adm-sheet").hidden && !fix) reloadWeek(); }, 20000);
+	}
+
+	/** The league pages show 수정하기 only on phones where this is set (they ask the server first). */
+	function setCanFix(yes) {
+		try { yes ? localStorage.setItem("kicks-can-fix", "1") : localStorage.removeItem("kicks-can-fix"); } catch {}
 	}
 
 	function leagueName(id) {
@@ -434,12 +449,11 @@ const matchMinutes = {
 	const goalText = (g) => [goalTime(g), g.scorer_player_id ? playerName(g.scorer_player_id) : "득점자 모름", g.own_goal ? "(자책골)" : "",
 		g.assist_player_id ? `(도움 ${playerName(g.assist_player_id)})` : ""].filter(Boolean).join(" ");
 
-	/** The last look before saving: every change (each can be taken out), the scores that change, a reason. */
+	/** The last look before saving: every change (each can be taken out) and the scores that change. */
 	function openFixSheet(leaving = false) {
 		flushNudges();
 		if (!fix.items.length) return leaving ? endFix() : undefined;
 		const msg = el("div", { "aria-live": "polite" });
-		const reason = el("input", { type: "text", maxlength: "200", placeholder: "예: 경기 영상 확인", "aria-label": "고친 이유", value: fix.reason ?? "", oninput: (e) => { fix.reason = e.target.value; } });
 		const scores = W.matches.map((m) => {
 			const now = statusOf(m) === "cancelled" ? "취소" : score(m).join(" : ");
 			const was = m.status === "cancelled" ? "취소" : `${m.home_score} : ${m.away_score}`;
@@ -450,8 +464,6 @@ const matchMinutes = {
 			el("ul", { class: "adm-held adm-fixlist" }, fix.items.map((x) => el("li", {}, el("span", {}, fixText(x)), el("button", { type: "button", class: "adm-link", onclick: () => take(x) }, "빼기")))),
 			scores.length ? el("h3", {}, "바뀌는 점수") : null,
 			scores.length ? el("ul", { class: "adm-problems" }, scores) : null,
-			leaving ? null : el("h3", {}, "고친 이유 (안 적어도 돼요)"),
-			leaving ? null : reason,
 			msg,
 			el("div", { class: "adm-pick-foot" },
 				el("button", { type: "button", class: "adm-pick-btn", onclick: closeSheet }, "계속 고치기"),
@@ -470,7 +482,7 @@ const matchMinutes = {
 		let r;
 		try {
 			r = await post("correct", {
-				league: W.league, week: W.week, seenVersion: fix.version, requestId: fix.requestId, reason: fix.reason ?? null,
+				league: W.league, week: W.week, seenVersion: fix.version, requestId: fix.requestId, reason: "확정 후 수정",
 				goals: [...of("goal"), ...of("replace").map(({ oldClientId, ...g }) => ({ ...g, replaces: oldClientId }))],
 				voids: of("void").map((b) => b.clientId),
 				attendance: of("attendance").map(({ playerId, teamId, games }) => ({ playerId, teamId, games })),
@@ -483,7 +495,7 @@ const matchMinutes = {
 		button.disabled = false;
 		if (r.ok) {
 			await endFix();
-			openSheet("저장했어요", [el("p", {}, "고친 기록은 다음 자동 업데이트 때 사이트에 나와요(토요일 밤에는 30분쯤, 평소에는 하루 세 번)."),
+			openSheet("저장했어요", [el("p", {}, "고친 기록은 보통 5~15분 뒤 사이트에 나와요. 여기에는 지금 고친 숫자가 보여요."),
 				el("button", { type: "button", class: "adm-btn is-primary", onclick: closeSheet }, "확인")]);
 			return;
 		}
@@ -550,7 +562,7 @@ const matchMinutes = {
 				return;
 			}
 			openSheet("저장했어요", [el("p", {}, el("b", {}, `${p.name} → ${r.data.name}`)),
-				el("p", { class: "adm-note" }, "다음 자동 업데이트 때 사이트의 모든 기록에 새 이름으로 나와요."),
+				el("p", { class: "adm-note" }, "보통 5~15분 뒤 사이트의 모든 기록에 새 이름으로 나와요."),
 				el("button", { type: "button", class: "adm-btn is-primary", onclick: closeSheet }, "확인")]);
 			await loadNames();
 			if (!fix) await reloadWeek();
@@ -1010,7 +1022,7 @@ const matchMinutes = {
 						e.currentTarget.disabled = true;
 						msg.textContent = "확정하는 중…";
 						const r = await post("approve", { league: W.league, week: W.week, seenVersion: W.draftVersion });
-						if (r.ok) msg.textContent = "확정했어요. 다음 자동 업데이트 때 사이트에 나와요(토요일 밤에는 30분쯤, 평소에는 하루 세 번).";
+						if (r.ok) msg.textContent = "확정했어요. 보통 5~15분 뒤 사이트에 나와요.";
 						else if (r.data.status === "stale") msg.textContent = "보는 사이에 새 기록이 들어왔어요. 다시 불러왔으니 한 번 더 확인하고 확정해 주세요.";
 						else if (r.data.status === "blocked") msg.textContent = "확정 전에 꼭 고칠 게 남아 있어요.";
 						else msg.textContent = "확정하지 못했어요. 다시 시도해 주세요.";

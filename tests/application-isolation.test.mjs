@@ -457,6 +457,8 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 		// The league data workflow is league work too; a recruiting branch still may not touch it
 		// (it isn't among the approved files below).
 		".github/workflows/update-data.yml",
+		// Its 5-minute watcher (starts update-data.yml when the approved records are newer) likewise.
+		".github/workflows/league-version-watch.yml",
 		// The club money page (/admin/finance/) is finance work, not recruiting: its wording may change.
 		"src/pages/admin/finance.astro"].map((f) => `:(exclude)${f}`);
 	// The pull request check (.github/workflows/ci.yml) may be added; once it is on main,

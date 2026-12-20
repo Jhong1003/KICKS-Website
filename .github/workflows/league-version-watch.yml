@@ -1,0 +1,55 @@
+name: Watch League Version
+
+# Every 5 minutes: when the approved league records (/api/league/public) carry a higher
+# published_version than the site (src/data/league-version.json on main), start
+# "Update League Data" right away, so a 확정 or a fix on /admin/ reaches the site in
+# minutes instead of at the next scheduled run. Reads one public URL and one file; needs
+# no secret. It starts nothing while an update is running or after one failed (the
+# scheduled runs keep retrying as before, so a bad record never sends an email every
+# 5 minutes). GitHub may start a scheduled run some minutes late.
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: league-version-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Start the data update when the records are newer than the site
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          # Anything unexpected while reading is a logged skip, never a failed run every 5 minutes.
+          set -o pipefail
+          live="" site=""
+          if body=$(curl -fsS --max-time 20 https://kicksuiuc.com/api/league/public 2>/dev/null); then
+            live=$(jq -er '.published_version' <<<"$body" 2>/dev/null) || live=""
+          fi
+          if file=$(gh api "repos/$REPO/contents/src/data/league-version.json?ref=main" --jq .content 2>/dev/null | base64 -d 2>/dev/null); then
+            site=$(jq -er '.published_version' <<<"$file" 2>/dev/null) || site=""
+          fi
+          echo "records: ${live:-?}, site: ${site:-?}"
+          if ! [[ "$live" =~ ^[0-9]+$ && "$site" =~ ^[0-9]+$ ]]; then echo "could not read a version; skipping"; exit 0; fi
+          if (( live <= site )); then exit 0; fi
+          # Only right after a successful update (or before any): a failed, cancelled, timed-out
+          # or running one is left to the schedule above, so nothing repeats every 5 minutes.
+          last=$(gh run list -R "$REPO" --workflow update-data.yml --limit 1 --json status,conclusion --jq '.[0] // {} | (.status // "none") + " " + (.conclusion // "")' 2>/dev/null || true)
+          echo "last update: ${last:-?}"
+          case "$last" in
+            "completed success" | "none ") ;;
+            *) echo "not starting another update"; exit 0 ;;
+          esac
+          gh workflow run update-data.yml -R "$REPO" --ref main
+          echo "started Update League Data"
