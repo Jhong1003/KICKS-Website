@@ -144,6 +144,18 @@ try {
 	await look(two, false);
 	await state(two, "signed_out");
 	assert.equal(await two.textContent("[data-email]"), "");
+	// An answer that arrives while the tab is out of sight shows nothing until it is looked at.
+	let release;
+	const held = new Promise((r) => { release = r; });
+	await two.route("**/api/auth/join", async (route) => { await held; await route.fulfill({ json: { ok: true, state: "member", season: "SP27", name: "이전 사람" } }); });
+	await look(two, false);
+	await look(two, true);
+	release();
+	await two.waitForFunction(() => document.querySelector("[data-name]").textContent === "이전 사람");
+	assert.equal(await two.getByText("이전 사람").isVisible(), false);
+	await two.unroute("**/api/auth/join");
+	await look(two, false);
+	await state(two, "signed_out");
 	ok("a form drawn before another sign-in is refused and cleared; the name form can be left");
 
 	for (const [ua, words] of [["KAKAOTALK 10.8.0", "브라우저로 열기"], ["Instagram 300.0", "브라우저에서 열기"]]) {

@@ -417,9 +417,9 @@ export async function endSignIns(db, { memberId }, ctx) {
 	if (!(await first(db, "SELECT 1 AS x FROM members WHERE member_id = ?1 AND purged_at IS NULL", memberId))) return { status: "not_found" };
 	const at = iso(now), w = newWriteId(), g = guards(ctx);
 	const theirs = "ended_at IS NULL AND sub IN (SELECT sub FROM login_identities WHERE member_id = ?1)";
-	const live = await first(db, `SELECT 1 AS x FROM login_sessions WHERE ${theirs} AND expires_at > ?2`, memberId, at);
+	let done;
 	try {
-		await run(db, [...g.open, claim(w, at),
+		done = await run(db, [...g.open, claim(w, at),
 			[`INSERT INTO audit_log (at, actor, action, target_type, target_id, write_id) SELECT ?2, ?3, 'login.end', 'member', ?1, ?4
 				WHERE EXISTS (SELECT 1 FROM login_sessions WHERE ${theirs} AND expires_at > ?2)`, [memberId, at, actor.memberId, w]],
 			[`UPDATE login_sessions SET ended_at = ?2 WHERE ${theirs}`, [memberId, at]], g.close]);
@@ -427,7 +427,8 @@ export async function endSignIns(db, { memberId }, ctx) {
 		if (STALE.test(String(e?.message ?? ""))) return { status: "stale" };
 		throw e;
 	}
-	return { status: live ? "ended" : "none" };
+	// The audit row is written exactly when something was signed in at that moment.
+	return { status: done[g.open.length + 1].meta.changes ? "ended" : "none" };
 }
 
 // ---- The president's list of members ----

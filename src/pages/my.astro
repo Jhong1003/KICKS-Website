@@ -143,7 +143,8 @@ const errors = {
 		for (const s of all("[data-state]")) s.hidden = s.dataset.state !== shown;
 		for (const d of all("[data-app]")) d.hidden = d.dataset.app !== app;
 		for (const b of all("[data-in-app-out]")) b.hidden = state === "signed_out";
-		root.classList.remove("my-away");
+		// An answer that comes while the tab is out of sight stays hidden: coming back asks again.
+		root.classList.toggle("my-away", document.hidden);
 		for (const s of all("[data-season]")) s.textContent = a.season ?? "";
 		for (const s of all("[data-email]")) s.textContent = a.email ?? "";
 		for (const s of all("[data-name]")) s.textContent = a.name ?? "";

@@ -676,6 +676,12 @@ test("ending one person's sign-ins: every device at once, nobody else's, roles a
 	// A visit at the same moment doesn't bring an ended session back; signing in again works.
 	assert.equal(await readSession(db, phone.raw, NOW + 5 * DAY), null);
 	assert.ok(await live(await signIn(db, "a")));
+	// Signed in between the press and the batch: ended, and said so.
+	await endSignIns(db, { memberId: member }, ctx());
+	let late;
+	db.before = async () => { late = await signIn(db, "a"); };
+	assert.deepEqual(await endSignIns(db, { memberId: member }, ctx()), { status: "ended" });
+	assert.equal(await live(late), null);
 	// A staff member's role stays, and the president may end their own.
 	assert.deepEqual(await endSignIns(db, { memberId: mid("mm") }, ctx()), { status: "ended" });
 	assert.equal(count(db, "role_grants", "member_id = ? AND revoked_at IS NULL", mid("mm")), 1);

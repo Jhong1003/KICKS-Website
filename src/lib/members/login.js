@@ -286,7 +286,8 @@ export async function openSession(db, { sub, email, authoritative, season, sessi
  * "no session": a caller must not fall back to another sign-in on a failed lookup.
  *
  * A visit starts the SESSION_DAYS again, written at most once a day per session and never past
- * SESSION_MAX_DAYS from the sign-in, which is checked on its own as well. Only the row changes, never the cookie, so a late answer can't put an old cookie over a newer sign-in.
+ * SESSION_MAX_DAYS from the sign-in, which is checked on its own as well. Only the row
+ * changes, never the cookie, so a late answer can't put an old cookie over a newer sign-in.
  */
 export async function readSession(db, raw, now = Date.now()) {
 	if (typeof raw !== "string" || !TOKEN_RE.test(raw) || !db) return null;
@@ -296,10 +297,11 @@ export async function readSession(db, raw, now = Date.now()) {
 		.bind(sessionHash, iso(now), iso(now - SESSION_MAX_DAYS * 86400_000)).first();
 	if (!row) return null;
 	const until = iso(Math.min(now + SESSION_DAYS * 86400_000, Date.parse(row.created_at) + SESSION_MAX_DAYS * 86400_000));
-	if (row.expires_at < until && row.expires_at < iso(now + (SESSION_DAYS - 1) * 86400_000)) {
+	const dayOld = iso(now + (SESSION_DAYS - 1) * 86400_000);
+	if (row.expires_at < until && row.expires_at < dayOld) {
 		try {
-			await db.prepare("UPDATE login_sessions SET expires_at = ?2 WHERE session_hash = ?1 AND ended_at IS NULL AND expires_at > ?3 AND expires_at < ?2")
-				.bind(sessionHash, until, iso(now)).run();
+			await db.prepare("UPDATE login_sessions SET expires_at = ?2 WHERE session_hash = ?1 AND ended_at IS NULL AND expires_at > ?3 AND expires_at < ?2 AND expires_at < ?4")
+				.bind(sessionHash, until, iso(now), dayOld).run();
 		} catch { /* still signed in until the date it had; the next visit tries again */ }
 	}
 	return { memberId: row.member_id, email: row.email, sessionHash };

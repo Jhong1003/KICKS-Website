@@ -752,6 +752,17 @@ test("a session lasts 30 days from the last visit: each visit moves it on, at mo
 		assert.equal(await visit(at), true);
 		assert.ok(Math.abs(Date.parse(ends()) - (at + 30 * DAY)) < 2000);
 	}
+	// Two visits at once, a second apart: only the first moves the date.
+	at += 2 * DAY;
+	const both = db.prepare;
+	let other1 = null;
+	db.prepare = (sql) => {
+		if (sql.startsWith("UPDATE login_sessions") && !other1) { db.prepare = both; other1 = new Date(at + 30 * DAY).toISOString().slice(0, 19) + "Z"; db.raw.prepare("UPDATE login_sessions SET expires_at = ? WHERE session_hash = ?").run(other1, hash); }
+		return both(sql);
+	};
+	assert.equal(await visit(at + 1000), true);
+	assert.equal(ends(), other1);
+	db.prepare = both;
 	// A write that fails doesn't sign anyone out; the old date stands.
 	const prepare = db.prepare, was = ends();
 	db.prepare = (sql) => { if (sql.startsWith("UPDATE login_sessions")) throw new Error("down"); return prepare(sql); };
