@@ -189,6 +189,12 @@ class LeagueFromD1(unittest.TestCase):
         with mock.patch.dict(ud.LEAGUE_WEEK_DATES, {("ZZ99-L2", 5): "2099-02-05"}):
             self.assertEqual(check(), [], "a later league not entered yet is no problem")
 
+    def test_a_week_number_that_is_not_whole_does_not_stand_in_for_the_week(self):
+        tabs = s2d.sheets_from_snapshot(self.snapshot())
+        tabs["matches"]["week"] = tabs["matches"]["week"].astype(float).replace(3.0, 3.5)
+        errors, _ = vd.check_matches_per_week(ud.prepare_sheets(tabs)["matches"], [L])
+        self.assertEqual(errors, [f"[{L}] matches: 3주차 경기가 하나도 없습니다"])
+
     def test_a_league_with_teams_but_no_matches_is_refused(self):
         tabs = s2d.sheets_from_snapshot(self.snapshot())
         tabs["matches"] = tabs["matches"].iloc[0:0]

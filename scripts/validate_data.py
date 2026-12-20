@@ -247,7 +247,7 @@ def check_matches_per_week(matches: pd.DataFrame, leagues: list[str]) -> CheckRe
     match keeps its row."""
     errors = []
     for league in leagues:
-        present = {int(week) for week in matches.loc[matches["league"] == league, "week"]}
+        present = set(matches.loc[matches["league"] == league, "week"])  # as they are: 3.5 is not week 3
         scheduled = {week for name, week in LEAGUE_WEEK_DATES if name == league}
         missing = sorted((set(range(1, league_rules(league)["weeks"] + 1)) | scheduled) - present)
         if not present:
