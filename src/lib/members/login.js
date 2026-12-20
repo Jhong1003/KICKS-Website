@@ -26,6 +26,8 @@ export const SESSION_COOKIE = "__Host-kicks-session";
 export const LOGIN_COOKIE = "__Host-kicks-login";
 /** A session ends this long after the last visit: every visit starts the days again (readSession). */
 export const SESSION_DAYS = 30;
+/** However often someone visits, they sign in again this long after the sign-in itself. */
+export const SESSION_MAX_DAYS = 180;
 /** How long the browser keeps the cookie. Only the server's date above decides whether it counts. */
 export const COOKIE_DAYS = 400;
 export const LOGIN_MINUTES = 10;
@@ -283,19 +285,21 @@ export async function openSession(db, { sub, email, authoritative, season, sessi
  * null when there is no such live session. A database error is thrown, never read as
  * "no session": a caller must not fall back to another sign-in on a failed lookup.
  *
- * A visit starts the SESSION_DAYS again, written at most once a day per session. Only the row
- * changes, never the cookie, so a late answer can't put an old cookie over a newer sign-in.
+ * A visit starts the SESSION_DAYS again, written at most once a day per session and never past
+ * SESSION_MAX_DAYS from the sign-in, which is checked on its own as well. Only the row changes, never the cookie, so a late answer can't put an old cookie over a newer sign-in.
  */
 export async function readSession(db, raw, now = Date.now()) {
 	if (typeof raw !== "string" || !TOKEN_RE.test(raw) || !db) return null;
 	const sessionHash = await sha256hex(raw);
-	const row = await db.prepare(`SELECT i.member_id, e.email, s.expires_at FROM login_sessions s JOIN login_identities i ON i.sub = s.sub ${LIVE_LINK}
-		WHERE s.session_hash = ?1 AND s.ended_at IS NULL AND s.expires_at > ?2`).bind(sessionHash, iso(now)).first();
+	const row = await db.prepare(`SELECT i.member_id, e.email, s.created_at, s.expires_at FROM login_sessions s JOIN login_identities i ON i.sub = s.sub ${LIVE_LINK}
+		WHERE s.session_hash = ?1 AND s.ended_at IS NULL AND s.expires_at > ?2 AND s.created_at > ?3`)
+		.bind(sessionHash, iso(now), iso(now - SESSION_MAX_DAYS * 86400_000)).first();
 	if (!row) return null;
-	if (row.expires_at < iso(now + (SESSION_DAYS - 1) * 86400_000)) {
+	const until = iso(Math.min(now + SESSION_DAYS * 86400_000, Date.parse(row.created_at) + SESSION_MAX_DAYS * 86400_000));
+	if (row.expires_at < until && row.expires_at < iso(now + (SESSION_DAYS - 1) * 86400_000)) {
 		try {
 			await db.prepare("UPDATE login_sessions SET expires_at = ?2 WHERE session_hash = ?1 AND ended_at IS NULL AND expires_at > ?3 AND expires_at < ?2")
-				.bind(sessionHash, iso(now + SESSION_DAYS * 86400_000), iso(now)).run();
+				.bind(sessionHash, until, iso(now)).run();
 		} catch { /* still signed in until the date it had; the next visit tries again */ }
 	}
 	return { memberId: row.member_id, email: row.email, sessionHash };

@@ -484,12 +484,15 @@ to join: `MEMBER_JOIN` in wrangler.jsonc, only `"on"` opens it (write `"off"` to
 
 - Screen: the 회원 tab ([src/components/admin/MembersTab.astro](src/components/admin/MembersTab.astro))
   of /admin/recruitment/, H only, over `/api/members/admin/members`, `join/approve`,
-  `join/approve-list`, `join/reject`, `player/link`, `player/unlink`, `terms`
+  `join/approve-list`, `join/reject`, `player/link`, `player/unlink`, `sign-out`, `terms`
   (functions/api/members-admin.js). Players are read from `LEAGUE_DB` on every call (none =
   503, so the test site, which has no league database, can't show it). 승인 대기: filter by day
   and time (Chicago), only exact-name matches ticked beforehand, approved in parts of `BULK_MAX`; a
   flagged request is settled on its own. 회원: link / unlink, and `setTerms`, activity for this or
   the next semester, several at once, never for someone with a role or task that semester.
+- 로그인 끊기 (both tabs, two taps; `sign-out` → `endSignIns` in join.js): ends all of one
+  person's Google sessions at once, the president's own included; roles, address and Google link
+  stay, one `login.end` audit row. A phone still signed in to that Google account can sign in again.
 - The 운영진 tab lists only people who ever held a role, task or lead (`staff` in `readStaff`);
   an ordinary member gets a first role from "일반 회원에게 역할 주기" there.
 - Try it: `node d1/recruit_dev.mjs` adds made-up players, members and requests
@@ -543,7 +546,8 @@ is its own, apart from the receipt e-mail's.
   sign-in. No address, name or Google token is stored.
 - Sessions: `__Host-kicks-session` (HttpOnly, Secure, SameSite=Lax); it ends 30 days after
   the last visit, staff and members alike: `readSession` moves `expires_at` on, at most once a
-  day, and never resends the cookie (kept 400 days; only the row decides). Only its
+  day and never past 180 days from the sign-in itself (`SESSION_MAX_DAYS`: then everyone signs
+  in again), and never resends the cookie (kept 400 days; only the row decides). Only its
   SHA-256 is stored. It counts while the link's address row is live and the member isn't
   purged; removing the address ends its sessions (trigger), a purge deletes link and
   sessions (trigger), a moved link ends the old ones. Roles are read on every request for

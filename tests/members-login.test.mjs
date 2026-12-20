@@ -13,7 +13,7 @@ import worker from "../worker/index.js";
 import { handleAuth, isAuthPath } from "../functions/api/auth.js";
 import {
 	verifyGoogleIdToken, safeNext, readAttempt, memberCan, signedInMember, sha256hex, sameText, openSession,
-	SESSION_COOKIE, LOGIN_COOKIE, SESSION_DAYS, COOKIE_DAYS, readSession,
+	SESSION_COOKIE, LOGIN_COOKIE, SESSION_DAYS, SESSION_MAX_DAYS, COOKIE_DAYS, readSession,
 } from "../src/lib/members/login.js";
 import { createMember, grantRole, revokeRole, removeEmail, addEmail, purgeMember } from "../src/lib/members/writes.js";
 
@@ -747,7 +747,7 @@ test("a session lasts 30 days from the last visit: each visit moves it on, at mo
 	assert.equal(await visit(t0 + DAY / 2), true);
 	assert.equal(ends(), first, "the same day: no write");
 	let at = t0;
-	for (let i = 0; i < 6; i++) {
+	for (let i = 0; i < 5; i++) {
 		at += 29 * DAY;
 		assert.equal(await visit(at), true);
 		assert.ok(Math.abs(Date.parse(ends()) - (at + 30 * DAY)) < 2000);
@@ -765,4 +765,25 @@ test("a session lasts 30 days from the last visit: each visit moves it on, at mo
 	const other = (await signIn(e, { sub: "7001", email: mail("h") })).session;
 	db.raw.prepare("UPDATE login_sessions SET ended_at = ? WHERE session_hash = ?").run(AT, await sha256hex(other));
 	assert.equal(await readSession(db, other, t0 + 5 * DAY), null);
+});
+
+test("however often someone visits, 180 days after signing in they sign in again", async () => {
+	assert.equal(SESSION_MAX_DAYS, 180);
+	const db = await staffDb(), e = env(db), DAY = 86400_000, t0 = Date.now();
+	const raw = (await signIn(e, { sub: "7001", email: mail("h") })).session, hash = await sha256hex(raw);
+	const row = () => db.raw.prepare("SELECT created_at, expires_at FROM login_sessions WHERE session_hash = ?").get(hash);
+	const start = Date.parse(row().created_at), end = start + 180 * DAY;
+	for (let d = 10; d < 180; d += 10) assert.ok(await readSession(db, raw, t0 + d * DAY), `day ${d}`);
+	assert.equal(Date.parse(row().expires_at), end, "moved on only as far as day 180");
+	const prepare = db.prepare;
+	let writes = 0;
+	db.prepare = (sql) => { if (sql.startsWith("UPDATE login_sessions")) writes++; return prepare(sql); };
+	assert.ok(await readSession(db, raw, end - 1000));
+	assert.equal(writes, 0, "at the limit: nothing left to write");
+	assert.equal(await readSession(db, raw, end), null);
+	// The limit holds by itself, whatever end date a row has.
+	db.raw.prepare("UPDATE login_sessions SET expires_at = ? WHERE session_hash = ?").run(new Date(end + 90 * DAY).toISOString().replace(/\.\d{3}Z$/, "Z"), hash);
+	assert.equal(await readSession(db, raw, end), null);
+	// Signing in again starts over.
+	assert.ok(await readSession(db, (await signIn(e, { sub: "7001", email: mail("h") })).session));
 });

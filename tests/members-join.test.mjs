@@ -8,8 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
 import {
 	leaguePlayers, readMembers, setTerms, startJoin, submitJoin, listRequests, approveRequest, approveRequests, rejectRequest, linkPlayer, unlinkPlayer, cleanName,
-	BULK_MAX, MAX_PENDING, REQUEST_DAYS, TICKET_MINUTES,
-} from "../src/lib/members/join.js";
+	BULK_MAX, MAX_PENDING, REQUEST_DAYS, TICKET_MINUTES, endSignIns } from "../src/lib/members/join.js";
 import { createMember, grantRole, assign, setTerm, removeEmail, purgeMember, reapplyEntry } from "../src/lib/members/writes.js";
 import { openSession, readSession, sha256hex, randomToken, rows } from "../src/lib/members/login.js";
 import { handleMembersAdmin } from "../functions/api/members-admin.js";
@@ -264,6 +263,7 @@ test("only a usable president: checked inside every batch", async () => {
 	const acts = [
 		(c) => approveRequest(db, { requestId: a, playerId: "P002" }, c), (c) => rejectRequest(db, { requestId: a }, c),
 		(c) => link(db, { memberId: mid("mm"), playerId: "P003" }, c), (c) => unlink(db, member, c),
+		(c) => endSignIns(db, { memberId: mid("v") }, c),
 	];
 	const before = dump(db);
 	for (const act of acts) {
@@ -640,6 +640,47 @@ test("the 회원 tab's routes: president only, from the same origin, players rea
 	assert.equal((await call("h", "player/unlink", { memberId: member, linkId: after.members.find((m) => m.memberId === member).link.linkId }))[1].status, "unlinked");
 	assert.deepEqual((await call("h", "terms", posts.terms))[1].results, [{ memberId: member, status: "saved" }]);
 	assert.equal(after.requests.length, 0);
+	// Ending someone's sign-ins: the same rules, and it works without the league database.
+	const away = { e: { ...env, LEAGUE_DB: undefined } };
+	const held = dump(db);
+	for (const [as, status] of [["v", 403], ["mm", 403], ["a", 403], [null, 401]]) assert.equal((await call(as, "sign-out", { memberId: member }))[0], status, as);
+	assert.equal((await call("h", "sign-out", { memberId: member }, { headers: { Origin: "https://evil.test" } }))[0], 403);
+	assert.equal((await call("h", "sign-out", { memberId: member, extra: 1 }))[0], 400);
+	assert.equal((await call("h", "sign-out", { memberId: "x" }))[0], 400);
+	assert.equal((await call("h", "sign-out"))[0], 405);
+	assert.equal(dump(db), held);
+	await signIn(db, "a", { now: Date.now() });
+	assert.deepEqual(await call("h", "sign-out", { memberId: member }, away), [200, { ok: true, status: "ended" }]);
 	db.raw.prepare("INSERT INTO recovery_state (id, initialized_at, operator_member, needs_recovery_since) VALUES (1, ?, ?, ?)").run(AT, mid("v"), AT);
 	assert.equal((await call("h", "members"))[1].code, "recovery_needed");
+	assert.equal((await call("h", "sign-out", { memberId: member }))[0], 503);
+});
+
+test("ending one person's sign-ins: every device at once, nobody else's, roles and link kept", async () => {
+	const db = await setup();
+	const member = await join(db, "a", "가나다", "P001");
+	const phone = await signIn(db, "a"), laptop = await signIn(db, "a"), other = await signIn(db, "mm", { authoritative: true }), own = await signIn(db, "h", { authoritative: true });
+	const kept = () => JSON.stringify(["members", "member_emails", "member_terms", "role_grants", "member_players", "login_identities"].map((t) => db.raw.prepare(`SELECT * FROM ${t}`).all()));
+	const before = kept(), live = (s) => readSession(db, s.raw, NOW + MIN);
+	assert.ok(await live(phone) && await live(laptop));
+	assert.deepEqual(await endSignIns(db, { memberId: member }, ctx()), { status: "ended" });
+	assert.equal(await live(phone), null);
+	assert.equal(await live(laptop), null);
+	assert.ok(await live(other) && await live(own), "nobody else is signed out");
+	assert.equal(kept(), before);
+	assert.equal(count(db, "audit_log", "action = 'login.end' AND actor = ? AND target_id = ?", mid("h"), member), 1);
+	assert.equal(count(db, "op_guards"), 0);
+	// Pressed again: nothing to end, no second audit row.
+	assert.deepEqual(await endSignIns(db, { memberId: member }, ctx()), { status: "none" });
+	assert.equal(count(db, "audit_log", "action = 'login.end'"), 1);
+	// A visit at the same moment doesn't bring an ended session back; signing in again works.
+	assert.equal(await readSession(db, phone.raw, NOW + 5 * DAY), null);
+	assert.ok(await live(await signIn(db, "a")));
+	// A staff member's role stays, and the president may end their own.
+	assert.deepEqual(await endSignIns(db, { memberId: mid("mm") }, ctx()), { status: "ended" });
+	assert.equal(count(db, "role_grants", "member_id = ? AND revoked_at IS NULL", mid("mm")), 1);
+	assert.deepEqual(await endSignIns(db, { memberId: mid("h") }, ctx()), { status: "ended" });
+	assert.equal(await live(own), null);
+	assert.deepEqual(await endSignIns(db, { memberId: mid("nobody") }, ctx()), { status: "not_found" });
+	assert.deepEqual(await endSignIns(db, { memberId: "x" }, ctx()), { status: "invalid" });
 });

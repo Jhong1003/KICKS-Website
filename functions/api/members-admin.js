@@ -11,6 +11,7 @@
 //   POST /api/members/admin/join/reject        { requestId }
 //   POST /api/members/admin/player/link        { memberId, playerId, lastLink }
 //   POST /api/members/admin/player/unlink      { linkId, memberId }
+//   POST /api/members/admin/sign-out           { memberId }   ends all their Google sign-ins, roles stay (no league database)
 //   POST /api/members/admin/terms              { season, items: [{ memberId, rev, to }] }  this or the next semester
 //        (src/lib/members/join.js; `members.join.manage`. The players come from the league
 //        database (LEAGUE_DB), read only; without it these routes answer 503.)
@@ -53,7 +54,7 @@ import { loadAdminActor, rowsOf } from "../../src/lib/application/admin.js";
 import { decide } from "../../src/lib/members/authz.js";
 import { readAudit } from "../../src/lib/members/audit.js";
 import { SEASON_RE, nextSeason, readStaff, readOperations, runOp } from "../../src/lib/members/ops.js";
-import { approveRequest, approveRequests, leaguePlayers, linkPlayer, listRequests, readMembers, rejectRequest, setTerms, unlinkPlayer } from "../../src/lib/members/join.js";
+import { approveRequest, approveRequests, leaguePlayers, linkPlayer, listRequests, readMembers, rejectRequest, setTerms, unlinkPlayer, endSignIns } from "../../src/lib/members/join.js";
 import { recoveryNeeded, recordSignin } from "../../src/lib/members/recovery.js";
 
 const HEADERS = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
@@ -89,6 +90,7 @@ const JOIN_POST = {
 	"join/reject": [["requestId"], rejectRequest],
 	"player/link": [["memberId", "playerId", "lastLink"], linkPlayer],
 	"player/unlink": [["linkId", "memberId"], unlinkPlayer],
+	"sign-out": [["memberId"], endSignIns],
 	terms: [["season", "items"], async (db, body, ctx) => ({
 		results: [ctx.season, nextSeason(ctx.season)].includes(body.season) ? await setTerms(db, body, ctx) : null })],
 };
@@ -157,7 +159,8 @@ export async function handleMembersAdmin(request, env, deps = {}) {
 		}
 
 		if (joining) {
-			const players = deps.players ?? await leaguePlayers(env.LEAGUE_DB);
+			// Cutting off a lost phone must not wait for the league database.
+			const players = route === "sign-out" ? [] : deps.players ?? await leaguePlayers(env.LEAGUE_DB);
 			if (route === "members") {
 				const seasons = [current, nextSeason(current)];
 				const [requests, list] = await Promise.all([listRequests(db, { players }), readMembers(db, { seasons, players })]);

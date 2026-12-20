@@ -406,6 +406,30 @@ export async function unlinkPlayer(db, { linkId, memberId }, ctx) {
 	return { status: "unlinked" };
 }
 
+/**
+ * End every Google sign-in of one member, on every device, at once (a lost phone). Roles,
+ * addresses and the Google link stay, so they can sign in again. "ended", or "none" when
+ * nothing was signed in; one audit row only when something was.
+ */
+export async function endSignIns(db, { memberId }, ctx) {
+	const { actor, season, now = Date.now() } = ctx;
+	if (!is(SEASON_RE, season) || !is(MEMBER_RE, memberId)) return { status: "invalid" };
+	if (!(await first(db, "SELECT 1 AS x FROM members WHERE member_id = ?1 AND purged_at IS NULL", memberId))) return { status: "not_found" };
+	const at = iso(now), w = newWriteId(), g = guards(ctx);
+	const theirs = "ended_at IS NULL AND sub IN (SELECT sub FROM login_identities WHERE member_id = ?1)";
+	const live = await first(db, `SELECT 1 AS x FROM login_sessions WHERE ${theirs} AND expires_at > ?2`, memberId, at);
+	try {
+		await run(db, [...g.open, claim(w, at),
+			[`INSERT INTO audit_log (at, actor, action, target_type, target_id, write_id) SELECT ?2, ?3, 'login.end', 'member', ?1, ?4
+				WHERE EXISTS (SELECT 1 FROM login_sessions WHERE ${theirs} AND expires_at > ?2)`, [memberId, at, actor.memberId, w]],
+			[`UPDATE login_sessions SET ended_at = ?2 WHERE ${theirs}`, [memberId, at]], g.close]);
+	} catch (e) {
+		if (STALE.test(String(e?.message ?? ""))) return { status: "stale" };
+		throw e;
+	}
+	return { status: live ? "ended" : "none" };
+}
+
 // ---- The president's list of members ----
 
 /** The league's players, [{ playerId, name, status }]. Read only, from the league database. */

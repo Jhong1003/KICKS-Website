@@ -125,6 +125,29 @@ try {
 	await page.locator("#so-list", { hasText: "김시험" }).waitFor();
 	ok("staff tab: staff only; an ordinary member given a first role moves there");
 
+	// A lost phone: one member's sign-ins ended from the tab, on the second press.
+	const lost = await (await browser.newContext({ viewport: { width: 375, height: 760 }, locale: "ko-KR" })).newPage();
+	await lost.goto(`${BASE}/my/`);
+	await lost.locator('[data-state]:visible a[href^="/auth/login"]').first().click();
+	await lost.getByRole("link", { name: "m2@example.test", exact: true }).click();
+	await lost.locator('[data-state="member"]').waitFor();
+	const signedIn = () => lost.evaluate(async () => (await (await fetch("/api/auth/join", { cache: "no-store" })).json()).state);
+	const md = page.locator("#so-list .ra-track", { hasText: "Test MD" });
+	await md.locator('[data-act="sign-out"]').click();
+	await md.getByRole("button", { name: "한 번 더 누르면 모든 기기에서 로그아웃" }).click();
+	await md.getByText("지금 로그인된 기기가 없습니다.").waitFor();
+	await page.click("#ra-tab-members");
+	await page.click("#mt-mem-title");
+	await page.selectOption("#mt-show", "");
+	await member(page, "신모형").locator("summary").click();
+	await member(page, "신모형").getByRole("button", { name: "로그인 끊기" }).click();
+	assert.equal(await signedIn(), "member", "one press ends nothing");
+	await member(page, "신모형").getByRole("button", { name: "한 번 더" }).click();
+	await said(page, "신모형 님의 로그인을 모두 끊었습니다.");
+	assert.equal(await signedIn(), "signed_out");
+	await lost.context().close();
+	ok("one person's sign-ins ended from either tab; their phone is out at once");
+
 	// An answer lost after the server did the work: not counted as done or as failed.
 	await page.click("#ra-tab-members");
 	await page.click("#mt-mem-title");
