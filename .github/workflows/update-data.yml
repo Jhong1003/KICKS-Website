@@ -45,6 +45,9 @@ jobs:
       - name: Save one copy of the league records
         run: python scripts/league_source.py "$LEAGUE_SNAPSHOT"
 
+      - name: Carry corrected player names into the hand-edited files
+        run: python scripts/apply_renames.py
+
       - name: Validate the records
         run: python scripts/validate_data.py
 
@@ -65,7 +68,13 @@ jobs:
             src/data/player_leaderboard.json \
             src/data/player_profiles.json \
             src/data/data-updates.json \
-            src/data/league-version.json
+            src/data/league-version.json \
+            src/data/team-info.json \
+            src/data/transfers.json \
+            src/data/transfer-news.json \
+            src/data/awards.json \
+            src/data/board.json \
+            report/spotlight.json
           if git diff --cached --quiet; then
             echo "No data changes — nothing to commit."
           else

@@ -1,6 +1,6 @@
 ---
 // League record entry (managers) and weekly approval (owner).
-// Signed in with Cloudflare Access; everything goes through /api/league
+// Signed in with the club's Google sign-in; everything goes through /api/league
 // (functions/api/league.js). See AGENTS.md "Moving league data to SQL (D1)".
 // Goals are kept on the phone until the server confirms them, so a weak
 // signal at the field never loses one; resending is safe (client_id).
@@ -37,11 +37,14 @@ const matchMinutes = {
 				<button type="button" role="tab" data-tab="matches" aria-selected="true">경기·골</button>
 				<button type="button" role="tab" data-tab="attendance" aria-selected="false">출석</button>
 				<button type="button" role="tab" data-tab="approve" aria-selected="false" id="adm-tab-approve" hidden>확인·확정</button>
+				<button type="button" role="tab" data-tab="names" aria-selected="false" id="adm-tab-names" hidden>선수 이름</button>
 			</div>
 
 			<section data-pane="matches" id="adm-matches"></section>
 			<section data-pane="attendance" id="adm-attendance" hidden></section>
 			<section data-pane="approve" id="adm-approve" hidden></section>
+			<section data-pane="names" id="adm-names" hidden></section>
+			<div class="adm-fixbar" id="adm-fixbar" hidden></div>
 		</div>
 
 		<p class="adm-me" id="adm-me"></p>
@@ -128,8 +131,17 @@ const matchMinutes = {
 	const sameValue = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 	const toValue = (x) => (x.kind === "attendance" ? { games: x.body.games, teamId: x.body.teamId } : x.body.status);
 
+	// Fixing a confirmed week: the changes stay here (nothing is sent) until 저장, which sends
+	// them all in one request (POST correct), so the site never shows half of them.
+	// { version, requestId, items } or null; items look like the queue's.
+	let fix = null;
+	/** Changes shown on top of the saved week: the fix in progress, else what is still unsent. */
+	const pendingWrites = () => (fix ? fix.items : readQueue());
+
 	function enqueue(item) {
-		let q = readQueue();
+		// A goal deleted or corrected: its time change still on the − / + timer is over.
+		if (item?.kind === "void" || item?.kind === "replace") takeNudge({ client_id: item.body.oldClientId ?? item.body.clientId });
+		let q = pendingWrites();
 		// Attendance and match status: two changes to the same row not sent yet become one,
 		// from the first one's starting value to the latest value (none if they cancel out).
 		const prev = item.key ? q.find((x) => x.kind === item.kind && x.key === item.key && x.id !== inflight) : null;
@@ -137,6 +149,18 @@ const matchMinutes = {
 			q = q.filter((x) => x !== prev);
 			item = { ...item, body: { ...item.body, from: prev.body.from } };
 			if (sameValue(item.body.from, toValue(item))) item = null;
+		}
+		if (fix) {
+			// A goal from this very fix, changed or deleted again: still one change (or none).
+			const own = ["replace", "void"].includes(item?.kind) && q.find((x) => ["goal", "replace"].includes(x.kind) && x.body.clientId === (item.body.oldClientId ?? item.body.clientId));
+			if (own) {
+				q = q.filter((x) => x !== own);
+				const { oldClientId, ...body } = item.body;
+				item = item.kind === "replace" ? { ...item, kind: own.kind, body: own.kind === "replace" ? { ...body, oldClientId: own.body.oldClientId } : body }
+					: own.kind === "replace" ? { ...item, body: { ...item.body, clientId: own.body.oldClientId } } : null;
+			}
+			fix = { ...fix, items: item ? [...q, item] : q, requestId: newId() };
+			return render();
 		}
 		writeQueue(item ? [...q, { at: Date.now(), ...item }] : q);
 		render();
@@ -147,7 +171,7 @@ const matchMinutes = {
 
 	const REFUSED = {
 		conflict: "같은 골이 다른 내용으로 이미 저장돼 있어서, 먼저 저장된 쪽을 남겼어요.",
-		week_closed: "이미 확정된 주차라 저장하지 않았어요. 회장에게 말해 주세요.",
+		week_closed: "이미 확정된 주차라 저장하지 않았어요. 회장이나 경기운영팀장에게 말해 주세요.",
 		not_found: "서버에 없는 골이라 처리하지 못했어요.",
 		old_gone: "고치려던 골이 이미 지워져 있어서, 고친 골을 넣지 않았어요.",
 		changed_elsewhere: "다른 폰에서 먼저 바꿔서 넣지 않았어요. 지금 값을 확인해 주세요.",
@@ -179,7 +203,7 @@ const matchMinutes = {
 		} finally {
 			flushing = false;
 		}
-		if (changed) await reloadWeek();
+		if (changed && !fix) await reloadWeek();
 		else render();
 	}
 
@@ -225,7 +249,7 @@ const matchMinutes = {
 			return;
 		}
 		$("adm-me").textContent = `운영진 전용 · ${me.name || me.email} (${me.role === "owner" ? "회장" : "매니저"})`;
-		$("adm-tab-approve").hidden = me.role !== "owner";
+		$("adm-tab-approve").hidden = $("adm-tab-names").hidden = me.role !== "owner";
 
 		const { weeks } = await get("weeks");
 		if (!weeks.length) { showError("아직 열린 주차가 없어요."); return; }
@@ -245,7 +269,7 @@ const matchMinutes = {
 		$("adm-body").hidden = false;
 		await reloadWeek();
 		flush();
-		setInterval(() => { if (document.visibilityState === "visible" && $("adm-sheet").hidden) reloadWeek(); }, 20000);
+		setInterval(() => { if (document.visibilityState === "visible" && $("adm-sheet").hidden && !fix) reloadWeek(); }, 20000);
 	}
 
 	function leagueName(id) {
@@ -279,7 +303,7 @@ const matchMinutes = {
 
 	/** Live goals for a match: saved ones plus those still waiting on this phone. */
 	function goalsFor(matchId) {
-		const q = readQueue();
+		const q = pendingWrites();
 		// A fix (replace) takes its old goal off and puts the corrected one on, like a void plus a new goal.
 		const voidPending = new Set(q.filter((x) => x.kind === "void").map((x) => x.body.clientId)
 			.concat(q.filter((x) => x.kind === "replace").map((x) => x.body.oldClientId)));
@@ -301,7 +325,7 @@ const matchMinutes = {
 	}
 
 	function statusOf(m) {
-		const q = readQueue().filter((x) => x.kind === "status" && x.body.matchId === m.match_id).pop();
+		const q = pendingWrites().filter((x) => x.kind === "status" && x.body.matchId === m.match_id).pop();
 		return q ? q.body.status : m.status;
 	}
 
@@ -311,14 +335,17 @@ const matchMinutes = {
 
 	function render() {
 		if (!W) return;
-		const closed = W.approved;
+		const closed = W.approved && !fix;
 		const q = readQueue();
-		fill($("adm-pill"), closed
+		fill($("adm-pill"), fix ? el("span", { class: "adm-pill is-fixing" }, "고치는 중 · 저장 전") : closed
 			? el("span", { class: "adm-pill is-done" }, "확정됨 · 사이트에 공개")
 			: el("span", { class: "adm-pill" }, "입력 중 · 공개 전"));
 		fill($("adm-state"),
-			closed ? el("p", { class: "adm-note" }, "확정된 주차는 고칠 수 없어요. 틀린 게 있으면 회장에게 말해 주세요.") : null,
+			closed && tab !== "names" ? closedNote() : null,
+			fix ? el("p", { class: "adm-note is-info" }, "틀린 곳을 고친 다음 아래에서 한꺼번에 저장해요. 저장하기 전에는 아무것도 바뀌지 않아요.") : null,
 		);
+		$("adm-league").disabled = $("adm-week").disabled = !!fix;
+		renderFixBar();
 		const box = $("adm-queue");
 		const stale = q.filter((x) => Date.now() - (x.at ?? 0) > STALE_MS);
 		const held = readHeld();
@@ -333,9 +360,194 @@ const matchMinutes = {
 		);
 		renderMatches(closed);
 		renderAttendance(closed);
-		if (me.role === "owner") renderApprove(closed);
+		if (me.role === "owner") { renderApprove(W.approved); renderNames(); }
 		for (const b of document.querySelectorAll(".adm-tabs [role=tab]")) b.setAttribute("aria-selected", String(b.dataset.tab === tab));
 		for (const p of document.querySelectorAll("[data-pane]")) p.hidden = p.dataset.pane !== tab;
+	}
+
+	// ---------- fixing a confirmed week (회장, 경기운영팀장) ----------
+
+	function closedNote() {
+		if (me.role !== "owner") return el("p", { class: "adm-note" }, "확정된 주차예요. 틀린 게 있으면 회장이나 경기운영팀장에게 말해 주세요.");
+		if (!W.byGoal) return el("p", { class: "adm-note" }, "확정된 주차예요. 골을 하나씩 적지 않고 합계로만 적은 주차라 여기서는 고칠 수 없어요.");
+		return el("div", { class: "adm-closed" },
+			el("p", { class: "adm-note" }, "확정돼서 사이트에 나온 기록이에요."),
+			el("button", { type: "button", class: "adm-btn", id: "adm-fix-start", onclick: startFix }, "기록 고치기"));
+	}
+
+	function startFix() {
+		flushNudges();
+		if (readQueue().length) return showError("이 폰에 아직 보내지 못한 기록이 있어요. 다 보낸 다음 고쳐 주세요.");
+		$("adm-error").hidden = true;
+		fix = { version: W.draftVersion, requestId: newId(), items: [] };
+		if (tab === "approve") tab = "matches";
+		render();
+	}
+
+	const endFix = async () => {
+		for (const n of nudges.values()) clearTimeout(n.timer);
+		nudges.clear();
+		fix = null; 
+		$("adm-error").hidden = true;
+		closeSheet();
+		await reloadWeek();
+	};
+	window.addEventListener("beforeunload", (e) => { if (fix?.items.length) e.preventDefault(); });
+
+	/** A change still makes sense on the week as it is now: the goal is there, the row is as it was. */
+	function stillApplies(x) {
+		const live = (id) => W.goals.some((g) => g.client_id === id && !g.voided_at);
+		if (x.kind === "goal") return !W.goals.some((g) => g.client_id === x.body.clientId);
+		if (x.kind === "replace" || x.kind === "void") return live(x.body.oldClientId ?? x.body.clientId);
+		if (x.kind === "status") return W.matches.find((m) => m.match_id === x.body.matchId)?.status === x.body.from;
+		const row = W.attendance.find((a) => a.player_id === x.body.playerId);
+		return sameValue(x.body.from, row ? { games: row.games, teamId: row.team_id } : null);
+	}
+
+	function renderFixBar() {
+		const bar = $("adm-fixbar");
+		bar.hidden = !fix;
+		if (!fix) return;
+		const n = fix.items.length;
+		fill(bar,
+			el("button", { type: "button", class: "adm-btn", onclick: () => (n || nudges.size ? openFixSheet(true) : endFix()) }, "그만두기"),
+			el("button", { type: "button", class: "adm-btn is-primary", disabled: !n, onclick: () => openFixSheet() }, n ? `고친 것 ${n}개 확인하고 저장` : "고친 것이 없어요"));
+	}
+
+	const fixText = (x) => (x.kind === "void" ? `골 지우기: ${goalText(W.goals.find((g) => g.client_id === x.body.clientId))}`
+		: x.kind === "replace" ? `골 고치기: ${goalText(W.goals.find((g) => g.client_id === x.body.oldClientId))} → ${goalText(asGoal(x.body))}`
+		: x.kind === "goal" ? `골 추가: ${goalText(asGoal(x.body))}` : x.label);
+	const asGoal = (b) => ({ match_id: b.matchId, for_team_id: b.forTeamId, minute: b.minute, elapsed_s: b.elapsedS, scorer_player_id: b.scorerId, assist_player_id: b.assistId, own_goal: b.ownGoal });
+	const goalText = (g) => [goalTime(g), g.scorer_player_id ? playerName(g.scorer_player_id) : "득점자 모름", g.own_goal ? "(자책골)" : "",
+		g.assist_player_id ? `(도움 ${playerName(g.assist_player_id)})` : ""].filter(Boolean).join(" ");
+
+	/** The last look before saving: every change (each can be taken out), the scores that change, a reason. */
+	function openFixSheet(leaving = false) {
+		flushNudges();
+		if (!fix.items.length) return leaving ? endFix() : undefined;
+		const msg = el("div", { "aria-live": "polite" });
+		const reason = el("input", { type: "text", maxlength: "200", placeholder: "예: 경기 영상 확인", "aria-label": "고친 이유", value: fix.reason ?? "", oninput: (e) => { fix.reason = e.target.value; } });
+		const scores = W.matches.map((m) => {
+			const now = statusOf(m) === "cancelled" ? "취소" : score(m).join(" : ");
+			const was = m.status === "cancelled" ? "취소" : `${m.home_score} : ${m.away_score}`;
+			return now === was ? null : el("li", {}, `${matchLabel(m)}  ${was} → `, el("b", {}, now));
+		}).filter(Boolean);
+		const take = (x) => { fix = { ...fix, items: fix.items.filter((y) => y !== x), requestId: newId() }; render(); if (fix.items.length) openFixSheet(leaving); else closeSheet(); };
+		openSheet(leaving ? "고친 것을 버릴까요?" : "이대로 저장할까요?", [
+			el("ul", { class: "adm-held adm-fixlist" }, fix.items.map((x) => el("li", {}, el("span", {}, fixText(x)), el("button", { type: "button", class: "adm-link", onclick: () => take(x) }, "빼기")))),
+			scores.length ? el("h3", {}, "바뀌는 점수") : null,
+			scores.length ? el("ul", { class: "adm-problems" }, scores) : null,
+			leaving ? null : el("h3", {}, "고친 이유 (안 적어도 돼요)"),
+			leaving ? null : reason,
+			msg,
+			el("div", { class: "adm-pick-foot" },
+				el("button", { type: "button", class: "adm-pick-btn", onclick: closeSheet }, "계속 고치기"),
+				leaving ? el("button", { type: "button", class: "adm-btn is-danger", onclick: endFix }, "버리고 그만두기")
+					: el("button", { type: "button", class: "adm-btn is-primary", id: "adm-fix-save", onclick: (e) => saveFix(e.currentTarget, msg) }, "저장하고 사이트에 반영")),
+		]);
+	}
+
+	async function saveFix(button, msg) {
+		const of = (kind) => fix.items.filter((x) => x.kind === kind).map((x) => x.body);
+		const say = (...kids) => fill(msg, el("p", { class: "adm-fixmsg" }, ...kids));
+		// What is being sent is what is on the screen: nothing can be changed until the answer.
+		saving = $("adm-sheet-body").inert = true;
+		button.disabled = true;
+		say("저장하는 중…");
+		let r;
+		try {
+			r = await post("correct", {
+				league: W.league, week: W.week, seenVersion: fix.version, requestId: fix.requestId, reason: fix.reason ?? null,
+				goals: [...of("goal"), ...of("replace").map(({ oldClientId, ...g }) => ({ ...g, replaces: oldClientId }))],
+				voids: of("void").map((b) => b.clientId),
+				attendance: of("attendance").map(({ playerId, teamId, games }) => ({ playerId, teamId, games })),
+				matches: of("status").map(({ matchId, status }) => ({ matchId, status })),
+			});
+		} catch { r = { answered: false }; }
+		const stale = r.answered && r.data.status === "stale", before = W.draftVersion;
+		if (stale) await reloadWeek(); // still locked: nothing may change under the new records
+		saving = $("adm-sheet-body").inert = false;
+		button.disabled = false;
+		if (r.ok) {
+			await endFix();
+			openSheet("저장했어요", [el("p", {}, "고친 기록은 다음 자동 업데이트 때 사이트에 나와요(토요일 밤에는 30분쯤, 평소에는 하루 세 번)."),
+				el("button", { type: "button", class: "adm-btn is-primary", onclick: closeSheet }, "확인")]);
+			return;
+		}
+		if (r.status === 401) return say("로그인이 풀렸어요. 다른 창에서 로그인한 다음 다시 저장해 주세요. 고친 것은 이 화면에 그대로 있어요.");
+		if (!r.answered) return say("연결이 안 돼서 저장했는지 알 수 없어요. 한 번 더 눌러 주세요. 두 번 저장되지 않아요.");
+		if (r.data.status === "blocked") {
+			return fill(msg, el("p", { class: "adm-fixmsg" }, "이대로는 저장할 수 없어요."),
+				el("ul", { class: "adm-problems is-block" }, r.data.problems.map((p) => el("li", {}, PROBLEM[p.code]?.(p) ?? p.code))));
+		}
+		if (stale) {
+			// Someone else fixed this week meanwhile: show theirs, and keep only the changes to what they left alone.
+			if (W.draftVersion === before) return say("그 사이에 다른 사람이 이 주차를 고쳤는데, 새 기록을 불러오지 못했어요. 한 번 더 눌러 주세요.");
+			const items = fix.items.filter(stillApplies), dropped = fix.items.length - items.length;
+			fix = { ...fix, version: W.draftVersion, requestId: newId(), items };
+			render();
+			closeSheet();
+			return showError(`그 사이에 다른 사람이 이 주차를 고쳤어요. 새 기록을 불러왔으니 확인하고 다시 저장해 주세요.${dropped ? ` 같은 곳을 고친 ${dropped}개는 뺐어요.` : ""}`);
+		}
+		say(`저장하지 못했어요 (${r.data.error || r.data.status || r.status}).`);
+	}
+
+	// ---------- player names (회장, 경기운영팀장) ----------
+
+	let names = null; // [{ player_id, name, status }] once loaded
+	let nameSearch = "";
+
+	async function loadNames() {
+		try { names = (await get("players")).players; } catch { names = []; showError("선수 명단을 불러오지 못했어요. 새로고침해 주세요."); }
+		render();
+	}
+
+	function renderNames() {
+		if (tab !== "names") return;
+		const box = $("adm-names");
+		if (!names) { fill(box, el("p", { class: "adm-note" }, "불러오는 중…")); return; }
+		if (!$("adm-name-search")) {
+			fill(box, el("p", { class: "adm-att-hint" }, "이름을 눌러서 고쳐요. 기록과 선수 페이지 주소는 그대로예요."),
+				el("input", { type: "search", id: "adm-name-search", placeholder: "이름 찾기", "aria-label": "이름 찾기", oninput: (e) => { nameSearch = e.target.value.trim(); renderNames(); } }),
+				el("ul", { class: "adm-namelist", id: "adm-namelist" }));
+		}
+		const shown = names.filter((p) => p.name.toLowerCase().includes(nameSearch.toLowerCase()));
+		fill($("adm-namelist"), shown.length ? shown.map((p) => el("li", {}, el("button", { type: "button", onclick: () => openNameSheet(p) },
+			el("b", {}, p.name), el("span", { class: "adm-muted" }, p.status === "inactive" ? "떠난 선수" : ""), el("span", { class: "adm-link" }, "고치기"))))
+			: el("li", { class: "adm-note" }, "그런 이름이 없어요."));
+	}
+
+	function openNameSheet(p) {
+		const input = el("input", { type: "text", maxlength: "30", "aria-label": "새 이름", value: p.name });
+		const msg = el("p", { class: "adm-fixmsg", "aria-live": "polite" });
+		const save = async (e) => {
+			const button = e.currentTarget, name = input.value.replace(/\s+/g, " ").trim();
+			if (!name || name === p.name) { msg.textContent = "새 이름을 적어 주세요."; return; }
+			button.disabled = true;
+			msg.textContent = "저장하는 중…";
+			let r;
+			try { r = await post("player-name", { playerId: p.player_id, from: p.name, name }); } catch { r = { answered: false }; }
+			button.disabled = false;
+			if (!r.ok) {
+				msg.textContent = r.status === 401 ? "로그인이 풀렸어요. 페이지를 새로고침해 주세요." : !r.answered ? "연결이 안 돼요. 다시 눌러 주세요."
+					: r.data.status === "name_taken" ? "같은 이름의 선수가 이미 있어요. 구별되게 적어 주세요."
+					: r.data.status === "changed_elsewhere" ? `그 사이에 "${r.data.now}"(으)로 바뀌었어요. 닫고 다시 확인해 주세요.`
+					: r.data.error === "bad_name" ? "이름에는 글자, 숫자, 띄어쓰기, 점, 붙임표만 쓸 수 있어요(30자까지)." : "저장하지 못했어요. 다시 시도해 주세요.";
+				if (r.data?.status === "changed_elsewhere") loadNames();
+				return;
+			}
+			openSheet("저장했어요", [el("p", {}, el("b", {}, `${p.name} → ${r.data.name}`)),
+				el("p", { class: "adm-note" }, "다음 자동 업데이트 때 사이트의 모든 기록에 새 이름으로 나와요."),
+				el("button", { type: "button", class: "adm-btn is-primary", onclick: closeSheet }, "확인")]);
+			await loadNames();
+			if (!fix) await reloadWeek();
+		};
+		openSheet("선수 이름 고치기", [
+			el("p", { class: "adm-note" }, `지금 이름: ${p.name}`), input, msg,
+			el("div", { class: "adm-pick-foot" }, el("button", { type: "button", class: "adm-pick-btn", onclick: closeSheet }, "취소"),
+				el("button", { type: "button", class: "adm-btn is-primary", onclick: save }, "새 이름으로 저장")),
+		]);
+		input.focus();
 	}
 
 	function renderMatches(closed) {
@@ -410,7 +622,7 @@ const matchMinutes = {
 	 */
 	function clockParts(m, st, closed) {
 		const c = clockOf(m.match_id);
-		if (closed || st === "cancelled" || (st === "played" && c.state === "idle")) return { time: null, controls: null };
+		if (closed || fix || st === "cancelled" || (st === "played" && c.state === "idle")) return { time: null, controls: null };
 		const go = (next) => { setClock(m.match_id, next); render(); };
 		const btn = (text, onclick, cls = "") => el("button", { type: "button", class: `adm-clock-btn ${cls}`, onclick }, text);
 		const end = (e) => {
@@ -473,6 +685,14 @@ const matchMinutes = {
 	 * confirmed. Attendance isn't touched: the data update leaves cancelled matches out.
 	 */
 	function cancelControl(m, st, closed) {
+		if (fix) {
+			const to = st === "cancelled" ? "played" : "cancelled";
+			const text = to === "cancelled" ? "취소된 경기로 바꾸기" : "치른 경기로 바꾸기";
+			return el("button", {
+				type: "button", class: "adm-clock-reset",
+				onclick: () => enqueue({ id: newId(), kind: "status", key: m.match_id, path: "match-status", label: `${matchLabel(m)}: ${text}`, body: { matchId: m.match_id, status: to, from: st } }),
+			}, text);
+		}
 		if (closed || st === "played") return null;
 		const set = (to) => {
 			enqueue({ id: newId(), kind: "status", key: m.match_id, path: "match-status", label: `${matchLabel(m)} ${to === "cancelled" ? "취소" : "취소 되돌리기"}`, body: { matchId: m.match_id, status: to, from: st } });
@@ -510,7 +730,7 @@ const matchMinutes = {
 	function matchRow(m) {
 		const [hs, as] = score(m);
 		const st = statusOf(m);
-		const c = clockOf(m.match_id);
+		const c = fix ? { state: "idle" } : clockOf(m.match_id);
 		const running = c.state === "live" || c.state === "paused";
 		const side = (id, n) => el("span", { class: "adm-row-side" },
 			el("span", { class: "adm-dot", style: `background:${teamOf(id)?.color ?? "#999"}` }),
@@ -544,7 +764,7 @@ const matchMinutes = {
 	function matchCard(m, closed) {
 		const [hs, as] = score(m);
 		const st = statusOf(m);
-		const c = clockOf(m.match_id);
+		const c = fix ? { state: "idle" } : clockOf(m.match_id);
 		const color = (id) => teamOf(id)?.color ?? "#999";
 		const goals = goalsFor(m.match_id).sort((a, b) => goalSeconds(a) - goalSeconds(b));
 		const clock = clockParts(m, st, closed);
@@ -584,7 +804,7 @@ const matchMinutes = {
 	 */
 	function goalRow(g, m, closed) {
 		const who = g.scorer_player_id ? playerName(g.scorer_player_id) : "득점자 모름";
-		const busy = closed || g.pending || g.voiding;
+		const busy = closed || (g.pending && !fix) || g.voiding;
 		const n = nudges.get(g.client_id);
 		const shown = n ? (n.unit === "s" ? { elapsed_s: n.value } : { minute: n.value }) : g;
 		const canNudge = !busy && (g.elapsed_s != null || g.minute != null);
@@ -593,14 +813,14 @@ const matchMinutes = {
 			el("span", { class: "adm-goal-who" },
 				el("b", {}, who, g.own_goal ? el("em", {}, " (자책골)") : ""),
 				g.assist_player_id ? el("small", {}, `도움 ${playerName(g.assist_player_id)}`) : "",
-				g.pending ? el("span", { class: "adm-tag" }, "보내는 중") : "",
-				g.voiding ? el("span", { class: "adm-tag" }, "지우는 중") : "",
+				g.pending ? el("span", { class: "adm-tag" }, fix ? "저장 전" : "보내는 중") : "",
+				g.voiding ? el("span", { class: "adm-tag" }, fix ? "지울 골" : "지우는 중") : "",
 				n ? el("span", { class: "adm-tag" }, "시간 고치는 중") : "",
 			),
 			busy ? null : el("span", { class: "adm-goal-tools" },
 				canNudge ? el("button", { type: "button", "aria-label": "시간 앞으로", onclick: () => nudge(g, -1) }, "−") : null,
 				canNudge ? el("button", { type: "button", "aria-label": "시간 뒤로", onclick: () => nudge(g, 1) }, "+") : null,
-				el("button", { type: "button", class: "adm-goal-edit", "aria-label": "이 골 고치기", onclick: () => openGoalSheet(m, g.for_team_id, g) }, "고치기"),
+				el("button", { type: "button", class: "adm-goal-edit", "aria-label": "이 골 고치기", onclick: () => openGoalSheet(m, g.for_team_id, takeNudge(g)) }, "고치기"),
 				el("button", { type: "button", class: "adm-goal-del", "aria-label": "이 골 지우기", onclick: (e) => voidGoal(g, e.currentTarget) }, "삭제"),
 			),
 		);
@@ -615,7 +835,8 @@ const matchMinutes = {
 		const base = cur?.value ?? (unit === "s" ? g.elapsed_s : g.minute);
 		const value = unit === "s" ? Math.min(3600, Math.max(0, base + dir * NUDGE_S)) : Math.min(60, Math.max(1, base + dir));
 		if (cur) clearTimeout(cur.timer);
-		const timer = setTimeout(() => {
+		const save = () => {
+			clearTimeout(nudges.get(g.client_id)?.timer);
 			nudges.delete(g.client_id);
 			if (value === (unit === "s" ? g.elapsed_s : g.minute)) return render();
 			const goal = {
@@ -625,10 +846,20 @@ const matchMinutes = {
 			};
 			const time = unit === "s" ? goalTime({ elapsed_s: value }) : `${value}'`;
 			enqueue({ id: newId(), kind: "replace", path: "goal/replace", label: `골 시간 고치기 → ${time}`, body: { ...goal, oldClientId: g.client_id, reason: "시간 고침" } });
-		}, 1500);
-		nudges.set(g.client_id, { unit, value, timer });
+		};
+		nudges.set(g.client_id, { unit, value, save, timer: setTimeout(save, 1500) });
 		render();
 	}
+	/** The goal as its row shows it, − / + included; that change is then no longer waiting to be saved. */
+	function takeNudge(g) {
+		const n = nudges.get(g.client_id);
+		if (!n) return g;
+		clearTimeout(n.timer);
+		nudges.delete(g.client_id);
+		return n.unit === "s" ? { ...g, elapsed_s: n.value } : { ...g, minute: n.value };
+	}
+	/** Don't wait for the taps to stop: whatever is being changed counts now. */
+	const flushNudges = () => { for (const n of [...nudges.values()]) n.save(); };
 
 	/**
 	 * What being present is worth: every match the team has this week (usually 6), cancelled ones
@@ -639,7 +870,7 @@ const matchMinutes = {
 
 	/** This week's attendance with this phone's unsent changes on top; games null = not marked yet. */
 	function attendanceRows() {
-		const pending = new Map(readQueue().filter((x) => x.kind === "attendance" && x.body.league === W.league && x.body.week === W.week)
+		const pending = new Map(pendingWrites().filter((x) => x.kind === "attendance" && x.body.league === W.league && x.body.week === W.week)
 			.map((x) => [x.body.playerId, x.body]));
 		const rows = squadRows().map((p) => {
 			const q = pending.get(p.player_id);
@@ -731,6 +962,10 @@ const matchMinutes = {
 		assist_team_mismatch: (p) => `${playerName(p.playerId)}: 도움을 준 선수가 득점자와 같은 팀이 아니에요.`,
 		assist_not_present: (p) => `${playerName(p.playerId)}: 출석이 0경기이거나 출석 명단에 없는데 도움이 있어요.`,
 		goal_in_cancelled_match: (p) => `${matchLabel(W.matches.find((m) => m.match_id === p.matchId))}: 취소된 경기에 골이 있어요.`,
+		goal_time_missing: (p) => `${matchLabel(W.matches.find((m) => m.match_id === p.matchId))}: ${p.playerId ? `${playerName(p.playerId)}의 ` : ""}골에 시간이 없어요. 다른 골에는 시간이 있어서, 이 골도 고치기를 눌러 시간을 넣어 주세요.`,
+		goal_time_late: (p) => `${matchLabel(W.matches.find((m) => m.match_id === p.matchId))}: ${p.playerId ? `${playerName(p.playerId)}의 ` : ""}골 시간이 경기 시간(${matchMinutes()}분)을 넘어요. 고치기를 눌러 시간을 고쳐 주세요.`,
+		later_week_missing: (p) => `${playerName(p.playerId)}: ${p.week}주차 출석에도 없는 선수예요. 확정된 마지막 주차부터 거꾸로 넣어 주세요(안 왔으면 불참으로).`,
+		other_team: (p) => `${playerName(p.playerId)}: 다른 주차에는 다른 팀이에요. 팀을 확인해 주세요.`,
 	};
 
 	function renderApprove(closed) {
@@ -788,7 +1023,8 @@ const matchMinutes = {
 		fill($("adm-sheet-body"), ...body);
 		$("adm-sheet").hidden = false;
 	}
-	const closeSheet = () => { $("adm-sheet").hidden = true; };
+	let saving = false; // a correction is on its way: its sheet stays as it is
+	const closeSheet = () => { if (!saving) $("adm-sheet").hidden = true; };
 	$("adm-sheet-close").addEventListener("click", closeSheet);
 	$("adm-sheet").addEventListener("click", (e) => { if (e.target === $("adm-sheet")) closeSheet(); });
 
@@ -801,7 +1037,7 @@ const matchMinutes = {
 		// The time is fixed the moment the goal button is tapped (from this match's running clock).
 		// After 경기 종료 it's left blank rather than filled with the final whistle's time.
 		const c = clockOf(m.match_id);
-		const timed = !old && (c.state === "live" || c.state === "paused");
+		const timed = !old && !fix && (c.state === "live" || c.state === "paused");
 		let at = old ? (old.elapsed_s ?? (old.minute != null ? old.minute * 60 : null)) : timed ? Math.floor(elapsedMs(c) / 1000) : null;
 		const minute = el("input", { type: "number", inputmode: "numeric", min: "0", max: "60", placeholder: "분", "aria-label": "분", value: at == null ? null : String(Math.floor(at / 60)) });
 		const second = el("input", { type: "number", inputmode: "numeric", min: "0", max: "59", placeholder: "초", "aria-label": "초", value: at == null ? null : String(at % 60) });
@@ -888,7 +1124,7 @@ const matchMinutes = {
 	}
 
 	for (const b of document.querySelectorAll(".adm-tabs [role=tab]")) {
-		b.addEventListener("click", () => { tab = b.dataset.tab; render(); });
+		b.addEventListener("click", () => { tab = b.dataset.tab; render(); if (tab === "names" && !names) loadNames(); });
 	}
 
 	start();
@@ -906,6 +1142,20 @@ const matchMinutes = {
 	.adm select, .adm input { width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid var(--k-line); border-radius: 0; background: #fff; font: inherit; font-size: 1rem; color: var(--k-ink); }
 	.adm-pill { display: inline-block; margin: 0 0 6px; padding: 4px 10px; border-radius: 999px; background: #f1f3ed; color: var(--k-olive); font-size: 0.82rem; font-weight: 600; }
 	.adm-pill.is-done { background: var(--k-olive); color: #fff; }
+	.adm-pill.is-fixing { background: #fff1c2; color: #6b5200; }
+	.adm-closed { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 6px 0; }
+	.adm-closed .adm-btn { flex: none; min-height: 44px; }
+	.adm-fixbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; display: flex; gap: 8px; justify-content: center; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--k-line); background: #fff; }
+	.adm-fixbar[hidden] { display: none; }
+	.adm-fixbar .adm-btn { min-height: 48px; }
+	.adm-fixbar .adm-btn.is-primary { width: auto; flex: 1; max-width: 460px; }
+	.adm-fixlist { max-height: none; font-size: 0.95rem; }
+	.adm-fixlist li { border-color: var(--k-line); }
+	.adm-fixlist .adm-link { min-height: 44px; padding: 0 4px; margin: -8px 0; }
+	.adm-fixmsg { margin: 12px 0 4px; font-size: 0.95rem; font-weight: 600; }
+	.adm-namelist { margin: 10px 0 0; padding: 0; list-style: none; }
+	.adm-namelist button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 0 4px; border: 0; border-bottom: 1px solid var(--k-line); background: none; color: var(--k-ink); font: inherit; text-align: left; cursor: pointer; }
+	.adm-namelist b { flex: 1; font-weight: 600; }
 	.adm-note { margin: 6px 0; color: var(--k-muted); font-size: 0.85rem; }
 	.adm-note.is-info { padding: 10px 12px; background: #f6f7f3; color: var(--k-ink); }
 	/* Floats over the bottom of the screen so it never pushes the page around. */
@@ -1057,4 +1307,5 @@ const matchMinutes = {
 	.adm-goal-tools .adm-goal-del { color: #c0392b; font-size: 0.82rem; }
 	.adm-goal.is-nudged .adm-goal-min { color: var(--k-olive); }
 	.adm-sheet .adm-btn { width: 100%; }
+	.adm-sheet .adm-pick-foot .adm-btn { width: auto; flex: 1; border-radius: 999px; }
 </style>

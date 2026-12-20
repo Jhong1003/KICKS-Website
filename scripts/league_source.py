@@ -69,8 +69,12 @@ def load_d1_sheets() -> dict[str, pd.DataFrame]:
 
 def lost_results(matches: pd.DataFrame, published: list[dict]) -> list[str]:
     """Matches the site already shows a score for that have none any more. A result can be
-    corrected, but one that is gone means the wrong source or a database put back too far."""
-    scored = set(matches.loc[matches["home_score"].notna() & matches["away_score"].notna(), "match_id"])
+    corrected, or the match marked cancelled afterwards (both on /admin/), but one that is
+    simply gone means the wrong source or a database put back too far."""
+    kept = matches["home_score"].notna() & matches["away_score"].notna()
+    if "cancelled" in matches.columns:
+        kept |= matches["cancelled"].eq(1)
+    scored = set(matches.loc[kept, "match_id"])
     return sorted(m["match_id"] for m in published if m["status"] == "completed" and m["match_id"] not in scored)
 
 

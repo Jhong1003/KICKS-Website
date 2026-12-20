@@ -50,6 +50,10 @@ HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 CheckResult = tuple[list[str], list[str]]  # (errors, warnings)
 
 
+# Same as EXTRA_MINUTES in functions/api/league.js, which stops a week from being confirmed past it.
+EXTRA_MINUTES = 3
+
+
 def _is_strict() -> bool:
     override = os.environ.get("VALIDATE_STRICT")
     if override is not None:
@@ -661,6 +665,9 @@ def check_goal_events(
             else:
                 minute_weeks.add((league, week))
                 limit = league_rules(league)["match_minutes"]
+                # A goal timed by the entry page's clock can fall a little after full time.
+                if "elapsed_s" in events.columns and not pd.isna(row["elapsed_s"]):
+                    limit += EXTRA_MINUTES
                 if not 1 <= value <= limit:
                     errors.append(
                         f"{where}: minute {value}분은 경기 시간(1~{limit}분) 밖입니다 — "
