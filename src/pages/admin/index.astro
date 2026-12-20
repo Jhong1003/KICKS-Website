@@ -367,7 +367,7 @@ const matchMinutes = {
 		fill($("adm-state"),
 			closed && tab !== "names" ? closedNote() : null,
 			viewOnly && !closed && tab !== "names" ? el("p", { class: "adm-note" }, "아직 확정 전인 주차예요. 입력은 매니저가, 확정은 회장·경기운영팀장이 해요. 확정된 뒤에 고칠 수 있어요.") : null,
-			fix ? el("p", { class: "adm-note is-info" }, "틀린 곳을 고친 다음 아래에서 한꺼번에 저장해요. 저장하기 전에는 아무것도 바뀌지 않아요.") : null,
+			fix ? el("p", { class: "adm-note is-info" }, "틀린 곳을 고친 다음 아래에서 한꺼번에 저장해요. 저장하기 전에는 아무것도 바뀌지 않아요. 저장하면 공개 사이트에는 보통 5~15분 뒤에 반영돼요.") : null,
 		);
 		$("adm-league").disabled = $("adm-week").disabled = !!fix;
 		renderFixBar();
@@ -1009,6 +1009,7 @@ const matchMinutes = {
 		];
 		if (closed) {
 			out.push(el("p", { class: "adm-pill is-done" }, "확정됨 · 사이트에 공개"));
+			out.push(el("p", { class: "adm-note" }, "공개 사이트에는 확정하고 보통 5~15분 뒤에 반영돼요."));
 		} else {
 			out.push(el("h2", {}, "확정 전에 꼭 고칠 것"));
 			out.push(blocks.length ? el("ul", { class: "adm-problems is-block" }, blocks.map((p) => el("li", {}, PROBLEM[p.code]?.(p) ?? p.code))) : el("p", { class: "adm-note" }, "없어요."));
@@ -1030,6 +1031,7 @@ const matchMinutes = {
 					},
 				}, `${W.week}주차 기록 확정하기`),
 				waiting ? el("p", { class: "adm-note" }, "이 폰에 아직 보내지 못한 기록이 있어서 기다리는 중이에요.") : null,
+				el("p", { class: "adm-note" }, "확정하면 공개 사이트에는 보통 5~15분 뒤에 반영돼요."),
 				el("p", { class: "adm-note" }, `지금 보고 있는 버전: ${W.draftVersion}. 그 사이에 기록이 바뀌면 확정되지 않고 다시 확인하라고 나와요.`),
 				msg,
 			));
