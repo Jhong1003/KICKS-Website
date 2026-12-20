@@ -211,6 +211,12 @@ the numbers live in `src/data/league-config.json`, not in code):
 | 평상시 매일 3회 | `0 13,19,1 * * *` | 오전 8시 / 오후 2시 / 오후 8시 |
 | 토요일 경기 집중 (30분마다) | `*/30 2-8 * * 0` | 토요일 밤 9시 ~ 일요일 새벽 3시 |
 
+그 밖에 `.github/workflows/league-version-watch.yml`이 5분마다 기록의 `published_version`을
+사이트의 것(`src/data/league-version.json`)과 비교해서, 더 높으면(`/admin/`에서 확정하거나
+고쳤으면) 바로 "Update League Data"를 시작합니다. 그래서 확정·수정은 보통 5~15분 뒤
+사이트에 나옵니다(GitHub이 예약 실행을 몇 분 늦게 시작하기도 해요). 업데이트가 돌고 있거나
+마지막 업데이트가 실패했으면 시작하지 않습니다(실패한 기록은 위 시간표대로 다시 시도).
+
 **수동 실행**: GitHub 저장소 → Actions 탭 → "Update League Data" →
 "Run workflow" 버튼. (모바일 GitHub 앱에서도 동일하게 가능합니다.)
 

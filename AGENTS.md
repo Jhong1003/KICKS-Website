@@ -203,7 +203,7 @@ write "every match completed": ask that none is still `scheduled`.
   by 회장, 경기운영팀장 and 부회장 (`canCorrect`; 확정 stays 회장·경기운영팀장). *A confirmed week*: 기록 고치기 collects
   goal, attendance and played/cancelled changes on the page, and `POST correct` applies them in
   one batch or not at all, at the `draft_version` the page showed (409 `stale`; the same
-  `requestId` again = `already_saved`). Refused if it would add a `block` problem, or if the
+  `requestId` again = `already_saved`; no reason is asked, the page logs "확정 후 수정"). Refused if it would add a `block` problem, or if the
   week has no goal-by-goal record (FA26-L1: its scores would be counted as 0). Someone added
   needs a row in every later confirmed week and the team of the weeks beside it. Scores are
   counted again from the goals, `published_version` goes up, and change_log keeps every change
@@ -1134,6 +1134,18 @@ if the JSON actually changed. Cloudflare deploys on that push, so
   commit step's push is rejected. Also check `main` isn't branch-protected
   in a way that blocks `github-actions[bot]`.
 - Needs no secrets — the approved records are open at `/api/league/public`.
+- **Fast publish**: [.github/workflows/league-version-watch.yml](.github/workflows/league-version-watch.yml)
+  runs every 5 minutes, compares `/api/league/public`'s `published_version` with
+  `src/data/league-version.json` on main, and when the records are newer starts
+  `update-data.yml` (workflow_dispatch with the job's own token, no secret). It starts nothing
+  while an update is queued or running, or after the last one failed (no failure email every
+  5 minutes; the schedule above still retries). So a 확정 or a fix usually shows in 5–15 minutes.
+- **Pencil (✎) on the league page**: each week with results in Match Results
+  (`WeeklyResults.astro`) has a small grey pencil at the right end of its date line, a hidden link to `/admin/?league=&week=&fix=1`, shown only when
+  localStorage `kicks-can-fix` is set (by /admin/ for someone with `canCorrect`) and
+  `/api/league/me` still says `canCorrect`; so ordinary visitors' pages send no request.
+  `fix=1` opens 기록 고치기 on that week (confirmed, goal-by-goal, `canCorrect`) and is
+  dropped from the address.
 
 ### Leagues
 

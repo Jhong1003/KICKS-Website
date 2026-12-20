@@ -165,7 +165,7 @@ try {
 	await tap(page, "차카타 불참");
 	await shot(page, "5-attendance");
 	await tap(page, "고친 것 4개 확인하고 저장");
-	await page.getByLabel("고친 이유").fill("영상 확인");
+	assert.equal(await page.getByLabel("고친 이유").count(), 0, "no reason asked");
 	// The answer gets lost on the way back: pressing again must not do it twice.
 	loseAnswer = true;
 	await page.click("#adm-fix-save");
@@ -180,7 +180,7 @@ try {
 	assert.deepEqual(one("SELECT scorer_player_id s, assist_player_id a, elapsed_s e FROM goal_events WHERE voided_at IS NULL AND for_team_id = 'T1'"), { s: "P902", a: "P901", e: 153 });
 	assert.equal(one("SELECT COUNT(*) n FROM goal_events WHERE voided_at IS NULL").n, 2);
 	assert.equal(one("SELECT published_version v FROM publish_state").v, 1);
-	assert.equal(one("SELECT COUNT(*) n FROM change_log WHERE table_name = 'league_weeks' AND reason = '영상 확인'").n, 1);
+	assert.equal(one("SELECT COUNT(*) n FROM change_log WHERE table_name = 'league_weeks' AND reason = '확정 후 수정'").n, 1);
 	assert.equal(await page.locator("#adm-fixbar").isVisible(), false);
 	ok("fixes to goals, a match and attendance are saved together, once");
 
@@ -258,6 +258,59 @@ try {
 	assert.equal(one(`SELECT status s FROM matches WHERE match_id = '${M(2, 1)}'`).s, "played");
 	assert.equal(await shared.evaluate(() => JSON.parse(localStorage.getItem("kicks-admin-queue")).length), 0);
 	ok("the manager signing in again on that phone sends it");
+
+	// The league page's pencil: only where /admin/ left the flag and the server still says canCorrect.
+	const leagueId = readdirSync(join(DIST, "league")).find((d) => existsSync(join(DIST, "league", d, "index.html")) && readFileSync(join(DIST, "league", d, "index.html"), "utf8").includes("data-fix-link"));
+	assert.ok(leagueId, "a league page with a confirmed week");
+	const pencil = async (as, flag) => {
+		who = as;
+		const c = await browser.newContext({ viewport: { width: 375, height: 780 }, locale: "ko-KR", reducedMotion: "reduce" });
+		await c.route("**/*", (r) => (r.request().url().startsWith(BASE) ? r.continue() : r.abort()));
+		if (flag) await c.addInitScript(() => { if (!sessionStorage.getItem("t")) { sessionStorage.setItem("t", "1"); localStorage.setItem("kicks-can-fix", "1"); } });
+		const p = await c.newPage();
+		p.on("pageerror", (e) => errors.push(String(e)));
+		posts.length = 0;
+		const meCalls = [];
+		p.on("request", (r) => { if (r.url().includes("/api/league/me")) meCalls.push(r.url()); });
+		const answered = flag ? p.waitForResponse((r) => r.url().includes("/api/league/me")) : null;
+		await p.goto(`${BASE}/league/${leagueId}/#results`);
+		if (answered) await answered;
+		await p.waitForTimeout(300);
+		const shown = await p.locator("[data-fix-link]:visible").count();
+		const href = shown ? await p.locator("[data-fix-link]:visible").first().getAttribute("href") : null;
+		const left = await p.evaluate(() => localStorage.getItem("kicks-can-fix"));
+		await c.close();
+		return { shown, href, left, meCalls: meCalls.length };
+	};
+	const stale = await pencil("nobody@example.test", true);
+	assert.deepEqual([stale.shown, stale.left], [0, null], "signed out: no pencil, the flag is cleared");
+	const visitor = await pencil("nobody@example.test", false);
+	assert.deepEqual([visitor.shown, visitor.meCalls], [0, 0], "an ordinary visitor's page shows no pencil and asks nothing");
+	const owner = await pencil("owner@example.test", true);
+	assert.equal(owner.shown, 1);
+	assert.match(owner.href, new RegExp(`^/admin/\\?league=${leagueId}&week=\\d+&fix=1$`));
+	const manager = await pencil("manager@example.test", true);
+	assert.deepEqual([manager.shown, manager.left], [0, null], "no pencil for a match manager; the stale flag is cleared");
+	ok("the league page's pencil shows only for someone who may fix");
+
+	// ...and it opens 기록 고치기 on that week, dropping fix=1 from the address.
+	who = "owner@example.test";
+	posts.length = 0;
+	const fixPage = await open(`/admin/?league=${L}&week=1&fix=1`);
+	await fixPage.getByText("고치는 중 · 저장 전").waitFor();
+	assert.deepEqual(posts.filter((x) => x.path.endsWith("/correct")), [], "opening the fix sends nothing");
+	assert.ok(!fixPage.url().includes("fix=1"));
+	assert.equal(await fixPage.evaluate(() => localStorage.getItem("kicks-can-fix")), "1", "/admin/ leaves the flag for the league pages");
+	posts.length = 0;
+	// Opening never saves anything; an open week, a league the link names but isn't there (it falls back to this league's confirmed week 1), or a manager opens no fix.
+	for (const [as, path] of [["owner@example.test", `/admin/?league=${L}&week=2&fix=1`], ["owner@example.test", `/admin/?league=ZZ98-L1&week=1&fix=1`], ["manager@example.test", `/admin/?league=${L}&week=1&fix=1`]]) {
+		who = as;
+		const p = await open(path);
+		await p.locator("#adm-pill").getByText(/./).first().waitFor();
+		assert.equal(await p.getByText("고치는 중 · 저장 전").count(), 0, `${as} ${path}: no fix mode`);
+	}
+	assert.deepEqual(posts.filter((x) => x.path.endsWith("/correct")), [], "opening the link sends no correction");
+	ok("the pencil's link opens the fix straight away, and only on a confirmed week it names");
 	assert.deepEqual(errors, []);
 } finally {
 	await browser.close();

@@ -108,6 +108,12 @@ const REACTIONS = [
 			>
 				<p class="week-date">
 					<T en={formatShortDate(week.date, "en")} ko={formatShortDate(week.date, "ko")} />
+					{reportLeague && week.hasResults && (
+						<a class="wr-fix" href={`/admin/?league=${reportLeague}&week=${week.week}&fix=1`} data-fix-link hidden>
+							<span aria-hidden="true">✎</span>
+							<span class="visually-hidden"><T en="Edit this week's records" ko="이번 주 기록 수정" /></span>
+						</a>
+					)}
 				</p>
 
 				{week.summary.length > 0 && (
@@ -287,9 +293,31 @@ const REACTIONS = [
 		color: #fff;
 	}
 	.week-tabs :global(.week-date) {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
 		margin: 0 0 12px;
 		color: var(--k-muted);
 		font-size: 0.9rem;
+	}
+	/* 수정 (회장·부회장·경기운영팀장 only): a small grey pencil at the end of the date line. */
+	.week-tabs :global(.wr-fix) {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-width: 32px;
+		min-height: 32px;
+		color: var(--k-muted);
+		font-size: 1.05rem;
+		text-decoration: none;
+	}
+	.week-tabs :global(.wr-fix:hover),
+	.week-tabs :global(.wr-fix:focus-visible) {
+		color: var(--k-olive);
+	}
+	.week-tabs :global(.wr-fix[hidden]) {
+		display: none;
 	}
 	.wr-week {
 		display: flex;
@@ -379,6 +407,22 @@ const REACTIONS = [
 </style>
 
 <script>
+	// "수정하기" (fix a confirmed week on /admin/): only for 회장·부회장·경기운영팀장. The
+	// server decides (/api/league/me); /admin/ leaves a flag on the phones of those who may,
+	// so other visitors' pages ask nothing. Hiding the link is for the screen only.
+	try {
+		if (localStorage.getItem("kicks-can-fix") === "1") {
+			fetch("/api/league/me", { credentials: "same-origin" })
+				.then((r) => (r.status === 401 || r.status === 403 ? { canCorrect: false } : r.ok ? r.json() : null))
+				.then((me) => {
+					if (!me) return;
+					if (me.canCorrect) for (const a of document.querySelectorAll<HTMLElement>("[data-fix-link]")) a.hidden = false;
+					else localStorage.removeItem("kicks-can-fix");
+				})
+				.catch(() => {});
+		}
+	} catch {}
+
 	const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>(".week-tab"));
 	const panels = Array.from(document.querySelectorAll<HTMLDivElement>(".week-panel"));
 	const defaultWeek = tabs.find((tab) => tab.getAttribute("aria-selected") === "true")?.dataset.week;
