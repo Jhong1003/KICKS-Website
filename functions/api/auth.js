@@ -1,8 +1,6 @@
-// Staff sign-in with Google (own sign-in, step 1): /auth/login, /auth/callback,
-// /auth/logout and /api/auth/me. The rules are in src/lib/members/login.js.
-//
-// Runs alongside Cloudflare Access and changes nothing else yet: no other API reads
-// this session. Off (404 everywhere) unless GOOGLE_CLIENT_ID (a var), GOOGLE_CLIENT_SECRET
+// Sign-in with Google: /auth/login, /auth/callback, /auth/logout and /api/auth/me for
+// staff (rules in src/lib/members/login.js), and, for the members' page /my/, the same
+// sign-in with ?next=/my/ plus /api/auth/join (rules in src/lib/members/join.js). Off (404 everywhere) unless GOOGLE_CLIENT_ID (a var), GOOGLE_CLIENT_SECRET
 // (a Worker secret, never in the repo) and MEMBERS_DB are all there, and only on the
 // hosts it is made for. /auth/login and /auth/callback are rate limited per address
 // (LOGIN_LIMIT); POST /auth/logout needs the same origin and X-Kicks-Auth: 1.
@@ -11,11 +9,35 @@
 //   GET  /auth/callback?code&state  → 303 to `next` with the session cookie, or a short error page
 //   POST /auth/logout               → { ok: true } and the cookie cleared
 //   GET  /api/auth/me               → { ok, signedIn, memberId?, name?, season?, roles? }
+//
+// Members (MEMBER_JOIN "on"; anything else = /api/auth/join is 404 and next=/my/ is not a
+// place to go, so nothing below can be reached):
+//   GET  /auth/login?next=/my/      → as above; /auth/callback then always goes to /my/. Someone
+//                                     the club knows gets a session (staff on the list too, by
+//                                     the staff rules first). Anyone else gets none: a cookie
+//                                     says where they stand, or holds the ticket for the name form
+//   GET  /api/auth/join             → { ok, state, season, email?, form? | name? }, state one of signed_out,
+//                                     name, pending, season_pending, member
+//   POST /api/auth/join { name, form } → { ok, state: "pending" } or a code ("changed": another
+//                                     tab has signed in as someone else since the form was drawn)
+// Their sign-ins have a limit of their own (JOIN_LIMIT): a meeting on one Wi-Fi may share
+// one address. What an unknown person is told never depends on who is registered.
 import {
 	loginEnabled, logRefusal, startLogin, readAttempt, googleIdentity, openSession, signedInMember, endSession,
-	cookieValue, clearCookie, sessionCookie, randomToken, sha256hex, rows, LOGIN_COOKIE, SESSION_COOKIE,
+	cookieValue, clearCookie, sessionCookie, cookie, randomToken, sha256hex, rows, LOGIN_COOKIE, SESSION_COOKIE,
+	memberJoinOpen, safeNext, MEMBER_NEXT, MEMBER_STATE,
 } from "../../src/lib/members/login.js";
 import { loadActorById } from "../../src/lib/members/authz.js";
+import { startJoin, submitJoin, ticketState, formId, dropTicket, REQUEST_DAYS } from "../../src/lib/members/join.js";
+
+/**
+ * Where someone without a session stands: the name form's ticket (also once it is used, the
+ * server knows its request), or one of these two words. Only a sign-in or a sign-out writes
+ * it: a late answer to a name form must not touch what a newer sign-in left here.
+ */
+export const JOIN_COOKIE = "__Host-kicks-join";
+const WAITING = ["pending", "season_pending"];
+const BODY_MAX = 2000;
 
 /** The hosts sign-in is made for (each one's /auth/callback is registered with Google). */
 export const LOGIN_HOSTS = ["kicksuiuc.com", "www.kicksuiuc.com"];
@@ -52,8 +74,7 @@ function errorPage(code, status = 400) {
 }
 
 /** Per-address limit on starting and finishing a sign-in. No binding = no sign-in at all. */
-async function loginLimit(request, env) {
-	const limiter = env.LOGIN_LIMIT;
+async function loginLimit(request, limiter) {
 	try {
 		if (typeof limiter?.limit !== "function") return "unavailable";
 		const { success } = await limiter.limit({ key: request.headers.get("CF-Connecting-IP") || "unknown" });
@@ -64,7 +85,88 @@ async function loginLimit(request, env) {
 }
 
 export function isAuthPath(pathname) {
-	return pathname === "/auth/login" || pathname === "/auth/callback" || pathname === "/auth/logout" || pathname === "/api/auth/me";
+	return pathname === "/auth/login" || pathname === "/auth/callback" || pathname === "/auth/logout" || pathname === "/api/auth/me" || pathname === "/api/auth/join";
+}
+
+/** Back to the members' page, which says what happened (`code`: one of its messages). */
+function toMemberPage(code = null, cookies = [clearCookie(LOGIN_COOKIE)]) {
+	const headers = new Headers({ ...BASE, Location: code ? `${MEMBER_NEXT}?e=${code}` : MEMBER_NEXT });
+	for (const c of cookies) headers.append("Set-Cookie", c);
+	return new Response(null, { status: 303, headers });
+}
+
+/** Same origin, with our header: what a form on another site can't send. */
+function ownRequest(request, url) {
+	const site = request.headers.get("Sec-Fetch-Site");
+	return request.headers.get("Origin") === url.origin && request.headers.get("X-Kicks-Auth") === "1" && (!site || site === "same-origin");
+}
+
+/**
+ * Google has vouched for this person, who came from the members' page. A session when the
+ * club knows the account; otherwise none, and the session this browser had ends. When
+ * something fails here, this browser keeps nothing of whoever used it before either.
+ */
+async function finishMember(request, env, who, now) {
+	const db = env.MEMBERS_DB, season = env.KICKS_CURRENT_SEASON;
+	const old = cookieValue(request, SESSION_COOKIE);
+	const done = [clearCookie(LOGIN_COOKIE)], nothing = [...done, clearCookie(SESSION_COOKIE), clearCookie(JOIN_COOKIE)];
+	try {
+		for (let tries = 0; tries < 2; tries++) {
+			const raw = randomToken();
+			const opened = await openSession(db, { ...who, season, sessionHash: await sha256hex(raw), now, writeId: `login-${randomToken().slice(0, 22)}`,
+				replaces: old ? await sha256hex(old) : null });
+			if (opened.ok) return toMemberPage(null, [...done, sessionCookie(raw), clearCookie(JOIN_COOKIE)]);
+			if (opened.error === "unavailable") break;
+			const { state, ticket } = await startJoin(db, { sub: who.sub, email: who.email, season, now });
+			if (state === "member") continue; // approved just now: the session opens on the second look
+			await endSession(db, old, now);
+			return toMemberPage(null, [...done, clearCookie(SESSION_COOKIE),
+				cookie(JOIN_COOKIE, state === "name" ? ticket : state, REQUEST_DAYS * 86400)]);
+		}
+	} catch { /* below */ }
+	try {
+		await endSession(db, old, now);
+	} catch { /* the cookie goes all the same */ }
+	return toMemberPage("unavailable", nothing);
+}
+
+/** GET: where this browser stands. POST { name }: the request itself. */
+async function handleJoin(request, env, url, now) {
+	const db = env.MEMBERS_DB, season = env.KICKS_CURRENT_SEASON;
+	if (!/^(SP|FA)\d\d$/.test(season ?? "")) return json({ ok: false, code: "unavailable" }, 503);
+	const held = cookieValue(request, JOIN_COOKIE);
+	if (request.method === "GET") {
+		const who = await signedInMember(request, env, now);
+		if (who) {
+			const actor = await loadActorById(rows(db), who.memberId, season);
+			if (!actor?.active) return json({ ok: true, state: "season_pending", season });
+			const member = await db.prepare("SELECT display_name FROM members WHERE member_id = ?1").bind(who.memberId).first();
+			return json({ ok: true, state: "member", season, name: member?.display_name ?? null });
+		}
+		if (WAITING.includes(held)) return json({ ok: true, state: held, season });
+		const mine = await ticketState(db, held, now);
+		return json({ ok: true, state: mine?.state ?? "signed_out", season, ...(mine?.state === "name" ? { email: mine.email, form: await formId(held) } : {}) });
+	}
+	if (request.method !== "POST") return json({ ok: false, code: "method" }, 405);
+	if (!ownRequest(request, url)) return json({ ok: false, code: "forbidden" }, 403);
+	const limit = await loginLimit(request, env.JOIN_LIMIT);
+	if (limit !== "ok") return json({ ok: false, code: limit === "limited" ? "rate_limited" : "unavailable" }, limit === "limited" ? 429 : 503);
+	if (Number(request.headers.get("Content-Length") ?? 0) > BODY_MAX) return json({ ok: false, code: "bad_request" }, 400);
+	let body;
+	try {
+		const text = await request.text();
+		body = text.length <= BODY_MAX ? JSON.parse(text) : null;
+	} catch {
+		body = null;
+	}
+	if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).sort().join() !== "form,name") return json({ ok: false, code: "bad_request" }, 400);
+	// The form on screen was drawn for another ticket: never this name for that account.
+	if (held && !WAITING.includes(held) && body.form !== await formId(held)) return json({ ok: false, code: "changed" }, 409);
+	const { status } = await submitJoin(db, { ticket: held, name: body.name, now });
+	if (status === "pending") return json({ ok: true, state: "pending", season });
+	if (status === "invalid_name") return json({ ok: false, code: status }, 422);
+	if (status === "full") return json({ ok: false, code: status }, 503);
+	return json({ ok: false, code: "expired" }, 409);
 }
 
 /** deps: { hosts?, fetch?, verifyIdToken?, now? } — stand-ins for tests and the test Worker. */
@@ -76,25 +178,40 @@ export async function handleAuth(request, env, deps = {}) {
 	const db = env.MEMBERS_DB;
 	const path = url.pathname;
 
+	const member = memberJoinOpen(env);
+	const attempt = path === "/auth/callback" ? readAttempt(cookieValue(request, LOGIN_COOKIE), member) : null;
+	// From the members' page? Read from Google's answer, since another tab may have replaced the
+	// attempt; an answer that doesn't belong to the attempt is refused below either way.
+	const fromMembers = member && (path === "/auth/login" ? safeNext(url.searchParams.get("next"), true) === MEMBER_NEXT
+		: path === "/auth/callback" && (url.searchParams.get("state") ?? "").endsWith(MEMBER_STATE));
+	const sent = attempt && (attempt.next === MEMBER_NEXT ? attempt.state + MEMBER_STATE : attempt.state);
+	const given = url.searchParams.get("state");
+	const ours = Boolean(sent) && typeof given === "string" && given.length === sent.length && (await sameHash(given, sent));
+	const refuse = (code, status) => {
+		const res = fromMembers ? toMemberPage(code) : errorPage(code, status);
+		// An answer to an older sign-in: the newer one, begun in another tab, goes on.
+		if (member && attempt && !ours) res.headers.delete("Set-Cookie");
+		return res;
+	};
+
 	if (path === "/auth/login" || path === "/auth/callback") {
 		if (request.method !== "GET") return json({ ok: false, code: "method" }, 405);
-		const limit = await loginLimit(request, env);
-		if (limit !== "ok") return errorPage(limit === "limited" ? "rate_limited" : "unavailable", limit === "limited" ? 429 : 503);
+		const limit = await loginLimit(request, fromMembers ? env.JOIN_LIMIT : env.LOGIN_LIMIT);
+		if (limit !== "ok") return refuse(limit === "limited" ? "rate_limited" : "unavailable", limit === "limited" ? 429 : 503);
 	}
 
 	if (path === "/auth/login") {
-		const { location, setCookie } = await startLogin({ origin: url.origin, next: url.searchParams.get("next"), clientId: env.GOOGLE_CLIENT_ID });
+		const { location, setCookie } = await startLogin({ origin: url.origin, next: url.searchParams.get("next"), clientId: env.GOOGLE_CLIENT_ID, member });
 		return new Response(null, { status: 302, headers: { ...BASE, Location: location, "Set-Cookie": setCookie } });
 	}
 
 	if (path === "/auth/callback") {
-		const attempt = readAttempt(cookieValue(request, LOGIN_COOKIE));
-		if (!attempt) return errorPage("expired");
-		if (url.searchParams.get("error")) return errorPage("cancelled");
-		const state = url.searchParams.get("state");
-		if (typeof state !== "string" || state.length !== attempt.state.length || !(await sameHash(state, attempt.state))) return errorPage("bad_request");
+		if (!attempt) return refuse("expired");
+		if (url.searchParams.get("error")) return refuse("cancelled");
+		if (!ours) return refuse("bad_request");
 		const who = await googleIdentity({ code: url.searchParams.get("code"), attempt, origin: url.origin, env, deps });
-		if (who.error) return errorPage(who.error, 403);
+		if (who.error) return refuse(who.error, 403);
+		if (fromMembers) return finishMember(request, env, who, now);
 		const raw = randomToken();
 		let opened;
 		try {
@@ -108,21 +225,31 @@ export async function handleAuth(request, env, deps = {}) {
 		const headers = new Headers({ ...BASE, Location: attempt.next });
 		headers.append("Set-Cookie", clearCookie(LOGIN_COOKIE));
 		headers.append("Set-Cookie", sessionCookie(raw));
+		// A name form someone else left open in this browser ends here.
+		if (cookieValue(request, JOIN_COOKIE)) headers.append("Set-Cookie", clearCookie(JOIN_COOKIE));
 		return new Response(null, { status: 303, headers });
 	}
 
 	if (path === "/auth/logout") {
 		if (request.method !== "POST") return json({ ok: false, code: "method" }, 405);
-		const site = request.headers.get("Sec-Fetch-Site");
-		if (request.headers.get("Origin") !== url.origin || request.headers.get("X-Kicks-Auth") !== "1" || (site && site !== "same-origin")) {
-			return json({ ok: false, code: "forbidden" }, 403);
-		}
+		if (!ownRequest(request, url)) return json({ ok: false, code: "forbidden" }, 403);
 		try {
 			await endSession(db, cookieValue(request, SESSION_COOKIE), now);
+			if (member) await dropTicket(db, cookieValue(request, JOIN_COOKIE));
 		} catch {
 			return json({ ok: false, code: "unavailable" }, 503);
 		}
-		return json({ ok: true }, 200, { "Set-Cookie": clearCookie(SESSION_COOKIE) });
+		const res = json({ ok: true }, 200, { "Set-Cookie": clearCookie(SESSION_COOKIE) });
+		if (cookieValue(request, JOIN_COOKIE)) res.headers.append("Set-Cookie", clearCookie(JOIN_COOKIE));
+		return res;
+	}
+
+	if (path === "/api/auth/join" && member) {
+		try {
+			return await handleJoin(request, env, url, now);
+		} catch {
+			return json({ ok: false, code: "unavailable" }, 503);
+		}
 	}
 
 	if (path === "/api/auth/me") {

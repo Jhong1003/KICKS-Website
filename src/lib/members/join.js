@@ -1,6 +1,7 @@
 // Ordinary members joining (tables in migrations-members/0010_member_players.sql). The
 // president's side is routed by functions/api/members-admin.js (the recruiting page's 회원
-// tab). The person's side (startJoin, submitJoin) has no route yet: nobody can ask to join.
+// tab), the person's side (startJoin, submitJoin) by functions/api/auth.js for the page /my/,
+// only while the MEMBER_JOIN switch is "on".
 //
 // The way in: a Google account the club doesn't know gets a ticket (startJoin), which
 // opens only the name form; the name makes a request (submitJoin). The president approves
@@ -94,6 +95,25 @@ export async function startJoin(db, { sub, email, season, now = Date.now() }) {
 }
 
 /**
+ * Where a ticket stands: { state: "name", email } while it can be used, { state: "pending" }
+ * while the request made with it waits, or null (unknown, too old, or settled: sign in again).
+ */
+export async function ticketState(db, ticket, now = Date.now()) {
+	if (!is(TOKEN_RE, ticket)) return null;
+	const open = await first(db, "SELECT email FROM join_tickets WHERE ticket_hash = ?1 AND expires_at > ?2", await sha256hex(ticket), iso(now));
+	if (open) return { state: "name", email: open.email };
+	return (await first(db, "SELECT 1 AS x FROM join_requests WHERE request_id = ?1 AND requested_at > ?2", await formId(ticket), requestCutoff(now))) ? { state: "pending" } : null;
+}
+
+/** A ticket's public id: the name form carries it and its request gets it. It can't be used as the ticket. */
+export const formId = async (ticket) => (await sha256hex(`form:${ticket}`)).slice(0, 32);
+
+/** The person leaves the name form: the ticket is gone. */
+export async function dropTicket(db, ticket) {
+	if (is(TOKEN_RE, ticket)) await run(db, [["DELETE FROM join_tickets WHERE ticket_hash = ?1", [await sha256hex(ticket)]]]);
+}
+
+/**
  * The typed name with the ticket: { status: "pending" }, "invalid_name" (the ticket stays
  * good), "expired" (no such ticket any more: sign in again) or "full".
  */
@@ -110,7 +130,7 @@ export async function submitJoin(db, { ticket, name, now = Date.now() }) {
 		  SELECT ?1, t.sub, t.email, ?2, ?3 FROM join_tickets t
 		  WHERE t.ticket_hash = ?4 AND t.expires_at > ?3 AND NOT ${liveAccount("t.sub")}
 		    AND NOT EXISTS (SELECT 1 FROM join_requests r WHERE r.sub = t.sub)
-		    AND (SELECT COUNT(*) FROM join_requests) < ?5`, [randomHex(), clean, at, hash, MAX_PENDING]],
+		    AND (SELECT COUNT(*) FROM join_requests) < ?5`, [await formId(ticket), clean, at, hash, MAX_PENDING]],
 		// Used up once its request is in.
 		["DELETE FROM join_tickets WHERE ticket_hash = ?1 AND EXISTS (SELECT 1 FROM join_requests r WHERE r.sub = join_tickets.sub)", [hash]],
 	]);
@@ -384,6 +404,31 @@ export async function unlinkPlayer(db, { linkId, memberId }, ctx) {
 		throw e;
 	}
 	return { status: "unlinked" };
+}
+
+/**
+ * End every Google sign-in of one member, on every device, at once (a lost phone). Roles,
+ * addresses and the Google link stay, so they can sign in again. "ended", or "none" when
+ * nothing was signed in; one audit row only when something was.
+ */
+export async function endSignIns(db, { memberId }, ctx) {
+	const { actor, season, now = Date.now() } = ctx;
+	if (!is(SEASON_RE, season) || !is(MEMBER_RE, memberId)) return { status: "invalid" };
+	if (!(await first(db, "SELECT 1 AS x FROM members WHERE member_id = ?1 AND purged_at IS NULL", memberId))) return { status: "not_found" };
+	const at = iso(now), w = newWriteId(), g = guards(ctx);
+	const theirs = "ended_at IS NULL AND sub IN (SELECT sub FROM login_identities WHERE member_id = ?1)";
+	let done;
+	try {
+		done = await run(db, [...g.open, claim(w, at),
+			[`INSERT INTO audit_log (at, actor, action, target_type, target_id, write_id) SELECT ?2, ?3, 'login.end', 'member', ?1, ?4
+				WHERE EXISTS (SELECT 1 FROM login_sessions WHERE ${theirs} AND expires_at > ?2)`, [memberId, at, actor.memberId, w]],
+			[`UPDATE login_sessions SET ended_at = ?2 WHERE ${theirs}`, [memberId, at]], g.close]);
+	} catch (e) {
+		if (STALE.test(String(e?.message ?? ""))) return { status: "stale" };
+		throw e;
+	}
+	// The audit row is written exactly when something was signed in at that moment.
+	return { status: done[g.open.length + 1].meta.changes ? "ended" : "none" };
 }
 
 // ---- The president's list of members ----

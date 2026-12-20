@@ -1,0 +1,260 @@
+---
+// /my — the members' own page (My KICKS). For now: signing in with Google and asking to be
+// registered. The QR on the general meeting's slides and the link sent to anyone who missed
+// it both open this one address. Nothing of the league or the dues is shown here yet.
+//
+// Every state is in the page, hidden; the script shows the one the server names
+// (GET /api/auth/join in functions/api/auth.js). While members' sign-in is switched off that
+// answers 404 and the page says it isn't open yet. Google refuses to sign anyone in inside
+// another app's browser (KakaoTalk, Instagram ...), so there the page first offers to open
+// itself in Safari or Chrome. Nothing is kept in the browser but the server's own cookies.
+// Link-only: noindex, not in the menu or the sitemap, no analytics.
+import BaseLayout from "../layouts/BaseLayout.astro";
+import T from "../components/T.astro";
+
+const signIn = "/auth/login?next=/my/";
+const errors = {
+	expired: { en: "The sign-in took too long. Please sign in again.", ko: "로그인 시간이 지났어요. 다시 로그인해 주세요." },
+	cancelled: { en: "The sign-in was cancelled.", ko: "로그인을 취소했어요." },
+	google_refused: { en: "We couldn't confirm the Google sign-in. Please try again.", ko: "구글 로그인을 확인하지 못했어요. 다시 시도해 주세요." },
+	unverified_email: { en: "Google hasn't verified this account's email address. Please use another Google account.", ko: "구글에서 이메일 확인이 안 된 계정이에요. 다른 구글 계정으로 로그인해 주세요." },
+	bad_request: { en: "Something went wrong. Please try again.", ko: "문제가 생겼어요. 다시 시도해 주세요." },
+	rate_limited: { en: "Many people are signing in right now. Please try again in a minute.", ko: "지금 로그인하는 사람이 많아요. 1분 뒤에 다시 시도해 주세요." },
+	unavailable: { en: "This isn't working right now. Please try again in a moment.", ko: "지금은 안 돼요. 잠시 뒤에 다시 시도해 주세요." },
+	changed: { en: "You signed in again in this browser. Check the account below and write your name again.", ko: "이 브라우저에서 다시 로그인했어요. 아래 계정을 확인하고 이름을 다시 적어 주세요." },
+	invalid_name: { en: "Please write your name (up to 50 letters).", ko: "이름을 적어 주세요. 50자까지 쓸 수 있어요." },
+	full: { en: "Too many requests are waiting. Please tell a board member.", ko: "기다리는 요청이 너무 많아요. 운영진에게 알려 주세요." },
+	sign_out: { en: "We couldn't sign you out. Please try again.", ko: "로그아웃하지 못했어요. 다시 눌러 주세요." },
+};
+---
+
+<BaseLayout title="My KICKS | KICKS" description="Sign in as a KICKS member." noindex analytics={false}>
+	<main class="k-page my" id="my">
+		<h1 class="k-h1">My KICKS</h1>
+
+		<div class="my-errors" role="alert">
+			{Object.entries(errors).map(([code, t]) => <p class="my-error" data-error={code} hidden><T en={t.en} ko={t.ko} /></p>)}
+		</div>
+
+		<section class="my-card" data-state="loading">
+			<p><T en="Loading…" ko="불러오는 중…" /></p>
+			<noscript><p><T en="This page needs JavaScript." ko="이 페이지는 자바스크립트를 켜야 쓸 수 있어요." /></p></noscript>
+		</section>
+
+		<section class="my-card" data-state="closed" hidden>
+			<h2 class="k-h2"><T en="Not open yet" ko="아직 열리지 않았어요" /></h2>
+			<p><T en="We'll let you know when member registration opens." ko="회원 등록이 시작되면 알려드릴게요." /></p>
+		</section>
+
+		<section class="my-card" data-state="failed" hidden>
+			<h2 class="k-h2"><T en="Couldn't load this page" ko="불러오지 못했어요" /></h2>
+			<p><T en="Check your connection and try again." ko="인터넷 연결을 확인하고 다시 시도해 주세요." /></p>
+			<button class="k-btn my-main" type="button" data-reload><T en="Try again" ko="다시 시도" /></button>
+		</section>
+
+		<section class="my-card" data-state="in_app" hidden>
+			<h2 class="k-h2"><T en="Open this in Safari or Chrome" ko="Safari나 Chrome에서 열어 주세요" /></h2>
+			<p><T en="Google doesn't allow signing in inside other apps." ko="구글 로그인은 다른 앱 안에서는 되지 않아요." /></p>
+			<div data-app="kakao" hidden>
+				<button class="k-btn my-main" type="button" data-open-external><T en="Open in my browser" ko="브라우저로 열기" /></button>
+				<p class="my-note"><T en="If nothing happens, tap ⋮ or the share icon at the bottom right, then “Open in another browser”." ko="안 열리면 오른쪽 아래 ⋮(또는 공유 아이콘)에서 ‘다른 브라우저로 열기’를 눌러 주세요." /></p>
+			</div>
+			<div data-app="other" hidden>
+				<p class="my-note"><T en="Tap the menu (⋯ or ⋮) and choose “Open in browser”. Or type this address in Safari or Chrome:" ko="메뉴(⋯ 또는 ⋮)에서 ‘브라우저에서 열기’를 눌러 주세요. 또는 Safari나 Chrome에 이 주소를 적어 주세요." /></p>
+				<p class="my-address">kicksuiuc.com/my</p>
+			</div>
+			<button class="my-leave" type="button" data-out data-in-app-out hidden><T en="Sign out" ko="로그아웃" /></button>
+		</section>
+
+		<section class="my-card" data-state="signed_out" hidden>
+			<h2 class="k-h2"><T en="Member sign-in" ko="회원 로그인" /></h2>
+			<p><T en="Sign in with your Google account. The first time, you also write your name." ko="구글 계정으로 로그인해 주세요. 처음이면 이름도 적어요." /></p>
+			<a class="k-btn my-main" href={signIn}><T en="Sign in with Google" ko="구글 계정으로 로그인" /></a>
+			<h3 class="my-first"><T en="First time here?" ko="처음이라면" /></h3>
+			<ol class="my-steps">
+				<li><T en="Sign in with Google" ko="구글 계정으로 로그인" /></li>
+				<li><T en="Write your name" ko="이름 적기" /></li>
+				<li><T en="The president confirms you're a member" ko="회장이 회원인지 확인" /></li>
+			</ol>
+			<p class="my-note"><T en="The president sees your Google email address and the name you write." ko="회장이 구글 이메일 주소와 적은 이름을 확인해요." /> <a class="k-link" href="/privacy/"><T en="Privacy Policy" ko="개인정보처리방침" /></a></p>
+		</section>
+
+		<section class="my-card" data-state="name" hidden>
+			<h2 class="k-h2"><T en="What's your name?" ko="이름을 적어 주세요" /></h2>
+			<p class="my-account"><span data-email></span> <a class="k-link" href={signIn}><T en="Use another account" ko="다른 계정 쓰기" /></a></p>
+			<form method="dialog" id="my-form">
+				<label for="my-name"><T en="Name" ko="이름" /></label>
+				<input id="my-name" name="name" type="text" autocomplete="name" maxlength="100" required aria-describedby="my-name-help" />
+				<p class="my-note" id="my-name-help"><T en="If you've played in our league, write it exactly as it appears on the team list." ko="리그에서 뛴 적이 있으면 팀 명단에 있는 이름 그대로 적어 주세요." /></p>
+				<button class="k-btn my-main" type="submit"><T en="Ask to register" ko="등록 요청하기" /></button>
+			</form>
+			<button class="my-leave" type="button" data-out><T en="Sign out" ko="로그아웃" /></button>
+		</section>
+
+		<section class="my-card" data-state="pending" hidden>
+			<h2 class="k-h2"><T en="Waiting for confirmation" ko="회원 확인 중이에요" /></h2>
+			<p><T en="Your request is in. My KICKS opens once the president confirms it." ko="요청이 들어갔어요. 회장이 확인하면 My KICKS가 열려요." /></p>
+			<p><T en="To see whether it's confirmed, sign in again." ko="확인됐는지 보려면 다시 로그인해 주세요." /></p>
+			<a class="k-btn k-btn--line my-main" href={signIn}><T en="Sign in again" ko="다시 로그인" /></a>
+			<button class="my-leave" type="button" data-out><T en="Sign out" ko="로그아웃" /></button>
+		</section>
+
+		<section class="my-card" data-state="season_pending" hidden>
+			<h2 class="k-h2"><span data-season></span> <T en="not confirmed yet" ko="학기 확인 중이에요" /></h2>
+			<p><T en="You're registered. The president still has to confirm you for this semester." ko="회원 등록은 되어 있어요. 이번 학기 활동 회원인지 회장이 확인하면 열려요." /></p>
+			<p><T en="You don't need to register again." ko="다시 등록하지 않아도 돼요." /></p>
+			<a class="k-btn k-btn--line my-main" href={signIn}><T en="Sign in again" ko="다시 로그인" /></a>
+			<button class="my-leave" type="button" data-out><T en="Sign out" ko="로그아웃" /></button>
+		</section>
+
+		<section class="my-card" data-state="member" hidden>
+			<h2 class="k-h2"><T en="You're registered" ko="회원 확인이 끝났어요" /></h2>
+			<p class="my-account"><strong data-name></strong> · <span data-season></span></p>
+			<p><T en="Your own season record will appear here soon." ko="내 시즌 기록은 곧 여기에서 볼 수 있어요." /></p>
+			<button class="k-btn k-btn--line my-main" type="button" data-out><T en="Sign out" ko="로그아웃" /></button>
+		</section>
+	</main>
+</BaseLayout>
+
+<script>
+	const root = document.getElementById("my")!;
+	const all = (sel: string) => [...root.querySelectorAll<HTMLElement>(sel)];
+	const API = "/api/auth/join";
+	const form = document.getElementById("my-form") as HTMLFormElement;
+	const input = document.getElementById("my-name") as HTMLInputElement;
+
+	function showError(code: string | null) {
+		const known = all("[data-error]").some((p) => p.dataset.error === code);
+		for (const p of all("[data-error]")) p.hidden = p.dataset.error !== (code && !known ? "bad_request" : code);
+	}
+
+	const ua = navigator.userAgent;
+	const app = /KAKAOTALK/i.test(ua) ? "kakao"
+		: /Instagram|FBAN|FBAV|FB_IAB|\bLine\/|NAVER\(inapp|everytimeApp|; wv\)/i.test(ua) ? "other" : null;
+
+	type Answer = { ok: boolean; state: string; code?: string; season?: string; name?: string | null; email?: string; form?: string };
+	let drawnFor: string | undefined; // the name form's ticket, by its id
+	/** `moved`: the person did something here, so the new screen's heading gets the focus. */
+	function show(state: string, a: Partial<Answer> = {}, moved = false) {
+		if (state !== "name" || a.form !== drawnFor) input.value = "";
+		drawnFor = state === "name" ? a.form : undefined;
+		// Every next step there goes through Google, which an app's own browser can't do.
+		const shown = app && ["signed_out", "pending", "season_pending"].includes(state) ? "in_app" : state;
+		for (const s of all("[data-state]")) s.hidden = s.dataset.state !== shown;
+		for (const d of all("[data-app]")) d.hidden = d.dataset.app !== app;
+		for (const b of all("[data-in-app-out]")) b.hidden = state === "signed_out";
+		// An answer that comes while the tab is out of sight stays hidden: coming back asks again.
+		root.classList.toggle("my-away", document.hidden);
+		for (const s of all("[data-season]")) s.textContent = a.season ?? "";
+		for (const s of all("[data-email]")) s.textContent = a.email ?? "";
+		for (const s of all("[data-name]")) s.textContent = a.name ?? "";
+		const heading = root.querySelector<HTMLElement>(`[data-state="${shown}"] h2`);
+		if (moved && heading) {
+			heading.tabIndex = -1;
+			heading.focus();
+		}
+	}
+
+	let asked = 0;
+	async function load(moved = false) {
+		const turn = ++asked;
+		let res: Response, a: Answer | null = null;
+		try {
+			res = await fetch(API, { credentials: "same-origin", cache: "no-store" });
+			a = await res.json().catch(() => null);
+		} catch {
+			if (turn === asked) show("failed");
+			return;
+		}
+		if (turn !== asked) return; // a newer look is on its way
+		if (res.status === 404) return show("closed");
+		if (!res.ok || !a?.ok) return show("failed");
+		show(a.state, a, moved);
+	}
+
+	form.addEventListener("submit", async (event) => {
+		event.preventDefault();
+		const button = form.querySelector("button")!;
+		if (button.disabled) return;
+		showError(null);
+		button.disabled = true;
+		try {
+			const res = await fetch(API, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-Kicks-Auth": "1" }, body: JSON.stringify({ name: input.value, form: drawnFor }) });
+			const a: Answer = await res.json();
+			if (a.ok) {
+				asked++;
+				show(a.state, a, true);
+			} else {
+				showError(a.code ?? "unavailable");
+				if (a.code === "expired" || a.code === "changed") {
+					await load(true);
+					// Pressed again after a lost answer: the request was in all along.
+					if (!root.querySelector<HTMLElement>('[data-state="pending"]')!.hidden) showError(null);
+				}
+				if (a.code === "invalid_name") input.focus();
+			}
+		} catch {
+			// It may have gone in all the same: pressing again never makes a second request, and
+			// signing in again shows "waiting".
+			showError("unavailable");
+		} finally {
+			button.disabled = false;
+		}
+	});
+
+	for (const button of root.querySelectorAll<HTMLButtonElement>("[data-out]")) button.addEventListener("click", async () => {
+		showError(null);
+		button.disabled = true;
+		try {
+			const res = await fetch("/auth/logout", { method: "POST", credentials: "same-origin", headers: { "X-Kicks-Auth": "1" } });
+			if (res.ok) await load(true);
+			else showError("sign_out");
+		} catch {
+			showError("sign_out");
+		} finally {
+			button.disabled = false;
+		}
+	});
+
+	root.querySelector("[data-reload]")!.addEventListener("click", () => location.reload());
+	root.querySelector("[data-open-external]")!.addEventListener("click", () => {
+		location.href = `kakaotalk://web/openExternal?url=${encodeURIComponent(location.origin + "/my/")}`;
+	});
+
+	const failed = new URLSearchParams(location.search).get("e");
+	if (failed) {
+		showError(failed);
+		history.replaceState(null, "", "/my/");
+	}
+	// The browser may keep a copy of this page for its back button: one with nothing in it,
+	// and the state asked for again.
+	window.addEventListener("pagehide", () => { asked++; show("loading"); });
+	// Back from another tab, where someone may have signed out or in: nothing shows until the
+	// server has said who this is now. What is typed stays while it is still the same form.
+	document.addEventListener("visibilitychange", () => {
+		if (document.hidden) root.classList.add("my-away");
+		else load();
+	});
+	window.addEventListener("pageshow", (event) => { if (event.persisted) load(); });
+	load();
+</script>
+
+<style>
+	.my { max-width: 560px; }
+	.my-away { visibility: hidden; }
+	.my-card { margin-top: 20px; padding: 24px; border: 1px solid var(--k-line); background: #fff; }
+	.my-card p { margin: 12px 0 0; line-height: 1.6; }
+	.my-card .k-h2 { margin: 0; }
+	.my-main { width: 100%; min-height: 50px; margin-top: 20px; }
+	.my-card .my-note { font-size: 0.9rem; color: var(--k-muted); }
+	.my-first { margin: 28px 0 0; padding-top: 20px; border-top: 1px solid var(--k-line); font-size: 1rem; }
+	.my-steps { margin: 10px 0 0; padding-left: 22px; line-height: 1.8; }
+	.my-leave { display: block; min-height: 44px; margin: 8px auto -12px; padding: 0 12px; border: 0; background: none; font: inherit; font-size: 0.9rem; color: var(--k-muted); text-decoration: underline; cursor: pointer; }
+	.my-card .k-h2:focus { outline: none; }
+	.my-account { overflow-wrap: anywhere; }
+	.my-address { font-weight: 700; user-select: all; }
+	.my-card form { margin-top: 20px; }
+	.my-card label { display: block; font-weight: 600; }
+	.my-card input { width: 100%; min-height: 50px; margin-top: 6px; padding: 10px 12px; border: 1px solid var(--k-line); border-radius: 0; background: #fff; font: inherit; font-size: 1rem; color: var(--k-ink); }
+	.my-error { margin: 16px 0 0; padding: 12px 14px; border-left: 4px solid #9b2c1f; background: #fbf0ee; line-height: 1.5; }
+</style>

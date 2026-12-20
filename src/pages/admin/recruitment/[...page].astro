@@ -1441,6 +1441,23 @@ export function getStaticPaths() {
 	      card.append(el("div", { class: "ra-decide" }, reason, el("button", { type: "button", class: "ra-small-btn", text: "다시 활동 (권한은 되살아나지 않음)",
 	        onclick: () => runOp({ kind: "reactivate", season: cardSeason, memberId: p.memberId, reason: reason.value }, msgId) })));
 	    }
+	    if (p.emails.length) {
+	      let armed = false;
+	      const label = "로그인 끊기 (역할은 그대로)";
+	      const btn = el("button", { type: "button", class: "ra-small-btn", "data-act": "sign-out", text: label, onclick: async () => {
+	        if (!armed) {
+	          armed = true; btn.textContent = "한 번 더 누르면 모든 기기에서 로그아웃";
+	          setTimeout(() => { armed = false; btn.textContent = label; }, 5000);
+	          return;
+	        }
+	        btn.disabled = true;
+	        const r = await call("sign-out", { memberId: p.memberId });
+	        btn.disabled = false;
+	        if (!r.body.ok) return say(msgId, r.body.code);
+	        say(msgId, r.body.status === "ended" ? `${p.name} 님의 로그인을 모두 끊었습니다. 역할과 회원 정보는 그대로입니다. 잃어버린 폰이면 구글 계정에서도 그 폰을 로그아웃해야 다시 들어오지 못합니다.` : "지금 로그인된 기기가 없습니다.", true);
+	      } });
+	      card.append(el("div", { class: "ra-decide" }, btn));
+	    }
 	    card.append(msg);
 	    return card;
 	  }

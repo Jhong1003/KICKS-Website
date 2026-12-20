@@ -24,11 +24,20 @@ import { normalizeEmail, loadActorById, decide } from "./authz.js";
 
 export const SESSION_COOKIE = "__Host-kicks-session";
 export const LOGIN_COOKIE = "__Host-kicks-login";
-export const SESSION_DAYS = 14;
+/** A session ends this long after the last visit: every visit starts the days again (readSession). */
+export const SESSION_DAYS = 30;
+/** However often someone visits, they sign in again this long after the sign-in itself. */
+export const SESSION_MAX_DAYS = 180;
+/** How long the browser keeps the cookie. Only the server's date above decides whether it counts. */
+export const COOKIE_DAYS = 400;
 export const LOGIN_MINUTES = 10;
 /** Ended and expired sessions are removed this long after they stopped counting. */
 export const KEEP_OLD_SESSIONS_DAYS = 30;
 export const DEFAULT_NEXT = "/staff/";
+/** The members' own page (src/pages/my.astro): signing in from there may ask to join (join.js). */
+export const MEMBER_NEXT = "/my/";
+/** Added to the state sent to Google by a sign-in from there, so it is known even when its cookie is gone. */
+export const MEMBER_STATE = ".my";
 
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
@@ -62,11 +71,16 @@ export function loginEnabled(env) {
 		&& Boolean(env.MEMBERS_DB);
 }
 
+/** The one switch for members signing in and asking to join: only the exact value "on" opens it. */
+export const memberJoinOpen = (env) => env?.MEMBER_JOIN === "on";
+
 /**
  * Where to go after signing in: a staff page on this site only (/staff or /admin and
- * below), never another site, a protocol-relative path or a dot segment.
+ * below), never another site, a protocol-relative path or a dot segment. The members'
+ * page counts only while that is switched on (`member`).
  */
-export function safeNext(next) {
+export function safeNext(next, member = false) {
+	if (member === true && next === MEMBER_NEXT) return MEMBER_NEXT;
 	if (typeof next !== "string" || next.length > 200) return DEFAULT_NEXT;
 	if (!/^\/(staff|admin)(\/[A-Za-z0-9_~\-/.]*)?$/.test(next) || next.includes("//") || /(^|\/)\.\.?(\/|$)/.test(next)) return DEFAULT_NEXT;
 	return next;
@@ -80,33 +94,34 @@ export function cookieValue(request, name) {
 	return null;
 }
 
-const cookie = (name, value, maxAge) => `${name}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`;
+export const cookie = (name, value, maxAge) => `${name}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`;
 export const clearCookie = (name) => cookie(name, "", 0);
 
 /** The redirect to Google and the cookie that remembers this attempt. */
-export async function startLogin({ origin, next, clientId }) {
+export async function startLogin({ origin, next, clientId, member = false }) {
+	const to = safeNext(next, member);
 	const state = randomToken(), nonce = randomToken(), verifier = randomToken();
 	const params = new URLSearchParams({
 		client_id: clientId,
 		redirect_uri: `${origin}/auth/callback`,
 		response_type: "code",
 		scope: "openid email",
-		state, nonce,
+		state: to === MEMBER_NEXT ? state + MEMBER_STATE : state, nonce,
 		code_challenge: await sha256b64url(verifier),
 		code_challenge_method: "S256",
 		prompt: "select_account",
 	});
-	const value = b64url(enc.encode(JSON.stringify({ s: state, n: nonce, v: verifier, r: safeNext(next) })));
+	const value = b64url(enc.encode(JSON.stringify({ s: state, n: nonce, v: verifier, r: to })));
 	return { location: `${GOOGLE_AUTH}?${params}`, setCookie: cookie(LOGIN_COOKIE, value, LOGIN_MINUTES * 60) };
 }
 
 /** The attempt remembered in the cookie, or null when it is missing or malformed. */
-export function readAttempt(raw) {
+export function readAttempt(raw, member = false) {
 	if (typeof raw !== "string" || raw.length > 1000 || !/^[A-Za-z0-9_-]+$/.test(raw)) return null;
 	try {
 		const a = JSON.parse(new TextDecoder().decode(fromB64url(raw)));
 		if (![a?.s, a?.n, a?.v].every((t) => typeof t === "string" && TOKEN_RE.test(t))) return null;
-		return { state: a.s, nonce: a.n, verifier: a.v, next: safeNext(a.r) };
+		return { state: a.s, nonce: a.n, verifier: a.v, next: safeNext(a.r, member) };
 	} catch {
 		return null;
 	}
@@ -269,13 +284,27 @@ export async function openSession(db, { sub, email, authoritative, season, sessi
  * The signed-in staff member for this cookie value: { memberId, email, sessionHash }, or
  * null when there is no such live session. A database error is thrown, never read as
  * "no session": a caller must not fall back to another sign-in on a failed lookup.
+ *
+ * A visit starts the SESSION_DAYS again, written at most once a day per session and never past
+ * SESSION_MAX_DAYS from the sign-in, which is checked on its own as well. Only the row
+ * changes, never the cookie, so a late answer can't put an old cookie over a newer sign-in.
  */
 export async function readSession(db, raw, now = Date.now()) {
 	if (typeof raw !== "string" || !TOKEN_RE.test(raw) || !db) return null;
 	const sessionHash = await sha256hex(raw);
-	const row = await db.prepare(`SELECT i.member_id, e.email FROM login_sessions s JOIN login_identities i ON i.sub = s.sub ${LIVE_LINK}
-		WHERE s.session_hash = ?1 AND s.ended_at IS NULL AND s.expires_at > ?2`).bind(sessionHash, iso(now)).first();
-	return row ? { memberId: row.member_id, email: row.email, sessionHash } : null;
+	const row = await db.prepare(`SELECT i.member_id, e.email, s.created_at, s.expires_at FROM login_sessions s JOIN login_identities i ON i.sub = s.sub ${LIVE_LINK}
+		WHERE s.session_hash = ?1 AND s.ended_at IS NULL AND s.expires_at > ?2 AND s.created_at > ?3`)
+		.bind(sessionHash, iso(now), iso(now - SESSION_MAX_DAYS * 86400_000)).first();
+	if (!row) return null;
+	const until = iso(Math.min(now + SESSION_DAYS * 86400_000, Date.parse(row.created_at) + SESSION_MAX_DAYS * 86400_000));
+	const dayOld = iso(now + (SESSION_DAYS - 1) * 86400_000);
+	if (row.expires_at < until && row.expires_at < dayOld) {
+		try {
+			await db.prepare("UPDATE login_sessions SET expires_at = ?2 WHERE session_hash = ?1 AND ended_at IS NULL AND expires_at > ?3 AND expires_at < ?2 AND expires_at < ?4")
+				.bind(sessionHash, until, iso(now), dayOld).run();
+		} catch { /* still signed in until the date it had; the next visit tries again */ }
+	}
+	return { memberId: row.member_id, email: row.email, sessionHash };
 }
 
 /**
@@ -347,4 +376,4 @@ export async function endSession(db, raw, now = Date.now()) {
 	await db.prepare("UPDATE login_sessions SET ended_at = ?2 WHERE session_hash = ?1 AND ended_at IS NULL").bind(await sha256hex(raw), iso(now)).run();
 }
 
-export const sessionCookie = (raw) => cookie(SESSION_COOKIE, raw, SESSION_DAYS * 86400);
+export const sessionCookie = (raw) => cookie(SESSION_COOKIE, raw, COOKIE_DAYS * 86400);

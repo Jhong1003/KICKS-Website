@@ -335,6 +335,8 @@
 	      const label = `${season} ${to === "active" ? "활동" : "비활동"}으로`;
 	      tools.append(to === "active" ? el("button", { type: "button", class: "ra-small-btn", text: label, onclick: run }) : twice(label, "한 번 더 누르면 비활동", run));
 	    }
+	    if (m.emails.length) tools.append(twice("로그인 끊기", "한 번 더 누르면 모든 기기에서 로그아웃", () => single("sign-out", { memberId: m.memberId },
+	      (r) => r.status === "ended" ? `${m.name} 님의 로그인을 모두 끊었습니다. 역할과 회원 정보는 그대로입니다. 잃어버린 폰이면 구글 계정에서도 그 폰을 로그아웃해야 다시 들어오지 못합니다.` : `${m.name}: 지금 로그인된 기기가 없습니다.`)));
 	    const state = t.term === "active" ? "활동" : t.term === "inactive" ? "비활동" : "활동 확인 전";
 	    return el("div", { class: "mt-row", "data-member": m.name },
 	      el("span", { class: "mt-tick" }, canChoose(m) && el("input", { type: "checkbox", checked: chosen.has(m.memberId), "aria-label": `${m.name} 선택`,

@@ -26,6 +26,11 @@
 // stand-in sign-in. The 회원 tab's players are made up too (d1/local_members.mjs): no
 // league database here.
 //
+// Members signing in on /my/ (functions/api/auth.js) runs here with Google replaced by a
+// made-up account list (/local-google): nothing is sent to Google, and the answer's "ID
+// token" is the account picked there. The switch MEMBER_JOIN is on here and only for these
+// paths, so the staff APIs below keep their own stand-in sign-in.
+//
 // The first president and recovery (/api/members/recovery/*, functions/api/
 // members-recovery.js) and the address claim (/api/recruit/admin/claim) run here too,
 // with the same stand-in sign-in. The deploy variable MEMBERS_RECOVERY_UNTIL has a
@@ -37,6 +42,7 @@ import { handleRecruitAdmin } from "../functions/api/recruit-admin.js";
 import { handleMembersAdmin, handleWhoami } from "../functions/api/members-admin.js";
 import { handleMembersRecovery, handleClaim } from "../functions/api/members-recovery.js";
 import { LOCAL_PLAYERS } from "./local_members.mjs";
+import { handleAuth, isAuthPath } from "../functions/api/auth.js";
 import recruitment from "../src/data/recruitment.json";
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
@@ -67,10 +73,40 @@ function localRecoveryUntil(request) {
 	return /(?:^|;\s*)kicks-local-recovery-until=([0-9T:.\-Z]{1,30})(?:;|$)/.exec(request.headers.get("Cookie") ?? "")?.[1];
 }
 
+/** Made-up Google accounts: the first two are new, then one waiting and two members (d1/local_members.mjs). */
+const ACCOUNTS = [["local-new1", "new.member@example.test"], ["local-new2", "second.new@example.test"], ["local-m6", "m6@example.test"], ["local-m2", "m2@example.test"], ["local-m3", "m3@example.test"]];
+const LOCAL_CLIENT = "1-local.apps.googleusercontent.com";
+
+async function localAuth(request, env, url) {
+	const always = { limit: async () => ({ success: true }) };
+	const res = await handleAuth(request, { ...env, GOOGLE_CLIENT_ID: LOCAL_CLIENT, GOOGLE_CLIENT_SECRET: "made-up-local", KICKS_CURRENT_SEASON: recruitment.season,
+		MEMBER_JOIN: "on", JOIN_LIMIT: always, LOGIN_LIMIT: always }, {
+		hosts: [...LOOPBACK], allowHttp: true,
+		fetch: async (_, init) => Response.json({ id_token: new URLSearchParams(init.body).get("code") }),
+		verifyIdToken: async (t) => ({ ...JSON.parse(t), email_verified: true }),
+	});
+	const to = res.headers.get("Location");
+	if (!to?.startsWith("https://accounts.google.com/")) return res;
+	const out = new Response(null, res);
+	out.headers.set("Location", `/local-google${new URL(to).search}`);
+	return out;
+}
+
+/** In place of Google's page. */
+function localGoogle(url) {
+	const state = url.searchParams.get("state") ?? "", nonce = url.searchParams.get("nonce") ?? "";
+	const back = (p) => `/auth/callback?${new URLSearchParams({ state, ...p })}`.replace(/&/g, "&amp;");
+	return new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>made-up Google</title><h1>시험용 구글 계정</h1><ul>${
+		ACCOUNTS.map(([sub, email]) => `<li><a href="${back({ code: JSON.stringify({ sub, email, nonce }) })}">${email}</a></li>`).join("")}<li><a href="${back({ error: "access_denied" })}">취소</a></li></ul>`,
+	{ headers: { "Content-Type": "text/html; charset=utf-8" } });
+}
+
 export default {
 	async fetch(request, env) {
 		const url = new URL(request.url);
 		if (!LOOPBACK.has(url.hostname)) return new Response("local test only", { status: 403 });
+		if (url.pathname === "/local-google") return localGoogle(url);
+		if (isAuthPath(url.pathname)) return localAuth(request, env, url);
 		if (url.pathname.startsWith("/api/members/admin/")) return handleMembersAdmin(request, env, { signedInEmail: localSignIn, roleSeason: recruitment.season, players: LOCAL_PLAYERS });
 		if (url.pathname.startsWith("/api/members/recovery/")) {
 			return handleMembersRecovery(request, env, { signedInEmail: localSignIn, roleSeason: recruitment.season, recoveryUntil: localRecoveryUntil(request) });
