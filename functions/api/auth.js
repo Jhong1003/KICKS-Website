@@ -16,9 +16,10 @@
 //                                     the club knows gets a session (staff on the list too, by
 //                                     the staff rules first). Anyone else gets none: a cookie
 //                                     says where they stand, or holds the ticket for the name form
-//   GET  /api/auth/join             → { ok, state, season, email? | name? }, state one of signed_out,
+//   GET  /api/auth/join             → { ok, state, season, email?, form? | name? }, state one of signed_out,
 //                                     name, pending, season_pending, member
-//   POST /api/auth/join { name }    → { ok, state: "pending" } or a code
+//   POST /api/auth/join { name, form } → { ok, state: "pending" } or a code ("changed": another
+//                                     tab has signed in as someone else since the form was drawn)
 // Their sign-ins have a limit of their own (JOIN_LIMIT): a meeting on one Wi-Fi may share
 // one address. What an unknown person is told never depends on who is registered.
 import {
@@ -27,7 +28,7 @@ import {
 	memberJoinOpen, safeNext, MEMBER_NEXT, MEMBER_STATE,
 } from "../../src/lib/members/login.js";
 import { loadActorById } from "../../src/lib/members/authz.js";
-import { startJoin, submitJoin, ticketAddress, TICKET_MINUTES, REQUEST_DAYS } from "../../src/lib/members/join.js";
+import { startJoin, submitJoin, ticketAddress, formId, dropTicket, TICKET_MINUTES, REQUEST_DAYS } from "../../src/lib/members/join.js";
 
 /** Where someone without a session stands: the name form's ticket, or one of these two words. */
 export const JOIN_COOKIE = "__Host-kicks-join";
@@ -83,10 +84,10 @@ export function isAuthPath(pathname) {
 	return pathname === "/auth/login" || pathname === "/auth/callback" || pathname === "/auth/logout" || pathname === "/api/auth/me" || pathname === "/api/auth/join";
 }
 
-/** Back to the members' page, which says what happened (`code`: one of MESSAGES). */
-function toMemberPage(code = null, cookies = []) {
+/** Back to the members' page, which says what happened (`code`: one of its messages). */
+function toMemberPage(code = null, cookies = [clearCookie(LOGIN_COOKIE)]) {
 	const headers = new Headers({ ...BASE, Location: code ? `${MEMBER_NEXT}?e=${code}` : MEMBER_NEXT });
-	for (const c of [clearCookie(LOGIN_COOKIE), ...cookies]) headers.append("Set-Cookie", c);
+	for (const c of cookies) headers.append("Set-Cookie", c);
 	return new Response(null, { status: 303, headers });
 }
 
@@ -98,24 +99,31 @@ function ownRequest(request, url) {
 
 /**
  * Google has vouched for this person, who came from the members' page. A session when the
- * club knows the account; otherwise none, and the session this browser had ends.
+ * club knows the account; otherwise none, and the session this browser had ends. When
+ * something fails here, this browser keeps nothing of whoever used it before either.
  */
 async function finishMember(request, env, who, now) {
 	const db = env.MEMBERS_DB, season = env.KICKS_CURRENT_SEASON;
 	const old = cookieValue(request, SESSION_COOKIE);
-	for (let tries = 0; tries < 2; tries++) {
-		const raw = randomToken();
-		const opened = await openSession(db, { ...who, season, sessionHash: await sha256hex(raw), now, writeId: `login-${randomToken().slice(0, 22)}`,
-			replaces: old ? await sha256hex(old) : null });
-		if (opened.ok) return toMemberPage(null, [sessionCookie(raw), clearCookie(JOIN_COOKIE)]);
-		if (opened.error === "unavailable") break;
-		const { state, ticket } = await startJoin(db, { sub: who.sub, email: who.email, season, now });
-		if (state === "member") continue; // approved just now: the session opens on the second look
+	const done = [clearCookie(LOGIN_COOKIE)], nothing = [...done, clearCookie(SESSION_COOKIE), clearCookie(JOIN_COOKIE)];
+	try {
+		for (let tries = 0; tries < 2; tries++) {
+			const raw = randomToken();
+			const opened = await openSession(db, { ...who, season, sessionHash: await sha256hex(raw), now, writeId: `login-${randomToken().slice(0, 22)}`,
+				replaces: old ? await sha256hex(old) : null });
+			if (opened.ok) return toMemberPage(null, [...done, sessionCookie(raw), clearCookie(JOIN_COOKIE)]);
+			if (opened.error === "unavailable") break;
+			const { state, ticket } = await startJoin(db, { sub: who.sub, email: who.email, season, now });
+			if (state === "member") continue; // approved just now: the session opens on the second look
+			await endSession(db, old, now);
+			return toMemberPage(null, [...done, clearCookie(SESSION_COOKIE),
+				state === "name" ? cookie(JOIN_COOKIE, ticket, TICKET_MINUTES * 60) : cookie(JOIN_COOKIE, state, REQUEST_DAYS * 86400)]);
+		}
+	} catch { /* below */ }
+	try {
 		await endSession(db, old, now);
-		return toMemberPage(null, [clearCookie(SESSION_COOKIE),
-			state === "name" ? cookie(JOIN_COOKIE, ticket, TICKET_MINUTES * 60) : cookie(JOIN_COOKIE, state, REQUEST_DAYS * 86400)]);
-	}
-	return toMemberPage("unavailable");
+	} catch { /* the cookie goes all the same */ }
+	return toMemberPage("unavailable", nothing);
 }
 
 /** GET: where this browser stands. POST { name }: the request itself. */
@@ -133,7 +141,7 @@ async function handleJoin(request, env, url, now) {
 		}
 		if (WAITING.includes(held)) return json({ ok: true, state: held, season });
 		const email = await ticketAddress(db, held, now);
-		return json(email ? { ok: true, state: "name", season, email } : { ok: true, state: "signed_out", season });
+		return json(email ? { ok: true, state: "name", season, email, form: await formId(held) } : { ok: true, state: "signed_out", season });
 	}
 	if (request.method !== "POST") return json({ ok: false, code: "method" }, 405);
 	if (!ownRequest(request, url)) return json({ ok: false, code: "forbidden" }, 403);
@@ -147,7 +155,9 @@ async function handleJoin(request, env, url, now) {
 	} catch {
 		body = null;
 	}
-	if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).join() !== "name") return json({ ok: false, code: "bad_request" }, 400);
+	if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).sort().join() !== "form,name") return json({ ok: false, code: "bad_request" }, 400);
+	// The form on screen was drawn for another ticket: never this name for that account.
+	if (held && !WAITING.includes(held) && body.form !== await formId(held)) return json({ ok: false, code: "changed" }, 409);
 	const { status } = await submitJoin(db, { ticket: held, name: body.name, now });
 	if (status === "pending") return json({ ok: true, state: "pending", season }, 200, { "Set-Cookie": cookie(JOIN_COOKIE, "pending", REQUEST_DAYS * 86400) });
 	if (status === "invalid_name") return json({ ok: false, code: status }, 422);
@@ -166,9 +176,10 @@ export async function handleAuth(request, env, deps = {}) {
 
 	const member = memberJoinOpen(env);
 	const attempt = path === "/auth/callback" ? readAttempt(cookieValue(request, LOGIN_COOKIE), member) : null;
-	// From the members' page? Read from the attempt, or from Google's answer when that is gone.
+	// From the members' page? Read from Google's answer, since another tab may have replaced the
+	// attempt; an answer that doesn't belong to the attempt is refused below either way.
 	const fromMembers = member && (path === "/auth/login" ? safeNext(url.searchParams.get("next"), true) === MEMBER_NEXT
-		: path === "/auth/callback" && (attempt ? attempt.next === MEMBER_NEXT : (url.searchParams.get("state") ?? "").endsWith(MEMBER_STATE)));
+		: path === "/auth/callback" && (url.searchParams.get("state") ?? "").endsWith(MEMBER_STATE));
 	const refuse = (code, status) => (fromMembers ? toMemberPage(code) : errorPage(code, status));
 
 	if (path === "/auth/login" || path === "/auth/callback") {
@@ -186,17 +197,11 @@ export async function handleAuth(request, env, deps = {}) {
 		if (!attempt) return refuse("expired");
 		if (url.searchParams.get("error")) return refuse("cancelled");
 		const state = url.searchParams.get("state");
-		const sent = fromMembers ? attempt.state + MEMBER_STATE : attempt.state;
-		if (typeof state !== "string" || state.length !== sent.length || !(await sameHash(state, sent))) return refuse("bad_request");
+		const sent = attempt.next === MEMBER_NEXT ? attempt.state + MEMBER_STATE : attempt.state;
+		if (typeof state !== "string" || state.length !== sent.length || !(await sameHash(state, sent))) return fromMembers ? toMemberPage("bad_request", []) : errorPage("bad_request");
 		const who = await googleIdentity({ code: url.searchParams.get("code"), attempt, origin: url.origin, env, deps });
 		if (who.error) return refuse(who.error, 403);
-		if (fromMembers) {
-			try {
-				return await finishMember(request, env, who, now);
-			} catch {
-				return refuse("unavailable");
-			}
-		}
+		if (fromMembers) return finishMember(request, env, who, now);
 		const raw = randomToken();
 		let opened;
 		try {
@@ -210,6 +215,8 @@ export async function handleAuth(request, env, deps = {}) {
 		const headers = new Headers({ ...BASE, Location: attempt.next });
 		headers.append("Set-Cookie", clearCookie(LOGIN_COOKIE));
 		headers.append("Set-Cookie", sessionCookie(raw));
+		// A name form someone else left open in this browser ends here.
+		if (cookieValue(request, JOIN_COOKIE)) headers.append("Set-Cookie", clearCookie(JOIN_COOKIE));
 		return new Response(null, { status: 303, headers });
 	}
 
@@ -218,10 +225,13 @@ export async function handleAuth(request, env, deps = {}) {
 		if (!ownRequest(request, url)) return json({ ok: false, code: "forbidden" }, 403);
 		try {
 			await endSession(db, cookieValue(request, SESSION_COOKIE), now);
+			if (member) await dropTicket(db, cookieValue(request, JOIN_COOKIE));
 		} catch {
 			return json({ ok: false, code: "unavailable" }, 503);
 		}
-		return json({ ok: true }, 200, { "Set-Cookie": clearCookie(SESSION_COOKIE) });
+		const res = json({ ok: true }, 200, { "Set-Cookie": clearCookie(SESSION_COOKIE) });
+		if (cookieValue(request, JOIN_COOKIE)) res.headers.append("Set-Cookie", clearCookie(JOIN_COOKIE));
+		return res;
 	}
 
 	if (path === "/api/auth/join" && member) {

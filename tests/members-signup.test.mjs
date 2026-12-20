@@ -88,7 +88,8 @@ function browser(e) {
 			return res.headers.get("Location") ?? res.status;
 		},
 		state: async () => (await b.go("/api/auth/join")).json(),
-		ask: async (name, opts) => { const r = await b.go("/api/auth/join", { body: { name }, ...opts }); return [r.status, await r.json()]; },
+		// As the page does: the name, with the id of the form it was typed into (the one now open unless given).
+		ask: async (name, { form, ...opts } = {}) => { const r = await b.go("/api/auth/join", { body: { name, form: form ?? (await b.state()).form ?? "none" }, ...opts }); return [r.status, await r.json()]; },
 	};
 	return b;
 }
@@ -121,7 +122,9 @@ test("the whole way: sign in, name, waiting, approved, signed in, signed out; no
 	const db = await setup(), e = env(db), b = browser(e);
 	assert.deepEqual(await b.state(), { ok: true, state: "signed_out", season: S });
 	assert.equal(await b.signIn(who("a")), "/my/");
-	assert.deepEqual(await b.state(), { ok: true, state: "name", season: S, email: "a@gmail.com" });
+	const open = await b.state();
+	assert.match(open.form, /^[0-9a-f]{32}$/);
+	assert.deepEqual(open, { ok: true, state: "name", season: S, email: "a@gmail.com", form: open.form });
 	assert.equal(b.jar.has(SESSION_COOKIE), false);
 	const ticket = b.jar.get(JOIN_COOKIE);
 	assert.equal(count(db, "join_tickets", "ticket_hash = ?", ticket), 0, "only its hash is stored");
@@ -220,7 +223,8 @@ test("something wrong on the way: back on /my/ with a code, never the staff page
 	assert.equal(await b.signIn(who("a"), { change: (q) => { q.set("error", "access_denied"); return q; } }), "/my/?e=cancelled");
 	assert.equal(b.jar.has(LOGIN_COOKIE), false);
 	assert.equal(await b.signIn(who("a"), { change: (q) => { q.set("state", `${"x".repeat(43)}.my`); return q; } }), "/my/?e=bad_request");
-	assert.equal(await b.signIn(who("a"), { change: (q) => { q.set("state", q.get("state").slice(0, -3)); return q; } }), "/my/?e=bad_request");
+	assert.equal(await b.signIn(who("a"), { change: (q) => { q.set("state", q.get("state").slice(0, -3)); return q; } }), 400, "not the members' state any more");
+	assert.equal(await b.signIn(who("a"), { next: "/staff/", change: (q) => { q.set("state", `${q.get("state")}.my`); return q; } }), "/my/?e=bad_request", "nor can a staff attempt become a member's");
 	assert.equal(await b.signIn(who("a", { email_verified: false })), "/my/?e=unverified_email");
 	assert.equal(await b.signIn(who("a", { nonce: "other" })), "/my/?e=google_refused");
 	// The attempt's cookie is gone (the sign-in page was left open too long).
@@ -254,12 +258,13 @@ test("the name form: our own page only, one field, a small body; expired and ful
 	const db = await setup(), b = browser(env(db));
 	await b.signIn(who("a"));
 	for (const headers of [{ Origin: "https://evil.test" }, { "X-Kicks-Auth": "0" }, { "Sec-Fetch-Site": "cross-site" }]) assert.equal((await b.ask("가나다", { headers }))[0], 403);
-	for (const body of ["", "null", "[]", "{}", '{"name":"가","playerId":"P001"}', `{"name":"${"가".repeat(3000)}"}`]) assert.equal((await b.go("/api/auth/join", { body })).status, 400, body.slice(0, 40));
-	assert.equal((await b.go("/api/auth/join", { body: { name: 5 } })).status, 422);
+	for (const body of ["", "null", "[]", "{}", '{"name":"가","form":"x","playerId":"P001"}', '{"name":"가"}', `{"name":"${"가".repeat(3000)}","form":"x"}`]) assert.equal((await b.go("/api/auth/join", { body })).status, 400, body.slice(0, 40));
+	assert.equal((await b.ask(5))[0], 422);
 	assert.equal(count(db, "join_requests"), 0);
+	const { form } = await b.state();
 	b.now = Date.now() + (TICKET_MINUTES + 1) * 60_000;
 	assert.equal((await b.state()).state, "signed_out");
-	assert.deepEqual(await b.ask("가나다"), [409, { ok: false, code: "expired" }]);
+	assert.deepEqual(await b.ask("가나다", { form }), [409, { ok: false, code: "expired" }]);
 	assert.equal(b.jar.has(JOIN_COOKIE), false);
 	b.now = undefined;
 	await b.signIn(who("a"));
@@ -268,4 +273,58 @@ test("the name form: our own page only, one field, a small body; expired and ful
 	assert.deepEqual(await b.ask("가나다"), [503, { ok: false, code: "full" }]);
 	// Made-up cookie values open nothing.
 	for (const v of ["x".repeat(43), "member", "name", "", "%00"]) { const c = browser(env(db)); c.jar.set(JOIN_COOKIE, v); assert.equal((await c.state()).state, "signed_out", v); }
+});
+
+test("two tabs, two accounts: a name typed for the first is never filed under the second", async () => {
+	const db = await setup(), b = browser(env(db));
+	await b.signIn(who("a"));
+	const first = (await b.state()).form;
+	await b.signIn(who("b"));
+	assert.deepEqual(await b.ask("가나다", { form: first }), [409, { ok: false, code: "changed" }]);
+	assert.equal(count(db, "join_requests"), 0);
+	const now = await b.state();
+	assert.equal(now.email, "b@gmail.com", "the newer form is still good");
+	assert.equal((await b.ask("라마바", { form: now.form }))[0], 200);
+	assert.deepEqual({ ...db.raw.prepare("SELECT sub, name FROM join_requests").get() }, { sub: "sub-b", name: "라마바" });
+});
+
+test("a database that fails at any step of switching accounts: nothing of the last person is left", async () => {
+	for (const broken of ["login_identities", "join_requests", "join_tickets", "UPDATE login_sessions"]) {
+		const db = await setup(), e = env(db), b = browser(e);
+		await b.signIn({ sub: "sub-h", email: "h@example.test", hd: "example.test" });
+		const raw = b.jar.get(SESSION_COOKIE), prepare = db.prepare;
+		db.prepare = (sql) => { if (sql.includes(broken)) throw new Error("down"); return prepare(sql); };
+		assert.equal(await b.signIn(who("a")), "/my/?e=unavailable", broken);
+		db.prepare = prepare;
+		assert.deepEqual([...b.jar.keys()], [], broken);
+		assert.equal((await b.state()).state, "signed_out");
+		if (broken !== "UPDATE login_sessions") {
+			const copy = browser(e);
+			copy.jar.set(SESSION_COOKIE, raw);
+			assert.equal((await copy.state()).state, "signed_out", `${broken}: ended on the server too`);
+		}
+	}
+});
+
+test("a name form left open ends with a staff sign-in and with signing out", async () => {
+	const db = await setup(), e = env(db), b = browser(e);
+	await b.signIn(who("a"));
+	assert.equal(await b.signIn({ sub: "sub-h", email: "h@example.test", hd: "example.test" }, { next: "/staff/" }), "/staff/");
+	assert.equal(b.jar.has(JOIN_COOKIE), false);
+	await b.signIn(who("a"));
+	const ticket = b.jar.get(JOIN_COOKIE);
+	assert.equal((await b.go("/auth/logout", { body: "" })).status, 200);
+	assert.deepEqual([...b.jar.keys()], []);
+	b.jar.set(JOIN_COOKIE, ticket);
+	assert.equal((await b.state()).state, "signed_out", "the ticket itself is gone");
+});
+
+test("two sign-ins at once: the older answer is refused and leaves the newer one alone", async () => {
+	const db = await setup(), e = env(db), b = browser(e);
+	const member = new URL((await b.go("/auth/login?next=/my/")).headers.get("Location")).searchParams.get("state");
+	await b.go("/auth/login?next=/staff/");
+	const newer = b.jar.get(LOGIN_COOKIE), used = e.LOGIN_LIMIT.keys.length;
+	assert.equal((await b.go(`/auth/callback?code=c&state=${member}`)).headers.get("Location"), "/my/?e=bad_request");
+	assert.equal(b.jar.get(LOGIN_COOKIE), newer);
+	assert.equal(e.LOGIN_LIMIT.keys.length, used);
 });

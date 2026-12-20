@@ -100,6 +100,14 @@ export async function ticketAddress(db, ticket, now = Date.now()) {
 	return (await first(db, "SELECT email FROM join_tickets WHERE ticket_hash = ?1 AND expires_at > ?2", await sha256hex(ticket), iso(now)))?.email ?? null;
 }
 
+/** Which ticket a name form was drawn for: goes to the page and back, and can't be used as the ticket. */
+export const formId = async (ticket) => (await sha256hex(`form:${ticket}`)).slice(0, 32);
+
+/** The person leaves the name form: the ticket is gone. */
+export async function dropTicket(db, ticket) {
+	if (is(TOKEN_RE, ticket)) await run(db, [["DELETE FROM join_tickets WHERE ticket_hash = ?1", [await sha256hex(ticket)]]]);
+}
+
 /**
  * The typed name with the ticket: { status: "pending" }, "invalid_name" (the ticket stays
  * good), "expired" (no such ticket any more: sign in again) or "full".

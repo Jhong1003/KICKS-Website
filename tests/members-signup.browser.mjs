@@ -101,10 +101,29 @@ try {
 
 	await signIn(page, "m2@example.test");
 	await state(page, "member");
-	await page.click("#my-out");
+	await page.locator("[data-out]:visible").click();
 	await state(page, "signed_out");
+	await page.waitForFunction(() => document.activeElement?.textContent.includes("회원 로그인"));
 	assert.deepEqual((await page.context().cookies()).map((c) => c.name).filter((c) => /session|join/.test(c)), []);
 	ok("signing out leaves nothing behind");
+
+	const one = await phone();
+	await signIn(one, "second.new@example.test");
+	await state(one, "name");
+	await one.fill("#my-name", "첫째");
+	const two = await one.context().newPage();
+	await two.goto(MY);
+	await state(two, "name");
+	await signIn(two, "second.new@example.test"); // a new ticket: the first tab's form is out of date
+	await state(two, "name");
+	await one.click("#my-form button");
+	await one.getByText("이 브라우저에서 다시 로그인했어요.").waitFor();
+	await state(one, "name");
+	assert.equal(await one.inputValue("#my-name"), "", "the name typed before is cleared");
+	await one.locator("[data-out]:visible").click();
+	await state(one, "signed_out");
+	assert.equal(await one.textContent("[data-email]"), "");
+	ok("a form drawn before another sign-in is refused and cleared; the name form can be left");
 
 	for (const [ua, words] of [["KAKAOTALK 10.8.0", "브라우저로 열기"], ["Instagram 300.0", "브라우저에서 열기"]]) {
 		const inApp = await phone({ userAgent: `Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 ${ua}` });

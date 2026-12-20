@@ -471,8 +471,11 @@ to join: `MEMBER_JOIN` in wrangler.jsonc, only `"on"` opens it (write `"off"` to
   `/my/?e=<code>`, never the staff error page. `/auth/callback` tries the staff rules first
   (`openSession`), then `startJoin`: no session, only the cookie `__Host-kicks-join` (the name
   form's ticket, or `pending` / `season_pending`), and the session that browser had ends.
-  `POST /api/auth/join {name}` (same origin, `X-Kicks-Auth: 1`) makes the request. Someone
-  unknown gets the same answers whoever is registered.
+  `POST /api/auth/join {name, form}` (same origin, `X-Kicks-Auth: 1`) makes the request; `form`
+  is the id of the ticket the name form was drawn for, so a name typed before another sign-in
+  in that browser is refused (`changed`), never filed under the other account. Someone unknown
+  gets the same answers whoever is registered. A failure after Google's answer, a staff sign-in
+  and a sign-out all clear what the last person left in the browser.
 - Own rate limit `JOIN_LIMIT` (150 a minute per address, about 3 a person): a meeting may share
   one Wi-Fi address. The staff's `LOGIN_LIMIT` isn't touched by it.
 - Try it: `node d1/recruit_dev.mjs`, then `http://127.0.0.1:8798/my/` (a made-up Google account
