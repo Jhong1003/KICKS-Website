@@ -45,7 +45,7 @@
     "RECEIPT_MAIL": "on",
     // Members signing in on /my/ and asking to join (functions/api/auth.js). Only "on" opens
     // it; write "off" to close it, don't remove it, since keep_vars would keep the old value.
-    "MEMBER_JOIN": "off"
+    "MEMBER_JOIN": "on"
   },
   "d1_databases": [
     {
