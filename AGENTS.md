@@ -541,7 +541,9 @@ is its own, apart from the receipt e-mail's.
   of the address's own domain, `hd`) and the member is active this semester; later sign-ins
   go by `sub`. One ids-only audit row per link (`login.link` / `login.relink`), none per
   sign-in. No address, name or Google token is stored.
-- Sessions: `__Host-kicks-session` (HttpOnly, Secure, SameSite=Lax, 14 days); only its
+- Sessions: `__Host-kicks-session` (HttpOnly, Secure, SameSite=Lax); it ends 30 days after
+  the last visit, staff and members alike: `readSession` moves `expires_at` on, at most once a
+  day, and never resends the cookie (kept 400 days; only the row decides). Only its
   SHA-256 is stored. It counts while the link's address row is live and the member isn't
   purged; removing the address ends its sessions (trigger), a purge deletes link and
   sessions (trigger), a moved link ends the old ones. Roles are read on every request for

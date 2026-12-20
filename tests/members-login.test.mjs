@@ -13,7 +13,7 @@ import worker from "../worker/index.js";
 import { handleAuth, isAuthPath } from "../functions/api/auth.js";
 import {
 	verifyGoogleIdToken, safeNext, readAttempt, memberCan, signedInMember, sha256hex, sameText, openSession,
-	SESSION_COOKIE, LOGIN_COOKIE, SESSION_DAYS,
+	SESSION_COOKIE, LOGIN_COOKIE, SESSION_DAYS, COOKIE_DAYS, readSession,
 } from "../src/lib/members/login.js";
 import { createMember, grantRole, revokeRole, removeEmail, addEmail, purgeMember } from "../src/lib/members/writes.js";
 
@@ -201,7 +201,7 @@ test("a first sign-in links the Google account to the staff address, opens a ses
 	assert.equal(res.headers.get("Location"), "/admin/recruitment/");
 	assert.equal(res.headers.get("Referrer-Policy"), "no-referrer");
 	const sc = cookieNamed(res, SESSION_COOKIE);
-	for (const part of ["Path=/", "Secure", "HttpOnly", "SameSite=Lax", `Max-Age=${SESSION_DAYS * 86400}`]) assert.ok(sc.includes(part), part);
+	for (const part of ["Path=/", "Secure", "HttpOnly", "SameSite=Lax", `Max-Age=${COOKIE_DAYS * 86400}`]) assert.ok(sc.includes(part), part);
 	assert.match(cookieNamed(res, LOGIN_COOKIE), /Max-Age=0/, "the attempt cookie is cleared");
 	// The token request: our code, the PKCE verifier, the secret, the same callback.
 	const call = goog.calls[0];
@@ -730,4 +730,39 @@ test("a refusal after Google's answer leaves one log line with only its code", a
 	} finally { console.warn = warn; }
 	assert.deepEqual(lines, ["kicks-login refused stage=roster status=0 code=not_staff", "kicks-login refused stage=claims status=0 code=unverified_email"]);
 	assert.doesNotMatch(lines.join("\n"), /example\.test|9101|9102/, "no address, no account id");
+});
+
+test("a session lasts 30 days from the last visit: each visit moves it on, at most one write a day", async () => {
+	assert.equal(SESSION_DAYS, 30);
+	const db = await staffDb(), e = env(db), DAY = 86400_000, t0 = Date.now();
+	const raw = (await signIn(e, { sub: "7001", email: mail("h") })).session;
+	const hash = await sha256hex(raw);
+	const ends = () => db.raw.prepare("SELECT expires_at FROM login_sessions WHERE session_hash = ?").get(hash).expires_at;
+	const visit = async (at) => {
+		const res = await handleAuth(new Request(`${HOST}/api/auth/me`, { headers: asCookie(raw) }), e, { now: at });
+		assert.deepEqual(res.headers.getSetCookie(), [], "the cookie is never sent again");
+		return (await res.json()).signedIn;
+	};
+	const first = ends();
+	assert.equal(await visit(t0 + DAY / 2), true);
+	assert.equal(ends(), first, "the same day: no write");
+	let at = t0;
+	for (let i = 0; i < 6; i++) {
+		at += 29 * DAY;
+		assert.equal(await visit(at), true);
+		assert.ok(Math.abs(Date.parse(ends()) - (at + 30 * DAY)) < 2000);
+	}
+	// A write that fails doesn't sign anyone out; the old date stands.
+	const prepare = db.prepare, was = ends();
+	db.prepare = (sql) => { if (sql.startsWith("UPDATE login_sessions")) throw new Error("down"); return prepare(sql); };
+	assert.equal(await visit(at + 5 * DAY), true);
+	assert.equal(ends(), was);
+	db.prepare = prepare;
+	// 30 days without a visit: over, and a later visit doesn't bring it back.
+	assert.equal(await visit(at + 30 * DAY + 5000), false);
+	assert.equal(ends(), was);
+	// A session that was ended is never moved on.
+	const other = (await signIn(e, { sub: "7001", email: mail("h") })).session;
+	db.raw.prepare("UPDATE login_sessions SET ended_at = ? WHERE session_hash = ?").run(AT, await sha256hex(other));
+	assert.equal(await readSession(db, other, t0 + 5 * DAY), null);
 });
