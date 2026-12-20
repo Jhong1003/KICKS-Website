@@ -14,9 +14,12 @@ import tempfile
 import unittest
 from unittest import mock
 
+import pandas as pd
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "d1"), str(ROOT / "scripts")]
 import league_source  # noqa: E402
+import apply_renames  # noqa: E402
 import new_league  # noqa: E402
 import roundtrip_check as rc  # noqa: E402
 import sheet_to_d1 as s2d  # noqa: E402
@@ -208,6 +211,62 @@ class LeagueFromD1(unittest.TestCase):
         self.assertEqual(league_source.lost_results(tabs(), published), [match])
         self.approve(match)
         self.assertEqual(league_source.lost_results(tabs(), published), [])
+
+
+    def test_a_match_cancelled_after_it_was_shown_is_not_a_lost_result(self):
+        match, _ = self.play_week_1()
+        self.approve(match)
+        self.db.execute("UPDATE goal_events SET voided_at = 'x'")
+        self.db.execute("UPDATE matches SET status = 'cancelled', home_score = NULL, away_score = NULL WHERE match_id = ?", (match,))
+        tab = s2d.sheets_from_snapshot(self.snapshot())["matches"]
+        self.assertEqual(league_source.lost_results(tab, [{"match_id": match, "status": "completed"}]), [])
+        self.build()
+
+    def test_a_goal_just_after_full_time_by_the_clock_is_allowed_a_typed_one_is_not(self):
+        match, _ = self.play_week_1()
+        self.approve(match)
+        self.db.execute("UPDATE goal_events SET minute = 13, elapsed_s = 725")
+        self.build()
+        for minute, seconds in ((13, None), (16, 950)):
+            self.db.execute("UPDATE goal_events SET minute = ?, elapsed_s = ?", (minute, seconds))
+            tabs = ud.prepare_sheets(s2d.sheets_from_snapshot(self.snapshot()))
+            errors, _ = vd.check_goal_events(tabs["matches"], tabs["player_stats"], tabs["goal_events"])
+            self.assertEqual(len(errors), 1)
+
+    def test_a_corrected_name_keeps_the_players_page(self):
+        match, _ = self.play_week_1()
+        self.approve(match)
+        before = {p["player_id"]: p for p in self.build()["player_profiles.json"]}
+        self.db.execute("UPDATE players SET name = '고친이름' WHERE player_id = 'P001'")
+        after = self.build()
+        player = next(p for p in after["player_profiles.json"] if p["player_id"] == "P001")
+        self.assertEqual((player["name"], player["id"]), ("고친이름", before["P001"]["id"]))
+        self.assertIn(before["P001"]["id"], [r["id"] for r in after["player_leaderboard.json"] if r["player_id"] == "P001"])
+
+
+class Renames(unittest.TestCase):
+    def test_hand_typed_files_follow_a_corrected_name_and_nothing_else_changes(self):
+        site = [{"player_id": "P001", "name": "가"}, {"player_id": "P002", "name": "나"}, {"player_id": "P003", "name": "다"}]
+        now = [{"player_id": "P001", "name": "나"}, {"player_id": "P002", "name": "가"}, {"player_id": "P003", "name": "다"}, {"player_id": "P004", "name": "새"}]
+        names = apply_renames.renamed(site, now)
+        self.assertEqual(names, {"가": "나", "나": "가"})
+        text = '{ "captain": "가",\n\t"winners": ["나", "가", "다", "가나"], "to": "가", "motto": "나", "가": 1, "_readme": "[\\"가\\"]" }\n'
+        self.assertEqual(apply_renames.replace_names(text, names),
+                         '{ "captain": "나",\n\t"winners": ["가", "나", "다", "가나"], "to": "가", "motto": "나", "가": 1, "_readme": "[\\"가\\"]" }\n')
+        self.assertEqual(apply_renames.replace_names(text, {}), text)
+
+    def test_every_listed_file_is_there(self):
+        for file in apply_renames.FILES:
+            json.loads((ROOT / file).read_text(encoding="utf-8"))
+
+    def test_a_new_player_with_someones_old_name_gets_a_page_of_their_own(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(ud, "DATA_DIR", Path(tmp)):
+            old = ud._player_slug("가")
+            (Path(tmp) / "player_profiles.json").write_text(json.dumps([{"player_id": "P001", "id": old}]))
+            slugs = ud._player_slugs(pd.DataFrame({"player_id": ["P001", "P002", "P003"], "player": ["나", "가", "다"]}))
+            self.assertEqual(slugs["P001"], old)
+            self.assertNotEqual(slugs["P002"], old)
+            self.assertEqual(slugs["P003"], ud._player_slug("다"))
 
 
 class Source(unittest.TestCase):

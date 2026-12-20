@@ -157,8 +157,8 @@ old record now: what is typed there doesn't reach the site. League records go in
 (migrations in `migrations-league/`), never in `kicks-visits`: perks,
 reactions, game boards and the private ratings stay apart, so a league
 restore never touches them. Not tried yet: a real match night (SP27-L1 week 1 is the
-first). An approved week can't be reopened on the page: a correction, a player's status or
-name is SQL, run with the owner's go-ahead. **A cancelled match counts as
+first). An approved week is never reopened; it is fixed as it stands, on the page (see
+"Corrections" below). A player's status is still SQL, run with the owner's go-ahead. **A cancelled match counts as
 never planned** (the club's rule, 2026-12-19): 경기 취소 on its screen (before kick-off, two taps;
 취소 되돌리기 until 확정). It keeps its row with status `cancelled` in matches.json, shown as
 취소, and is in no result, table, point, goal or game count; a week or league is finished
@@ -198,6 +198,22 @@ write "every match completed": ask that none is still `scheduled`.
   An approved week is on the site from the next data update. A goal stores
   the team whose score went up (`for_team_id`); the scorer's team that week
   comes from attendance.
+- **Corrections** ([src/lib/league-corrections.js](src/lib/league-corrections.js), tests
+  `tests/league-corrections.test.mjs` and, on the page, `tests/league-corrections.browser.mjs`),
+  by whoever may confirm a week (회장, 경기운영팀장). *A confirmed week*: 기록 고치기 collects
+  goal, attendance and played/cancelled changes on the page, and `POST correct` applies them in
+  one batch or not at all, at the `draft_version` the page showed (409 `stale`; the same
+  `requestId` again = `already_saved`). Refused if it would add a `block` problem, or if the
+  week has no goal-by-goal record (FA26-L1: its scores would be counted as 0). Someone added
+  needs a row in every later confirmed week and the team of the weeks beside it. Scores are
+  counted again from the goals, `published_version` goes up, and change_log keeps every change
+  with before / after and the reason. *A name*: `POST player-name`, unique, logged.
+  [scripts/apply_renames.py](scripts/apply_renames.py) then carries it into the files that spell
+  players by name (`FILES`: captains, moves, awards, board, spotlight) at the next data update,
+  and the player keeps their page address (`_player_slugs`).
+- **Goal times** before 확정 and in a correction: all of a week's goals have one or none does,
+  none past the match's minutes; a goal timed by the clock may be up to `EXTRA_MINUTES` (3)
+  later, the same in validate_data.py.
 - **API** [functions/api/league.js](functions/api/league.js) (`/api/league/*`,
   Worker-first, binding `LEAGUE_DB`): `GET me`, `GET week?league=&week=` (the
   week for the entry / approval screens, with last week's squad offered before
@@ -1081,10 +1097,9 @@ only. The site joins names back in at render time.
 | JSON field | `player_id` (profiles, leaderboard) | `id` (profiles, leaderboard) |
 | Used for | the player's identity in the data: every join, groupby and roster in the pipeline, and name lookup on the site (`player_id` → `name`) | the public URL only: `/players/<id>` routes/links, the `player-photos.json` key, and `ResolvedTransfer.playerId` |
 
-They're never derived from each other. The slug is kept as a name hash so
-existing URLs and photo keys didn't change when ids were introduced — which
-also means the slug changes if a player's name is ever corrected on the
-Sheet, while `player_id` doesn't.
+They're never derived from each other. A new player's slug is a hash of their
+name; a player already on the site keeps the slug they have, also when their
+name is corrected (`_player_slugs` reads the committed player_profiles.json).
 
 ### Automated updates
 

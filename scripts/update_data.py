@@ -727,9 +727,27 @@ def _player_slug(name: str) -> str:
     names are Korean and shouldn't end up raw in a URL, so this hashes the
     name into a short stable slug instead. It's deterministic (same name ->
     same slug every regen), which keeps existing links and
-    player-photos.json keys working.
+    player-photos.json keys working. A player already on the site keeps
+    their slug when their name is corrected: use _player_slugs.
     """
     return hashlib.sha1(name.encode("utf-8")).hexdigest()[:8]
+
+
+def _player_slugs(players: pd.DataFrame) -> dict[str, str]:
+    """player_id -> URL slug: the one the site already uses (the committed
+    player_profiles.json), else the name's hash. So correcting a name never
+    moves a player's page, photo or share card. Someone new who gets a name
+    another player used to have is hashed with their player_id instead."""
+    path = DATA_DIR / "player_profiles.json"
+    published = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+    slugs = {p["player_id"]: p["id"] for p in published}
+    used = set(slugs.values())
+    for player_id, name in zip(players["player_id"], players["player"]):
+        if player_id not in slugs:
+            slug = _player_slug(name)
+            slugs[player_id] = _player_slug(f"{name} {player_id}") if slug in used else slug
+            used.add(slugs[player_id])
+    return slugs
 
 
 def build_leaderboard(player_stats: pd.DataFrame, players: pd.DataFrame) -> list[dict]:
@@ -753,6 +771,7 @@ def build_leaderboard(player_stats: pd.DataFrame, players: pd.DataFrame) -> list
     """
     statuses = players.set_index("player_id")["status"]
     names = players.set_index("player_id")["player"]
+    slugs = _player_slugs(players)
 
     records: list[dict] = []
     for league, league_stats in player_stats.groupby("league", sort=False):
@@ -772,7 +791,7 @@ def build_leaderboard(player_stats: pd.DataFrame, players: pd.DataFrame) -> list
         rows_of = dict(tuple(league_stats.groupby("player_id")))
         totals["weeks_attended"] = [_weeks_attended(rows_of[p]) for p in totals["player_id"]]
         totals["weeks_played"] = [_weeks_played(league_stats, rows_of[p]) for p in totals["player_id"]]
-        totals["id"] = totals["player_id"].map(names).apply(_player_slug)
+        totals["id"] = totals["player_id"].map(slugs)
 
         # Full ties fall back to name order (display only, not a real tiebreaker).
         totals["_name"] = totals["player_id"].map(names)
@@ -1362,6 +1381,7 @@ def build_player_profiles(
     player_stats = player_stats.fillna({"games": 0, "goals": 0, "assists": 0, "own_goals": 0})
     by_id = players.set_index("player_id")
     positions = by_id[["primary_position", "secondary_position"]]
+    slugs = _player_slugs(players)
     statuses = by_id["status"].dropna()
     league_rank = {league: index for index, league in enumerate(league_order)}
 
@@ -1411,7 +1431,7 @@ def build_player_profiles(
 
         profiles.append(
             {
-                "id": _player_slug(name),
+                "id": slugs[player_id],
                 "player_id": player_id,
                 "name": name,
                 "avatar_initials": _avatar_initials(name),

@@ -29,6 +29,10 @@
 // Every answer is JSON with `status` (or `error`); the phone drops a queued
 // write only on such an answer.
 //   POST /api/league/approve      { league, week, seenVersion }            (owner only)
+//   POST /api/league/correct      { league, week, seenVersion, requestId, reason, goals, voids, attendance, matches }
+//                                 (owner only: a confirmed week, everything together; src/lib/league-corrections.js)
+//   GET  /api/league/players      -> every player's id, name and status     (owner only)
+//   POST /api/league/player-name  { playerId, from, name }                  (owner only)
 // POSTs also need same-origin + X-Kicks-League: 1.
 import { staffSignIn, rows } from "../../src/lib/members/login.js";
 import { loadActorById } from "../../src/lib/members/authz.js";
@@ -36,6 +40,10 @@ import {
 	addGoal, classifyGoal, voidGoal, classifyVoid, replaceGoal, classifyReplace, setAttendance, setMatchStatus,
 	approveWeek, classifyApproval, newWriteId, runBatch,
 } from "../../src/lib/league-writes.js";
+import {
+	planCorrection, recordedByGoal, newcomerProblems, correctWeek, CORRECTION_DONE_SQL, cleanName, renamePlayer,
+} from "../../src/lib/league-corrections.js";
+import leagueConfig from "../../src/data/league-config.json" with { type: "json" };
 
 const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 const respond = (body, status = 200) => Response.json(body, { status, headers });
@@ -45,6 +53,13 @@ export const MATCH_ID = /^[A-Z]{2}\d{2}-L\d{1,2}-W\d{2}-M\d{2}$/;
 export const CLIENT_ID = /^[A-Za-z0-9_-]{8,64}$/;
 const ID = /^[A-Za-z0-9]{1,16}$/; // P001, T1
 const MAX_BODY = 10_000;
+const MAX_CORRECTION = 60_000; // a whole week's changes in one request
+
+/** How long a match of this league runs (league-config.json). */
+export const matchMinutes = (league) => leagueConfig[league]?.match_minutes ?? leagueConfig._default.match_minutes;
+// The referee's whistle comes a little after the clock: a goal timed by it may fall this
+// much later. The data update allows the same (EXTRA_MINUTES in scripts/validate_data.py).
+export const EXTRA_MINUTES = 3;
 
 // ---------------------------------------------------------------------------
 // Sign-in
@@ -166,7 +181,8 @@ export async function readWeek(db, league, week) {
 	return {
 		league, week, draftVersion: state.draft_version, approved: state.approved_at != null,
 		approvedVersion: state.approved_version, teams, matches, goals, attendance, squad, squadFromWeek, players,
-		problems: weekProblems(matches, goals, attendance, squad),
+		byGoal: recordedByGoal(matches, goals),
+		problems: weekProblems(matches, goals, attendance, squad, matchMinutes(league)),
 	};
 }
 
@@ -176,9 +192,11 @@ export async function readWeek(db, league, week) {
  * draft_version being approved); `check` ones are worth a look but allowed.
  * Every goal must make sense against the week's attendance: scorer and
  * assist marked present, the goal on the scorer's side (the other side for
- * an own goal), no live goal in a cancelled match.
+ * an own goal), no live goal in a cancelled match. Goal times: all of the week's
+ * goals have one or none does, and within the match. The data update refuses
+ * anything else, so it would leave the site as it was.
  */
-export function weekProblems(matches, goals, attendance, squad = attendance) {
+export function weekProblems(matches, goals, attendance, squad = attendance, minutes = matchMinutes()) {
 	const out = [];
 	if (!attendance.length) out.push({ level: "block", code: "attendance_missing" });
 	const unmarked = new Map();
@@ -189,7 +207,12 @@ export function weekProblems(matches, goals, attendance, squad = attendance) {
 	for (const m of matches) {
 		if (m.status === "scheduled") out.push({ level: "block", code: "match_not_finished", matchId: m.match_id });
 	}
+	const timed = live.some((g) => g.minute != null);
 	for (const g of live) {
+		if (timed && g.minute == null) out.push({ level: "block", code: "goal_time_missing", clientId: g.client_id, matchId: g.match_id, playerId: g.scorer_player_id });
+		if (g.minute > minutes + (g.elapsed_s != null ? EXTRA_MINUTES : 0)) {
+			out.push({ level: "block", code: "goal_time_late", clientId: g.client_id, matchId: g.match_id, playerId: g.scorer_player_id });
+		}
 		if (!g.scorer_player_id) { out.push({ level: "block", code: "unknown_scorer", clientId: g.client_id, matchId: g.match_id }); continue; }
 		const m = matches.find((x) => x.match_id === g.match_id);
 		if (m?.status === "cancelled") out.push({ level: "block", code: "goal_in_cancelled_match", clientId: g.client_id, matchId: g.match_id });
@@ -309,6 +332,10 @@ export async function onRequest({ request, env }) {
 			const data = await readWeek(env.LEAGUE_DB, league, week);
 			return data ? respond(data) : respond({ error: "no_week" }, 404);
 		}
+		if (route === "players") {
+			if (me.role !== "owner") return respond({ error: "owner_only" }, 403);
+			return respond({ players: (await env.LEAGUE_DB.prepare("SELECT player_id, name, status FROM players ORDER BY name").all()).results });
+		}
 		return respond({ error: "not_found" }, 404);
 	}
 	if (request.method !== "POST") return respond({ error: "method" }, 405);
@@ -319,7 +346,7 @@ export async function onRequest({ request, env }) {
 		return respond({ error: "origin" }, 403);
 	}
 	const text = await request.text();
-	if (text.length > MAX_BODY) return respond({ error: "body" }, 413);
+	if (text.length > (route === "correct" ? MAX_CORRECTION : MAX_BODY)) return respond({ error: "body" }, 413);
 	let body;
 	try { body = JSON.parse(text); } catch { return respond({ error: "body" }, 400); }
 	const db = env.LEAGUE_DB;
@@ -436,5 +463,81 @@ export async function onRequest({ request, env }) {
 		return respond(result, result.status === "approved" ? 200 : 409);
 	}
 
+	if (route === "correct") {
+		if (me.role !== "owner") return respond({ error: "owner_only" }, 403);
+		const c = readCorrection(body);
+		if (!c) return respond({ error: "bad_correction" }, 400);
+		const now = await readWeek(db, c.league, c.week);
+		if (!now) return respond({ error: "no_week" }, 404);
+		const stale = async () => {
+			// The same request sent again because its answer got lost is not a conflict.
+			const done = await one(CORRECTION_DONE_SQL, `${c.league}|${c.week}`, c.requestId);
+			return done ? respond({ status: "already_saved" }) : respond({ status: "stale" }, 409);
+		};
+		if (now.draftVersion !== c.seenVersion) return stale();
+		if (!now.approved) return respond({ status: "not_confirmed" }, 409);
+		if (!now.byGoal) return respond({ status: "not_by_goal" }, 409);
+		const plan = planCorrection(now, c);
+		if (plan.error) return respond({ error: plan.error }, 400);
+		// Only what the correction itself would break: a week confirmed long ago may carry an old oddity.
+		const old = new Set(now.problems.map((x) => JSON.stringify(x)));
+		const problems = weekProblems(plan.matches, plan.goals, plan.attendance, plan.squad, matchMinutes(c.league))
+			.filter((x) => x.level === "block" && !old.has(JSON.stringify(x)));
+		if (plan.newcomers.length) {
+			const others = (await db.prepare(`SELECT player_id, week, team_id FROM attendance WHERE league_id = ?1 AND week <> ?2
+				AND player_id IN (SELECT value FROM json_each(?3))`).bind(c.league, c.week, JSON.stringify(plan.newcomers.map((a) => a.playerId))).all()).results;
+			const confirmed = (await db.prepare("SELECT week FROM league_weeks WHERE league_id = ?1 AND approved_at IS NOT NULL")
+				.bind(c.league).all()).results.map((r) => r.week);
+			problems.push(...newcomerProblems(plan.newcomers, c.week, others, confirmed));
+		}
+		if (problems.length) return respond({ status: "blocked", problems }, 409);
+		const before = now.matches.map((m) => ({ match_id: m.match_id, home: m.home_score, away: m.away_score }));
+		await write(correctWeek({ ...base, ...c, newcomers: plan.newcomers, before, after: plan.scores }));
+		const week = await one("SELECT write_id FROM league_weeks WHERE league_id = ?1 AND week = ?2", c.league, c.week);
+		return week.write_id === base.writeId ? respond({ status: "saved" }) : stale();
+	}
+
+	if (route === "player-name") {
+		if (me.role !== "owner") return respond({ error: "owner_only" }, 403);
+		const n = { ...base, playerId: body.playerId, from: body.from, name: cleanName(body.name) };
+		if (!ID.test(n.playerId ?? "") || typeof n.from !== "string" || !n.name) return respond({ error: "bad_name" }, 400);
+		await write(renamePlayer(n));
+		const player = await one("SELECT name FROM players WHERE player_id = ?1", n.playerId);
+		if (!player) return respond({ error: "no_player" }, 404);
+		if (player.name === n.name) return respond({ status: "saved", name: n.name });
+		if (player.name !== n.from) return respond({ status: "changed_elsewhere", now: player.name }, 409);
+		return respond({ status: "name_taken" }, 409);
+	}
+
 	return respond({ error: "not_found" }, 404);
+}
+
+/** A correction request in the shape planCorrection takes, or null. What it says is checked against the week there. */
+function readCorrection(body) {
+	const lists = ["goals", "voids", "attendance", "matches"].map((k) => body?.[k] ?? []);
+	if (!lists.every((l) => Array.isArray(l) && l.length <= 100) || !lists.some((l) => l.length)) return null;
+	if (!LEAGUE_ID.test(body.league ?? "") || !Number.isInteger(body.week) || !Number.isInteger(body.seenVersion) || !CLIENT_ID.test(body.requestId ?? "")) return null;
+	const [goals, voids, attendance, matches] = lists;
+	const readGoal = (x) => {
+		const g = {
+			clientId: x?.clientId, matchId: x?.matchId, forTeamId: x?.forTeamId, minute: intOrNull(x?.minute, 1, 60), elapsedS: intOrNull(x?.elapsedS, 0, 3600),
+			scorerId: idOrNull(x?.scorerId), assistId: idOrNull(x?.assistId), ownGoal: x?.ownGoal === true, replaces: x?.replaces ?? null,
+		};
+		if (g.elapsedS != null) g.minute = Math.min(60, Math.max(1, Math.ceil(g.elapsedS / 60)));
+		const bad = !CLIENT_ID.test(g.clientId ?? "") || !MATCH_ID.test(g.matchId ?? "") || !ID.test(g.forTeamId ?? "")
+			|| (g.replaces !== null && !CLIENT_ID.test(g.replaces)) || [g.minute, g.elapsedS, g.scorerId, g.assistId].includes(undefined);
+		return bad ? null : g;
+	};
+	const c = {
+		league: body.league, week: body.week, seenVersion: body.seenVersion, requestId: body.requestId,
+		reason: (typeof body.reason === "string" && body.reason.trim().slice(0, 200)) || null,
+		goals: goals.map(readGoal), voids,
+		attendance: attendance.map((a) => ({ playerId: a?.playerId, teamId: a?.teamId, games: a?.games })),
+		matches: matches.map((m) => ({ matchId: m?.matchId, status: m?.status })),
+	};
+	const once = (ids) => new Set(ids).size === ids.length;
+	const ok = !c.goals.includes(null) && voids.every((id) => CLIENT_ID.test(typeof id === "string" ? id : ""))
+		&& c.attendance.every((a) => ID.test(a.playerId ?? "") && ID.test(a.teamId ?? "") && intOrNull(a.games, 0, 6) != null) && once(c.attendance.map((a) => a.playerId))
+		&& c.matches.every((m) => MATCH_ID.test(m.matchId ?? "") && ["played", "cancelled"].includes(m.status)) && once(c.matches.map((m) => m.matchId));
+	return ok ? c : null;
 }
