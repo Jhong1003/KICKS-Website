@@ -180,6 +180,27 @@ class LeagueFromD1(unittest.TestCase):
         errors, _ = vd.run_all_checks(ud.prepare_sheets(tabs), True, joins_at_first_row=True)
         self.assertEqual(errors, [f"[{L}] matches: 3주차 경기가 하나도 없습니다"])
 
+    def test_a_scheduled_week_left_out_of_the_records_is_refused(self):
+        tabs = s2d.sheets_from_snapshot(self.snapshot())
+        check = lambda: vd.run_all_checks(ud.prepare_sheets({k: v.copy() for k, v in tabs.items()}), True, joins_at_first_row=True)[0]  # noqa: E731
+        self.assertEqual(check(), [])
+        with mock.patch.dict(ud.LEAGUE_WEEK_DATES, {(L, 5): "2099-01-05"}):
+            self.assertEqual(check(), [f"[{L}] matches: 5주차 경기가 하나도 없습니다"], "four weeks entered, five on the calendar")
+        with mock.patch.dict(ud.LEAGUE_WEEK_DATES, {("ZZ99-L2", 5): "2099-02-05"}):
+            self.assertEqual(check(), [], "a later league not entered yet is no problem")
+
+    def test_a_week_number_that_is_not_whole_does_not_stand_in_for_the_week(self):
+        tabs = s2d.sheets_from_snapshot(self.snapshot())
+        tabs["matches"]["week"] = tabs["matches"]["week"].astype(float).replace(3.0, 3.5)
+        errors, _ = vd.check_matches_per_week(ud.prepare_sheets(tabs)["matches"], [L])
+        self.assertEqual(errors, [f"[{L}] matches: 3주차 경기가 하나도 없습니다"])
+
+    def test_a_league_with_teams_but_no_matches_is_refused(self):
+        tabs = s2d.sheets_from_snapshot(self.snapshot())
+        tabs["matches"] = tabs["matches"].iloc[0:0]
+        errors, _ = vd.run_all_checks(ud.prepare_sheets(tabs), True, joins_at_first_row=True)
+        self.assertIn(f"[{L}] matches: 팀은 있는데 경기가 하나도 없습니다", errors)
+
     def test_a_published_result_may_change_but_not_disappear(self):
         match, _ = self.play_week_1()
         tabs = lambda: s2d.sheets_from_snapshot(self.snapshot())["matches"]  # noqa: E731

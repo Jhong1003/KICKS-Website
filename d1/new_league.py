@@ -159,6 +159,10 @@ def main() -> int:
     missing = [w for w in range(1, spec["weeks"] + 1) if w not in dated]
     if missing:
         print(f"Note: schedule.json has no date for week(s) {missing} of {spec['league']}.")
+    extra = sorted(w for w in dated if w > spec["weeks"])
+    if extra:
+        print(f"Note: schedule.json also has week(s) {extra} of {spec['league']}, which this file leaves out: "
+              "the data update refuses the records until they match.")
     config = json.loads((s2d.DATA / "league-config.json").read_text(encoding="utf-8"))
     rules = {**config["_default"], **config.get(spec["league"], {})}
     if rules["weeks"] != spec["weeks"]:
