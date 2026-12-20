@@ -42,7 +42,10 @@
     // One receipt e-mail per application, from the club Gmail (receipt-mail.js). "off"
     // stops it: set it to "off", don't remove it, since keep_vars would keep the old value.
     // The Gmail keys are Worker secrets (GMAIL_*), never in this file.
-    "RECEIPT_MAIL": "on"
+    "RECEIPT_MAIL": "on",
+    // Members signing in on /my/ and asking to join (functions/api/auth.js). Only "on" opens
+    // it; write "off" to close it, don't remove it, since keep_vars would keep the old value.
+    "MEMBER_JOIN": "off"
   },
   "d1_databases": [
     {
@@ -80,9 +83,12 @@
   ],
   // At most 10 application sends a minute from one address (worker/members.js).
   // LOGIN_LIMIT: starting and finishing a Google sign-in (/auth/login, /auth/callback), per address.
+  // JOIN_LIMIT: the same for members on /my/ and their name form (3 counts a person), higher
+  // because a whole meeting may share one Wi-Fi address.
   "ratelimits": [
     { "name": "RECRUIT_SUBMIT_LIMIT", "namespace_id": "2701", "simple": { "limit": 10, "period": 60 } },
-    { "name": "LOGIN_LIMIT", "namespace_id": "2702", "simple": { "limit": 20, "period": 60 } }
+    { "name": "LOGIN_LIMIT", "namespace_id": "2702", "simple": { "limit": 20, "period": 60 } },
+    { "name": "JOIN_LIMIT", "namespace_id": "2704", "simple": { "limit": 150, "period": 60 } }
   ],
   // Receipt photos for the club books. Private: no public URL.
   "r2_buckets": [{ "binding": "RECEIPTS", "bucket_name": "kicks-receipts" }],

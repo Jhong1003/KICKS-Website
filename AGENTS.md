@@ -454,11 +454,30 @@ keeps the original `done_at`/`done_by` and records the reapply in the audit log)
   (`MEMBERS_TARGET`). Tests: `node --test tests/members-authz.test.mjs` (made-up
   people only).
 
-### Ordinary members joining (My KICKS, steps 1–2)
+### Ordinary members joining (My KICKS, steps 1–3)
 
 Own Google account → name → waiting → the president approves; before approval there is no
-member, link or session. The president's screen is there; **the person's side has no route
-yet** (step 3), so nobody can ask to join.
+member, link or session. Both sides are built, but **the switch is off**, so nobody can ask
+to join: `MEMBER_JOIN` in wrangler.jsonc, only `"on"` opens it (write `"off"` to close it;
+`keep_vars` would keep a removed value). It goes on after step 4 (a member's own record).
+
+- The person's page: [/my/](src/pages/my.astro) (one address for the QR and the link; noindex,
+  no analytics, not linked). Every state is in the HTML, hidden; `GET /api/auth/join` names the
+  one to show: signed_out, name, pending, season_pending, member (404 = switched off = "not
+  open yet"). In another app's browser (KakaoTalk, Instagram …), where Google refuses to sign
+  anyone in, it offers to open Safari or Chrome instead.
+- Server: [functions/api/auth.js](functions/api/auth.js). `/auth/login?next=/my/` is the same
+  Google sign-in; its state ends in `.my`, so even without its cookie a failed one returns to
+  `/my/?e=<code>`, never the staff error page. `/auth/callback` tries the staff rules first
+  (`openSession`), then `startJoin`: no session, only the cookie `__Host-kicks-join` (the name
+  form's ticket, or `pending` / `season_pending`), and the session that browser had ends.
+  `POST /api/auth/join {name}` (same origin, `X-Kicks-Auth: 1`) makes the request. Someone
+  unknown gets the same answers whoever is registered.
+- Own rate limit `JOIN_LIMIT` (150 a minute per address, about 3 a person): a meeting may share
+  one Wi-Fi address. The staff's `LOGIN_LIMIT` isn't touched by it.
+- Try it: `node d1/recruit_dev.mjs`, then `http://127.0.0.1:8798/my/` (a made-up Google account
+  list instead of Google). Tests: `node --test tests/members-signup.test.mjs`;
+  `PLAYWRIGHT_MODULE=<playwright index.mjs> node tests/members-signup.browser.mjs` (wipes its state).
 
 - Screen: the 회원 tab ([src/components/admin/MembersTab.astro](src/components/admin/MembersTab.astro))
   of /admin/recruitment/, H only, over `/api/members/admin/members`, `join/approve`,

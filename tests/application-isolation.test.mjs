@@ -174,7 +174,8 @@ const LOGIN_FILES = [
 
 /**
  * Ordinary members joining (Foundation B): step 1, one migration, its rules and tests; step 2,
- * the president's 회원 tab (routes in members-admin.js) with its made-up local data and tests.
+ * the president's 회원 tab (routes in members-admin.js) with its made-up local data and tests;
+ * step 3, the members' page /my/ with its part of auth.js, switched off (MEMBER_JOIN).
  */
 const JOIN_MEMBER_FILES = [
 	"migrations-members/0010_member_players.sql",
@@ -183,6 +184,13 @@ const JOIN_MEMBER_FILES = [
 	"src/components/admin/MembersTab.astro",
 	"d1/local_members.mjs",
 	"tests/members-tab.browser.mjs",
+	"src/pages/my.astro",
+	"tests/members-signup.test.mjs",
+	"tests/members-signup.browser.mjs",
+	"tests/worker.test.mjs",
+	"src/pages/privacy.astro",
+	"public/robots.txt",
+	"wrangler.jsonc",
 ];
 
 /** Application B-1: the server side, run only by the local-only Worker and the tests. */
@@ -322,15 +330,25 @@ test("the recruiting admin page and API: built without the local switch, no stan
 	assert.match(read("src/lib/members/authz.js"), /^\s*"recruitment\.retention\.manage": \{ roles: \["H"\] \},$/m, "retention stays president-only");
 });
 
-test("the 회원 tab: the president's API only, nothing kept in the browser, no way to ask to join yet", () => {
+test("the 회원 tab: the president's API only, nothing kept in the browser", () => {
 	const tab = read("src/components/admin/MembersTab.astro");
 	assert.doesNotMatch(tab, /localStorage|sessionStorage|console\.|innerHTML|document\.cookie/);
 	assert.deepEqual([...tab.matchAll(/\bfetch\(([^,]+),/g)].map((m) => m[1].trim()), ["API + path"]);
 	assert.match(tab, /const API = "\/api\/members\/admin\/";/);
-	for (const f of ["functions/api/members-admin.js", "functions/api/auth.js", "worker/index.js", "worker/members.js"]) {
-		assert.doesNotMatch(read(f), /startJoin|submitJoin|local_members/, f);
-	}
 	assert.doesNotMatch(read("src/lib/members/join.js"), /\bfetch\s*\(|console\.|process\.env/);
+});
+
+test("the members' page /my/: one way to ask to join, behind its switch; nothing kept in the browser", () => {
+	for (const f of ["functions/api/members-admin.js", "functions/api/auth.js", "worker/index.js", "worker/members.js"]) {
+		assert.doesNotMatch(read(f), /local_members|local-google/, f);
+		if (f !== "functions/api/auth.js") assert.doesNotMatch(read(f), /startJoin|submitJoin/, f);
+	}
+	assert.match(read("src/lib/members/login.js"), /memberJoinOpen = \(env\) => env\?\.MEMBER_JOIN === "on";/);
+	const page = read("src/pages/my.astro");
+	assert.doesNotMatch(page, /localStorage|sessionStorage|console\.|innerHTML|document\.cookie/);
+	assert.deepEqual([...page.matchAll(/\bfetch\(([^,]+),/g)].map((m) => m[1].trim()), ["API", "API", '"/auth/logout"']);
+	assert.match(page, /noindex analytics=\{false\}/);
+	for (const f of ["src/components/Header.astro", "src/components/Footer.astro", "src/pages/sitemap.xml.ts"]) assert.doesNotMatch(read(f), /["'`]\/my\//, `${f}: not linked yet`);
 });
 
 test("the recovery page and API: built without the local switches, its own API only, closed by default, no role opens it", () => {
@@ -356,7 +374,7 @@ test("BaseLayout keeps analytics on by default", () => {
 	assert.match(layout, /analytics = true,/);
 	assert.match(layout, /\{analytics && <script async src="https:\/\/www\.googletagmanager\.com\/gtag\/js\?id=G-ZKK1G0QSJ8"><\/script>\}/);
 	assert.equal((layout.match(/analytics=\{false\}/g) ?? []).length, 0);
-	const pages = walk(join(root, "src/pages")).filter((p) => p.endsWith(".astro") && !p.includes("apply-preview") && !p.includes("admin/recruitment") && !p.includes("admin/recovery"));
+	const pages = walk(join(root, "src/pages")).filter((p) => p.endsWith(".astro") && !p.includes("apply-preview") && !p.includes("admin/recruitment") && !p.includes("admin/recovery") && !p.endsWith("/src/pages/my.astro"));
 	for (const p of pages) assert.doesNotMatch(readFileSync(p, "utf8"), /analytics=\{false\}/, p);
 });
 

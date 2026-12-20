@@ -1,6 +1,7 @@
 // Ordinary members joining (tables in migrations-members/0010_member_players.sql). The
 // president's side is routed by functions/api/members-admin.js (the recruiting page's 회원
-// tab). The person's side (startJoin, submitJoin) has no route yet: nobody can ask to join.
+// tab), the person's side (startJoin, submitJoin) by functions/api/auth.js for the page /my/,
+// only while the MEMBER_JOIN switch is "on".
 //
 // The way in: a Google account the club doesn't know gets a ticket (startJoin), which
 // opens only the name form; the name makes a request (submitJoin). The president approves
@@ -91,6 +92,12 @@ export async function startJoin(db, { sub, email, season, now = Date.now() }) {
 		if (Number(done[1].meta.changes)) return { state: "name", ticket };
 	}
 	throw new Error("startJoin: kept changing");
+}
+
+/** The Google address a ticket was given to, for the name form of the person holding it, or null. */
+export async function ticketAddress(db, ticket, now = Date.now()) {
+	if (!is(TOKEN_RE, ticket)) return null;
+	return (await first(db, "SELECT email FROM join_tickets WHERE ticket_hash = ?1 AND expires_at > ?2", await sha256hex(ticket), iso(now)))?.email ?? null;
 }
 
 /**

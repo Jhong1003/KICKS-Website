@@ -29,6 +29,10 @@ export const LOGIN_MINUTES = 10;
 /** Ended and expired sessions are removed this long after they stopped counting. */
 export const KEEP_OLD_SESSIONS_DAYS = 30;
 export const DEFAULT_NEXT = "/staff/";
+/** The members' own page (src/pages/my.astro): signing in from there may ask to join (join.js). */
+export const MEMBER_NEXT = "/my/";
+/** Added to the state sent to Google by a sign-in from there, so it is known even when its cookie is gone. */
+export const MEMBER_STATE = ".my";
 
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
@@ -62,11 +66,16 @@ export function loginEnabled(env) {
 		&& Boolean(env.MEMBERS_DB);
 }
 
+/** The one switch for members signing in and asking to join: only the exact value "on" opens it. */
+export const memberJoinOpen = (env) => env?.MEMBER_JOIN === "on";
+
 /**
  * Where to go after signing in: a staff page on this site only (/staff or /admin and
- * below), never another site, a protocol-relative path or a dot segment.
+ * below), never another site, a protocol-relative path or a dot segment. The members'
+ * page counts only while that is switched on (`member`).
  */
-export function safeNext(next) {
+export function safeNext(next, member = false) {
+	if (member === true && next === MEMBER_NEXT) return MEMBER_NEXT;
 	if (typeof next !== "string" || next.length > 200) return DEFAULT_NEXT;
 	if (!/^\/(staff|admin)(\/[A-Za-z0-9_~\-/.]*)?$/.test(next) || next.includes("//") || /(^|\/)\.\.?(\/|$)/.test(next)) return DEFAULT_NEXT;
 	return next;
@@ -80,33 +89,34 @@ export function cookieValue(request, name) {
 	return null;
 }
 
-const cookie = (name, value, maxAge) => `${name}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`;
+export const cookie = (name, value, maxAge) => `${name}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`;
 export const clearCookie = (name) => cookie(name, "", 0);
 
 /** The redirect to Google and the cookie that remembers this attempt. */
-export async function startLogin({ origin, next, clientId }) {
+export async function startLogin({ origin, next, clientId, member = false }) {
+	const to = safeNext(next, member);
 	const state = randomToken(), nonce = randomToken(), verifier = randomToken();
 	const params = new URLSearchParams({
 		client_id: clientId,
 		redirect_uri: `${origin}/auth/callback`,
 		response_type: "code",
 		scope: "openid email",
-		state, nonce,
+		state: to === MEMBER_NEXT ? state + MEMBER_STATE : state, nonce,
 		code_challenge: await sha256b64url(verifier),
 		code_challenge_method: "S256",
 		prompt: "select_account",
 	});
-	const value = b64url(enc.encode(JSON.stringify({ s: state, n: nonce, v: verifier, r: safeNext(next) })));
+	const value = b64url(enc.encode(JSON.stringify({ s: state, n: nonce, v: verifier, r: to })));
 	return { location: `${GOOGLE_AUTH}?${params}`, setCookie: cookie(LOGIN_COOKIE, value, LOGIN_MINUTES * 60) };
 }
 
 /** The attempt remembered in the cookie, or null when it is missing or malformed. */
-export function readAttempt(raw) {
+export function readAttempt(raw, member = false) {
 	if (typeof raw !== "string" || raw.length > 1000 || !/^[A-Za-z0-9_-]+$/.test(raw)) return null;
 	try {
 		const a = JSON.parse(new TextDecoder().decode(fromB64url(raw)));
 		if (![a?.s, a?.n, a?.v].every((t) => typeof t === "string" && TOKEN_RE.test(t))) return null;
-		return { state: a.s, nonce: a.n, verifier: a.v, next: safeNext(a.r) };
+		return { state: a.s, nonce: a.n, verifier: a.v, next: safeNext(a.r, member) };
 	} catch {
 		return null;
 	}
