@@ -104,7 +104,7 @@ try {
 	assert.equal(await vp.getByText("킥오프").count(), 0, "an open week is read-only for them");
 	assert.equal(await vp.getByRole("button", { name: /골 추가/ }).count(), 0);
 	const vp1 = await open(`/admin/?league=${L}&week=1`);
-	assert.equal(await vp1.locator("#adm-fix-start").count(), 1, "a confirmed week offers 기록 고치기");
+	await vp1.locator("#adm-fix-start").waitFor(); // a confirmed week offers 기록 고치기
 	ok("a vice president fixes confirmed weeks and names, and can't enter or confirm an open week");
 
 	who = "owner@example.test";
