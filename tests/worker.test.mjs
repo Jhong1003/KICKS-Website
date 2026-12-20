@@ -44,7 +44,7 @@ test('members: no Access team or audience (Google sign-in only), semester, Turns
   // Receipts to applicants are on; the Gmail keys are secrets, never here.
   assert.equal(v.RECEIPT_MAIL, 'on');
   // Members can't sign in or ask to join yet; written out, since keep_vars keeps an old value.
-  assert.equal(v.MEMBER_JOIN, 'on');
+  assert.equal(v.MEMBER_JOIN, 'off');
   for (const k of ['TURNSTILE_SECRET', 'MEMBERS_RECOVERY_UNTIL', 'LEAGUE_DEV_EMAIL', 'FINANCE_AI_LOCAL', 'GOOGLE_CLIENT_SECRET', 'GMAIL_CLIENT_ID', 'GMAIL_CLIENT_SECRET', 'GMAIL_REFRESH_TOKEN']) assert.equal(k in v, false, k);
   assert.deepEqual(config.ratelimits, [
     { name: 'RECRUIT_SUBMIT_LIMIT', namespace_id: '2701', simple: { limit: 10, period: 60 } },
