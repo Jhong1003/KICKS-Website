@@ -454,12 +454,12 @@ keeps the original `done_at`/`done_by` and records the reapply in the audit log)
   (`MEMBERS_TARGET`). Tests: `node --test tests/members-authz.test.mjs` (made-up
   people only).
 
-### Ordinary members joining (My KICKS, steps 1–3)
+### Ordinary members joining (My KICKS, steps 1–4)
 
 Own Google account → name → waiting → the president approves; before approval there is no
 member, link or session. Both sides are built, but **the switch is off**, so nobody can ask
 to join: `MEMBER_JOIN` in wrangler.jsonc, only `"on"` opens it (write `"off"` to close it;
-`keep_vars` would keep a removed value). It goes on after step 4 (a member's own record).
+`keep_vars` would keep a removed value). It goes on after a try with a real Google account, by the owner's decision.
 
 - The person's page: [/my/](src/pages/my.astro) (one address for the QR and the link; noindex,
   no analytics, not linked). Every state is in the HTML, hidden; `GET /api/auth/join` names the
@@ -476,6 +476,12 @@ to join: `MEMBER_JOIN` in wrangler.jsonc, only `"on"` opens it (write `"off"` to
   in that browser is refused (`changed`), never filed under the other account. Someone unknown
   gets the same answers whoever is registered. A failure after Google's answer, a staff sign-in
   and a sign-out all clear what the last person left in the browser.
+- A member's own record: `GET /api/my/record` ([functions/api/my.js](functions/api/my.js)), behind the
+  same switch. The session's member → their live player link → that player's leagues from the
+  generated player_profiles.json (approved weeks only) and their own line in this semester's dues
+  (paid / unpaid / waived / none / checking when there are two lines). Any parameter = 400; never an
+  internal id, a note or another line. No screen shows it yet: /my/ still says "soon".
+  Tests: `node --test tests/members-record.test.mjs`.
 - Own rate limit `JOIN_LIMIT` (150 a minute per address, about 3 a person): a meeting may share
   one Wi-Fi address. The staff's `LOGIN_LIMIT` isn't touched by it.
 - Try it: `node d1/recruit_dev.mjs`, then `http://127.0.0.1:8798/my/` (a made-up Google account

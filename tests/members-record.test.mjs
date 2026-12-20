@@ -1,0 +1,248 @@
+// A signed-in member's own record (functions/api/my.js) against SQLite with every
+// migrations-members and migrations-finance file. The session comes from the real sign-in,
+// name form and approval; only Google is a stand-in. Made-up people, records and money.
+// Run: node --test tests/members-record.test.mjs
+import test from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { readdirSync, readFileSync } from "node:fs";
+import worker from "../worker/index.js";
+import { handleAuth } from "../functions/api/auth.js";
+import { handleMy, isMyPath } from "../functions/api/my.js";
+import { approveRequest, unlinkPlayer, setTerms, endSignIns } from "../src/lib/members/join.js";
+import { createMember, grantRole } from "../src/lib/members/writes.js";
+
+const S = "SP27", HOST = "https://kicksuiuc.com", AT = "2026-12-16T12:00:00Z", PATH = "/api/my/record";
+const H = "M_H000000000000000";
+const PLAYERS = [{ playerId: "P901", name: "김시험", status: "active" }, { playerId: "P902", name: "이가상", status: "active" }, { playerId: "P903", name: "박연습", status: "new" }];
+const section = (league, goals) => ({ league, current_team_id: "T1", team_history: [], season_totals: { goals, assists: 1, attacking_points: goals + 1, weeks_attended: 1, weeks_played: 2 },
+	weekly_stats: [{ week: 1, team_id: "T2", games: 6, goals, assists: 1, own_goals: 1 }, { week: 2, team_id: "T1", games: 0, goals: 0, assists: 0, own_goals: 0 }], play_style_tag: "Engine", badges: ["squad_member"] });
+const PROFILES = [
+	{ id: "aaaa1111", player_id: "P901", name: "김시험", status: "active", leagues: [section("ZZ99-L2", 3), section("ZZ99-L1", 1)] },
+	{ id: "bbbb2222", player_id: "P902", name: "이가상", status: "active", leagues: [section("ZZ99-L2", 7)] },
+];
+const LEAGUES = ["ZZ99-L1", "ZZ99-L2"].map((id) => ({ id, teams: [{ team_id: "T1", name: `${id} 하나`, color: "#111111" }, { team_id: "T2", name: `${id} 둘`, color: "#222222" }] }));
+let n = 0;
+const wid = () => `t${++n}`;
+
+function wrap(raw) {
+	const statement = (sql, args = []) => ({
+		bind: (...next) => statement(sql, next),
+		async first() { return raw.prepare(sql).get(...args) ?? null; },
+		async all() { return { results: raw.prepare(sql).all(...args) }; },
+		async run() { return { meta: { changes: Number(raw.prepare(sql).run(...args).changes) } }; },
+		now() { return /^\s*(SELECT|WITH)\b/i.test(sql) ? { results: raw.prepare(sql).all(...args), meta: { changes: 0 } } : { results: [], meta: { changes: Number(raw.prepare(sql).run(...args).changes) } }; },
+	});
+	const db = {
+		raw, prepare: (sql) => statement(sql),
+		async batch(list) {
+			raw.exec("BEGIN");
+			try { const out = list.map((s) => s.now()); raw.exec("COMMIT"); return out; } catch (e) { raw.exec("ROLLBACK"); throw e; }
+		},
+	};
+	db.run = (pairs) => db.batch(pairs.map(([sql, p]) => db.prepare(sql).bind(...p)));
+	return db;
+}
+
+function database(folder) {
+	const dir = new URL(`../${folder}/`, import.meta.url), raw = new DatabaseSync(":memory:");
+	raw.exec("PRAGMA foreign_keys = ON");
+	for (const f of readdirSync(dir).filter((x) => x.endsWith(".sql")).sort()) raw.exec(readFileSync(new URL(f, dir), "utf8"));
+	return wrap(raw);
+}
+const ctx = () => ({ actor: { memberId: H }, actorEmail: "h@example.test", season: S, players: PLAYERS, now: Date.now() });
+async function setup() {
+	const db = database("migrations-members"), money = database("migrations-finance");
+	await db.run(createMember({ memberId: H, displayName: "Test h", email: "h@example.test", season: S, by: "setup", at: AT, writeId: wid() }));
+	await db.run(grantRole({ memberId: H, season: S, role: "H", by: "setup", at: AT, writeId: wid() }));
+	const always = { limit: async () => ({ success: true }) };
+	const env = { MEMBERS_DB: db, FINANCE_DB: money, GOOGLE_CLIENT_ID: "1234567890-abcdefghijklmnop.apps.googleusercontent.com", GOOGLE_CLIENT_SECRET: "test-secret-value",
+		KICKS_CURRENT_SEASON: S, LOGIN_LIMIT: always, JOIN_LIMIT: always, MEMBER_JOIN: "on" };
+	return { db, money, env };
+}
+/** A browser with its own cookies: signs in from /my/ and asks for the record. */
+function browser(env) {
+	const jar = new Map();
+	const cookies = () => [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
+	const auth = async (path, init = {}, deps = {}) => {
+		const res = await handleAuth(new Request(`${HOST}${path}`, { ...init, headers: { Cookie: cookies(), ...init.headers } }), env, deps);
+		for (const c of res.headers.getSetCookie()) {
+			const [, k, v] = /^([^=]+)=([^;]*)/.exec(c);
+			if (/Max-Age=0$/.test(c)) jar.delete(k); else jar.set(k, v);
+		}
+		return res;
+	};
+	return {
+		async signIn(k, email = `${k}@gmail.com`, hd) {
+			const to = new URL((await auth("/auth/login?next=/my/")).headers.get("Location"));
+			await auth(`/auth/callback?${new URLSearchParams({ code: "c", state: to.searchParams.get("state") })}`, {},
+				{ fetch: async () => Response.json({ id_token: "t" }), verifyIdToken: async () => ({ email_verified: true, nonce: to.searchParams.get("nonce"), sub: `sub-${k}`, email, hd }) });
+		},
+		async ask(name) {
+			const { form } = await (await auth("/api/auth/join")).json();
+			const res = await auth("/api/auth/join", { method: "POST", body: JSON.stringify({ name, form }), headers: { Origin: HOST, "X-Kicks-Auth": "1", "Content-Type": "application/json" } });
+			assert.equal(res.status, 200);
+		},
+		async record({ path = PATH, method = "GET", headers = {}, e = env, deps = {} } = {}) {
+			const res = await handleMy(new Request(`${HOST}${path}`, { method, headers: { Cookie: cookies(), ...headers } }), e, { profiles: PROFILES, leagues: LEAGUES, ...deps });
+			assert.equal(res.headers.get("Cache-Control"), "private, no-store");
+			assert.equal(res.headers.get("Access-Control-Allow-Origin"), null);
+			return [res.status, await res.json()];
+		},
+	};
+}
+/** Signed in, asked, approved, signed in again: a member, linked to `playerId` or not. */
+async function member({ db, env }, k, name, playerId) {
+	const b = browser(env);
+	await b.signIn(k);
+	await b.ask(name);
+	const r = await approveRequest(db, { requestId: db.raw.prepare("SELECT request_id FROM join_requests WHERE sub = ?").get(`sub-${k}`).request_id, playerId }, ctx());
+	assert.equal(r.status, "approved");
+	await b.signIn(k);
+	b.memberId = r.memberId;
+	return b;
+}
+function book(money, id = S) {
+	money.raw.prepare("INSERT INTO books (book_id, default_dues_cents, created_at, created_by) VALUES (?, 5000, ?, 'x')").run(id, AT);
+	return Number(money.raw.prepare("INSERT INTO money_accounts (book_id, name, opening_cents, opening_on, sort_order) VALUES (?, 'Main', 0, '2027-01-01', 0)").run(id).lastInsertRowid);
+}
+const line = (money, name, player, { id = S, cents = 5000, waived = 0 } = {}) =>
+	Number(money.raw.prepare("INSERT INTO dues_members (book_id, name, player_id, cents, waived, sort_order) VALUES (?, ?, ?, ?, ?, 0)").run(id, name, player, cents, waived).lastInsertRowid);
+const pay = (money, account, dues, { id = S, cents = 5000, on = "2027-01-25" } = {}) =>
+	Number(money.raw.prepare(`INSERT INTO entries (book_id, client_id, account_id, source, occurred_on, category, cents, dues_member_id, note, recorded_at, recorded_by)
+		VALUES (?, ?, ?, 'dues', ?, 'dues', ?, ?, 'SECRET-NOTE', ?, 'treasurer@example.test')`).run(id, wid(), account, on, cents, dues, AT).lastInsertRowid);
+
+test("a member sees their own leagues and dues, and nothing of anyone else", async () => {
+	const all = await setup(), { money } = all;
+	const account = book(money);
+	pay(money, account, line(money, "김시험", "P901"));
+	line(money, "이가상", "P902", { cents: 4321 });
+	const a = await member(all, "a", "김시험", "P901"), b = await member(all, "b", "이가상", "P902");
+	const [status, mine] = await a.record();
+	assert.equal(status, 200);
+	assert.deepEqual(Object.keys(mine).sort(), ["dues", "leagues", "name", "ok", "player", "season"]);
+	assert.deepEqual([mine.season, mine.name, mine.player], [S, "김시험", { id: "aaaa1111", name: "김시험" }]);
+	assert.deepEqual(mine.leagues.map((l) => [l.league, l.totals.goals, l.team.name]), [["ZZ99-L2", 3, "ZZ99-L2 하나"], ["ZZ99-L1", 1, "ZZ99-L1 하나"]], "each league apart, its own team names");
+	assert.deepEqual(mine.leagues[0], { league: "ZZ99-L2", team: { name: "ZZ99-L2 하나", color: "#111111" }, totals: { goals: 3, assists: 1, weeksAttended: 1, weeksPlayed: 2 },
+		weeks: [{ week: 1, team: "ZZ99-L2 둘", games: 6, goals: 3, assists: 1, ownGoals: 1 }, { week: 2, team: "ZZ99-L2 하나", games: 0, goals: 0, assists: 0, ownGoals: 0 }], badges: ["squad_member"] });
+	assert.deepEqual(mine.dues, { status: "paid", cents: 5000, paidOn: "2027-01-25" });
+	assert.doesNotMatch(JSON.stringify(mine), /이가상|P90|M_|SECRET|@|4321|bbbb2222/, "no one else, no internal id, no note, no address");
+	const [, other] = await b.record();
+	assert.equal(other.player.name, "이가상");
+	assert.deepEqual(other.dues, { status: "unpaid", cents: 4321 });
+});
+
+test("nothing in the request chooses whose record it is", async () => {
+	const all = await setup(), a = await member(all, "a", "김시험", "P901"), b = await member(all, "b", "이가상", "P902");
+	for (const q of [`?memberId=${b.memberId}`, "?player=P902", "?season=FA26", "?x"]) assert.deepEqual(await a.record({ path: PATH + q }), [400, { ok: false, code: "bad_request" }], q);
+	for (const p of ["/api/my", "/api/my/", "/api/my/record/", "/api/my/record/P902", `/api/my/${b.memberId}`]) assert.equal((await a.record({ path: p }))[0], 404, p);
+	const [, same] = await a.record({ headers: { "X-Member-Id": b.memberId, "X-Player": "P902" } });
+	assert.equal(same.player.name, "김시험");
+	for (const method of ["POST", "PUT", "DELETE"]) assert.equal((await a.record({ method }))[0], 405);
+	for (const site of ["cross-site", "same-site", "none"]) assert.equal((await a.record({ headers: { "Sec-Fetch-Site": site } }))[0], 403, site);
+});
+
+test("who gets nothing: signed out, waiting, not this semester, cut off, switched off, another host", async () => {
+	const all = await setup(), { db, env } = all;
+	const out = [401, { ok: false, code: "signed_out" }];
+	assert.deepEqual(await browser(env).record(), out);
+	const waiting = browser(env);
+	await waiting.signIn("w");
+	assert.deepEqual(await waiting.record(), out, "the name form's ticket opens nothing");
+	await waiting.ask("박연습");
+	assert.deepEqual(await waiting.record(), out, "nor does a request still waiting");
+	const a = await member(all, "a", "김시험", "P901");
+	for (const v of ["off", "", undefined, "ON", true]) assert.equal((await a.record({ e: { ...env, MEMBER_JOIN: v } }))[0], 404, String(v));
+	assert.equal((await a.record({ e: { ...env, GOOGLE_CLIENT_SECRET: "" } }))[0], 404);
+	assert.equal((await a.record({ deps: { hosts: ["members-test.kicksuiuc.com"] } }))[0], 404);
+	assert.equal((await a.record({ e: { ...env, KICKS_CURRENT_SEASON: undefined } }))[0], 503);
+	assert.deepEqual(await a.record({ e: { ...env, KICKS_CURRENT_SEASON: "FA27" } }), [403, { ok: false, code: "season_pending" }]);
+	const rev = db.raw.prepare("SELECT write_id FROM member_terms WHERE member_id = ?").get(a.memberId).write_id;
+	assert.equal((await setTerms(db, { season: S, items: [{ memberId: a.memberId, rev, to: "inactive" }] }, ctx()))[0].status, "saved");
+	assert.equal((await a.record())[0], 403);
+	const b = await member(all, "b", "이가상", "P902");
+	assert.equal((await b.record())[0], 200);
+	assert.equal((await endSignIns(db, { memberId: b.memberId }, ctx())).status, "ended");
+	assert.deepEqual(await b.record(), out, "signed out by the president");
+	await b.signIn("b");
+	db.raw.prepare("UPDATE member_emails SET removed_at = ?, removed_by = 'setup' WHERE member_id = ?").run(AT, b.memberId);
+	assert.deepEqual(await b.record(), out);
+});
+
+test("the link decides: none, taken back, moved to someone else, a player without a page yet", async () => {
+	const all = await setup(), { db, money } = all;
+	book(money);
+	line(money, "김시험", "P901");
+	line(money, "박연습", "P903", { waived: 1 });
+	const none = await member(all, "m", "매니저", null);
+	assert.deepEqual((await none.record())[1], { ok: true, season: S, name: "매니저", player: null, leagues: [], dues: null });
+	const a = await member(all, "a", "김시험", "P901");
+	assert.equal((await a.record())[1].dues.status, "unpaid");
+	const { link_id: linkId } = db.raw.prepare("SELECT link_id FROM member_players WHERE member_id = ?").get(a.memberId);
+	assert.equal((await unlinkPlayer(db, { linkId, memberId: a.memberId }, ctx())).status, "unlinked");
+	assert.deepEqual((await a.record())[1].player, null, "taken back: gone at the next request");
+	assert.equal((await a.record())[1].dues, null);
+	const c = await member(all, "c", "김시험", "P901");
+	assert.equal((await c.record())[1].player.name, "김시험");
+	assert.equal((await a.record())[1].player, null);
+	const fresh = await member(all, "f", "박연습", "P903");
+	assert.deepEqual((await fresh.record())[1], { ok: true, season: S, name: "박연습", player: { id: null, name: null }, leagues: [], dues: { status: "waived" } });
+	// Staff signed in from the members' page: the same rules.
+	const h = browser(all.env);
+	await h.signIn("h", "h@example.test", "example.test");
+	assert.equal((await h.record())[1].player, null);
+});
+
+test("dues: this semester's book only, a voided payment doesn't count, two lines are never guessed", async () => {
+	const all = await setup(), { money, env } = all, a = await member(all, "a", "김시험", "P901");
+	const dues = async () => (await a.record())[1].dues;
+	assert.deepEqual(await dues(), { status: "none" }, "no book yet");
+	pay(money, book(money, "FA26"), line(money, "김시험", "P901", { id: "FA26" }), { id: "FA26" });
+	assert.deepEqual(await dues(), { status: "none" }, "another semester's payment isn't shown");
+	const account = book(money);
+	assert.deepEqual(await dues(), { status: "none" }, "no line for them");
+	const mine = line(money, "김시험", "P901", { cents: 4500 });
+	assert.deepEqual(await dues(), { status: "unpaid", cents: 4500 });
+	const entry = pay(money, account, mine, { cents: 4500, on: "2027-02-01" });
+	assert.deepEqual(await dues(), { status: "paid", cents: 4500, paidOn: "2027-02-01" });
+	money.raw.prepare("UPDATE entries SET voided_at = ?, voided_by = 'x', void_reason = 'x' WHERE entry_id = ?").run(AT, entry);
+	assert.deepEqual(await dues(), { status: "unpaid", cents: 4500 });
+	money.raw.prepare("UPDATE dues_members SET waived = 1 WHERE member_id = ?").run(mine);
+	assert.deepEqual(await dues(), { status: "waived" });
+	line(money, "김 시험", "P901");
+	assert.deepEqual(await dues(), { status: "checking" });
+	// The books unreachable: the season record is still there. The members database: nothing is.
+	const broken = { prepare() { throw new Error("down"); } };
+	for (const FINANCE_DB of [broken, undefined]) {
+		const [status, body] = await a.record({ e: { ...env, FINANCE_DB } });
+		assert.deepEqual([status, body.dues, body.leagues.length], [200, { status: "unavailable" }, 2]);
+	}
+	assert.deepEqual(await a.record({ e: { ...env, MEMBERS_DB: broken } }), [503, { ok: false, code: "unavailable" }]);
+});
+
+test("reading writes nothing to the books, and the real data files fit", async () => {
+	const all = await setup(), { money, db, env } = all;
+	book(money);
+	line(money, "김시험", "P901");
+	const a = await member(all, "a", "김시험", "P901");
+	const dump = (d) => JSON.stringify(d.raw.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all().map(({ name }) => d.raw.prepare(`SELECT * FROM "${name}"`).all()));
+	const before = [dump(money), dump(db)];
+	await a.record();
+	assert.deepEqual([dump(money), dump(db)], before);
+	const read = (f) => JSON.parse(readFileSync(new URL(`../src/data/${f}`, import.meta.url), "utf8"));
+	const real = read("player_profiles.json").find((p) => p.leagues.length);
+	if (!real) return;
+	const [status, body] = await a.record({ deps: { profiles: [{ ...real, player_id: "P901" }], leagues: read("leagues.json") } });
+	assert.equal(status, 200);
+	assert.equal(body.leagues.length, real.leagues.length);
+	for (const l of body.leagues) assert.ok(l.team?.name && Number.isInteger(l.totals.goals) && l.weeks.every((w) => w.team));
+	assert.equal(env.MEMBER_JOIN, "on");
+});
+
+test("routed on the live Worker, before the static files; switched off it is not there", async () => {
+	for (const p of [PATH, "/api/my", "/api/my/x"]) assert.ok(isMyPath(p));
+	for (const p of ["/my/", "/api/myx", "/api/mystery"]) assert.equal(isMyPath(p), false);
+	const res = await worker.fetch(new Request(HOST + PATH), { MEMBER_JOIN: "off", ASSETS: { fetch() { throw Error("not the static files"); } } });
+	assert.equal(res.status, 404);
+	assert.doesNotMatch(readFileSync(new URL("../functions/api/my.js", import.meta.url), "utf8"), /console\.|\bfetch\(|INSERT|UPDATE|DELETE/);
+});

@@ -8,6 +8,7 @@ import { onRequest as league } from '../functions/api/league.js';
 import { onRequest as finance } from '../functions/api/finance.js';
 import { handleMembers, isMembersPath } from './members.js';
 import { handleAuth, isAuthPath } from '../functions/api/auth.js';
+import { handleMy, isMyPath } from '../functions/api/my.js';
 
 export default {
   fetch(request, env, ctx) {
@@ -35,6 +36,9 @@ export default {
     }
     if (isAuthPath(pathname)) {
       return handleAuth(request, env);
+    }
+    if (isMyPath(pathname)) {
+      return handleMy(request, env);
     }
     if (isMembersPath(pathname)) {
       return handleMembers(request, env, ctx);
