@@ -125,6 +125,9 @@ const matchMinutes = {
 	const writeHeld = (h) => { try { localStorage.setItem(HKEY, JSON.stringify(h)); } catch {} };
 	let flushing = false;
 	let inflight = null; // id of the write on its way to the server right now
+	// Only someone who may enter a week sends the queue. An editor (부회장) signed in on a
+	// phone that still holds a manager's unsent records leaves them as they are.
+	const canEnter = () => me?.role === "owner" || me?.role === "manager";
 
 	// Attendance and match status carry `from` (what this phone saw before the change),
 	// so the server can refuse a change made on top of an older value.
@@ -136,7 +139,8 @@ const matchMinutes = {
 	// { version, requestId, items } or null; items look like the queue's.
 	let fix = null;
 	/** Changes shown on top of the saved week: the fix in progress, else what is still unsent. */
-	const pendingWrites = () => (fix ? fix.items : readQueue());
+	// An editor's screen leaves out a manager's unsent records (shown only as a notice).
+	const pendingWrites = () => (fix ? fix.items : canEnter() ? readQueue() : []);
 
 	function enqueue(item) {
 		// A goal deleted or corrected: its time change still on the − / + timer is over.
@@ -171,14 +175,14 @@ const matchMinutes = {
 
 	const REFUSED = {
 		conflict: "같은 골이 다른 내용으로 이미 저장돼 있어서, 먼저 저장된 쪽을 남겼어요.",
-		week_closed: "이미 확정된 주차라 저장하지 않았어요. 회장이나 경기운영팀장에게 말해 주세요.",
+		week_closed: "이미 확정된 주차라 저장하지 않았어요. 회장, 부회장이나 경기운영팀장에게 말해 주세요.",
 		not_found: "서버에 없는 골이라 처리하지 못했어요.",
 		old_gone: "고치려던 골이 이미 지워져 있어서, 고친 골을 넣지 않았어요.",
 		changed_elsewhere: "다른 폰에서 먼저 바꿔서 넣지 않았어요. 지금 값을 확인해 주세요.",
 	};
 
 	async function flush() {
-		if (flushing) return;
+		if (flushing || !canEnter()) return;
 		flushing = true;
 		let changed = false;
 		try {
@@ -192,6 +196,8 @@ const matchMinutes = {
 				// Signed out (or the sign-in page came back instead of an answer): keep it and stop.
 				if (r.status === 401 || (!r.answered && r.status < 500)) { showError("로그인이 풀렸어요. 페이지를 새로고침해 주세요. 보내지 못한 기록은 이 폰에 그대로 있어요."); break; }
 				if (!r.answered) break; // server trouble: try again later
+				// No right to enter (rights changed since the page opened): keep it for someone who has.
+				if (r.status === 403 && r.data.error === "no_entry") break;
 				// The server answered: off the queue. A refusal is kept to look at, with the reason.
 				writeQueue(readQueue().filter((x) => x.id !== item.id));
 				changed = true;
@@ -248,8 +254,9 @@ const matchMinutes = {
 			if (e.message === "sign_in") offerGoogle($("adm-error"), "/admin/");
 			return;
 		}
-		$("adm-me").textContent = `운영진 전용 · ${me.name || me.email} (${me.role === "owner" ? "회장" : "매니저"})`;
-		$("adm-tab-approve").hidden = $("adm-tab-names").hidden = me.role !== "owner";
+		$("adm-me").textContent = `운영진 전용 · ${me.name || me.email} (${me.role === "owner" ? "회장" : me.role === "editor" ? "부회장" : "매니저"})`;
+		$("adm-tab-approve").hidden = me.role !== "owner";
+		$("adm-tab-names").hidden = !me.canCorrect;
 
 		const { weeks } = await get("weeks");
 		if (!weeks.length) { showError("아직 열린 주차가 없어요."); return; }
@@ -336,39 +343,45 @@ const matchMinutes = {
 	function render() {
 		if (!W) return;
 		const closed = W.approved && !fix;
+		// An editor (부회장) only fixes confirmed weeks: an open week is shown read-only.
+		const viewOnly = closed || (!W.approved && me.role === "editor");
 		const q = readQueue();
 		fill($("adm-pill"), fix ? el("span", { class: "adm-pill is-fixing" }, "고치는 중 · 저장 전") : closed
 			? el("span", { class: "adm-pill is-done" }, "확정됨 · 사이트에 공개")
 			: el("span", { class: "adm-pill" }, "입력 중 · 공개 전"));
 		fill($("adm-state"),
 			closed && tab !== "names" ? closedNote() : null,
+			viewOnly && !closed && tab !== "names" ? el("p", { class: "adm-note" }, "아직 확정 전인 주차예요. 입력은 매니저가, 확정은 회장·경기운영팀장이 해요. 확정된 뒤에 고칠 수 있어요.") : null,
 			fix ? el("p", { class: "adm-note is-info" }, "틀린 곳을 고친 다음 아래에서 한꺼번에 저장해요. 저장하기 전에는 아무것도 바뀌지 않아요.") : null,
 		);
 		$("adm-league").disabled = $("adm-week").disabled = !!fix;
 		renderFixBar();
 		const box = $("adm-queue");
-		const stale = q.filter((x) => Date.now() - (x.at ?? 0) > STALE_MS);
+		const unsent = readQueue();
+		const stale = unsent.filter((x) => Date.now() - (x.at ?? 0) > STALE_MS);
 		const held = readHeld();
 		box.hidden = !stale.length && !held.length;
 		fill(box,
-			stale.length ? el("p", {}, `이 폰에 보내지 못한 기록 ${q.length}개 · 연결되면 자동으로 보내요`) : null,
+			stale.length ? el("p", {}, canEnter() ? `이 폰에 보내지 못한 기록 ${unsent.length}개 · 연결되면 자동으로 보내요`
+				: `이 폰에 매니저가 보내지 못한 기록 ${unsent.length}개 · 그 사람이 이 폰에서 다시 로그인하면 보내져요`) : null,
 			held.length ? el("p", { class: "is-warn" }, `저장되지 않은 기록 ${held.length}개 · 확인해 주세요`) : null,
 			held.length ? el("ul", { class: "adm-held" }, held.map((h) => el("li", {},
 				el("span", {}, el("b", {}, h.label), ` — ${h.why}`),
 				el("button", { type: "button", class: "adm-link", onclick: () => { writeHeld(readHeld().filter((x) => x.id !== h.id)); render(); } }, "확인"),
 			))) : null,
 		);
-		renderMatches(closed);
-		renderAttendance(closed);
-		if (me.role === "owner") { renderApprove(W.approved); renderNames(); }
+		renderMatches(viewOnly);
+		renderAttendance(viewOnly);
+		if (me.role === "owner") renderApprove(W.approved);
+		if (me.canCorrect) renderNames();
 		for (const b of document.querySelectorAll(".adm-tabs [role=tab]")) b.setAttribute("aria-selected", String(b.dataset.tab === tab));
 		for (const p of document.querySelectorAll("[data-pane]")) p.hidden = p.dataset.pane !== tab;
 	}
 
-	// ---------- fixing a confirmed week (회장, 경기운영팀장) ----------
+	// ---------- fixing a confirmed week (회장, 경기운영팀장, 부회장) ----------
 
 	function closedNote() {
-		if (me.role !== "owner") return el("p", { class: "adm-note" }, "확정된 주차예요. 틀린 게 있으면 회장이나 경기운영팀장에게 말해 주세요.");
+		if (!me.canCorrect) return el("p", { class: "adm-note" }, "확정된 주차예요. 틀린 게 있으면 회장, 부회장이나 경기운영팀장에게 말해 주세요.");
 		if (!W.byGoal) return el("p", { class: "adm-note" }, "확정된 주차예요. 골을 하나씩 적지 않고 합계로만 적은 주차라 여기서는 고칠 수 없어요.");
 		return el("div", { class: "adm-closed" },
 			el("p", { class: "adm-note" }, "확정돼서 사이트에 나온 기록이에요."),
@@ -377,7 +390,7 @@ const matchMinutes = {
 
 	function startFix() {
 		flushNudges();
-		if (readQueue().length) return showError("이 폰에 아직 보내지 못한 기록이 있어요. 다 보낸 다음 고쳐 주세요.");
+		if (canEnter() && readQueue().length) return showError("이 폰에 아직 보내지 못한 기록이 있어요. 다 보낸 다음 고쳐 주세요.");
 		$("adm-error").hidden = true;
 		fix = { version: W.draftVersion, requestId: newId(), items: [] };
 		if (tab === "approve") tab = "matches";
@@ -897,7 +910,7 @@ const matchMinutes = {
 
 	function renderAttendance(closed) {
 		const rows = attendanceRows();
-		const out = [el("p", { class: "adm-att-hint" }, closed ? "확정된 주차예요." : "이름을 누르면 출석 ↔ 불참이 바뀌어요. 보통은 전원 출석을 누르고, 안 온 사람만 누르면 돼요.")];
+		const out = [el("p", { class: "adm-att-hint" }, closed ? (W.approved ? "확정된 주차예요." : "확정 전이라 볼 수만 있어요.") : "이름을 누르면 출석 ↔ 불참이 바뀌어요. 보통은 전원 출석을 누르고, 안 온 사람만 누르면 돼요.")];
 		for (const t of W.teams) {
 			const list = rows.filter((r) => r.team_id === t.team_id);
 			const n = (f) => list.filter(f).length;

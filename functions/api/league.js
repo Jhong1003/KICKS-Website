@@ -15,8 +15,11 @@
 // Own sign-in (Google session, src/lib/members/login.js) is taken first. Then the
 // rights come from the kicks-members rows for the club's current semester, not from
 // `accounts`: H (회장) or MD (경기운영팀장) = owner (enter, fix and 확정), MM (Match
-// 매니저) = manager (enter and fix), anyone else nothing. The session's address is
-// what change_log records as `by`. A failed session lookup is 503, never Access.
+// 매니저) = manager (enter and fix), V (부회장) = editor (fixes a confirmed week and
+// players' names only: no entry in an open week, no 확정), anyone else nothing.
+// `canCorrect` (owner, or V with any role) opens correct / players / player-name.
+// The session's address is what change_log records as `by`. A failed session lookup
+// is 503, never Access.
 //
 //   GET  /api/league/public                      -> the approved records the site is built from (no sign-in)
 //   GET  /api/league/me                          -> { email, role }
@@ -30,9 +33,10 @@
 // write only on such an answer.
 //   POST /api/league/approve      { league, week, seenVersion }            (owner only)
 //   POST /api/league/correct      { league, week, seenVersion, requestId, reason, goals, voids, attendance, matches }
-//                                 (owner only: a confirmed week, everything together; src/lib/league-corrections.js)
-//   GET  /api/league/players      -> every player's id, name and status     (owner only)
-//   POST /api/league/player-name  { playerId, from, name }                  (owner only)
+//                                 (canCorrect: a confirmed week, everything together; src/lib/league-corrections.js)
+//   GET  /api/league/players      -> every player's id, name and status     (canCorrect)
+//   POST /api/league/player-name  { playerId, from, name }                  (canCorrect)
+// goal, goal/void, goal/replace, attendance and match-status: owner or manager only.
 // POSTs also need same-origin + X-Kicks-League: 1.
 import { staffSignIn, rows } from "../../src/lib/members/login.js";
 import { loadActorById } from "../../src/lib/members/authz.js";
@@ -120,22 +124,24 @@ export async function signedIn(request, env) {
 	const row = await env.LEAGUE_DB.prepare(
 		"SELECT role, name FROM accounts WHERE lower(account_id) = ?1 AND disabled_at IS NULL",
 	).bind(email).first();
-	return row ? { email, role: row.role, name: row.name } : null;
+	return row ? { email, role: row.role, name: row.name, canCorrect: row.role === "owner" } : null;
 }
 
 /**
  * League rights for a Google session's member, from the kicks-members rows of the
- * server's current semester: H or MD → owner, MM → manager, anyone else null.
+ * server's current semester: H or MD → owner, MM → manager, V → editor, anyone else
+ * null. canCorrect: owner, or V (a V who is also MM stays a manager for entry).
  */
 async function sessionAccount(env, who) {
 	const season = env.KICKS_CURRENT_SEASON;
 	if (!/^(SP|FA)\d\d$/.test(season ?? "")) return null;
 	const actor = await loadActorById(rows(env.MEMBERS_DB), who.memberId, season);
 	if (!actor?.active) return null;
-	const role = actor.roles.has("H") || actor.roles.has("MD") ? "owner" : actor.roles.has("MM") ? "manager" : null;
+	const has = (r) => actor.roles.has(r);
+	const role = has("H") || has("MD") ? "owner" : has("MM") ? "manager" : has("V") ? "editor" : null;
 	if (!role) return null;
 	const m = await env.MEMBERS_DB.prepare("SELECT display_name FROM members WHERE member_id = ?1").bind(who.memberId).first();
-	const account = { email: who.email, role, name: m?.display_name ?? "" };
+	const account = { email: who.email, role, name: m?.display_name ?? "", canCorrect: role === "owner" || has("V") };
 	Object.defineProperty(account, "viaSession", { value: true });
 	return account;
 }
@@ -333,7 +339,7 @@ export async function onRequest({ request, env }) {
 			return data ? respond(data) : respond({ error: "no_week" }, 404);
 		}
 		if (route === "players") {
-			if (me.role !== "owner") return respond({ error: "owner_only" }, 403);
+			if (!me.canCorrect) return respond({ error: "owner_only" }, 403);
 			return respond({ players: (await env.LEAGUE_DB.prepare("SELECT player_id, name, status FROM players ORDER BY name").all()).results });
 		}
 		return respond({ error: "not_found" }, 404);
@@ -344,6 +350,10 @@ export async function onRequest({ request, env }) {
 	const site = request.headers.get("Sec-Fetch-Site");
 	if (request.headers.get("Origin") !== url.origin || request.headers.get("X-Kicks-League") !== "1" || (site && site !== "same-origin")) {
 		return respond({ error: "origin" }, 403);
+	}
+	// An editor (부회장) only fixes confirmed weeks and names: nothing in an open week.
+	if (me.role !== "owner" && me.role !== "manager" && route !== "correct" && route !== "player-name") {
+		return respond({ error: "no_entry" }, 403);
 	}
 	const text = await request.text();
 	if (text.length > (route === "correct" ? MAX_CORRECTION : MAX_BODY)) return respond({ error: "body" }, 413);
@@ -464,7 +474,7 @@ export async function onRequest({ request, env }) {
 	}
 
 	if (route === "correct") {
-		if (me.role !== "owner") return respond({ error: "owner_only" }, 403);
+		if (!me.canCorrect) return respond({ error: "owner_only" }, 403);
 		const c = readCorrection(body);
 		if (!c) return respond({ error: "bad_correction" }, 400);
 		const now = await readWeek(db, c.league, c.week);
@@ -498,7 +508,7 @@ export async function onRequest({ request, env }) {
 	}
 
 	if (route === "player-name") {
-		if (me.role !== "owner") return respond({ error: "owner_only" }, 403);
+		if (!me.canCorrect) return respond({ error: "owner_only" }, 403);
 		const n = { ...base, playerId: body.playerId, from: body.from, name: cleanName(body.name) };
 		if (!ID.test(n.playerId ?? "") || typeof n.from !== "string" || !n.name) return respond({ error: "bad_name" }, 400);
 		await write(renamePlayer(n));

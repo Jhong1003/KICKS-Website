@@ -71,7 +71,7 @@ test("only signed-in, enabled accounts get in", async () => {
 	assert.equal((await client(env, undefined)("me")).status, 401);
 	assert.equal((await client(env, "stranger@x.com")("me")).status, 401);
 	assert.equal((await client(env, "gone@x.com")("me")).status, 401, "disabled account");
-	assert.deepEqual((await client(env, "manager@x.com")("me")).data, { email: "manager@x.com", role: "manager", name: "Manager" });
+	assert.deepEqual((await client(env, "manager@x.com")("me")).data, { email: "manager@x.com", role: "manager", name: "Manager", canCorrect: false });
 });
 
 test("the dev stand-in email only works from localhost", async () => {

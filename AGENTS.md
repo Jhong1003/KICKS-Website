@@ -200,7 +200,7 @@ write "every match completed": ask that none is still `scheduled`.
   comes from attendance.
 - **Corrections** ([src/lib/league-corrections.js](src/lib/league-corrections.js), tests
   `tests/league-corrections.test.mjs` and, on the page, `tests/league-corrections.browser.mjs`),
-  by whoever may confirm a week (회장, 경기운영팀장). *A confirmed week*: 기록 고치기 collects
+  by 회장, 경기운영팀장 and 부회장 (`canCorrect`; 확정 stays 회장·경기운영팀장). *A confirmed week*: 기록 고치기 collects
   goal, attendance and played/cancelled changes on the page, and `POST correct` applies them in
   one batch or not at all, at the `draft_version` the page showed (409 `stale`; the same
   `requestId` again = `already_saved`). Refused if it would add a `block` problem, or if the
@@ -584,7 +584,9 @@ is its own, apart from the receipt e-mail's.
   requests through a session). The session's address is the books' `by`; all the member's addresses count as them (self-approval). `entry/void`, `dues/unpay`, `reimb/unpay` are
   the president's alone, for Access sign-ins too.
 - League records (`/api/league/*`) take the session too: H (회장) or MD (경기운영팀장) =
-  owner (enter, fix, 확정), MM (Match 매니저) = manager (enter, fix), anyone else 401;
+  owner (enter, fix, 확정), MM (Match 매니저) = manager (enter, fix), V (부회장) = editor
+  (only fixes confirmed weeks and players' names, `canCorrect`; an open week is read-only for
+  them, its writes 403 `no_entry`; a V who is also MM is a manager who may fix), anyone else 401;
   `accounts` is not read for session users; the session's address is change_log's `by`
   (a disabled `accounts` row is added for it inside its first write batch, as change_log needs one).
 - Screens: /staff/ shows a 구글 계정으로 로그인 / 로그아웃 box, and the league, finance and
