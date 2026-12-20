@@ -234,18 +234,25 @@ def check_scores_valid(matches: pd.DataFrame) -> CheckResult:
     return errors, []
 
 
-def check_matches_per_week(matches: pd.DataFrame) -> CheckResult:
+def check_matches_per_week(matches: pd.DataFrame, leagues: list[str]) -> CheckResult:
     """Rule: every league week must have exactly that league's
     matches_per_week rows (league-config.json), regardless of whether
     scores are filled in yet — this is a row-count/structure check, not a
     "did they play" check. A week number past the league's `weeks` is also
     an error, and so is a week with no matches at all: fixtures of every week
-    are there from the start, so one that is gone means half the records. A
-    cancelled match keeps its row."""
+    are there from the start, so one that is gone means half the records. The
+    weeks expected are the league's `weeks` and every week schedule.json dates
+    (a week only there would otherwise be forgotten, and the league would
+    finish early), for every league on the teams tab (`leagues`). A cancelled
+    match keeps its row."""
     errors = []
-    for league, weeks in matches.groupby("league")["week"]:
-        missing = sorted(set(range(1, league_rules(league)["weeks"] + 1)) - {int(week) for week in weeks})
-        if missing:
+    for league in leagues:
+        present = {int(week) for week in matches.loc[matches["league"] == league, "week"]}
+        scheduled = {week for name, week in LEAGUE_WEEK_DATES if name == league}
+        missing = sorted((set(range(1, league_rules(league)["weeks"] + 1)) | scheduled) - present)
+        if not present:
+            errors.append(f"[{league}] matches: 팀은 있는데 경기가 하나도 없습니다")
+        elif missing:
             errors.append(f"[{league}] matches: {', '.join(map(str, missing))}주차 경기가 하나도 없습니다")
     for match_id in matches.loc[matches["cancelled"] & matches["home_score"].notna(), "match_id"]:
         errors.append(f"matches: {match_id}는 취소된 경기인데 점수가 있습니다")
@@ -803,7 +810,7 @@ def run_all_checks(sheets: dict[str, pd.DataFrame], strict: bool, joins_at_first
         check_team_names(matches, player_stats, players, teams),
         check_player_names_known(player_stats, players),
         check_player_ids(players),
-        check_matches_per_week(matches),
+        check_matches_per_week(matches, league_order),
         _per_league(leagues, lambda l: check_games_values(scoped(player_stats, l), scoped(matches, l))),
         _per_league(leagues, lambda l: check_scores_valid(scoped(matches, l))),
         _per_league(
