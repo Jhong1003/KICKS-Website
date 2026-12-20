@@ -632,7 +632,7 @@ test("finance with a Google session: rights from this semester's roles, the peop
 	assert.equal((await worker.fetch(new Request(`${HOST}/api/finance/me`, { headers: asCookie(raw.h) }), { ...e, MEMBERS_DB: broken })).status, 503);
 });
 
-// ---- League records through a Google session: enter H/MD/MM, 확정 H/MD ----
+// ---- League records through a Google session: enter H/MD/MM, 확정 H/MD, fixes H/MD/V ----
 
 function leagueStandIn() {
 	const raw = new DatabaseSync(":memory:");
@@ -646,23 +646,47 @@ function leagueStandIn() {
 
 test("league records with a Google session: rights from this semester's roles, the accounts list ignored", async () => {
 	const db = await staffDb();
-	for (const [k, role] of [["md", "MD"], ["tr", "TR"]]) {
+	for (const [k, roles] of [["md", ["MD"]], ["tr", ["TR"]], ["vp", ["V"]], ["vm", ["V", "MM"]]]) {
 		await db.run(createMember({ memberId: idOf(k), displayName: `Test ${k}`, email: mail(k), season: S, by: "setup", at: AT, writeId: wid() }));
-		await db.run(grantRole({ memberId: idOf(k), season: S, role, by: "setup", at: AT, writeId: wid() }));
+		for (const role of roles) await db.run(grantRole({ memberId: idOf(k), season: S, role, by: "setup", at: AT, writeId: wid() }));
 	}
 	const e = env(db, { LEAGUE_DB: leagueStandIn(), ASSETS: { fetch() { throw new Error("no assets"); } } });
 	const raw = {};
-	for (const k of ["h", "md", "mm", "tr"]) raw[k] = (await signIn(e, { sub: `l-${k}`, email: mail(k) })).session;
+	for (const k of ["h", "md", "mm", "tr", "vp", "vm"]) raw[k] = (await signIn(e, { sub: `l-${k}`, email: mail(k) })).session;
 	const me = async (k, extra = {}) => { const r = await worker.fetch(new Request(`${HOST}/api/league/me`, { headers: asCookie(raw[k]) }), { ...e, ...extra }); return { status: r.status, body: await r.json() }; };
-	assert.deepEqual((await me("h")).body, { email: mail("h"), role: "owner", name: "Test h" });
+	assert.deepEqual((await me("h")).body, { email: mail("h"), role: "owner", name: "Test h", canCorrect: true });
 	assert.equal((await me("md")).body.role, "owner");
+	assert.equal((await me("md")).body.canCorrect, true);
 	assert.equal((await me("mm")).body.role, "manager", "the accounts list says owner; the members rows decide");
+	assert.equal((await me("mm")).body.canCorrect, false, "a match manager enters, never fixes a confirmed week");
+	assert.deepEqual((await me("vp")).body, { email: mail("vp"), role: "editor", name: "Test vp", canCorrect: true });
+	assert.deepEqual([(await me("vm")).body.role, (await me("vm")).body.canCorrect], ["manager", true]);
 	assert.equal((await me("tr")).status, 401, "no league rights for a treasurer");
 	const approve = (k) => worker.fetch(new Request(`${HOST}/api/league/approve`, {
 		method: "POST", body: JSON.stringify({ league: "ZZ99-L1", week: 1, seenVersion: 0 }),
 		headers: { ...asCookie(raw[k]), Origin: HOST, "X-Kicks-League": "1", "Content-Type": "application/json" },
 	}), e);
 	assert.equal((await approve("mm")).status, 403, "확정 is not a match manager's");
+	for (const k of ["vp", "vm"]) assert.equal((await approve(k)).status, 403, "확정 is not the vice president's");
+	// Fixes and names: H, MD and V; never a match manager alone. Entry in an open week: never an editor.
+	const post = (k, route, body) => worker.fetch(new Request(`${HOST}/api/league/${route}`, {
+		method: "POST", body: JSON.stringify(body),
+		headers: { ...asCookie(raw[k]), Origin: HOST, "X-Kicks-League": "1", "Content-Type": "application/json" },
+	}), e);
+	const players = (k) => worker.fetch(new Request(`${HOST}/api/league/players`, { headers: asCookie(raw[k]) }), e);
+	for (const k of ["h", "md", "vp", "vm"]) {
+		assert.equal((await players(k)).status, 200, `${k} reads the players list`);
+		assert.notEqual((await post(k, "correct", {})).status, 403, `${k} may fix a confirmed week`);
+		assert.notEqual((await post(k, "player-name", {})).status, 403, `${k} may rename`);
+	}
+	assert.equal((await players("mm")).status, 403);
+	for (const route of ["correct", "player-name"]) assert.equal((await post("mm", route, {})).status, 403, `${route} is not a match manager's`);
+	for (const route of ["goal", "goal/void", "goal/replace", "attendance", "match-status"]) {
+		const r = await post("vp", route, {});
+		assert.equal(r.status, 403, `${route}: no entry for an editor`);
+		assert.equal((await r.json()).error, "no_entry");
+		assert.notEqual((await post("vm", route, {})).status, 403, `${route}: a vice president who is also a match manager enters`);
+	}
 	// Requests that write nothing (no such week; a malformed body) store no accounts row.
 	for (const k of ["h", "md"]) assert.equal((await approve(k)).status, 404);
 	await worker.fetch(new Request(`${HOST}/api/league/goal`, { method: "POST", body: "{}", headers: { ...asCookie(raw.h), Origin: HOST, "X-Kicks-League": "1", "Content-Type": "application/json" } }), e);
@@ -683,6 +707,29 @@ test("league records with a Google session: rights from this semester's roles, t
 	assert.notEqual(L.prepare("SELECT disabled_at FROM accounts WHERE account_id = ?").get(mail("md")).disabled_at, null);
 	assert.equal(L.prepare("SELECT role FROM accounts WHERE account_id = ?").get(mail("mm")).role, "owner", "an existing row is left as it was");
 	for (const k of ["h", "md"]) assert.notEqual((await approve(k)).status, 403, `${k} may 확정`);
+	// Real writes by the vice president, logged under their own address.
+	L.exec(`INSERT INTO players (player_id, name, status, sort_order) VALUES ('P1', '가나다', 'active', 0), ('P2', '라마바', 'active', 1);
+		INSERT INTO matches (match_id, league_id, week, home_team_id, away_team_id, status, home_score, away_score, sort_order)
+			VALUES ('ZZ99-L1-W02-M01', 'ZZ99-L1', 2, 'T1', 'T2', 'played', 1, 0, 1);
+		INSERT INTO league_weeks (league_id, week, approved_at) VALUES ('ZZ99-L1', 2, 'x');
+		INSERT INTO attendance (league_id, week, player_id, team_id, games, sort_order) VALUES ('ZZ99-L1', 2, 'P1', 'T1', 1, 0), ('ZZ99-L1', 2, 'P2', 'T2', 1, 1);
+		INSERT INTO goal_events (client_id, match_id, for_team_id, minute, scorer_player_id, sort_order) VALUES ('goal-vp-0001', 'ZZ99-L1-W02-M01', 'T1', 3, 'P1', 0);`);
+	const version = (w) => L.prepare("SELECT draft_version AS v FROM league_weeks WHERE week = ?").get(w).v;
+	const fixed = await post("vp", "correct", { league: "ZZ99-L1", week: 2, seenVersion: version(2), requestId: "req-vp-0001", reason: "불참이었음", attendance: [{ playerId: "P2", teamId: "T2", games: 0 }] });
+	assert.equal(fixed.status, 200, JSON.stringify(await fixed.clone().json()));
+	assert.equal((await fixed.json()).status, "saved");
+	assert.equal(L.prepare("SELECT games FROM attendance WHERE week = 2 AND player_id = 'P2'").get().games, 0);
+	assert.equal(L.prepare("SELECT COUNT(*) AS n FROM change_log WHERE account_id = ? AND table_name = 'attendance'").get(mail("vp")).n, 1, "the fix is in the log under their address");
+	const renamed = await post("vp", "player-name", { playerId: "P2", from: "라마바", name: "라마바나" });
+	assert.deepEqual([renamed.status, (await renamed.json()).status], [200, "saved"]);
+	assert.equal(L.prepare("SELECT name FROM players WHERE player_id = 'P2'").get().name, "라마바나");
+	assert.equal(L.prepare("SELECT COUNT(*) AS n FROM change_log WHERE account_id = ? AND table_name = 'players' AND row_key = 'P2'").get(mail("vp")).n, 1, "so is the rename");
+	const notYet = await post("vp", "correct", { league: "ZZ99-L1", week: 1, seenVersion: version(1), requestId: "req-vp-0002", reason: "x", matches: [{ matchId: "ZZ99-L1-W01-M01", status: "cancelled" }] });
+	assert.deepEqual([notYet.status, (await notYet.json()).status], [409, "not_confirmed"], "an open week is not fixed this way");
+	assert.equal(L.prepare("SELECT status FROM matches WHERE match_id = 'ZZ99-L1-W01-M01'").get().status, "played");
+	const entered = await post("vm", "match-status", { matchId: "ZZ99-L1-W01-M01", status: "cancelled", from: "played" });
+	assert.equal(entered.status, 200, "a vice president who is also a match manager enters an open week");
+	assert.equal(L.prepare("SELECT status FROM matches WHERE match_id = 'ZZ99-L1-W01-M01'").get().status, "cancelled");
 	// Role taken back; sign-in off; a failed session lookup.
 	await db.run(revokeRole({ memberId: idOf("md"), season: S, role: "MD", by: idOf("h"), at: AT, writeId: wid() }));
 	assert.equal((await me("md")).status, 401);

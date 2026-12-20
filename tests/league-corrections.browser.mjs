@@ -28,7 +28,8 @@ raw.exec(`
 	INSERT INTO league_weeks (league_id, week, approved_at) VALUES ('${L}', 1, 'x'), ('${L}', 2, NULL);
 	INSERT INTO attendance (league_id, week, player_id, team_id, games, sort_order) VALUES ('${L}', 1, 'P901', 'T1', 2, 0), ('${L}', 1, 'P902', 'T1', 2, 1), ('${L}', 1, 'P903', 'T2', 2, 2), ('${L}', 1, 'P904', 'T2', 0, 3);
 	INSERT INTO goal_events (client_id, match_id, for_team_id, minute, elapsed_s, scorer_player_id, sort_order) VALUES ('goal-old-1', '${M(1, 1)}', 'T1', 3, 150, 'P901', 0);
-	INSERT INTO accounts VALUES ('owner@example.test', '시험 회장', 'owner', 'x', NULL), ('manager@example.test', '시험 매니저', 'manager', 'x', NULL);`);
+	INSERT INTO accounts VALUES ('owner@example.test', '시험 회장', 'owner', 'x', NULL), ('manager@example.test', '시험 매니저', 'manager', 'x', NULL),
+		('vp@example.test', '시험 부회장', 'owner', 'x', NULL);`);
 const statement = (sql, args = []) => ({
 	bind: (...next) => statement(sql, next),
 	async first() { return raw.prepare(sql).get(...args) ?? null; },
@@ -42,14 +43,21 @@ const db = {
 const one = (sql) => ({ ...raw.prepare(sql).get() });
 
 let who = "owner@example.test", loseAnswer = false;
+const posts = [];
 const TYPE = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".webp": "image/webp", ".woff2": "font/woff2", ".svg": "image/svg+xml" };
 const server = createServer(async (req, res) => {
 	const url = new URL(req.url, `http://${req.headers.host}`);
 	if (url.pathname.startsWith("/api/")) {
 		const chunks = [];
 		for await (const c of req) chunks.push(c);
+		if (req.method === "POST") posts.push({ who, path: url.pathname });
 		if (!url.pathname.startsWith("/api/league/")) { res.writeHead(404).end(); return; }
 		const answer = await worker.fetch(new Request(url, { method: req.method, headers: req.headers, body: chunks.length ? Buffer.concat(chunks) : undefined }), { LEAGUE_DB: db, LEAGUE_DEV_EMAIL: who });
+		// A vice president (editor) signs in only with a Google session; here their /me answer stands in for it.
+		if (who === "vp@example.test" && url.pathname === "/api/league/me") {
+			res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ email: who, role: "editor", name: "시험 부회장", canCorrect: true }));
+			return;
+		}
 		if (loseAnswer && url.pathname.endsWith("/correct")) { loseAnswer = false; res.writeHead(502, { "Content-Type": "text/html" }).end("bad gateway"); return; }
 		res.writeHead(answer.status, Object.fromEntries(answer.headers)).end(Buffer.from(await answer.arrayBuffer()));
 		return;
@@ -86,6 +94,18 @@ try {
 	assert.equal(await mgr.locator("#adm-fix-start").count(), 0);
 	assert.equal(await mgr.getByRole("tab", { name: "선수 이름" }).count(), 0);
 	ok("a manager sees a confirmed week but nothing to fix it with");
+
+	who = "vp@example.test";
+	const vp = await open(`/admin/?league=${L}&week=2`);
+	await vp.getByText(/아직 확정 전인 주차예요/).waitFor();
+	assert.equal(await vp.getByRole("tab", { name: "확인·확정" }).count(), 0, "no 확정 for the vice president");
+	assert.equal(await vp.getByRole("tab", { name: "선수 이름" }).count(), 1);
+	await vp.locator(`[data-match="${M(2, 1)}"]`).click();
+	assert.equal(await vp.getByText("킥오프").count(), 0, "an open week is read-only for them");
+	assert.equal(await vp.getByRole("button", { name: /골 추가/ }).count(), 0);
+	const vp1 = await open(`/admin/?league=${L}&week=1`);
+	assert.equal(await vp1.locator("#adm-fix-start").count(), 1, "a confirmed week offers 기록 고치기");
+	ok("a vice president fixes confirmed weeks and names, and can't enter or confirm an open week");
 
 	who = "owner@example.test";
 	const page = await open(`/admin/?league=${L}&week=1`);
@@ -205,6 +225,39 @@ try {
 	for (let i = 0; i < 50 && one(`SELECT COUNT(*) n FROM goal_events WHERE match_id = '${M(2, 1)}'`).n === 0; i++) await page.waitForTimeout(100);
 	assert.equal(one(`SELECT COUNT(*) n FROM goal_events WHERE match_id = '${M(2, 1)}'`).n, 1);
 	ok("an open week is entered as before");
+
+	// A phone holding a manager's unsent record, signed in as the vice president: nothing is
+	// sent or dropped; the manager signing in again on that phone sends it.
+	const ctx = await browser.newContext({ viewport: { width: 375, height: 780 }, locale: "ko-KR", reducedMotion: "reduce" });
+	await ctx.route("**/*", (r) => (r.request().url().startsWith(BASE) ? r.continue() : r.abort()));
+	const queued = { id: "queued-by-manager1", at: Date.now() - 60000, kind: "status", key: M(2, 1), path: "match-status", label: "경기 종료", body: { matchId: M(2, 1), status: "played", from: "scheduled" } };
+	await ctx.addInitScript((item) => {
+		if (localStorage.getItem("t-seeded")) return;
+		localStorage.setItem("t-seeded", "1");
+		localStorage.setItem("kicks-admin-queue", JSON.stringify([item]));
+	}, queued);
+	const shared = await ctx.newPage();
+	shared.on("pageerror", (e) => errors.push(String(e)));
+	who = "vp@example.test";
+	posts.length = 0;
+	await shared.goto(`${BASE}/admin/?league=${L}&week=2`);
+	await shared.getByText(/매니저가 보내지 못한 기록 1개/).waitFor();
+	await shared.waitForTimeout(6000); // past the 5 s retry timer
+	await shared.evaluate(() => dispatchEvent(new Event("online")));
+	await shared.waitForTimeout(300);
+	assert.deepEqual(posts, [], "the vice president's phone sends none of it");
+	assert.equal(await shared.evaluate(() => JSON.parse(localStorage.getItem("kicks-admin-queue")).length), 1);
+	assert.equal(await shared.evaluate(() => localStorage.getItem("kicks-admin-held")), null);
+	await shared.selectOption("#adm-week", "1");
+	await shared.click("#adm-fix-start");
+	await shared.getByText("고치는 중 · 저장 전").waitFor();
+	ok("an editor leaves a manager's unsent records alone and can still fix a confirmed week");
+	who = "manager@example.test";
+	await shared.goto(`${BASE}/admin/?league=${L}&week=2`);
+	for (let i = 0; i < 50 && one(`SELECT status s FROM matches WHERE match_id = '${M(2, 1)}'`).s !== "played"; i++) await shared.waitForTimeout(100);
+	assert.equal(one(`SELECT status s FROM matches WHERE match_id = '${M(2, 1)}'`).s, "played");
+	assert.equal(await shared.evaluate(() => JSON.parse(localStorage.getItem("kicks-admin-queue")).length), 0);
+	ok("the manager signing in again on that phone sends it");
 	assert.deepEqual(errors, []);
 } finally {
 	await browser.close();
