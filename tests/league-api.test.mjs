@@ -111,7 +111,7 @@ test("bad goals are refused before touching the database", async () => {
 });
 
 test("only the owner approves, at the version they saw", async () => {
-	const { mgr, owner } = setup();
+	const { env, mgr, owner } = setup();
 	await mgr("goal", goal({ assistId: null }));
 	for (const m of [M1, M2]) await mgr("match-status", { matchId: m, status: "played", from: "scheduled" });
 	await mgr("attendance", { league: L, week: 1, playerId: "P001", teamId: "T1", games: 6, from: null });
@@ -121,9 +121,10 @@ test("only the owner approves, at the version they saw", async () => {
 	const stale = await owner("approve", { league: L, week: 1, seenVersion: week.draftVersion });
 	assert.equal(stale.status, 409);
 	assert.equal(stale.data.status, "stale");
+	const before = env.LEAGUE_DB.raw.prepare("SELECT published_version AS v FROM publish_state").get().v;
 	const ok = await owner("approve", { league: L, week: 1, seenVersion: stale.data.draftVersion });
 	assert.equal(ok.status, 200);
-	assert.equal(ok.data.publishedVersion, 1);
+	assert.equal(ok.data.publishedVersion, before + 1, "확정 raises it once more");
 	const late = await mgr("goal", goal({ clientId: "phone-goal-0003", minute: 11 }));
 	assert.equal(late.status, 409);
 	assert.equal(late.data.status, "week_closed");
@@ -292,3 +293,27 @@ test("Access JWTs: right team, audience and time only", async () => {
 	assert.equal(await verifyAccessJwt(t.slice(0, -4) + "AAAA", env, keys), null, "tampered signature");
 	assert.equal(await verifyAccessJwt("not.a.jwt", env, keys), null);
 });
+
+test("확정 is refused while someone is marked for another team than last week, with no listed move", async () => {
+	const { env, mgr, owner } = setup();
+	const W2 = "SP27-L1-W02-M01";
+	env.LEAGUE_DB.raw.exec(`INSERT INTO matches (match_id, league_id, week, home_team_id, away_team_id, sort_order) VALUES ('${W2}', '${L}', 2, 'T1', 'T2', 2);
+		INSERT INTO league_weeks (league_id, week) VALUES ('${L}', 2);`);
+	await mgr("attendance", { league: L, week: 1, playerId: "P001", teamId: "T1", games: 6, from: null });
+	await mgr("attendance", { league: L, week: 1, playerId: "P002", teamId: "T2", games: 6, from: null });
+	for (const m of [M1, M2]) await mgr("match-status", { matchId: m, status: "played", from: "scheduled" });
+	assert.equal((await owner("approve", { league: L, week: 1, seenVersion: (await owner(`week?league=${L}&week=1`)).data.draftVersion })).status, 200);
+	await mgr("attendance", { league: L, week: 2, playerId: "P001", teamId: "T1", games: 6, from: null });
+	await mgr("attendance", { league: L, week: 2, playerId: "P002", teamId: "T1", games: 6, from: null });
+	await mgr("match-status", { matchId: W2, status: "played", from: "scheduled" });
+	const week = (await owner(`week?league=${L}&week=2`)).data;
+	assert.deepEqual(week.problems.filter((p) => p.code === "team_moved"), [{ level: "block", code: "team_moved", playerId: "P002" }]);
+	const refused = await owner("approve", { league: L, week: 2, seenVersion: week.draftVersion });
+	assert.equal(refused.status, 409);
+	assert.equal(refused.data.status, "blocked");
+	await mgr("attendance", { league: L, week: 2, playerId: "P002", teamId: "T2", games: 6, from: { games: 6, teamId: "T1" } });
+	const fixed = (await owner(`week?league=${L}&week=2`)).data;
+	assert.equal(fixed.problems.some((p) => p.code === "team_moved"), false);
+	assert.equal((await owner("approve", { league: L, week: 2, seenVersion: fixed.draftVersion })).status, 200);
+});
+

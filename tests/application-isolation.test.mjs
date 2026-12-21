@@ -467,6 +467,9 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 		".github/workflows/update-data.yml",
 		// Its 5-minute watcher (starts update-data.yml when the approved records are newer) likewise.
 		".github/workflows/league-version-watch.yml",
+		// The league's write rules are league work: since 2026-12-20 a change the site may show
+		// (an ended match) also raises published_version there.
+		"src/lib/league-writes.js",
 		// The club money page (/admin/finance/) is finance work, not recruiting: its wording may change.
 		"src/pages/admin/finance.astro"].map((f) => `:(exclude)${f}`);
 	// The pull request check (.github/workflows/ci.yml) may be added; once it is on main,

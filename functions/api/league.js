@@ -15,13 +15,13 @@
 // Own sign-in (Google session, src/lib/members/login.js) is taken first. Then the
 // rights come from the kicks-members rows for the club's current semester, not from
 // `accounts`: H (회장) or MD (경기운영팀장) = owner (enter, fix and 확정), MM (Match
-// 매니저) = manager (enter and fix), V (부회장) = editor (fixes a confirmed week and
-// players' names only: no entry in an open week, no 확정), anyone else nothing.
+// 매니저) or V (부회장) = manager (enter and fix an open week; no 확정), anyone else
+// nothing (club rule, 2026-12-20: the four of them enter together, 확정 stays H/MD).
 // `canCorrect` (owner, or V with any role) opens correct / players / player-name.
 // The session's address is what change_log records as `by`. A failed session lookup
 // is 503, never Access.
 //
-//   GET  /api/league/public                      -> the approved records the site is built from (no sign-in)
+//   GET  /api/league/public                      -> the records the site is built from (no sign-in; publishOpen)
 //   GET  /api/league/me                          -> { email, role }
 //   GET  /api/league/week?league=&week=          -> the week for the entry / approval screens
 //   POST /api/league/goal         { clientId, matchId, forTeamId, minute, scorerId, assistId, ownGoal }
@@ -48,6 +48,7 @@ import {
 	planCorrection, recordedByGoal, newcomerProblems, correctWeek, CORRECTION_DONE_SQL, cleanName, renamePlayer,
 } from "../../src/lib/league-corrections.js";
 import leagueConfig from "../../src/data/league-config.json" with { type: "json" };
+import transfers from "../../src/data/transfers.json" with { type: "json" };
 
 const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 const respond = (body, status = 200) => Response.json(body, { status, headers });
@@ -129,8 +130,8 @@ export async function signedIn(request, env) {
 
 /**
  * League rights for a Google session's member, from the kicks-members rows of the
- * server's current semester: H or MD → owner, MM → manager, V → editor, anyone else
- * null. canCorrect: owner, or V (a V who is also MM stays a manager for entry).
+ * server's current semester: H or MD → owner, MM or V → manager, anyone else null.
+ * canCorrect: owner, or V.
  */
 async function sessionAccount(env, who) {
 	const season = env.KICKS_CURRENT_SEASON;
@@ -138,7 +139,7 @@ async function sessionAccount(env, who) {
 	const actor = await loadActorById(rows(env.MEMBERS_DB), who.memberId, season);
 	if (!actor?.active) return null;
 	const has = (r) => actor.roles.has(r);
-	const role = has("H") || has("MD") ? "owner" : has("MM") ? "manager" : has("V") ? "editor" : null;
+	const role = has("H") || has("MD") ? "owner" : has("MM") || has("V") ? "manager" : null;
 	if (!role) return null;
 	const m = await env.MEMBERS_DB.prepare("SELECT display_name FROM members WHERE member_id = ?1").bind(who.memberId).first();
 	const account = { email: who.email, role, name: m?.display_name ?? "", canCorrect: role === "owner" || has("V") };
@@ -184,11 +185,17 @@ export async function readWeek(db, league, week) {
 	}
 	squad = [...squad, ...last.filter((r) => !marked.has(r.player_id))];
 	const players = await all("SELECT player_id, name FROM players WHERE status <> 'inactive' ORDER BY name");
+	// A team move nobody listed in transfers.json would stop every data update after 확정.
+	const others = await all("SELECT player_id, team_id, week FROM attendance WHERE league_id = ?1 AND week <> ?2", league, week);
+	const names = new Map(attendance.map((a) => [a.player_id, a.name]));
+	const teamNames = new Map(teams.map((t) => [t.team_id, t.name]));
+	const moves = unlistedMoves(league, week, attendance, others, (id) => names.get(id), (id) => teamNames.get(id))
+		.map((playerId) => ({ level: "block", code: "team_moved", playerId }));
 	return {
 		league, week, draftVersion: state.draft_version, approved: state.approved_at != null,
 		approvedVersion: state.approved_version, teams, matches, goals, attendance, squad, squadFromWeek, players,
 		byGoal: recordedByGoal(matches, goals),
-		problems: weekProblems(matches, goals, attendance, squad, matchMinutes(league)),
+		problems: [...weekProblems(matches, goals, attendance, squad, matchMinutes(league)), ...moves],
 	};
 }
 
@@ -237,6 +244,93 @@ export function weekProblems(matches, goals, attendance, squad = attendance, min
 	return out;
 }
 
+/**
+ * Players whose team this week differs from their team in the nearest earlier or later
+ * recorded week of the league, with no such move in src/data/transfers.json (player name,
+ * the first week for the new team, to team name): the data update's check_team_changes
+ * refuses exactly these, and with them every update after. rows: this week's attendance;
+ * others: the league's other weeks ({ player_id, team_id, week }). Player ids, once each.
+ */
+export function unlistedMoves(league, week, rows, others, playerName, teamName) {
+	const listed = (playerId, w, teamId) => (transfers[league] ?? []).some((t) =>
+		t.player === playerName(playerId) && Number(t.week) === w && t.to === teamName(teamId));
+	const out = [];
+	for (const a of rows) {
+		const mine = others.filter((r) => r.player_id === a.player_id && r.week !== week);
+		const before = mine.filter((r) => r.week < week).reduce((x, r) => (!x || r.week > x.week ? r : x), null);
+		const after = mine.filter((r) => r.week > week).reduce((x, r) => (!x || r.week < x.week ? r : x), null);
+		if ((before && before.team_id !== a.team_id && !listed(a.player_id, week, a.team_id))
+			|| (after && after.team_id !== a.team_id && !listed(a.player_id, after.week, after.team_id))) out.push(a.player_id);
+	}
+	return out;
+}
+
+/**
+ * The public records with the matches of open weeks that may already be shown (club rule,
+ * 2026-12-20: a match is on the site once it has ended, 확정 is the week's closing check).
+ * A match of an open week is published when it is played or cancelled and nothing in it
+ * would stop 확정 (weekProblems on that match against the week's attendance: unknown
+ * scorer, scorer or assist not marked present, a goal on the wrong side, a goal in a
+ * cancelled match, a goal timed past the match). All the published matches of one week
+ * have every goal timed or none, as the data update requires. A published match gets its
+ * score from its live goals, as at 확정, and `provisional: 1`; its week's attendance and its
+ * goals join the records (a 'new' player marked there counts as active, and in week 1 a
+ * marked player's drawn-roster row gives way to the real one). A week with an unlisted team
+ * move (unlistedMoves, against the weeks already in the records) waits whole: the data
+ * update would refuse it, and so every update after it. Nothing else of 'open' is served. Pure: takes and returns the parsed snapshot.
+ */
+export function publishOpen(snapshot) {
+	const { open, ...snap } = snapshot;
+	if (!open) return snap;
+	const key = (league, week) => `${league}|${week}`;
+	const live = new Map();
+	for (const g of open.goals) live.set(g.match_id, [...(live.get(g.match_id) ?? []), { ...g, voided_at: null }]);
+	const goalsOf = (id) => live.get(id) ?? [];
+	const weeks = new Map();
+	const leagueAt = new Map();
+	for (const m of open.matches) if (!leagueAt.has(m.league_id)) leagueAt.set(m.league_id, leagueAt.size);
+	const inOrder = [...open.matches].sort((a, b) => leagueAt.get(a.league_id) - leagueAt.get(b.league_id) || a.week - b.week);
+	for (const m of inOrder) weeks.set(key(m.league_id, m.week), [...(weeks.get(key(m.league_id, m.week)) ?? []), m]);
+	const playerName = new Map(snap.players.map((p) => [p.player_id, p.name]));
+	const teamName = new Map(snap.teams.map((t) => [key(t.league_id, t.team_id), t.name]));
+	const published = new Map(), addedPlayers = new Set();
+	for (const matches of weeks.values()) {
+		const [league, week] = [matches[0].league_id, matches[0].week];
+		const attendance = open.attendance.filter((a) => a.league_id === league && a.week === week);
+		if (!attendance.length) continue;
+		const others = snap.attendance.filter((r) => r.league_id === league && r.week !== week);
+		if (unlistedMoves(league, week, attendance, others, (id) => playerName.get(id), (id) => teamName.get(key(league, id))).length) continue;
+		let ok = matches.filter((m) => m.status !== "scheduled"
+			&& !weekProblems([m], goalsOf(m.match_id), attendance, attendance, matchMinutes(league)).some((x) => x.level === "block"));
+		if (ok.some((m) => goalsOf(m.match_id).some((g) => g.minute != null))) ok = ok.filter((m) => goalsOf(m.match_id).every((g) => g.minute != null));
+		if (!ok.length) continue;
+		for (const m of ok) published.set(m.match_id, m);
+		const marked = new Set(attendance.map((a) => a.player_id));
+		snap.attendance = snap.attendance.filter((a) => !(a.league_id === league && a.week === week && marked.has(a.player_id)));
+		for (const a of attendance) {
+			snap.attendance.push({ league_id: league, week, player_id: a.player_id, team_id: a.team_id, games: a.games, goals: null, assists: null, own_goals: null });
+			addedPlayers.add(a.player_id);
+		}
+	}
+	snap.matches = snap.matches.map((m) => {
+		const o = published.get(m.match_id);
+		if (!o) return m;
+		const count = (team) => goalsOf(m.match_id).filter((g) => g.for_team_id === team).length;
+		return o.status === "cancelled"
+			? { ...m, home_score: null, away_score: null, cancelled: 1, provisional: 1 }
+			: { ...m, home_score: count(m.home_team_id), away_score: count(m.away_team_id), cancelled: 0, provisional: 1 };
+	});
+	for (const m of open.matches) {
+		if (published.get(m.match_id)?.status !== "played") continue;
+		for (const g of goalsOf(m.match_id)) {
+			snap.goal_events.push({ match_id: g.match_id, scorer_player_id: g.scorer_player_id, assist_player_id: g.assist_player_id,
+				own_goal: g.own_goal, minute: g.minute, elapsed_s: g.elapsed_s });
+		}
+	}
+	snap.players = snap.players.map((p) => (p.status === "new" && addedPlayers.has(p.player_id) ? { ...p, status: "active" } : p));
+	return snap;
+}
+
 // ---------------------------------------------------------------------------
 // Handler
 // ---------------------------------------------------------------------------
@@ -281,13 +375,31 @@ export const SNAPSHOT_SQL = `SELECT json_object(
 			'own_goal', own_goal, 'minute', minute, 'elapsed_s', elapsed_s))
 		FROM (SELECT g.* FROM goal_events g JOIN matches m ON m.match_id = g.match_id
 			JOIN league_weeks w ON w.league_id = m.league_id AND w.week = m.week
-			WHERE w.approved_at IS NOT NULL AND g.voided_at IS NULL ORDER BY g.sort_order)))
+			WHERE w.approved_at IS NOT NULL AND g.voided_at IS NULL ORDER BY g.sort_order))),
+	'open', json_object(
+		'matches', json((SELECT json_group_array(json_object(
+				'match_id', match_id, 'league_id', league_id, 'week', week,
+				'home_team_id', home_team_id, 'away_team_id', away_team_id, 'status', status))
+			FROM (SELECT m.* FROM matches m JOIN league_weeks w ON w.league_id = m.league_id AND w.week = m.week
+				WHERE w.approved_at IS NULL ORDER BY m.sort_order))),
+		'goals', json((SELECT json_group_array(json_object(
+				'client_id', client_id, 'match_id', match_id, 'for_team_id', for_team_id,
+				'minute', minute, 'elapsed_s', elapsed_s, 'scorer_player_id', scorer_player_id,
+				'assist_player_id', assist_player_id, 'own_goal', own_goal))
+			FROM (SELECT g.* FROM goal_events g JOIN matches m ON m.match_id = g.match_id
+				JOIN league_weeks w ON w.league_id = m.league_id AND w.week = m.week
+				WHERE w.approved_at IS NULL AND g.voided_at IS NULL ORDER BY g.sort_order))),
+		'attendance', json((SELECT json_group_array(json_object(
+				'league_id', league_id, 'week', week, 'player_id', player_id, 'team_id', team_id, 'games', games))
+			FROM (SELECT a.* FROM attendance a JOIN league_weeks w ON w.league_id = a.league_id AND w.week = a.week
+				WHERE w.approved_at IS NULL ORDER BY a.sort_order))))
 ) AS snapshot`;
 
 /**
- * The approved records (d1/public_snapshot.sql), for the data workflow
+ * The public records (d1/public_snapshot.sql through publishOpen), for the data workflow
  * (scripts/league_source.py). Open to anyone: names, teams, results and attendance of
- * approved weeks, all of which the site shows; never drafts, accounts or the change log.
+ * approved weeks and of the ended matches publishOpen lets through, all of which the site
+ * shows; never the rest of an open week, accounts or the change log.
  * Kept for a minute at the edge, so repeated calls don't each read the database.
  */
 async function publicSnapshot(request, env) {
@@ -296,7 +408,7 @@ async function publicSnapshot(request, env) {
 	const kept = await cache?.match(key);
 	if (kept) return kept;
 	const row = await env.LEAGUE_DB.prepare(SNAPSHOT_SQL).first();
-	const response = new Response(row.snapshot, {
+	const response = new Response(JSON.stringify(publishOpen(JSON.parse(row.snapshot))), {
 		headers: { ...headers, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=60", "X-Robots-Tag": "noindex" },
 	});
 	await cache?.put(key, response.clone());
@@ -351,7 +463,8 @@ export async function onRequest({ request, env }) {
 	if (request.headers.get("Origin") !== url.origin || request.headers.get("X-Kicks-League") !== "1" || (site && site !== "same-origin")) {
 		return respond({ error: "origin" }, 403);
 	}
-	// An editor (부회장) only fixes confirmed weeks and names: nothing in an open week.
+	// Only someone who may enter a week writes to an open one (no role does otherwise now:
+	// a 부회장 is a manager since 2026-12-20; kept so a role without entry stays read-only).
 	if (me.role !== "owner" && me.role !== "manager" && route !== "correct" && route !== "player-name") {
 		return respond({ error: "no_entry" }, 403);
 	}

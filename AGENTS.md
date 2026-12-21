@@ -144,7 +144,8 @@ no-JS fallback and first paint.
 ### Moving league data to SQL (D1)
 
 **Since 2026-12-19 the site is built from D1**, not the Sheet: the data workflow reads
-the approved weeks from `GET /api/league/public` (open to anyone, no key: only what the
+the approved weeks and the ended matches of open weeks (see "Ended matches on the site" below)
+from `GET /api/league/public` (open to anyone, no key: only what the
 site shows; `d1/public_snapshot.sql`, the same text in functions/api/league.js) through
 [scripts/league_source.py](scripts/league_source.py), turns them back into the Sheet's tabs
 and runs the same validation and pipeline. `LEAGUE_SOURCE=sheet` (in update-data.yml, or
@@ -189,13 +190,15 @@ write "every match completed": ask that none is still `scheduled`.
   bumps `published_version`. The approve route also refuses while any `block`
   problem is left at the version being approved: a goal whose scorer or assist
   isn't marked present, a goal on the wrong side for its scorer's team (the
-  other side for an own goal), or a live goal in a cancelled match. Goals are
+  other side for an own goal), a live goal in a cancelled match, or a player marked
+  for another team than in the nearest earlier or later recorded week with no such
+  move in transfers.json (`team_moved`, `unlistedMoves`: the data update would refuse it). Goals are
   voided, never deleted. A fix (고치기) is one batch, `replaceGoal`: the
   corrected goal goes in and the old one is voided together, or neither.
   Attendance and match-status writes carry `from` (what the phone saw before
   the change); a row that has changed since is left alone and the answer is
   `changed_elsewhere`, so an old request sent late never undoes a newer one.
-  An approved week is on the site from the next data update. A goal stores
+  An ended match is on the site from the next data update, before 확정 (below). A goal stores
   the team whose score went up (`for_team_id`); the scorer's team that week
   comes from attendance.
 - **Corrections** ([src/lib/league-corrections.js](src/lib/league-corrections.js), tests
@@ -306,8 +309,27 @@ write "every match completed": ask that none is still `scheduled`.
   restore by timestamp with the previous bookmark noted. Anything that changes a
   live database needs the owner's go-ahead first.
 - [d1/public_snapshot.sql](d1/public_snapshot.sql): everything the site is
-  built from in **one SELECT** (one consistent point in time), approved weeks
-  only — drafts never reach the site until approval.
+  built from in **one SELECT** (one consistent point in time): the approved weeks, plus
+  `open`, the raw rows of weeks not approved yet, which only `publishOpen` reads and which
+  is never served as it is.
+- **Ended matches on the site** (club rule, 2026-12-20): a match is public once it has ended,
+  and 확정 is the week's closing check, not the publish button. `publishOpen` in
+  functions/api/league.js shows an open week's match when it is played or cancelled and
+  `weekProblems` on that match against the week's attendance finds nothing 확정 would refuse
+  (unknown scorer, scorer or assist not marked present, a goal on the wrong side, a goal in a
+  cancelled match, a goal timed past the match); one week's shown matches have every goal
+  timed or none, and a week with an unlisted team move (`unlistedMoves`) waits whole. The score comes from its live goals, as at 확정, with `provisional: 1`; that
+  week's attendance and goals join the records (a marked 'new' player counts as active; in week
+  1 a marked player's real row replaces the drawn roster's). matches.json carries
+  `"provisional": true` on those until 확정. A write that can move the site raises
+  `published_version` in its batch (`bumpPublished` in league-writes.js: any match status change;
+  a goal in an ended match; attendance in a week with an ended match), so the 5-minute watcher
+  starts an update. A provisional result may disappear (리셋, a problem found) without stopping
+  the update (`lost_results` skips it), a provisional week isn't checked for players not marked
+  yet (확정 still waits for everyone), and match forecasts wait for the week before to be
+  confirmed. A league whose last matches have all ended shows as finished (champion banner)
+  before 확정. Read straight from the database (wrangler), `open` is ignored: approved weeks
+  only. Tests: `tests/league-writes.test.mjs`, `tests/test_league_source.py`.
 - [d1/sheet_to_d1.py](d1/sheet_to_d1.py) copies the Sheet tabs plus
   schedule.json, team-info.json, transfers.json and awards.json in
   (`python d1/sheet_to_d1.py` writes `d1/out/seed.sql`, not committed; every
@@ -494,7 +516,7 @@ to join: `MEMBER_JOIN` in wrangler.jsonc, only `"on"` opens it (write `"off"` to
   and a sign-out all clear what the last person left in the browser.
 - A member's own record: `GET /api/my/record` ([functions/api/my.js](functions/api/my.js)), behind the
   same switch. The session's member → their live player link → that player's leagues from the
-  generated player_profiles.json (approved weeks only) and their own line in this semester's dues
+  generated player_profiles.json (what the site shows) and their own line in this semester's dues
   (paid / unpaid / waived / none / checking when there are two lines). Any parameter = 400; never an
   internal id, a note or another line.
   Tests: `node --test tests/members-record.test.mjs`.
@@ -600,9 +622,9 @@ is its own, apart from the receipt e-mail's.
   requests through a session). The session's address is the books' `by`; all the member's addresses count as them (self-approval). `entry/void`, `dues/unpay`, `reimb/unpay` are
   the president's alone, for Access sign-ins too.
 - League records (`/api/league/*`) take the session too: H (회장) or MD (경기운영팀장) =
-  owner (enter, fix, 확정), MM (Match 매니저) = manager (enter, fix), V (부회장) = editor
-  (only fixes confirmed weeks and players' names, `canCorrect`; an open week is read-only for
-  them, its writes 403 `no_entry`; a V who is also MM is a manager who may fix), anyone else 401;
+  owner (enter, fix, 확정), MM (Match 매니저) or V (부회장) = manager (enter, fix an open week;
+  since 2026-12-20 the four of them enter together), V also `canCorrect` (fixes confirmed
+  weeks and players' names); 확정 stays H/MD; anyone else 401;
   `accounts` is not read for session users; the session's address is change_log's `by`
   (a disabled `accounts` row is added for it inside its first write batch, as change_log needs one).
 - Screens: /staff/ shows a 구글 계정으로 로그인 / 로그아웃 box, and the league, finance and
@@ -1124,7 +1146,7 @@ name is corrected (`_player_slugs` reads the committed player_profiles.json).
 [.github/workflows/update-data.yml](.github/workflows/update-data.yml) runs
 the whole pipeline unattended: validate → regenerate → commit-and-push only
 if the JSON actually changed. Cloudflare deploys on that push, so
-확정 on /admin/ alone is enough to update the live site.
+경기 종료 (or a fix, or 확정) on /admin/ alone is enough to update the live site.
 
 - **Triggers**: `schedule` (3x/day baseline, plus every 30 min from Saturday
   9pm to Sunday 3am Central, after league matches — see the cron comments in the workflow file
@@ -1155,7 +1177,7 @@ if the JSON actually changed. Cloudflare deploys on that push, so
   `src/data/league-version.json` on main, and when the records are newer starts
   `update-data.yml` (workflow_dispatch with the job's own token, no secret). It starts nothing
   while an update is queued or running, or after the last one failed (no failure email every
-  5 minutes; the schedule above still retries). So a 확정 or a fix usually shows in 5–15 minutes.
+  5 minutes; the schedule above still retries). So an ended match, a fix or a 확정 usually shows in 5–15 minutes.
 - **Pencil (✎) on the league page**: each week with results in Match Results
   (`WeeklyResults.astro`) has a small grey pencil at the right end of its date line, a hidden link to `/admin/?league=&week=&fix=1`, shown only when
   localStorage `kicks-can-fix` is set (by /admin/ for someone with `canCorrect`) and

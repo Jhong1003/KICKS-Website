@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -33,6 +34,16 @@ SPEC = {"league": L, "season": "ZZ99", "number": 1, "weeks": 4, "rounds_per_week
         "new_players": [n for names in NAMES.values() for n in names]}
 
 
+def published(snapshot: dict) -> dict:
+    """The snapshot through the Worker's publishOpen, run by node."""
+    script = ("import { publishOpen } from './functions/api/league.js';"
+              "let s = ''; process.stdin.on('data', (d) => s += d);"
+              "process.stdin.on('end', () => process.stdout.write(JSON.stringify(publishOpen(JSON.parse(s)))));")
+    out = subprocess.run(["node", "--input-type=module", "-e", script], input=json.dumps(snapshot),
+                         capture_output=True, text=True, cwd=ROOT, check=True)
+    return json.loads(out.stdout)
+
+
 class LeagueFromD1(unittest.TestCase):
     def setUp(self):
         self.db = sqlite3.connect(":memory:")
@@ -47,7 +58,8 @@ class LeagueFromD1(unittest.TestCase):
         self.addCleanup(dates.stop)
 
     def snapshot(self):
-        return s2d.read_snapshot(self.db)
+        """What GET /api/league/public serves: the SQL, then publishOpen (functions/api/league.js)."""
+        return published(s2d.read_snapshot(self.db))
 
     def build(self):
         """Validate as the workflow does, then build; the site's files as {name: data}."""
@@ -81,10 +93,10 @@ class LeagueFromD1(unittest.TestCase):
         self.assertFalse(site["leagues.json"][0]["started"])
         self.assertTrue(all(m["status"] == "scheduled" for m in site["matches.json"]))
 
-    def test_an_unapproved_week_stays_off_the_site_and_an_approved_one_shows(self):
+    def test_a_week_still_being_played_stays_off_the_site_and_an_approved_one_shows(self):
         before = self.snapshot()
         match, scorer = self.play_week_1()
-        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.snapshot(), before, "no match has ended: nothing of the week shows")
         self.approve(match)
         site = self.build()
         done = [m for m in site["matches.json"] if m["status"] == "completed"]
@@ -100,10 +112,18 @@ class LeagueFromD1(unittest.TestCase):
         self.db.execute("INSERT INTO players (player_id, name, status, joined_week, sort_order) VALUES ('P900', '돌아온선수', 'active', 1, 900)")
         for i, (player, team) in enumerate(self.db.execute("SELECT player_id, team_id FROM league_rosters").fetchall() + [("P900", "T1")]):
             self.db.execute("INSERT INTO attendance (league_id, week, player_id, team_id, games, sort_order) VALUES (?, 2, ?, ?, 6, ?)", (L, player, team, 100 + i))
-        self.db.execute("UPDATE matches SET status = 'played', home_score = 0, away_score = 0 WHERE week = 2")
-        self.assertEqual(sum(m["home_score"] is not None for m in self.snapshot()["matches"]), 9, "no score before the week is approved")
+        self.db.execute("UPDATE matches SET status = 'played' WHERE week = 2")
+        shown = self.snapshot()["matches"]
+        self.assertEqual(sum(m["home_score"] is not None for m in shown), 18, "ended matches show before 확정")
+        self.assertEqual(sum(bool(m.get("provisional")) for m in shown), 9)
+        site = self.build()
+        self.assertEqual(sum(m["status"] == "completed" for m in site["matches.json"]), 18)
+        self.assertEqual(sum(bool(m.get("provisional")) for m in site["matches.json"]), 9)
         self.db.execute("UPDATE league_weeks SET approved_at = 'x', approved_by = 'x', approved_version = draft_version WHERE week = 2")
-        self.assertEqual(sum(m["status"] == "completed" for m in self.build()["matches.json"]), 18)
+        self.db.execute("UPDATE matches SET home_score = 0, away_score = 0 WHERE week = 2")
+        site = self.build()
+        self.assertEqual(sum(m["status"] == "completed" for m in site["matches.json"]), 18)
+        self.assertFalse(any("provisional" in m for m in site["matches.json"]), "confirmed: no mark left")
         self.db.execute("DELETE FROM attendance WHERE week = 2 AND player_id = 'P001'")
         with self.assertRaises(AssertionError):
             self.build()
@@ -172,10 +192,77 @@ class LeagueFromD1(unittest.TestCase):
         self.assertEqual(site["league_table.json"], [])
         self.assertTrue(all("champion" not in p["leagues"][0]["badges"] for p in site["player_profiles.json"]))
 
-    def test_a_cancellation_shows_only_once_its_week_is_approved(self):
+    def test_a_cancellation_in_a_week_nobody_is_marked_in_yet_stays_off(self):
         before = self.snapshot()
         self.db.execute("UPDATE matches SET status = 'cancelled' WHERE week = 2")
         self.assertEqual(self.snapshot(), before)
+
+    def ended_week_1(self):
+        """Week 1 played and ended, not confirmed: one timed goal, one player absent."""
+        match, scorer = self.play_week_1()
+        self.db.execute("UPDATE matches SET status = 'played' WHERE week = 1")
+        return match, scorer
+
+    def test_an_ended_match_shows_before_its_week_is_confirmed(self):
+        match, scorer = self.ended_week_1()
+        site = self.build()
+        shown = {m["match_id"]: m for m in site["matches.json"]}
+        self.assertEqual((shown[match]["status"], shown[match]["home_score"], shown[match]["away_score"], shown[match]["provisional"]),
+                         ("completed", 1, 0, True))
+        self.assertEqual(sum(m.get("provisional", False) for m in shown.values()), 9)
+        self.assertEqual([(g["scorer_id"], g["elapsed_s"]) for g in site["goal_events.json"]], [(scorer, 320)])
+        self.assertEqual(len(site["player_profiles.json"]), 9)
+        self.assertEqual(len(self.snapshot()["attendance"]), 9, "the marked week replaces the drawn teams")
+        self.assertNotIn("open", self.snapshot(), "nothing else of the open week is served")
+
+    def test_a_match_with_a_problem_waits_and_the_rest_of_the_week_shows(self):
+        match, scorer = self.ended_week_1()
+        self.db.execute("UPDATE goal_events SET scorer_player_id = NULL")
+        shown = {m["match_id"]: m for m in self.snapshot()["matches"]}
+        self.assertIsNone(shown[match]["home_score"], "unknown scorer: held back")
+        self.assertEqual(sum(m["home_score"] is not None for m in shown.values()), 8)
+        self.assertEqual(self.snapshot()["goal_events"], [])
+        self.build()  # validates and builds as it is
+        self.db.execute("UPDATE goal_events SET scorer_player_id = ?", (scorer,))
+        self.db.execute("UPDATE attendance SET games = 0 WHERE player_id = ?", (scorer,))
+        self.assertIsNone({m["match_id"]: m for m in self.snapshot()["matches"]}[match]["home_score"], "scorer marked absent: held back")
+        self.db.execute("UPDATE attendance SET games = 6 WHERE player_id = ?", (scorer,))
+        self.assertEqual({m["match_id"]: m for m in self.snapshot()["matches"]}[match]["home_score"], 1)
+
+    def test_a_provisional_result_may_go_a_confirmed_one_may_not(self):
+        match, _ = self.ended_week_1()
+        published = self.build()["matches.json"]
+        self.db.execute("UPDATE matches SET status = 'scheduled' WHERE match_id = ?", (match,))  # 리셋
+        tabs = ud.prepare_sheets(s2d.sheets_from_snapshot(self.snapshot()))
+        self.assertEqual(league_source.lost_results(tabs["matches"], published), [])
+        confirmed = [{k: v for k, v in m.items() if k != "provisional"} for m in published]
+        self.assertEqual(league_source.lost_results(tabs["matches"], confirmed), [match])
+
+    def test_a_team_move_nobody_listed_keeps_the_week_off_instead_of_stopping_updates(self):
+        match, _ = self.play_week_1()
+        self.approve(match)
+        roster = self.db.execute("SELECT player_id, team_id FROM league_rosters ORDER BY sort_order").fetchall()
+        for i, (player, team) in enumerate(roster):
+            moved = "T2" if (i == 0 and team != "T2") else ("T3" if i == 0 else team)
+            self.db.execute("INSERT INTO attendance (league_id, week, player_id, team_id, games, sort_order) VALUES (?, 2, ?, ?, 6, ?)", (L, player, moved, 100 + i))
+        self.db.execute("UPDATE matches SET status = 'played' WHERE week = 2")
+        site = self.build()  # validates: the week isn't published, so nothing refuses it
+        self.assertFalse(any(m.get("provisional") for m in site["matches.json"]))
+        self.db.execute("UPDATE attendance SET team_id = ? WHERE week = 2 AND player_id = ?", (roster[0][1], roster[0][0]))
+        self.assertEqual(sum(bool(m.get("provisional")) for m in self.build()["matches.json"]), 9)
+
+    def test_a_week_shown_before_confirmation_is_not_checked_for_missing_players(self):
+        match, _ = self.play_week_1()
+        self.approve(match)
+        roster = self.db.execute("SELECT player_id, team_id FROM league_rosters ORDER BY sort_order").fetchall()
+        for i, (player, team) in enumerate(roster[1:]):  # the first one isn't marked yet
+            self.db.execute("INSERT INTO attendance (league_id, week, player_id, team_id, games, sort_order) VALUES (?, 2, ?, ?, 6, ?)", (L, player, team, 100 + i))
+        self.db.execute("UPDATE matches SET status = 'played' WHERE week = 2")
+        self.assertEqual(sum(m["status"] == "completed" for m in self.build()["matches.json"]), 18)
+        self.db.execute("UPDATE league_weeks SET approved_at = 'x', approved_by = 'x', approved_version = draft_version WHERE week = 2")
+        self.db.execute("UPDATE matches SET home_score = 0, away_score = 0 WHERE week = 2")
+        with self.assertRaises(AssertionError, msg="confirmed: the missing row is an error again"):
+            self.build()
 
     def test_records_without_a_whole_week_are_refused(self):
         tabs = s2d.sheets_from_snapshot(self.snapshot())

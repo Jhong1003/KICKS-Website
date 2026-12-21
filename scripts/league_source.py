@@ -1,7 +1,8 @@
 """Where the league records come from: the kicks-league database (D1) or the Google Sheet.
 
 LEAGUE_SOURCE picks it ("d1" or "sheet"). From D1 the records are the approved weeks
-only, read from https://kicksuiuc.com/api/league/public (no key needed), or from the
+and the ended matches of open weeks that the server lets through (marked provisional),
+read from https://kicksuiuc.com/api/league/public (no key needed), or from the
 file LEAGUE_SNAPSHOT names: the data workflow saves one copy first, so that the
 validation and the build read exactly the same records.
 
@@ -75,7 +76,10 @@ def lost_results(matches: pd.DataFrame, published: list[dict]) -> list[str]:
     if "cancelled" in matches.columns:
         kept |= matches["cancelled"].eq(1)
     scored = set(matches.loc[kept, "match_id"])
-    return sorted(m["match_id"] for m in published if m["status"] == "completed" and m["match_id"] not in scored)
+    # A provisional result (an open week's ended match) may still go: the match reset or a
+    # problem found in it before 확정. A confirmed one may not.
+    return sorted(m["match_id"] for m in published
+                  if m["status"] == "completed" and not m.get("provisional") and m["match_id"] not in scored)
 
 
 VERSION_PATH = ROOT / "src" / "data" / "league-version.json"

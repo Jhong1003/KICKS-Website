@@ -10,6 +10,7 @@ import {
 	addGoal, classifyGoal, voidGoal, classifyVoid, replaceGoal, classifyReplace, setAttendance, setMatchStatus,
 	approveWeek, classifyApproval,
 } from "../src/lib/league-writes.js";
+import { publishOpen } from "../functions/api/league.js";
 
 // Every league migration, in order.
 const MIGRATIONS = new URL("../migrations-league/", import.meta.url);
@@ -58,7 +59,9 @@ const count = (db, sql, ...p) => Number(Object.values(one(db, sql, ...p))[0]);
 const version = (db) => one(db, "SELECT draft_version FROM league_weeks WHERE league_id = ? AND week = 1", L).draft_version;
 const logs = (db) => count(db, "SELECT COUNT(*) FROM change_log");
 const goalRow = (db, c) => one(db, "SELECT * FROM goal_events WHERE client_id = ?", c);
-const snapshot = (db) => one(db, SNAPSHOT).snapshot;
+// What GET /api/league/public serves: the one SELECT, then publishOpen.
+const snapshot = (db) => JSON.stringify(publishOpen(JSON.parse(one(db, SNAPSHOT).snapshot)));
+const published = (db) => one(db, "SELECT published_version FROM publish_state").published_version;
 
 function goal(db, over = {}) {
 	const g = { clientId: "g1", writeId: wid(), matchId: M1, forTeamId: "T1", minute: 3, scorerId: "P001",
@@ -180,7 +183,9 @@ test("a goal saved while the owner reviews version 12 makes that approval stale 
 	assert.equal(result.status, "stale");
 	assert.equal(result.draftVersion, seen + 1);
 	assert.equal(one(db, "SELECT approved_at FROM league_weeks").approved_at, null);
-	assert.equal(one(db, "SELECT published_version FROM publish_state").published_version, 0);
+	const shown = published(db);
+	assert.equal(approve(db, seen).status, "stale");
+	assert.equal(published(db), shown, "a refused approval raises nothing");
 	assert.equal(approve(db, version(db)).status, "approved", "approving the new summary works");
 });
 
@@ -248,10 +253,10 @@ test("week 1: 확정 waits for everyone on the league's drawn roster", () => {
 test("approving twice publishes once", () => {
 	const db = setup();
 	finishWeek(db);
-	const v = version(db);
+	const v = version(db), before = published(db);
 	assert.equal(approve(db, v).status, "approved");
 	assert.equal(approve(db, v).status, "already_approved");
-	assert.equal(one(db, "SELECT published_version FROM publish_state").published_version, 1);
+	assert.equal(published(db), before + 1);
 	assert.equal(count(db, "SELECT COUNT(*) FROM change_log WHERE table_name = 'league_weeks'"), 1);
 });
 
@@ -301,18 +306,144 @@ test("a batch that fails part-way leaves no goal, no version bump and no log", (
 	assert.equal(logs(db), 0);
 });
 
-test("draft goals don't change the public snapshot or published_version until approval", () => {
+const shownMatch = (db, id) => JSON.parse(snapshot(db)).matches.find((m) => m.match_id === id);
+const end = (db, m, status = "played", from = "scheduled") => runBatch(db, setMatchStatus({ matchId: m, status, from, writeId: wid(), by: "mgr", at: AT }));
+
+test("goals of a match still being played change nothing on the site, nor published_version", () => {
 	const db = setup();
-	const published = snapshot(db);
+	const before = snapshot(db);
+	markPresent(db, "P001", "T1");
+	markPresent(db, "P002", "T1");
+	goal(db);
+	goal(db, { clientId: "g2", scorerId: null, assistId: null, minute: 5 });
+	assert.equal(snapshot(db), before, "nothing has ended");
+	assert.equal(published(db), 0);
+	assert.ok(!snapshot(db).includes('"open"') && !snapshot(db).includes("g2"), "the open week's raw rows are never served");
+});
+
+test("a match is on the site once it has ended, before 확정, marked provisional", () => {
+	const db = setup();
+	markPresent(db, "P001", "T1");
+	markPresent(db, "P002", "T1");
+	markPresent(db, "P003", "T2");
 	goal(db);
 	goal(db, { clientId: "g2", forTeamId: "T2", scorerId: "P003", assistId: null, minute: 7 });
-	finishWeek(db);
-	runBatch(db, setAttendance({ league: L, week: 1, playerId: "P001", teamId: "T1", games: 6, from: seen(db, "P001"), writeId: wid(), by: "mgr", at: AT }));
-	assert.equal(snapshot(db), published, "drafts stay out");
-	approve(db, version(db));
+	end(db, M1);
+	assert.equal(published(db), 1, "ending it raises published_version: the watcher starts an update");
 	const after = JSON.parse(snapshot(db));
-	assert.equal(after.published_version, 1);
+	assert.deepEqual(["home_score", "away_score", "cancelled", "provisional"].map((k) => shownMatch(db, M1)[k]), [1, 1, 0, 1]);
+	assert.equal(shownMatch(db, M2).home_score, null, "the other match is still to be played");
 	assert.equal(after.goal_events.length, 2);
-	assert.equal(after.attendance.length, 2);
-	assert.equal(after.matches.find((m) => m.match_id === M1).home_score, 1);
+	assert.deepEqual(after.attendance.map((a) => [a.player_id, a.games]).sort(), [["P001", 6], ["P002", 6], ["P003", 6]]);
+	// A goal fixed after the end moves the site: the version goes up again.
+	runBatch(db, replaceGoal({ clientId: "g3", writeId: wid(), matchId: M1, forTeamId: "T1", minute: 8, scorerId: "P001", assistId: null,
+		ownGoal: false, by: "mgr", at: AT, oldClientId: "g2", reason: "고침" }));
+	assert.equal(published(db), 2);
+	assert.deepEqual([shownMatch(db, M1).home_score, shownMatch(db, M1).away_score], [2, 0]);
+	// 확정: the same result, no longer provisional.
+	end(db, M2);
+	assert.equal(approve(db, version(db)).status, "approved");
+	assert.deepEqual([shownMatch(db, M1).home_score, shownMatch(db, M1).away_score, shownMatch(db, M1).provisional], [2, 0, undefined]);
+	assert.equal(JSON.parse(snapshot(db)).goal_events.length, 2);
 });
+
+test("an ended match with something 확정 would refuse stays off until it is fixed", () => {
+	const db = setup();
+	markPresent(db, "P001", "T1");
+	goal(db, { scorerId: null, assistId: null });
+	end(db, M1);
+	end(db, M2);
+	assert.equal(shownMatch(db, M1).home_score, null, "unknown scorer");
+	assert.deepEqual([shownMatch(db, M2).home_score, shownMatch(db, M2).away_score, shownMatch(db, M2).provisional], [0, 0, 1], "the clean one shows");
+	assert.equal(JSON.parse(snapshot(db)).goal_events.length, 0);
+	const v = published(db);
+	runBatch(db, replaceGoal({ clientId: "g2", writeId: wid(), matchId: M1, forTeamId: "T1", minute: 3, scorerId: "P002", assistId: null,
+		ownGoal: false, by: "mgr", at: AT, oldClientId: "g1", reason: "득점자" }));
+	assert.equal(published(db), v + 1);
+	assert.equal(shownMatch(db, M1).home_score, null, "scorer not marked present yet");
+	markPresent(db, "P002", "T2");
+	assert.equal(shownMatch(db, M1).home_score, null, "marked for the other team: the goal is on the wrong side");
+	markPresent(db, "P002", "T1");
+	assert.equal(published(db), v + 3, "attendance changes in a week with an ended match raise it too");
+	assert.deepEqual([shownMatch(db, M1).home_score, shownMatch(db, M1).away_score], [1, 0]);
+	// A cancelled match shows as cancelled only with no live goal in it.
+	end(db, M2, "cancelled", "played");
+	assert.equal(shownMatch(db, M2).cancelled, 1);
+	const u = published(db);
+	const voiding = { clientId: "g2", writeId: wid(), reason: "x", by: "mgr", at: AT };
+	runBatch(db, voidGoal(voiding));
+	assert.equal(published(db), u + 1, "a goal voided in an ended match raises it once");
+	runBatch(db, voidGoal({ ...voiding, writeId: wid() }));
+	assert.equal(published(db), u + 1, "voiding it again raises nothing");
+	assert.deepEqual([shownMatch(db, M1).home_score, shownMatch(db, M1).away_score], [0, 0]);
+	// Back to 경기 전 (리셋): off the site again, and the version goes up so the site follows.
+	const w = published(db);
+	end(db, M1, "scheduled", "played");
+	assert.equal(published(db), w + 1);
+	assert.equal(shownMatch(db, M1).home_score, null);
+	assert.equal(shownMatch(db, M1).provisional, undefined);
+});
+
+test("one week's shown matches have every goal timed or none, as the data update requires", () => {
+	const db = setup();
+	markPresent(db, "P001", "T1");
+	goal(db, { assistId: null });
+	goal(db, { clientId: "g2", matchId: M2, minute: null, assistId: null });
+	end(db, M1);
+	end(db, M2);
+	assert.equal(shownMatch(db, M1).home_score, 1);
+	assert.equal(shownMatch(db, M2).home_score, null, "an untimed goal beside a timed one waits");
+});
+
+test("week 1: a marked player's real row takes the place of the drawn roster's", () => {
+	const db = setup();
+	db.exec(`UPDATE players SET status = 'new' WHERE player_id = 'P003';
+		INSERT INTO league_rosters (league_id, player_id, team_id, sort_order) VALUES
+		('${L}', 'P001', 'T1', 0), ('${L}', 'P002', 'T1', 1), ('${L}', 'P003', 'T2', 2)`);
+	assert.deepEqual(JSON.parse(snapshot(db)).attendance.map((a) => [a.player_id, a.games]), [["P001", 0], ["P002", 0], ["P003", 0]]);
+	markPresent(db, "P001", "T1");
+	markPresent(db, "P003", "T2");
+	end(db, M1);
+	const after = JSON.parse(snapshot(db));
+	assert.deepEqual(after.attendance.map((a) => [a.player_id, a.games]).sort(), [["P001", 6], ["P002", 0], ["P003", 6]], "P002 isn't marked yet: the drawn row stays");
+	assert.equal(after.players.find((p) => p.player_id === "P003").status, "active", "a new player marked in a shown week has played");
+});
+
+test("a week where someone is marked for another team, with no such move in transfers.json, waits whole", () => {
+	const db = setup();
+	db.exec(`INSERT INTO matches (match_id, league_id, week, home_team_id, away_team_id, sort_order) VALUES ('SP27-L1-W02-M01', '${L}', 2, 'T1', 'T2', 2);
+		INSERT INTO league_weeks (league_id, week) VALUES ('${L}', 2);`);
+	markPresent(db, "P001", "T1");
+	markPresent(db, "P002", "T2");
+	end(db, M1);
+	end(db, M2);
+	assert.equal(approve(db, version(db)).status, "approved");
+	markPresent(db, "P001", "T1", 2);
+	markPresent(db, "P002", "T1", 2); // T2 in week 1: a slip of the finger, or a move nobody listed
+	end(db, "SP27-L1-W02-M01");
+	const w2 = () => JSON.parse(snapshot(db)).matches.find((m) => m.match_id === "SP27-L1-W02-M01");
+	assert.equal(w2().home_score, null, "held back: the data update would refuse the move");
+	assert.equal(JSON.parse(snapshot(db)).attendance.filter((a) => a.week === 2).length, 0);
+	markPresent(db, "P002", "T2", 2);
+	assert.deepEqual([w2().home_score, w2().provisional], [0, 1], "fixed: shown");
+});
+
+test("an open week that would contradict a later confirmed week waits too", () => {
+	const db = setup();
+	const W2 = "SP27-L1-W02-M01";
+	db.exec(`INSERT INTO matches (match_id, league_id, week, home_team_id, away_team_id, sort_order) VALUES ('${W2}', '${L}', 2, 'T1', 'T2', 2);
+		INSERT INTO league_weeks (league_id, week) VALUES ('${L}', 2);`);
+	markPresent(db, "P001", "T1", 2);
+	markPresent(db, "P002", "T2", 2);
+	end(db, W2);
+	const v2 = one(db, "SELECT draft_version FROM league_weeks WHERE league_id = ? AND week = 2", L).draft_version;
+	runBatch(db, approveWeek({ league: L, week: 2, seenVersion: v2, writeId: wid(), by: "own", at: AT }));
+	assert.ok(one(db, "SELECT approved_at FROM league_weeks WHERE league_id = ? AND week = 2", L).approved_at, "week 2 confirmed first");
+	markPresent(db, "P001", "T1");
+	markPresent(db, "P002", "T1"); // T2 in the confirmed week 2
+	end(db, M1);
+	assert.equal(shownMatch(db, M1).home_score, null);
+	markPresent(db, "P002", "T2");
+	assert.deepEqual([shownMatch(db, M1).home_score, shownMatch(db, M1).provisional], [0, 1]);
+});
+

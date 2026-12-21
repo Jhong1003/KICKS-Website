@@ -53,9 +53,10 @@ const server = createServer(async (req, res) => {
 		if (req.method === "POST") posts.push({ who, path: url.pathname });
 		if (!url.pathname.startsWith("/api/league/")) { res.writeHead(404).end(); return; }
 		const answer = await worker.fetch(new Request(url, { method: req.method, headers: req.headers, body: chunks.length ? Buffer.concat(chunks) : undefined }), { LEAGUE_DB: db, LEAGUE_DEV_EMAIL: who });
-		// A vice president (editor) signs in only with a Google session; here their /me answer stands in for it.
+		// A vice president signs in only with a Google session (a manager who may also fix a
+		// confirmed week, since 2026-12-20); here their /me answer stands in for it.
 		if (who === "vp@example.test" && url.pathname === "/api/league/me") {
-			res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ email: who, role: "editor", name: "시험 부회장", canCorrect: true }));
+			res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ email: who, role: "manager", name: "시험 부회장", canCorrect: true }));
 			return;
 		}
 		if (loseAnswer && url.pathname.endsWith("/correct")) { loseAnswer = false; res.writeHead(502, { "Content-Type": "text/html" }).end("bad gateway"); return; }
@@ -97,15 +98,16 @@ try {
 
 	who = "vp@example.test";
 	const vp = await open(`/admin/?league=${L}&week=2`);
-	await vp.getByText(/아직 확정 전인 주차예요/).waitFor();
+	await vp.getByText("입력 중 · 끝난 경기부터 공개").waitFor();
 	assert.equal(await vp.getByRole("tab", { name: "확인·확정" }).count(), 0, "no 확정 for the vice president");
 	assert.equal(await vp.getByRole("tab", { name: "선수 이름" }).count(), 1);
+	assert.equal(await vp.getByText(/아직 확정 전인 주차예요/).count(), 0, "not read-only for them any more");
 	await vp.locator(`[data-match="${M(2, 1)}"]`).click();
-	assert.equal(await vp.getByText("킥오프").count(), 0, "an open week is read-only for them");
-	assert.equal(await vp.getByRole("button", { name: /골 추가/ }).count(), 0);
+	await vp.getByText("킥오프").first().waitFor(); // they enter with the match managers since 2026-12-20
+	assert.ok(await vp.getByRole("button", { name: /골 추가/ }).count() > 0);
 	const vp1 = await open(`/admin/?league=${L}&week=1`);
 	await vp1.locator("#adm-fix-start").waitFor(); // a confirmed week offers 기록 고치기
-	ok("a vice president fixes confirmed weeks and names, and can't enter or confirm an open week");
+	ok("a vice president enters an open week and fixes confirmed weeks and names, but doesn't confirm");
 
 	who = "owner@example.test";
 	const page = await open(`/admin/?league=${L}&week=1`);
@@ -226,8 +228,8 @@ try {
 	assert.equal(one(`SELECT COUNT(*) n FROM goal_events WHERE match_id = '${M(2, 1)}'`).n, 1);
 	ok("an open week is entered as before");
 
-	// A phone holding a manager's unsent record, signed in as the vice president: nothing is
-	// sent or dropped; the manager signing in again on that phone sends it.
+	// A phone holding a manager's unsent record, signed in as the vice president: they enter
+	// records too now, so it is sent, and they can still fix a confirmed week.
 	const ctx = await browser.newContext({ viewport: { width: 375, height: 780 }, locale: "ko-KR", reducedMotion: "reduce" });
 	await ctx.route("**/*", (r) => (r.request().url().startsWith(BASE) ? r.continue() : r.abort()));
 	const queued = { id: "queued-by-manager1", at: Date.now() - 60000, kind: "status", key: M(2, 1), path: "match-status", label: "경기 종료", body: { matchId: M(2, 1), status: "played", from: "scheduled" } };
@@ -241,23 +243,15 @@ try {
 	who = "vp@example.test";
 	posts.length = 0;
 	await shared.goto(`${BASE}/admin/?league=${L}&week=2`);
-	await shared.getByText(/매니저가 보내지 못한 기록 1개/).waitFor();
-	await shared.waitForTimeout(6000); // past the 5 s retry timer
-	await shared.evaluate(() => dispatchEvent(new Event("online")));
-	await shared.waitForTimeout(300);
-	assert.deepEqual(posts, [], "the vice president's phone sends none of it");
-	assert.equal(await shared.evaluate(() => JSON.parse(localStorage.getItem("kicks-admin-queue")).length), 1);
-	assert.equal(await shared.evaluate(() => localStorage.getItem("kicks-admin-held")), null);
+	for (let i = 0; i < 50 && one(`SELECT status s FROM matches WHERE match_id = '${M(2, 1)}'`).s !== "played"; i++) await shared.waitForTimeout(100);
+	assert.equal(one(`SELECT status s FROM matches WHERE match_id = '${M(2, 1)}'`).s, "played");
+	assert.deepEqual(posts.map((x) => [x.who, x.path]), [["vp@example.test", "/api/league/match-status"]]);
+	assert.equal(await shared.evaluate(() => JSON.parse(localStorage.getItem("kicks-admin-queue")).length), 0);
+	await shared.getByText("입력 중 · 끝난 경기부터 공개").waitFor();
 	await shared.selectOption("#adm-week", "1");
 	await shared.click("#adm-fix-start");
 	await shared.getByText("고치는 중 · 저장 전").waitFor();
-	ok("an editor leaves a manager's unsent records alone and can still fix a confirmed week");
-	who = "manager@example.test";
-	await shared.goto(`${BASE}/admin/?league=${L}&week=2`);
-	for (let i = 0; i < 50 && one(`SELECT status s FROM matches WHERE match_id = '${M(2, 1)}'`).s !== "played"; i++) await shared.waitForTimeout(100);
-	assert.equal(one(`SELECT status s FROM matches WHERE match_id = '${M(2, 1)}'`).s, "played");
-	assert.equal(await shared.evaluate(() => JSON.parse(localStorage.getItem("kicks-admin-queue")).length), 0);
-	ok("the manager signing in again on that phone sends it");
+	ok("the vice president enters records in an open week and can still fix a confirmed week");
 
 	// The league page's pencil: only where /admin/ left the flag and the server still says canCorrect.
 	const leagueId = readdirSync(join(DIST, "league")).find((d) => existsSync(join(DIST, "league", d, "index.html")) && readFileSync(join(DIST, "league", d, "index.html"), "utf8").includes("data-fix-link"));

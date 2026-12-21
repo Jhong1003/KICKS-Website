@@ -268,11 +268,13 @@ def sheets_from_snapshot(snapshot: dict) -> dict[str, pd.DataFrame]:
                                    "away_team": team_name.get((m["league_id"], m["away_team_id"])),
                                    "home_score": m["home_score"], "away_score": m["away_score"],
                                    "match_id": m["match_id"], "league": m["league_id"],
-                                   "cancelled": m.get("cancelled") or None}
+                                   "cancelled": m.get("cancelled") or None,
+                                   "provisional": m.get("provisional") or None}
                                   for m in snapshot["matches"]],
-                                 # Like elapsed_s below: the column is there only once a match was cancelled.
-                                 TAB_COLUMNS["matches"] + (["cancelled"] if any(
-                                     m.get("cancelled") for m in snapshot["matches"]) else [])),
+                                 # Like elapsed_s below: each column is there only once some match has it
+                                 # (cancelled; provisional = an open week's ended match, publishOpen).
+                                 TAB_COLUMNS["matches"] + [c for c in ("cancelled", "provisional") if any(
+                                     m.get(c) for m in snapshot["matches"])]),
         "player_stats": _as_csv_frame([{"week": a["week"], "player": name[a["player_id"]],
                                         "team": team_name[(a["league_id"], a["team_id"])], "games": a["games"],
                                         "goals": a["goals"], "assists": a["assists"], "own_goals": a["own_goals"],

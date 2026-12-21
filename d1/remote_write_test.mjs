@@ -165,14 +165,22 @@ try {
 		assert.ok(r.data.problems.some((x) => x.code === "scorer_marked_absent" || x.code === "goal_team_mismatch"));
 		await call("goal/void", { clientId: g.clientId, reason: "test" });
 	});
-	await check("drafts stay out of the public data until approval", async () => {
+	await check("ended matches are in the public data before approval, marked provisional; nothing else of the week", async () => {
 		const now = sql("SELECT json_group_array(client_id) AS s FROM goal_events g JOIN matches m USING (match_id) JOIN league_weeks w ON w.league_id = m.league_id AND w.week = m.week WHERE w.approved_at IS NOT NULL")[0].s;
-		assert.equal(now, snapshotBefore);
+		assert.equal(now, snapshotBefore, "no week approved yet");
+		const pub = await (await fetch(`http://127.0.0.1:${PORT}/api/league/public`)).json();
+		const m1 = pub.matches.find((m) => m.match_id === M1), m2 = pub.matches.find((m) => m.match_id === M2);
+		assert.deepEqual([m1.home_score, m1.away_score, m1.provisional], [2, 0, 1]);
+		assert.deepEqual([m2.home_score, m2.cancelled, m2.provisional], [null, 1, 1]);
+		assert.equal(pub.goal_events.filter((g) => g.match_id === M1).length, 2);
+		assert.ok(!("open" in pub), "the open week's raw rows are never served");
+		assert.ok(pub.published_version > before.pv, "ending a match raised published_version");
 	});
 	await check("approval at the current version publishes; the cancelled match is not a 0-0", async () => {
+		const pv = sql("SELECT published_version AS v FROM publish_state WHERE id = 1")[0].v;
 		const r = await call("approve", { league: L, week: 1, seenVersion: (await week()).draftVersion });
 		assert.equal(r.data.status, "approved");
-		assert.equal(r.data.publishedVersion, before.pv + 1);
+		assert.equal(r.data.publishedVersion, pv + 1);
 		const w = await week();
 		const m1 = w.matches.find((m) => m.match_id === M1), m2 = w.matches.find((m) => m.match_id === M2);
 		assert.deepEqual([m1.home_score, m1.away_score], [2, 0]);
