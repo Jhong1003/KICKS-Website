@@ -463,7 +463,7 @@ keeps the original `done_at`/`done_by` and records the reapply in the audit log)
   semester's usable presidents (`usableH`; 0 = recovery's grant_h). A .sql export is run
   under SQLite's authorizer (no ATTACH, DETACH, load_extension, other PRAGMAs) after a text
   scan that also refuses VACUUM; paths and database errors are never printed.
-  `verify_restore.py` checks the members tables and all 29 triggers.
+  `verify_restore.py` checks the members tables and all 30 triggers.
   Tests: `node --test tests/members-restore.test.mjs`.
 - Local test D1 only: [wrangler.members-test.jsonc](wrangler.members-test.jsonc)
   (placeholder id, `MEMBERS_DB` only), checked by `d1/local_guard.mjs`
@@ -496,8 +496,24 @@ to join: `MEMBER_JOIN` in wrangler.jsonc, only `"on"` opens it (write `"off"` to
   same switch. The session's member → their live player link → that player's leagues from the
   generated player_profiles.json (approved weeks only) and their own line in this semester's dues
   (paid / unpaid / waived / none / checking when there are two lines). Any parameter = 400; never an
-  internal id, a note or another line. No screen shows it yet: /my/ still says "soon".
+  internal id, a note or another line.
   Tests: `node --test tests/members-record.test.mjs`.
+- **The member's screens** on /my/ ([src/lib/my-app.ts](src/lib/my-app.ts), drawn as text only, no
+  innerHTML): 홈 (next match, what to answer, coming dates, benefits), 경기 날 (the member's team and
+  matches, 참석 / 불참, who on each team has answered: names of this semester's active, still-linked
+  members only), 내 시즌 (this semester's league: team, place, attendance, goals, assists, week by
+  week; "리그 기록 없음" without a player link) and 혜택 (/benefits/, its usual look, the card filled
+  from the session: `GET /api/my/perks`, `POST /api/my/perk` logs a coupon under the player id, or
+  the member id for someone who isn't a player, without the member code). No dues tab or settlement
+  yet (agenda 8-1). `GET /api/my/match` / `POST /api/my/rsvp`: the next league week of this semester
+  from schedule.json; answering only that week, only for someone drawn into the league, until
+  `RSVP_CLOSE` in functions/api/my.js (two days before the match day, 22:00 Chicago; change it
+  there). **An answer is a plan, never attendance**: table `rsvp` (migrations-members/0011_rsvp.sql,
+  one row per member and league week, deleted with a purge and again by the restore tool), never
+  read by the league records. Try it: `node d1/recruit_dev.mjs`, then sign in as m2@example.test
+  (a player), m3 (another team) or m4 (no player) on `http://127.0.0.1:8798/my/` — a made-up SP27
+  league (`localMyData` in d1/local_members.mjs). Browser test:
+  `PLAYWRIGHT_MODULE=<playwright index.mjs> node tests/members-my.browser.mjs` (wipes its state).
 - Own rate limit `JOIN_LIMIT` (150 a minute per address, about 3 a person): a meeting may share
   one Wi-Fi address. The staff's `LOGIN_LIMIT` isn't touched by it.
 - Try it: `node d1/recruit_dev.mjs`, then `http://127.0.0.1:8798/my/` (a made-up Google account

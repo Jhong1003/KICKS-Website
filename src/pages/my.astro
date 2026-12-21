@@ -1,7 +1,10 @@
 ---
-// /my — the members' own page (My KICKS). For now: signing in with Google and asking to be
-// registered. The QR on the general meeting's slides and the link sent to anyone who missed
-// it both open this one address. Nothing of the league or the dues is shown here yet.
+// /my — the members' own page (My KICKS): signing in with Google and asking to be registered,
+// then, for a confirmed member, 홈 · 경기 날 (the next league week and "are you coming?") ·
+// 내 시즌 (their own record) and a link to the member benefits, which fill in the card by
+// themselves. The QR on the general meeting's slides and the link sent to anyone who missed
+// it both open this one address. Everything a member sees comes from /api/my/* (functions/
+// api/my.js), decided by the session alone.
 //
 // Every state is in the page, hidden; the script shows the one the server names
 // (GET /api/auth/join in functions/api/auth.js). While members' sign-in is switched off that
@@ -107,17 +110,32 @@ const errors = {
 			<button class="my-leave" type="button" data-out><T en="Sign out" ko="로그아웃" /></button>
 		</section>
 
-		<section class="my-card" data-state="member" hidden>
-			<h2 class="k-h2"><T en="You're registered" ko="회원 확인이 끝났어요" /></h2>
-			<p class="my-account"><strong data-name></strong> · <span data-season></span></p>
-			<p><T en="Your own season record will appear here soon." ko="내 시즌 기록은 곧 여기에서 볼 수 있어요." /></p>
-			<button class="k-btn k-btn--line my-main" type="button" data-out><T en="Sign out" ko="로그아웃" /></button>
+		<section class="my-app" data-state="member" hidden>
+			<div class="my-head">
+				<p class="my-who"><strong data-name></strong> <span data-team-line></span></p>
+				<button class="my-out" type="button" data-out><T en="Sign out" ko="로그아웃" /></button>
+			</div>
+			<nav class="my-tabs" aria-label="My KICKS">
+				<button type="button" data-tab="home" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11 12 4l9 7v9h-6v-6H9v6H3z" /></svg><T en="Home" ko="홈" /></button>
+				<button type="button" data-tab="match"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" /><path d="M3 10h18M8 3v4M16 3v4" /></svg><T en="Match day" ko="경기 날" /></button>
+				<button type="button" data-tab="season"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7" /></svg><T en="My season" ko="내 시즌" /></button>
+				<a href="/benefits/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h16v11H4zM2 6h20v3H2zM12 6v14M12 6c-2-4-6-3-5 0M12 6c2-4 6-3 5 0" /></svg><T en="Benefits" ko="혜택" /></a>
+			</nav>
+			<div class="my-pane" data-pane="home"></div>
+			<div class="my-pane" data-pane="match" hidden></div>
+			<div class="my-pane" data-pane="season" hidden></div>
+			<p class="my-error" data-app-error hidden></p>
 		</section>
 	</main>
 </BaseLayout>
 
 <script>
+	import perks from "../data/perks.json";
+	import { formatShortDate, weekLabel } from "../lib/i18n";
+	import { drawApp, type AppData } from "../lib/my-app";
+
 	const root = document.getElementById("my")!;
+	let mine: AppData | null = null; // the member's screens, once loaded
 	const all = (sel: string) => [...root.querySelectorAll<HTMLElement>(sel)];
 	const API = "/api/auth/join";
 	const form = document.getElementById("my-form") as HTMLFormElement;
@@ -148,6 +166,7 @@ const errors = {
 		for (const s of all("[data-season]")) s.textContent = a.season ?? "";
 		for (const s of all("[data-email]")) s.textContent = a.email ?? "";
 		for (const s of all("[data-name]")) s.textContent = a.name ?? "";
+		if (state !== "member") mine = null;
 		const heading = root.querySelector<HTMLElement>(`[data-state="${shown}"] h2`);
 		if (moved && heading) {
 			heading.tabIndex = -1;
@@ -170,6 +189,92 @@ const errors = {
 		if (res.status === 404) return show("closed");
 		if (!res.ok || !a?.ok) return show("failed");
 		show(a.state, a, moved);
+		if (a.state === "member") loadApp();
+	}
+
+	// ---------- the member's screens ----------
+	const get = async (path: string) => {
+		const res = await fetch(path, { credentials: "same-origin", cache: "no-store" });
+		const body = await res.json().catch(() => null);
+		if (!res.ok || !body?.ok) throw Object.assign(new Error("my"), { status: res.status });
+		return body;
+	};
+	async function loadApp() {
+		const turn = asked;
+		try {
+			const [record, match] = await Promise.all([get("/api/my/record"), get("/api/my/match")]);
+			if (turn !== asked) return;
+			mine = { record, match: match.match, why: match.why, upcoming: match.upcoming ?? [], calendar: match.calendar ?? [], perks, today: new Date() };
+			draw();
+		} catch (e) {
+			if (turn !== asked) return;
+			if ((e as { status?: number }).status === 401 || (e as { status?: number }).status === 403) return load();
+			appError("load");
+		}
+	}
+	function appError(code: string | null) {
+		const p = root.querySelector<HTMLElement>("[data-app-error]")!;
+		p.hidden = !code;
+		p.replaceChildren(code === "closed" ? both("Answers for this week are closed.", "이번 주 응답은 마감됐어요.")
+			: code === "rsvp" ? both("Couldn't save your answer. Please try again.", "응답을 저장하지 못했어요. 다시 눌러 주세요.")
+			: both("Couldn't load your page. Pull down to try again.", "불러오지 못했어요. 새로고침해 주세요."));
+	}
+	/** The same sentence in both languages, as text (the page's CSS shows the one in use). */
+	function both(en: string, ko: string) {
+		const f = document.createDocumentFragment();
+		for (const [lang, text] of [["en", en], ["ko", ko]]) {
+			const span = document.createElement("span");
+			span.dataset.lang = lang;
+			if (lang === "ko") span.lang = "ko";
+			span.textContent = text;
+			f.append(span);
+		}
+		return f;
+	}
+
+	let tab = ["match", "season"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "home";
+	function draw() {
+		if (!mine) return;
+		drawApp(root, mine, { tab, both, formatShortDate, weekLabel, go, rsvp });
+		for (const b of all("[data-tab]")) {
+			if (b.dataset.tab === tab) b.setAttribute("aria-current", "page");
+			else b.removeAttribute("aria-current");
+		}
+		for (const p of all("[data-pane]")) p.hidden = p.dataset.pane !== tab;
+	}
+	function go(to: string) {
+		tab = to;
+		history.replaceState(null, "", to === "home" ? "/my/" : `/my/#${to}`);
+		draw();
+		window.scrollTo(0, 0);
+	}
+	for (const b of all("[data-tab]")) b.addEventListener("click", () => go(b.dataset.tab!));
+
+	let sending = false;
+	async function rsvp(answer: "yes" | "no") {
+		if (sending || !mine?.match) return;
+		sending = true;
+		appError(null);
+		const was = mine.match.answer;
+		mine.match.answer = answer; // shown at once; put back if the server says no
+		draw();
+		try {
+			const res = await fetch("/api/my/rsvp", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-Kicks-My": "1" },
+				body: JSON.stringify({ league: mine.match.league, week: mine.match.week, answer }) });
+			const body = await res.json().catch(() => null);
+			if (!res.ok || !body?.ok) {
+				mine.match.answer = was;
+				appError(body?.code === "closed" ? "closed" : "rsvp");
+			}
+			const fresh = await get("/api/my/match").catch(() => null);
+			if (fresh && mine) { mine.match = fresh.match; mine.why = fresh.why; mine.upcoming = fresh.upcoming ?? mine.upcoming; }
+		} catch {
+			mine.match.answer = was;
+			appError("rsvp");
+		} finally {
+			sending = false;
+			draw();
+		}
 	}
 
 	form.addEventListener("submit", async (event) => {
@@ -257,4 +362,112 @@ const errors = {
 	.my-card label { display: block; font-weight: 600; }
 	.my-card input { width: 100%; min-height: 50px; margin-top: 6px; padding: 10px 12px; border: 1px solid var(--k-line); border-radius: 0; background: #fff; font: inherit; font-size: 1rem; color: var(--k-ink); }
 	.my-error { margin: 16px 0 0; padding: 12px 14px; border-left: 4px solid #9b2c1f; background: #fbf0ee; line-height: 1.5; }
+</style>
+
+<style is:global>
+	/* Global: these are drawn by src/lib/my-app.ts, which Astro's scoped styles don't reach. Every class starts with my-. */
+	/* ---- the member's screens (the approved My KICKS look) ---- */
+	.my:has(.my-app:not([hidden])) { max-width: 1240px; }
+	.my-app { margin-top: 8px; }
+	.my-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 4px; font-size: 0.9rem; }
+	.my-who { margin: 0; color: var(--k-muted); overflow-wrap: anywhere; }
+	.my-who strong { color: var(--k-ink); }
+	.my-out { flex: none; min-height: 40px; padding: 0 14px; border: 1px solid var(--k-line); background: #fff; font: inherit; font-size: 0.875rem; font-weight: 600; color: var(--k-ink); cursor: pointer; }
+	.my-tabs { display: flex; gap: 0 28px; margin: 12px 0 24px; border-bottom: 1px solid var(--k-line); }
+	.my-tabs > * { display: inline-flex; align-items: center; gap: 6px; padding: 10px 0 9px; border: 0; border-bottom: 3px solid transparent; margin-bottom: -1px; background: none; font: inherit; font-size: 0.98rem; font-weight: 600; color: var(--k-muted); text-decoration: none; cursor: pointer; }
+	.my-tabs > [aria-current] { color: var(--k-olive); border-bottom-color: var(--k-olive); }
+	.my-tabs svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+	.my-pane { display: grid; gap: 14px; align-content: start; }
+	.my-pane[hidden] { display: none; }
+	.my-hello { display: grid; gap: 2px; }
+	.my-kicker { margin: 0; font-size: 12px; font-weight: 700; letter-spacing: 0.14em; color: var(--k-olive); }
+	.my-h1 { margin: 0; font-size: 1.4rem; font-weight: 800; line-height: 1.3; }
+	.my-box { display: grid; gap: 10px; padding: 16px; border: 1px solid var(--k-line); background: #fff; }
+	.my-box h2 { margin: 0; font-size: 1rem; font-weight: 800; }
+	.my-box p { margin: 0; }
+	.my-box-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+	.my-muted { color: var(--k-muted); font-size: 0.875rem; }
+	.my-note { color: var(--k-muted); font-size: 0.8rem; }
+	.my-dot { display: inline-block; flex: none; width: 9px; height: 9px; margin-right: 6px; vertical-align: 1px; }
+	.my-hero { display: grid; gap: 14px; padding: 20px; background: var(--k-olive); color: #fff; }
+	.my-hero-top, .my-hero-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+	.my-hero-label { font-size: 12px; font-weight: 700; letter-spacing: 0.12em; color: #d9e2c8; }
+	.my-hero-when { font-size: 1.4rem; font-weight: 800; line-height: 1.3; }
+	.my-hero-when span { font-weight: 700; color: #e3ead6; font-size: 1.05rem; }
+	.my-hero-where { margin: -8px 0 0; color: #e3ead6; font-size: 0.9rem; }
+	.my-team-chip { display: inline-flex; align-items: center; padding: 4px 12px; background: #fff; color: var(--k-ink); font-weight: 600; font-size: 0.875rem; }
+	.my-hero-games, .my-hero-rsvp { display: none; }
+	.my-hero-games > div { display: grid; padding: 10px 12px; background: rgba(255, 255, 255, 0.1); }
+	.my-hero-games small { color: #d9e2c8; font-size: 12px; }
+	.my-hero-rsvp { gap: 8px; margin-left: auto; }
+	.my-hero-rsvp button { min-height: 44px; padding: 0 22px; border: 2px solid #fff; background: transparent; font: inherit; font-weight: 700; color: #fff; cursor: pointer; }
+	.my-hero-rsvp button.is-on { background: #fff; color: var(--k-olive); }
+	.my-hero-more { min-height: 40px; padding: 0 16px; border: 0; background: #fff; color: var(--k-olive); font: inherit; font-weight: 700; font-size: 0.875rem; cursor: pointer; }
+	.my-pill { padding: 3px 10px; font-size: 12px; font-weight: 700; background: #f1f1ec; color: #444; }
+	.my-pill.is-yes { background: #edf4ea; color: #2c5a2c; }
+	.my-pill.is-todo { background: #fbf6ea; color: #8a5a00; }
+	.my-todo { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; border: 1px solid #efe3c4; background: #fbf6ea; font: inherit; color: var(--k-ink); text-align: left; cursor: pointer; }
+	.my-todo > span:last-child { display: grid; }
+	.my-todo small { color: #6b5a33; font-size: 12px; }
+	.my-todo-mark { width: 8px; height: 8px; background: #b7791f; flex: none; }
+	.my-done { padding: 12px 14px; background: #edf4ea; color: #2c5a2c; font-weight: 600; font-size: 0.875rem; }
+	.my-line { display: flex; gap: 12px; padding: 8px 0; border-bottom: 1px solid #eee; font-size: 0.875rem; }
+	.my-line:last-of-type { border-bottom: 0; }
+	.my-line-date { width: 100px; flex: none; font-weight: 700; color: var(--k-olive); }
+	.my-line-week { width: 104px; flex: none; font-weight: 700; }
+	.my-line > :nth-child(2) { flex: 1; }
+	.my-perks-link { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border: 1px solid var(--k-line); background: #fff; color: var(--k-ink); font-weight: 700; text-decoration: none; }
+	.my-perks-link > :nth-child(2) { flex: 1; }
+	.my-perks-icon { display: grid; place-items: center; width: 36px; height: 36px; background: #eef1e6; color: var(--k-olive); }
+	.my-perks-icon svg, .my-place svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+	.my-big { font-size: 1.4rem; font-weight: 800; line-height: 1.3; }
+	.my-place { display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: #f6f6f4; font-size: 0.875rem; }
+	.my-fixtures { border: 1px solid var(--k-line); font-size: 0.875rem; }
+	.my-fixtures-head { padding: 10px 12px; border-bottom: 1px solid #eee; }
+	.my-fixture { display: flex; gap: 12px; padding: 9px 12px; border-bottom: 1px solid #eee; }
+	.my-fixture:last-child { border-bottom: 0; }
+	.my-fixture > :first-child { width: 64px; font-weight: 700; }
+	.my-fixture > :nth-child(2) { flex: 1; }
+	.my-rsvp { display: flex; gap: 10px; }
+	.my-rsvp button { flex: 1; min-height: 50px; border: 2px solid var(--k-line); background: #fff; font: inherit; font-size: 1rem; font-weight: 700; color: var(--k-ink); cursor: pointer; }
+	.my-rsvp .is-yes.is-on { border-color: var(--k-olive); background: var(--k-olive); color: #fff; }
+	.my-rsvp .is-no.is-on { border-color: #444; background: #444; color: #fff; }
+	.my-rsvp button:disabled { cursor: default; opacity: 0.55; }
+	.my-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+	.my-chips button { display: inline-flex; align-items: center; min-height: 36px; padding: 0 12px; border: 1px solid var(--k-line); background: #fff; font: inherit; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
+	.my-chips button.is-on { border-color: var(--k-ink); background: var(--k-ink); color: #fff; }
+	.my-counts { display: flex; gap: 8px; }
+	.my-counts > div { flex: 1; display: grid; padding: 10px 12px; background: #f1f1ec; color: #444; }
+	.my-counts > .is-yes { background: #edf4ea; color: #2c5a2c; }
+	.my-counts b { font-size: 1.4rem; font-weight: 800; }
+	.my-yes { color: #2c5a2c; font-weight: 700; }
+	.my-season { display: grid; gap: 14px; }
+	.my-team-line { display: flex; align-items: center; gap: 4px; }
+	.my-team-line b { flex: 1; font-size: 1.05rem; }
+	.my-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+	.my-tile { display: grid; padding: 14px 16px; border: 1px solid var(--k-line); background: #fff; }
+	.my-tile small { color: var(--k-muted); font-size: 0.8rem; }
+	.my-tile b { font-size: 1.75rem; font-weight: 800; }
+	.my-tile b small { font-size: 0.95rem; font-weight: 500; }
+	@media (min-width: 900px) {
+		.my-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+		.my-pane[data-pane="home"] { grid-template-columns: 7fr 5fr; column-gap: 18px; }
+		.my-pane[data-pane="home"] > .my-hello { grid-column: 1 / -1; }
+		.my-pane[data-pane="home"] > .my-hero { grid-row: span 3; align-self: start; padding: 26px 28px; gap: 18px; }
+		.my-hero-when { font-size: 2rem; }
+		.my-hero-games { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+		.my-hero-rsvp { display: flex; }
+		.my-hero-foot { padding-top: 16px; border-top: 1px solid rgba(255, 255, 255, 0.18); }
+		.my-pane[data-pane="match"] { grid-template-columns: 1fr 1fr; column-gap: 18px; }
+		.my-pane[data-pane="match"] > :first-child { grid-row: span 2; }
+		.my-pane[data-pane="season"] { max-width: 760px; }
+	}
+	/* Phones: the tabs sit at the bottom of the screen, like an app. */
+	@media (max-width: 720px) {
+		.my-tabs { position: fixed; z-index: 30; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; margin: 0;
+			padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid var(--k-line); border-bottom: 0; background: #fff; }
+		.my-tabs > * { flex-direction: column; justify-content: center; gap: 3px; min-height: 62px; padding: 6px 0; border-bottom: 0; margin: 0; font-size: 12px; }
+		.my-tabs svg { width: 22px; height: 22px; }
+		.my-app { padding-bottom: 84px; }
+	}
 </style>

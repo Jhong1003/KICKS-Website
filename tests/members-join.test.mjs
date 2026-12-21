@@ -454,10 +454,12 @@ test("purge removes the links, history included, and anything still waiting; als
 		await ask(db, "a2", "가나다", { email: mail("a") });
 		await ask(db, "b", "Test Kim");
 		await startJoin(db, { sub: "sub-c", email: mail("c"), season: S, now: NOW });
+		db.raw.prepare("INSERT INTO rsvp (member_id, league_id, week, answer, answered_at) VALUES (?, 'SP27-L1', 1, 'yes', ?)").run(id, AT);
 		return id;
 	};
 	const gone = (db, id, restored = false) => {
 		assert.equal(count(db, "member_players", "member_id = ?", id) + count(db, "login_identities", "member_id = ?", id), 0);
+		assert.equal(count(db, "rsvp", "member_id = ?", id), 0, "their answers go too");
 		assert.deepEqual(db.raw.prepare("SELECT name FROM join_requests").all().map((r) => r.name), restored ? [] : ["Test Kim"],
 			"others keep theirs, but after a restore nothing waits: it may have been refused since");
 		assert.deepEqual(db.raw.prepare("PRAGMA foreign_key_check").all(), []);
@@ -472,12 +474,12 @@ test("purge removes the links, history included, and anything still waiting; als
 	const older = async () => {
 		const db = await setup(), was = await person(db);
 		db.raw.exec("PRAGMA foreign_keys = OFF");
-		for (const t of ["members", "member_emails", "member_terms", "member_players", "login_identities"]) db.raw.prepare(`UPDATE ${t} SET member_id = ? WHERE member_id = ?`).run(id, was);
+		for (const t of ["members", "member_emails", "member_terms", "member_players", "login_identities", "rsvp"]) db.raw.prepare(`UPDATE ${t} SET member_id = ? WHERE member_id = ?`).run(id, was);
 		db.raw.exec("PRAGMA foreign_keys = ON");
 		return db;
 	};
 	const copy = await older();
-	for (const p of ["memberPlayersLeft", "joinRowsLeft"]) assert.ok((await checkRestored(copy, lists)).problems.includes(p), p);
+	for (const p of ["memberPlayersLeft", "memberRsvpLeft", "joinRowsLeft"]) assert.ok((await checkRestored(copy, lists)).problems.includes(p), p);
 	await reapplyLists(copy, lists, { by: mid("h"), newWriteId: wid });
 	gone(copy, id, true);
 	assert.equal(count(copy, "join_tickets"), 0);

@@ -104,11 +104,14 @@ const cards = perks.map((perk) => {
 					<img class="mb-card-logo" src="/kicks-logo-white.jpg" alt="KICKS" />
 					<p class="mb-card-member">MEMBER</p>
 					<p class="mb-card-name" id="perks-hello-name"></p>
-					<p class="mb-card-season">{currentSeason} season · UIUC</p>
+					<p class="mb-card-season" id="perks-season">{currentSeason} season · UIUC</p>
 				</div>
 				<button type="button" id="perks-switch" class="mb-switch">
 					<T en="Not you? Switch member" ko="본인이 아니신가요? 멤버 변경" />
 				</button>
+				<a id="perks-my" class="mb-switch" href="/my/" hidden>
+					<T en="← My KICKS" ko="← My KICKS로" />
+				</a>
 				<div class="mb-how">
 					<h2 class="k-h3"><T en="How to use" ko="사용 방법" /></h2>
 					<ol>
@@ -291,6 +294,9 @@ const cards = perks.map((perk) => {
 		if (!player_id || !code) return;
 		try {
 			const { status, json } = await call("/api/perks/verify", { code, player_id });
+			// Signed in to My KICKS by the time it answered: that card wins, nothing to unlock.
+			await sessionChecked;
+			if (session) return;
 			if (status === 200 && json?.ok) {
 				save({ code, player_id });
 				($("perks-code") as HTMLInputElement).value = "";
@@ -323,13 +329,13 @@ const cards = perks.map((perk) => {
 		coupon.hidden = true;
 		document.body.classList.remove("perk-coupon-open");
 	}
-	function openCoupon(perk: Perk, saved: Saved, redeemedAt: string) {
+	function openCoupon(perk: Perk, member: string, redeemedAt: string) {
 		$("perk-coupon-partner").textContent = perk.name;
 		const logo = $<HTMLImageElement>("perk-coupon-logo");
 		logo.hidden = !perk.logo;
 		if (perk.logo) logo.src = perk.logo;
 		$("perk-coupon-offer").innerHTML = bilingualHtml(perk.offer_en, perk.offer_ko);
-		$("perk-coupon-member").textContent = nameOf(saved.player_id);
+		$("perk-coupon-member").textContent = member;
 		const now = new Date();
 		$("perk-coupon-date").innerHTML = bilingualHtml(dateEn.format(now), dateKo.format(now));
 		const opened = shortTimeFmt.format(new Date(redeemedAt));
@@ -350,7 +356,7 @@ const cards = perks.map((perk) => {
 		const button = (event.target as HTMLElement).closest<HTMLButtonElement>(".perk-use");
 		if (!button) return;
 		const perk = data.perks.find((p) => p.perk_id === button.dataset.perkId);
-		if (!load()) return showUnlock();
+		if (!session && !load()) return showUnlock();
 		if (!perk) return;
 		homeError.hidden = true;
 		pending = { perk, button };
@@ -374,18 +380,39 @@ const cards = perks.map((perk) => {
 	});
 
 	async function redeem(perk: Perk, button: HTMLButtonElement) {
+		// Whose card this is is settled first: a member's session, or else the saved name and code.
+		await sessionChecked;
+		if (session) return redeemAsMember(perk, button);
 		const saved = load();
 		if (!saved) return showUnlock();
 		button.disabled = true;
 		try {
 			const { status, json } = await call("/api/perks/redeem", { ...saved, perk_id: perk.perk_id });
-			if (status === 200 && json?.ok) openCoupon(perk, saved, json.redeemed_at);
+			if (status === 200 && json?.ok) openCoupon(perk, nameOf(saved.player_id), json.redeemed_at);
 			else if (status === 401) {
 				// The club code was changed: unlock again with the new one.
 				save(null);
 				showUnlock(saved.player_id);
 				showError(unlockError, "code");
 			} else showError(homeError, json?.error ?? "unavailable");
+		} catch {
+			showError(homeError, "network");
+		} finally {
+			button.disabled = false;
+		}
+	}
+
+	async function redeemAsMember(perk: Perk, button: HTMLButtonElement) {
+		button.disabled = true;
+		try {
+			const res = await fetch("/api/my/perk", { method: "POST", credentials: "same-origin",
+				headers: { "Content-Type": "application/json", "X-Kicks-My": "1" }, body: JSON.stringify({ perkId: perk.perk_id }) });
+			const json = await res.json().catch(() => null);
+			// The name the server logged it under, never what the page drew earlier (another tab may
+			// have signed in as someone else since).
+			if (res.ok && json?.ok && typeof json.name === "string") openCoupon(perk, json.team?.name ? `${json.name} (${json.team.name})` : json.name, json.redeemedAt);
+			else if (res.status === 401 || res.status === 403) location.reload();
+			else showError(homeError, res.status === 404 ? "perk" : "unavailable");
 		} catch {
 			showError(homeError, "network");
 		} finally {
@@ -401,6 +428,46 @@ const cards = perks.map((perk) => {
 	const saved = load();
 	if (saved && nameOf(saved.player_id)) showHome(saved);
 	else showUnlock();
+
+	// Signed in to My KICKS (functions/api/my.js): the card fills itself in from the session and
+	// a coupon is logged under that member, no code or name asked. Anything but a member's answer
+	// (switched off = 404, signed out = 401) leaves the page as it is above.
+	type Session = { name: string; team: { name: string } | null };
+	let session: Session | null = null;
+	async function memberSession() {
+		const before = session ? `${session.name}|${session.team?.name ?? ""}` : null;
+		try {
+			const res = await fetch("/api/my/perks", { credentials: "same-origin", cache: "no-store" });
+			const body = res.ok ? await res.json() : null;
+			if (!body?.ok || typeof body.name !== "string") {
+				// Was a member's card a moment ago (signed out in another tab): back to the page as it was.
+				if (before) location.reload();
+				return;
+			}
+			// Someone else now (signed in as another member in another tab): nothing of the last
+			// card stays on screen, an open coupon or a question about one included.
+			if (before && before !== `${body.name}|${body.team?.name ?? ""}`) {
+				closeCoupon();
+				confirmDialog.close();
+			}
+			session = { name: body.name, team: body.team ?? null };
+			unlock.hidden = true;
+			home.hidden = false;
+			homeError.hidden = true;
+			$("perks-hello-name").textContent = session.name;
+			if (/^(SP|FA)\d\d$/.test(body.season ?? "")) $("perks-season").textContent = `${body.season} season · UIUC`;
+			$("perks-switch").hidden = true;
+			$("perks-my").hidden = false;
+		} catch {
+			// Not signed in to My KICKS: the code screen stays. A member's card that can't be
+			// confirmed any more isn't kept: the page starts again.
+			if (before) location.reload();
+		}
+	}
+	let sessionChecked = memberSession();
+	// Coming back to the page (another tab, the back button): check whose card it is again.
+	document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") sessionChecked = memberSession(); });
+	addEventListener("pageshow", (event) => { if (event.persisted) sessionChecked = memberSession(); });
 </script>
 
 <style>

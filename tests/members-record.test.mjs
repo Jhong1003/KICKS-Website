@@ -8,9 +8,9 @@ import { DatabaseSync } from "node:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
 import worker from "../worker/index.js";
 import { handleAuth } from "../functions/api/auth.js";
-import { handleMy, isMyPath } from "../functions/api/my.js";
+import { handleMy, isMyPath, rsvpCloses, chicagoClock, nextWeek } from "../functions/api/my.js";
 import { approveRequest, unlinkPlayer, setTerms, endSignIns } from "../src/lib/members/join.js";
-import { createMember, grantRole } from "../src/lib/members/writes.js";
+import { createMember, grantRole, purgeMember } from "../src/lib/members/writes.js";
 
 const S = "SP27", HOST = "https://kicksuiuc.com", AT = "2026-12-16T12:00:00Z", PATH = "/api/my/record";
 const H = "M_H000000000000000";
@@ -73,6 +73,7 @@ function browser(env) {
 		return res;
 	};
 	return {
+		cookies,
 		async signIn(k, email = `${k}@gmail.com`, hd) {
 			const to = new URL((await auth("/auth/login?next=/my/")).headers.get("Location"));
 			await auth(`/auth/callback?${new URLSearchParams({ code: "c", state: to.searchParams.get("state") })}`, {},
@@ -83,8 +84,8 @@ function browser(env) {
 			const res = await auth("/api/auth/join", { method: "POST", body: JSON.stringify({ name, form }), headers: { Origin: HOST, "X-Kicks-Auth": "1", "Content-Type": "application/json" } });
 			assert.equal(res.status, 200);
 		},
-		async record({ path = PATH, method = "GET", headers = {}, e = env, deps = {} } = {}) {
-			const res = await handleMy(new Request(`${HOST}${path}`, { method, headers: { Cookie: cookies(), ...headers } }), e, { profiles: PROFILES, leagues: LEAGUES, ...deps });
+		async record({ path = PATH, method = "GET", headers = {}, body, e = env, deps = {} } = {}) {
+			const res = await handleMy(new Request(`${HOST}${path}`, { method, body, headers: { Cookie: cookies(), ...headers } }), e, { profiles: PROFILES, leagues: LEAGUES, ...deps });
 			assert.equal(res.headers.get("Cache-Control"), "private, no-store");
 			assert.equal(res.headers.get("Access-Control-Allow-Origin"), null);
 			return [res.status, await res.json()];
@@ -123,7 +124,7 @@ test("a member sees their own leagues and dues, and nothing of anyone else", asy
 	assert.deepEqual(Object.keys(mine).sort(), ["dues", "leagues", "name", "ok", "player", "season"]);
 	assert.deepEqual([mine.season, mine.name, mine.player], [S, "김시험", { id: "aaaa1111", name: "김시험" }]);
 	assert.deepEqual(mine.leagues.map((l) => [l.league, l.totals.goals, l.team.name]), [["ZZ99-L2", 3, "ZZ99-L2 하나"], ["ZZ99-L1", 1, "ZZ99-L1 하나"]], "each league apart, its own team names");
-	assert.deepEqual(mine.leagues[0], { league: "ZZ99-L2", team: { name: "ZZ99-L2 하나", color: "#111111" }, totals: { goals: 3, assists: 1, weeksAttended: 1, weeksPlayed: 2 },
+	assert.deepEqual(mine.leagues[0], { league: "ZZ99-L2", team: { name: "ZZ99-L2 하나", color: "#111111" }, place: null, totals: { goals: 3, assists: 1, weeksAttended: 1, weeksPlayed: 2 },
 		weeks: [{ week: 1, team: "ZZ99-L2 둘", games: 6, goals: 3, assists: 1, ownGoals: 1 }, { week: 2, team: "ZZ99-L2 하나", games: 0, goals: 0, assists: 0, ownGoals: 0 }], badges: ["squad_member"] });
 	assert.deepEqual(mine.dues, { status: "paid", cents: 5000, paidOn: "2027-01-25" });
 	assert.doesNotMatch(JSON.stringify(mine), /이가상|P90|M_|SECRET|@|4321|bbbb2222/, "no one else, no internal id, no note, no address");
@@ -244,5 +245,292 @@ test("routed on the live Worker, before the static files; switched off it is not
 	for (const p of ["/my/", "/api/myx", "/api/mystery"]) assert.equal(isMyPath(p), false);
 	const res = await worker.fetch(new Request(HOST + PATH), { MEMBER_JOIN: "off", ASSETS: { fetch() { throw Error("not the static files"); } } });
 	assert.equal(res.status, 404);
-	assert.doesNotMatch(readFileSync(new URL("../functions/api/my.js", import.meta.url), "utf8"), /console\.|\bfetch\(|INSERT|UPDATE|DELETE/);
+	// It writes only a member's own answer (rsvp) and a coupon opening (perk_redemptions): nothing else.
+	const code = readFileSync(new URL("../functions/api/my.js", import.meta.url), "utf8");
+	assert.doesNotMatch(code, /console\.|\bfetch\(|UPDATE (?!SET answer)|DELETE/);
+	assert.deepEqual(code.match(/INSERT INTO \w+/g), ["INSERT INTO rsvp", "INSERT INTO perk_redemptions"]);
+});
+
+// ---------------------------------------------------------------------------
+// My KICKS: the next match, "coming this week?" answers, and member benefits.
+// A made-up SP27 league; Chicago is UTC-6 in January.
+// ---------------------------------------------------------------------------
+const L = "SP27-L1";
+const sp = (team) => ({ league: L, current_team_id: team, team_history: [], season_totals: { goals: 0, assists: 0, attacking_points: 0, weeks_attended: 0, weeks_played: 0 }, weekly_stats: [], play_style_tag: "Engine", badges: ["squad_member"] });
+const SP = {
+	profiles: [
+		{ id: "aaaa1111", player_id: "P901", name: "김시험", status: "active", leagues: [sp("T1")] },
+		{ id: "bbbb2222", player_id: "P902", name: "이가상", status: "active", leagues: [sp("T2")] },
+		{ id: "cccc3333", player_id: "P903", name: "박연습", status: "active", leagues: [section("ZZ99-L1", 1)] },
+	],
+	leagues: [{ id: L, teams: [["T1", "레드", "#d33"], ["T2", "블루", "#33d"], ["T3", "그린", "#3a3"]].map(([team_id, name, color]) => ({ team_id, name, color })) }, ...LEAGUES],
+	matches: [["T1", "T2"], ["T1", "T3"], ["T2", "T3"]].map(([h, a], i) => ({ league: L, week: 1, round: i + 1, home_team_id: h, away_team_id: a, status: "scheduled" })),
+	schedule: [
+		{ date: "2027-01-16", type: "event", title: "Old event" },
+		{ date: "2027-01-23", type: "league", league: L, week: 1, title: "League", location: "ARC" },
+		{ date: "2027-01-30", type: "league", league: L, week: 2, title: "League" },
+		{ date: "2027-02-06", type: "event", title: "Friendly", title_ko: "친선전" },
+	],
+	perks: [
+		{ perk_id: "open", name: "Open Place", short: "Open", short_ko: "오픈", offer_en: "10% off", offer_ko: "10% 할인", valid_until: "2027-12-31", active: true },
+		{ perk_id: "old", name: "Old Place", short: "Old", offer_en: "x", offer_ko: "x", valid_until: "2027-01-01", active: true },
+		{ perk_id: "soon", name: "Soon Place", short: "Soon", offer_en: "x", offer_ko: "x", active: false },
+	],
+};
+const chicago = (local) => Date.parse(`${local}-06:00`);
+const NOW = chicago("2027-01-20T12:00:00");
+/** These tests run on January 2027 dates: their sign-ins are made to start just before then. */
+const inJanuary = (db) => db.raw.prepare("UPDATE login_sessions SET created_at = '2027-01-19T00:00:00.000Z', expires_at = '2027-02-18T00:00:00.000Z' WHERE ended_at IS NULL").run();
+const myPost = (b, path, body, { now = NOW, headers = {}, deps = {} } = {}) => b.record({ path, method: "POST", body: typeof body === "string" ? body : JSON.stringify(body),
+	headers: { Origin: HOST, "X-Kicks-My": "1", "Content-Type": "application/json", ...headers }, deps: { ...SP, now, ...deps } });
+const myGet = (b, path, { now = NOW, deps = {} } = {}) => b.record({ path, deps: { ...SP, now, ...deps } });
+const answer = (b, a, opts) => myPost(b, "/api/my/rsvp", { league: L, week: 1, answer: a }, opts);
+
+test("the next match: the member's own team and matches, closing two days before at 22:00 Chicago", async () => {
+	const all = await setup();
+	const a = await member(all, "a", "김시험", "P901");
+	inJanuary(all.db);
+	const [status, body] = await myGet(a, "/api/my/match");
+	assert.equal(status, 200);
+	assert.equal(body.why, null);
+	const m = body.match;
+	assert.deepEqual([m.league, m.week, m.date, m.location, m.closes, m.open, m.answer], [L, 1, "2027-01-23", "ARC", "2027-01-21 22:00", true, null]);
+	assert.deepEqual(m.team, { name: "레드", color: "#d33" });
+	assert.deepEqual(m.fixtures.map((f) => [f.round, f.against.name]), [[1, "블루"], [2, "그린"]], "only the member's own team's matches");
+	assert.deepEqual(m.teams.map((t) => [t.name, t.mine, t.yes, t.no]), [["레드", true, [], []], ["블루", false, [], []], ["그린", false, [], []]]);
+	assert.deepEqual(body.upcoming.map((e) => e.date), ["2027-01-23", "2027-01-30", "2027-02-06"], "past dates left out");
+	assert.deepEqual(body.calendar, [{ league: L, week: 1, date: "2027-01-23" }, { league: L, week: 2, date: "2027-01-30" }]);
+	assert.doesNotMatch(JSON.stringify(body), /P90|M_|@|T1|T2/, "no internal id, no address");
+	// On the match day itself it is still the next match; the day after, the week after.
+	assert.equal((await myGet(a, "/api/my/match", { now: chicago("2027-01-23T20:00:00") }))[1].match.week, 1);
+	assert.equal((await myGet(a, "/api/my/match", { now: chicago("2027-01-24T08:00:00") }))[1].match.week, 2);
+	assert.deepEqual((await myGet(a, "/api/my/match", { now: chicago("2027-02-01T08:00:00") }))[1].match, null);
+	assert.equal((await myGet(a, "/api/my/match", { now: chicago("2027-02-01T08:00:00") }))[1].why, "no_week");
+});
+
+test("answering: only the offered week, only someone drawn into it, only before it closes; only the latest answer counts", async () => {
+	const all = await setup(), { db } = all;
+	const a = await member(all, "a", "김시험", "P901"), b = await member(all, "b", "이가상", "P902");
+	inJanuary(all.db);
+	const none = await member(all, "n", "매니저", null), other = await member(all, "o", "박연습", "P903");
+	inJanuary(all.db);
+	assert.deepEqual(await answer(a, "yes"), [200, { ok: true, answer: "yes" }]);
+	assert.deepEqual(await answer(b, "no"), [200, { ok: true, answer: "no" }]);
+	let m = (await myGet(a, "/api/my/match"))[1].match;
+	assert.equal(m.answer, "yes");
+	assert.deepEqual(m.teams.map((t) => [t.name, t.yes, t.no]), [["레드", ["김시험"], []], ["블루", [], ["이가상"]], ["그린", [], []]]);
+	assert.equal((await myGet(b, "/api/my/match"))[1].match.answer, "no", "each sees their own answer");
+	// Changing it keeps one row; the same answer again changes nothing.
+	assert.deepEqual(await answer(a, "no"), [200, { ok: true, answer: "no" }]);
+	const at = db.raw.prepare("SELECT answered_at FROM rsvp WHERE member_id = ?").get(a.memberId).answered_at;
+	await answer(a, "no", { now: NOW + 60_000 });
+	assert.equal(db.raw.prepare("SELECT answered_at FROM rsvp WHERE member_id = ?").get(a.memberId).answered_at, at);
+	assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM rsvp").get().n, 2);
+	m = (await myGet(a, "/api/my/match"))[1].match;
+	assert.deepEqual(m.teams[0].no, ["김시험"]);
+	// Not linked, linked but not drawn, another week, another league: refused.
+	assert.deepEqual((await myGet(none, "/api/my/match"))[1].why, "no_link");
+	assert.equal((await myGet(none, "/api/my/match"))[1].match.open, false);
+	assert.deepEqual((await myGet(other, "/api/my/match"))[1].why, "not_drawn");
+	for (const [who, body] of [[none, { league: L, week: 1, answer: "yes" }], [other, { league: L, week: 1, answer: "yes" }],
+		[a, { league: L, week: 2, answer: "yes" }], [a, { league: "SP27-L2", week: 1, answer: "yes" }]]) {
+		assert.deepEqual(await myPost(who, "/api/my/rsvp", body), [409, { ok: false, code: "not_yours" }]);
+	}
+	// Until 21:59 on the Thursday; from 22:00 it is closed.
+	assert.equal((await answer(a, "yes", { now: chicago("2027-01-21T21:59:00") }))[0], 200);
+	assert.deepEqual(await answer(a, "no", { now: chicago("2027-01-21T22:00:00") }), [409, { ok: false, code: "closed" }]);
+	assert.equal((await myGet(a, "/api/my/match", { now: chicago("2027-01-21T22:00:00") }))[1].match.open, false);
+	assert.equal(db.raw.prepare("SELECT answer FROM rsvp WHERE member_id = ?").get(a.memberId).answer, "yes");
+	// Malformed or not from the page.
+	for (const body of ['{"league":"SP27-L1","week":1,"answer":"maybe"}', '{"league":"SP27-L1","week":"1","answer":"yes"}', "[1]", "{", "x".repeat(1001)]) {
+		assert.equal((await myPost(a, "/api/my/rsvp", body))[0], 400, body.slice(0, 20));
+	}
+	assert.equal((await myPost(a, "/api/my/rsvp", { league: L, week: 1, answer: "yes" }, { headers: { "X-Kicks-My": "0" } }))[0], 403);
+	assert.equal((await myPost(a, "/api/my/rsvp", { league: L, week: 1, answer: "yes" }, { headers: { Origin: "https://example.test" } }))[0], 403);
+	assert.equal((await a.record({ path: "/api/my/rsvp", deps: SP }))[0], 405);
+	assert.equal((await a.record({ path: "/api/my/match?who=P902", deps: SP }))[0], 400);
+});
+
+test("who is listed: active this semester, still linked, not purged", async () => {
+	const all = await setup(), { db } = all;
+	const a = await member(all, "a", "김시험", "P901"), b = await member(all, "b", "이가상", "P902");
+	inJanuary(all.db);
+	await answer(a, "yes");
+	await answer(b, "yes");
+	const listed = async () => (await myGet(a, "/api/my/match"))[1].match.teams.flatMap((t) => t.yes);
+	assert.deepEqual(await listed(), ["김시험", "이가상"]);
+	const { link_id: linkId } = db.raw.prepare("SELECT link_id FROM member_players WHERE member_id = ?").get(b.memberId);
+	assert.equal((await unlinkPlayer(db, { linkId, memberId: b.memberId }, ctx())).status, "unlinked");
+	assert.deepEqual(await listed(), ["김시험"], "taken back: no longer listed");
+	assert.equal((await myGet(b, "/api/my/match"))[1].why, "no_link");
+	const c = await member(all, "c", "이가상", "P902");
+	inJanuary(db);
+	assert.deepEqual(await listed(), ["김시험"], "the new link starts without the old answer");
+	await answer(c, "yes");
+	assert.deepEqual(await listed(), ["김시험", "이가상"]);
+	assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM rsvp WHERE league_id = ? AND week = 1").get(L).n, 3, "answers are kept by member");
+});
+
+test("member benefits: the card is filled from the session, every coupon open is logged once per 30 minutes", async () => {
+	const all = await setup();
+	const visits = database("migrations");
+	const a = await member(all, "a", "김시험", "P901"), none = await member(all, "n", "매니저", null);
+	inJanuary(all.db);
+	const [status, card] = await myGet(a, "/api/my/perks");
+	assert.equal(status, 200);
+	assert.deepEqual([card.name, card.team], ["김시험", { name: "레드", color: "#d33" }]);
+	assert.deepEqual(card.perks.map((p) => [p.id, p.open]), [["open", true], ["old", false], ["soon", false]]);
+	assert.doesNotMatch(JSON.stringify(card), /P90|M_|@|code/i);
+	assert.deepEqual((await myGet(none, "/api/my/perks"))[1].team, null);
+	const open = (b, perkId, opts = {}) => myPost(b, "/api/my/perk", { perkId }, { ...opts, deps: { visits, ...opts.deps } });
+	const rows = () => visits.raw.prepare("SELECT perk_id, player_id, chicago_date FROM perk_redemptions ORDER BY id").all().map((r) => ({ ...r }));
+	const [s1, first] = await open(a, "open");
+	assert.equal(s1, 200);
+	assert.equal((await open(a, "open", { now: NOW + 29 * 60_000 }))[1].redeemedAt, first.redeemedAt, "the same coupon again within 30 minutes: the same open");
+	await open(a, "open", { now: NOW + 31 * 60_000 });
+	await open(none, "open");
+	assert.deepEqual(rows(), [
+		{ perk_id: "open", player_id: "P901", chicago_date: "2027-01-20" },
+		{ perk_id: "open", player_id: "P901", chicago_date: "2027-01-20" },
+		{ perk_id: "open", player_id: none.memberId, chicago_date: "2027-01-20" },
+	], "by player id, or member id for someone who isn't a player");
+	for (const id of ["old", "soon", "nope", 5]) assert.deepEqual(await open(a, id), [404, { ok: false, code: "perk" }]);
+	assert.deepEqual(await myPost(a, "/api/my/perk", { perkId: "open" }, { deps: { visits: undefined } }), [503, { ok: false, code: "unavailable" }]);
+	assert.equal(rows().length, 3);
+});
+
+test("the new routes are behind the same switch and sign-in as the record", async () => {
+	const all = await setup();
+	const a = await member(all, "a", "김시험", "P901");
+	inJanuary(all.db);
+	for (const path of ["/api/my/match", "/api/my/perks"]) {
+		assert.equal((await myGet(a, path))[0], 200);
+		assert.equal((await a.record({ path, deps: SP, e: { ...all.env, MEMBER_JOIN: "off" } }))[0], 404, `${path} switched off`);
+		assert.equal((await browser(all.env).record({ path, deps: SP }))[0], 401, `${path} signed out`);
+	}
+	assert.equal((await answer(a, "yes", { deps: {} }))[0], 200);
+	assert.equal((await a.record({ path: "/api/my/rsvp", method: "POST", body: "{}", headers: { Origin: HOST, "X-Kicks-My": "1" }, deps: SP, e: { ...all.env, MEMBER_JOIN: "off" } }))[0], 404);
+	// Not active this semester any more: nothing, and no longer listed by others.
+	const b = await member(all, "b", "이가상", "P902");
+	inJanuary(all.db);
+	assert.deepEqual((await myGet(b, "/api/my/match"))[1].match.teams[0].yes, ["김시험"]);
+	const rev = all.db.raw.prepare("SELECT write_id FROM member_terms WHERE member_id = ? AND season = ?").get(a.memberId, S).write_id;
+	assert.ok(await setTerms(all.db, { season: S, items: [{ memberId: a.memberId, rev, to: "inactive" }] }, ctx()));
+	assert.equal(all.db.raw.prepare("SELECT status FROM member_terms WHERE member_id = ? AND season = ?").get(a.memberId, S).status, "inactive");
+	for (const path of ["/api/my/match", "/api/my/perks"]) assert.equal((await myGet(a, path))[0], 403, path);
+	assert.equal((await answer(a, "no"))[0], 403);
+	assert.deepEqual((await myGet(b, "/api/my/match"))[1].match.teams[0].yes, []);
+});
+
+/** A POST whose body arrives only after `meanwhile` has run: what lands while a request is on its way. */
+async function slowPost(b, env, path, body, meanwhile, deps = {}) {
+	const stream = new ReadableStream({
+		async pull(c) { await meanwhile(); c.enqueue(new TextEncoder().encode(JSON.stringify(body))); c.close(); },
+	}, { highWaterMark: 0 }); // pulled only when the route reads the body
+	const res = await handleMy(new Request(`${HOST}${path}`, { method: "POST", body: stream, duplex: "half",
+		headers: { Cookie: b.cookies(), Origin: HOST, "X-Kicks-My": "1", "Content-Type": "application/json" } }), env, { ...SP, now: NOW, ...deps });
+	return [res.status, await res.json()];
+}
+
+test("an answer on its way leaves nothing once the member is purged, made inactive or unlinked meanwhile", async () => {
+	const yes = { league: L, week: 1, answer: "yes" };
+	for (const change of ["purge", "inactive", "unlink"]) {
+		const all = await setup(), { db } = all;
+		const a = await member(all, "a", "김시험", "P901");
+		inJanuary(db);
+		const meanwhile = async () => {
+			if (change === "purge") await db.run(purgeMember({ memberId: a.memberId, reasonCode: "request", season: S, by: H, at: AT, writeId: wid() }));
+			if (change === "inactive") {
+				const rev = db.raw.prepare("SELECT write_id FROM member_terms WHERE member_id = ? AND season = ?").get(a.memberId, S).write_id;
+				assert.ok(await setTerms(db, { season: S, items: [{ memberId: a.memberId, rev, to: "inactive" }] }, ctx()));
+			}
+			if (change === "unlink") {
+				const { link_id: linkId } = db.raw.prepare("SELECT link_id FROM member_players WHERE member_id = ?").get(a.memberId);
+				assert.equal((await unlinkPlayer(db, { linkId, memberId: a.memberId }, ctx())).status, "unlinked");
+			}
+		};
+		assert.deepEqual(await slowPost(a, all.env, "/api/my/rsvp", yes, meanwhile), [409, { ok: false, code: "not_yours" }], change);
+		assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM rsvp").get().n, 0, `${change}: nothing written`);
+	}
+	// An earlier answer stays as it was when the second one is refused; a purge removes it.
+	const all = await setup(), { db } = all;
+	const a = await member(all, "a", "김시험", "P901");
+	inJanuary(db);
+	assert.equal((await answer(a, "yes"))[0], 200);
+	await db.run(purgeMember({ memberId: a.memberId, reasonCode: "request", season: S, by: H, at: AT, writeId: wid() }));
+	assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM rsvp").get().n, 0, "the purge trigger removes the answer");
+});
+
+test("the deadline is judged when the answer has arrived, not when it started", async () => {
+	const all = await setup(), { db } = all;
+	const a = await member(all, "a", "김시험", "P901");
+	inJanuary(db);
+	let t = chicago("2027-01-21T21:59:59");
+	const later = async () => { t = chicago("2027-01-21T22:00:01"); };
+	assert.deepEqual(await slowPost(a, all.env, "/api/my/rsvp", { league: L, week: 1, answer: "yes" }, later, { now: () => t }), [409, { ok: false, code: "closed" }]);
+	assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM rsvp").get().n, 0);
+	// Arrived in time: stored with the time it arrived.
+	t = chicago("2027-01-21T21:58:00");
+	const sooner = async () => { t = chicago("2027-01-21T21:59:00"); };
+	assert.equal((await slowPost(a, all.env, "/api/my/rsvp", { league: L, week: 1, answer: "yes" }, sooner, { now: () => t }))[0], 200);
+	assert.equal(db.raw.prepare("SELECT answered_at FROM rsvp").get().answered_at, new Date(chicago("2027-01-21T21:59:00")).toISOString());
+});
+
+test("Chicago time: closing two days before at 22:00, across daylight saving and midnight", () => {
+	assert.equal(rsvpCloses("2027-01-23"), "2027-01-21 22:00");
+	assert.equal(rsvpCloses("2027-03-01"), "2027-02-27 22:00", "across the end of February");
+	assert.equal(rsvpCloses("2027-01-01"), "2026-12-30 22:00", "across the new year");
+	// Daylight saving starts 2027-03-14: CST (UTC-6) before, CDT (UTC-5) after.
+	assert.equal(rsvpCloses("2027-03-16"), "2027-03-14 22:00");
+	assert.equal(chicagoClock(Date.parse("2027-03-15T02:59:00Z")), "2027-03-14 21:59", "summer time: 21:59 is still open");
+	assert.equal(chicagoClock(Date.parse("2027-03-15T03:00:00Z")), "2027-03-14 22:00");
+	assert.equal(chicagoClock(Date.parse("2027-03-14T03:59:00Z")), "2027-03-13 21:59", "winter time, the night before the change");
+	assert.equal(chicagoClock(Date.parse("2027-07-10T02:59:00Z")), "2027-07-09 21:59");
+	// Midnight in Chicago, not in UTC.
+	assert.equal(chicagoClock(Date.parse("2027-01-21T05:59:00Z")), "2027-01-20 23:59");
+	assert.equal(chicagoClock(Date.parse("2027-01-21T06:00:00Z")), "2027-01-21 00:00");
+	const sched = { schedule: SP.schedule };
+	assert.equal(nextWeek(S, Date.parse("2027-01-24T05:59:00Z"), sched).week, 1, "still the match day in Chicago at 23:59");
+	assert.equal(nextWeek(S, Date.parse("2027-01-24T06:00:00Z"), sched).week, 2);
+	assert.equal(nextWeek("FA27", NOW, sched), null, "another semester's weeks are never offered");
+});
+
+test("the list after a member leaves or is purged; a member relinked keeps their own answer", async () => {
+	const all = await setup(), { db } = all;
+	const a = await member(all, "a", "김시험", "P901"), b = await member(all, "b", "이가상", "P902");
+	inJanuary(db);
+	await answer(a, "yes");
+	await answer(b, "yes");
+	const coming = async () => Object.fromEntries((await myGet(a, "/api/my/match"))[1].match.teams.map((t) => [t.name, t.yes]));
+	assert.deepEqual(await coming(), { 레드: ["김시험"], 블루: ["이가상"], 그린: [] });
+	const rev = db.raw.prepare("SELECT write_id FROM member_terms WHERE member_id = ? AND season = ?").get(b.memberId, S).write_id;
+	assert.ok(await setTerms(db, { season: S, items: [{ memberId: b.memberId, rev, to: "inactive" }] }, ctx()));
+	assert.deepEqual(await coming(), { 레드: ["김시험"], 블루: [], 그린: [] }, "inactive: not listed");
+	await db.run(purgeMember({ memberId: b.memberId, reasonCode: "request", season: S, by: H, at: AT, writeId: wid() }));
+	assert.deepEqual(await coming(), { 레드: ["김시험"], 블루: [], 그린: [] }, "purged: not listed, nothing left");
+	assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM rsvp WHERE member_id = ?").get(b.memberId).n, 0);
+	// A link corrected to another player: the answer is the member's own plan, shown under the player now linked.
+	const { link_id: linkId } = db.raw.prepare("SELECT link_id FROM member_players WHERE member_id = ?").get(a.memberId);
+	assert.equal((await unlinkPlayer(db, { linkId, memberId: a.memberId }, ctx())).status, "unlinked");
+	const { linkPlayer } = await import("../src/lib/members/join.js");
+	const lastLink = Number(db.raw.prepare("SELECT coalesce(max(link_id), 0) AS n FROM member_players").get().n);
+	assert.equal((await linkPlayer(db, { memberId: a.memberId, playerId: "P902", lastLink }, ctx())).status, "linked");
+	assert.deepEqual(await coming(), { 레드: [], 블루: ["이가상"], 그린: [] });
+});
+
+test("coupon opens: only from the page itself; two at once log one row; the answer says whose card it was", async () => {
+	const all = await setup();
+	const visits = database("migrations");
+	const a = await member(all, "a", "김시험", "P901");
+	inJanuary(all.db);
+	const post = (headers) => myPost(a, "/api/my/perk", { perkId: "open" }, { headers, deps: { visits } });
+	for (const headers of [{ Origin: "https://example.test" }, { Origin: "" }, { "X-Kicks-My": "0" }, { "Sec-Fetch-Site": "cross-site" }]) {
+		assert.equal((await post(headers))[0], 403, JSON.stringify(headers));
+	}
+	assert.equal(visits.raw.prepare("SELECT COUNT(*) AS n FROM perk_redemptions").get().n, 0);
+	const [[s1, r1], [s2, r2]] = await Promise.all([post({}), post({})]);
+	assert.deepEqual([s1, s2], [200, 200]);
+	assert.equal(r1.redeemedAt, r2.redeemedAt);
+	assert.deepEqual([r1.name, r1.team], ["김시험", { name: "레드", color: "#d33" }]);
+	assert.equal(visits.raw.prepare("SELECT COUNT(*) AS n FROM perk_redemptions").get().n, 1);
 });
