@@ -90,6 +90,12 @@ function autoTarget() {
 	const own = matches.filter((m) => m.league === league);
 	const week = Math.min(...own.filter((m) => m.status === "scheduled").map((m) => m.week));
 	if (own.some((m) => m.week === week && m.status === "completed")) return `${league} week ${week} is being played (some scores are in).`;
+	// Results shown before 확정 (provisional) may still change: forecasts wait for the week before to be
+	// confirmed, and week 1's baseline for the league before it to be confirmed to the end.
+	if (own.some((m) => m.week < week && m.provisional)) return `${league} week ${week}: the week before isn't confirmed (확정) yet.`;
+	const ids = readJson("src/data/leagues.json").map((l) => l.id);
+	const before = ids[ids.indexOf(league) - 1];
+	if (before && matches.some((m) => m.league === before && m.provisional)) return `${league} week ${week}: ${before} isn't confirmed (확정) to the end yet.`;
 	const isPublished = (path) => readCsv(path).rows.some((r) => r.league === league && Number(r.week) === week && r.status === "published");
 	if (isPublished("forecasts/forecasts.csv") || isPublished("forecasts/title_forecasts.csv")) return `${league} week ${week} is already published.`;
 	if (chicagoNow() > deadlineFor(league, week)) return `${league} week ${week}: deadline passed.`;
@@ -149,6 +155,8 @@ function main() {
 	const earlier = own.filter((m) => m.week < week);
 	const unscored = earlier.filter((m) => m.status === "scheduled");
 	if (unscored.length) throw new Error(`Weeks before ${week} aren't fully scored yet (${unscored.length} matches). Enter the results first.`);
+	const provisional = earlier.filter((m) => m.provisional);
+	if (provisional.length) throw new Error(`Weeks before ${week} aren't confirmed (확정) yet (${provisional.length} matches shown before 확정).`);
 	if (earlier.length !== (week - 1) * league.rules.matches_per_week) throw new Error(`Expected ${(week - 1) * league.rules.matches_per_week} matches before week ${week}, found ${earlier.length}.`);
 	const later = own.filter((m) => m.week >= week && m.status === "completed");
 	if (later.length && !args.replay) throw new Error(`Week ${week} or later already has scores — too late to forecast it.`);
@@ -175,6 +183,9 @@ function main() {
 	const prevLeague = leagues[leagues.findIndex((l) => l.id === leagueId) - 1];
 	if (!prevLeague && !args.replay) throw new Error(`No league before ${leagueId} to take the baseline draw rate from.`);
 	// Replay of the very first league has no earlier league; use its own rate just to exercise the script.
+	if (prevLeague && allMatches.some((m) => m.league === prevLeague.id && m.provisional)) {
+		throw new Error(`${prevLeague.id} isn't confirmed (확정) to the end yet: its draw rate isn't final.`);
+	}
 	const prev = allMatches.filter((m) => m.league === (prevLeague ?? league).id && m.status === "completed");
 	const draw = prev.filter((m) => m.home_score === m.away_score).length / prev.length;
 

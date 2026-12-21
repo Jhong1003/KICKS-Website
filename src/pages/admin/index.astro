@@ -125,8 +125,8 @@ const matchMinutes = {
 	const writeHeld = (h) => { try { localStorage.setItem(HKEY, JSON.stringify(h)); } catch {} };
 	let flushing = false;
 	let inflight = null; // id of the write on its way to the server right now
-	// Only someone who may enter a week sends the queue. An editor (부회장) signed in on a
-	// phone that still holds a manager's unsent records leaves them as they are.
+	// Only someone who may enter a week sends the queue (owner or manager): any other role
+	// signed in on a phone that still holds unsent records leaves them as they are.
 	const canEnter = () => me?.role === "owner" || me?.role === "manager";
 
 	// Attendance and match status carry `from` (what this phone saw before the change),
@@ -139,7 +139,7 @@ const matchMinutes = {
 	// { version, requestId, items } or null; items look like the queue's.
 	let fix = null;
 	/** Changes shown on top of the saved week: the fix in progress, else what is still unsent. */
-	// An editor's screen leaves out a manager's unsent records (shown only as a notice).
+	// A screen that can't enter leaves out the unsent records (shown only as a notice).
 	const pendingWrites = () => (fix ? fix.items : canEnter() ? readQueue() : []);
 
 	function enqueue(item) {
@@ -255,7 +255,7 @@ const matchMinutes = {
 			return;
 		}
 		setCanFix(me.canCorrect);
-		$("adm-me").textContent = `운영진 전용 · ${me.name || me.email} (${me.role === "owner" ? "회장" : me.role === "editor" ? "부회장" : "매니저"})`;
+		$("adm-me").textContent = `운영진 전용 · ${me.name || me.email} (${me.role === "owner" ? "회장" : me.canCorrect ? "부회장" : "매니저"})`;
 		$("adm-tab-approve").hidden = me.role !== "owner";
 		$("adm-tab-names").hidden = !me.canCorrect;
 
@@ -358,12 +358,13 @@ const matchMinutes = {
 	function render() {
 		if (!W) return;
 		const closed = W.approved && !fix;
-		// An editor (부회장) only fixes confirmed weeks: an open week is shown read-only.
-		const viewOnly = closed || (!W.approved && me.role === "editor");
+		// Only someone who may enter a week edits an open one (owner or manager, the 부회장
+		// included since 2026-12-20); any other role would see it read-only.
+		const viewOnly = closed || (!W.approved && !canEnter());
 		const q = readQueue();
 		fill($("adm-pill"), fix ? el("span", { class: "adm-pill is-fixing" }, "고치는 중 · 저장 전") : closed
 			? el("span", { class: "adm-pill is-done" }, "확정됨 · 사이트에 공개")
-			: el("span", { class: "adm-pill" }, "입력 중 · 공개 전"));
+			: el("span", { class: "adm-pill" }, "입력 중 · 끝난 경기부터 공개"));
 		fill($("adm-state"),
 			closed && tab !== "names" ? closedNote() : null,
 			viewOnly && !closed && tab !== "names" ? el("p", { class: "adm-note" }, "아직 확정 전인 주차예요. 입력은 매니저가, 확정은 회장·경기운영팀장이 해요. 확정된 뒤에 고칠 수 있어요.") : null,
@@ -817,6 +818,9 @@ const matchMinutes = {
 			goals.length
 				? el("div", { class: "adm-goal-list" }, el("h3", {}, `골 기록 ${goals.length}`), el("ul", { class: "adm-goals" }, goals.map((g) => goalRow(g, m, closed))))
 				: st === "cancelled" ? null : el("p", { class: "adm-note adm-goal-none" }, "아직 골이 없어요."),
+			closed ? null : el("p", { class: "adm-note" }, st === "scheduled"
+				? "경기 종료를 누르면 이 경기 결과가 보통 5~15분 뒤 공개 사이트에 나와요."
+				: "끝난 경기라 보통 5~15분 뒤 공개 사이트에 나와요. 득점자 모름이나 출석 안 찍은 득점자가 있으면 고칠 때까지 빠져요."),
 			// No other status buttons: 킥오프 → 경기 종료 is how every match is timed, and 경기 종료 marks it 끝남.
 		);
 	}
@@ -991,6 +995,7 @@ const matchMinutes = {
 		goal_time_late: (p) => `${matchLabel(W.matches.find((m) => m.match_id === p.matchId))}: ${p.playerId ? `${playerName(p.playerId)}의 ` : ""}골 시간이 경기 시간(${matchMinutes()}분)을 넘어요. 고치기를 눌러 시간을 고쳐 주세요.`,
 		later_week_missing: (p) => `${playerName(p.playerId)}: ${p.week}주차 출석에도 없는 선수예요. 확정된 마지막 주차부터 거꾸로 넣어 주세요(안 왔으면 불참으로).`,
 		other_team: (p) => `${playerName(p.playerId)}: 다른 주차에는 다른 팀이에요. 팀을 확인해 주세요.`,
+		team_moved: (p) => `${playerName(p.playerId)}: 다른 주차와 팀이 달라요. 출석에서 팀을 고쳐 주세요. 정말 이적했으면 회장에게 알려 주세요(이적 기록이 먼저 필요해요). 고칠 때까지 이 주는 사이트에도 나오지 않아요.`,
 	};
 
 	function renderApprove(closed) {
@@ -1009,7 +1014,7 @@ const matchMinutes = {
 		];
 		if (closed) {
 			out.push(el("p", { class: "adm-pill is-done" }, "확정됨 · 사이트에 공개"));
-			out.push(el("p", { class: "adm-note" }, "공개 사이트에는 확정하고 보통 5~15분 뒤에 반영돼요."));
+			out.push(el("p", { class: "adm-note" }, "확정돼서 잠긴 주예요. 고칠 게 있으면 기록 고치기로 고쳐요."));
 		} else {
 			out.push(el("h2", {}, "확정 전에 꼭 고칠 것"));
 			out.push(blocks.length ? el("ul", { class: "adm-problems is-block" }, blocks.map((p) => el("li", {}, PROBLEM[p.code]?.(p) ?? p.code))) : el("p", { class: "adm-note" }, "없어요."));
@@ -1023,7 +1028,7 @@ const matchMinutes = {
 						e.currentTarget.disabled = true;
 						msg.textContent = "확정하는 중…";
 						const r = await post("approve", { league: W.league, week: W.week, seenVersion: W.draftVersion });
-						if (r.ok) msg.textContent = "확정했어요. 보통 5~15분 뒤 사이트에 나와요.";
+						if (r.ok) msg.textContent = "확정했어요. 이 주는 이제 잠겼어요.";
 						else if (r.data.status === "stale") msg.textContent = "보는 사이에 새 기록이 들어왔어요. 다시 불러왔으니 한 번 더 확인하고 확정해 주세요.";
 						else if (r.data.status === "blocked") msg.textContent = "확정 전에 꼭 고칠 게 남아 있어요.";
 						else msg.textContent = "확정하지 못했어요. 다시 시도해 주세요.";
@@ -1031,7 +1036,7 @@ const matchMinutes = {
 					},
 				}, `${W.week}주차 기록 확정하기`),
 				waiting ? el("p", { class: "adm-note" }, "이 폰에 아직 보내지 못한 기록이 있어서 기다리는 중이에요.") : null,
-				el("p", { class: "adm-note" }, "확정하면 공개 사이트에는 보통 5~15분 뒤에 반영돼요."),
+				el("p", { class: "adm-note" }, "끝난 경기는 확정 전에도 보통 5~15분 뒤 공개 사이트에 나와요. 확정은 그 주를 마무리하는 점검이에요: 확정하면 이 주가 잠기고, 그 뒤로는 기록 고치기로만 바꿀 수 있어요."),
 				el("p", { class: "adm-note" }, `지금 보고 있는 버전: ${W.draftVersion}. 그 사이에 기록이 바뀌면 확정되지 않고 다시 확인하라고 나와요.`),
 				msg,
 			));

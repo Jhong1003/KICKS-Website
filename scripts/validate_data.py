@@ -448,7 +448,9 @@ def check_active_players_missing_weeks(
 
     finished: dict[str, list[int]] = {}
     for (league, week), group in matches.groupby(["league", "week"]):
-        if is_settled(group):
+        # A week shown before 확정 (some match provisional) may still have players to mark:
+        # 확정 itself waits for everyone, so it's checked once the week is confirmed.
+        if is_settled(group) and not ("provisional" in group.columns and group["provisional"].any()):
             finished.setdefault(league, []).append(int(week))
 
     have_row = set(zip(player_stats["league"], player_stats["player"], player_stats["week"]))

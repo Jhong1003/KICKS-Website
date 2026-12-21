@@ -659,7 +659,7 @@ test("league records with a Google session: rights from this semester's roles, t
 	assert.equal((await me("md")).body.canCorrect, true);
 	assert.equal((await me("mm")).body.role, "manager", "the accounts list says owner; the members rows decide");
 	assert.equal((await me("mm")).body.canCorrect, false, "a match manager enters, never fixes a confirmed week");
-	assert.deepEqual((await me("vp")).body, { email: mail("vp"), role: "editor", name: "Test vp", canCorrect: true });
+	assert.deepEqual((await me("vp")).body, { email: mail("vp"), role: "manager", name: "Test vp", canCorrect: true }, "enters with the match managers since 2026-12-20");
 	assert.deepEqual([(await me("vm")).body.role, (await me("vm")).body.canCorrect], ["manager", true]);
 	assert.equal((await me("tr")).status, 401, "no league rights for a treasurer");
 	const approve = (k) => worker.fetch(new Request(`${HOST}/api/league/approve`, {
@@ -668,7 +668,7 @@ test("league records with a Google session: rights from this semester's roles, t
 	}), e);
 	assert.equal((await approve("mm")).status, 403, "확정 is not a match manager's");
 	for (const k of ["vp", "vm"]) assert.equal((await approve(k)).status, 403, "확정 is not the vice president's");
-	// Fixes and names: H, MD and V; never a match manager alone. Entry in an open week: never an editor.
+	// Fixes and names: H, MD and V; never a match manager alone. Entry in an open week: H, MD, MM and V.
 	const post = (k, route, body) => worker.fetch(new Request(`${HOST}/api/league/${route}`, {
 		method: "POST", body: JSON.stringify(body),
 		headers: { ...asCookie(raw[k]), Origin: HOST, "X-Kicks-League": "1", "Content-Type": "application/json" },
@@ -682,10 +682,9 @@ test("league records with a Google session: rights from this semester's roles, t
 	assert.equal((await players("mm")).status, 403);
 	for (const route of ["correct", "player-name"]) assert.equal((await post("mm", route, {})).status, 403, `${route} is not a match manager's`);
 	for (const route of ["goal", "goal/void", "goal/replace", "attendance", "match-status"]) {
-		const r = await post("vp", route, {});
-		assert.equal(r.status, 403, `${route}: no entry for an editor`);
-		assert.equal((await r.json()).error, "no_entry");
+		assert.notEqual((await post("vp", route, {})).status, 403, `${route}: the vice president enters`);
 		assert.notEqual((await post("vm", route, {})).status, 403, `${route}: a vice president who is also a match manager enters`);
+		assert.equal((await post("tr", route, {})).status, 401, `${route}: nothing for a treasurer`);
 	}
 	// Requests that write nothing (no such week; a malformed body) store no accounts row.
 	for (const k of ["h", "md"]) assert.equal((await approve(k)).status, 404);

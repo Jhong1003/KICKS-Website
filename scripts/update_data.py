@@ -189,6 +189,9 @@ def prepare_sheets(sheets: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
     # week or league is finished without it. Only D1 records it; on the Sheet none is.
     matches = sheets["matches"]
     matches["cancelled"] = matches["cancelled"].eq(1) if "cancelled" in matches.columns else False
+    # An ended match of a week not confirmed (확정) yet (club rule, 2026-12-20; publishOpen in
+    # functions/api/league.js): shown like any other, but it may still change or go.
+    matches["provisional"] = matches["provisional"].eq(1) if "provisional" in matches.columns else False
 
     # own_goals is a newer player_stats column (blank/absent means 0) -
     # default it in here, once, so every caller (this script and
@@ -521,13 +524,15 @@ def build_matches(matches: pd.DataFrame) -> list[dict]:
     matches = matches.copy()
     matches["status"] = np.where(matches["home_score"].notna() & matches["away_score"].notna(), "completed", "scheduled")
     matches.loc[matches["cancelled"], "status"] = "cancelled"
-    matches = matches.drop(columns=["cancelled"])
+    provisional = matches["provisional"].tolist()
+    matches = matches.drop(columns=["cancelled", "provisional"])
     matches["date"] = [_week_date(league, int(week)) for league, week in zip(matches["league"], matches["week"])]
     # Scores come in as float64 (the column holds NaN for upcoming fixtures);
     # cast the played ones to int so completed matches show whole numbers.
     matches["home_score"] = matches["home_score"].astype("Int64")
     matches["away_score"] = matches["away_score"].astype("Int64")
-    return matches.to_dict(orient="records")
+    # `provisional` only where true, so files from confirmed weeks read as before.
+    return [{**row, "provisional": True} if flag else row for row, flag in zip(matches.to_dict(orient="records"), provisional)]
 
 
 def build_goal_events(

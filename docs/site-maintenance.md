@@ -50,7 +50,7 @@
 
 ## 경기 기록과 업데이트 날짜
 
-골·도움·출석·경기 결과는 **운영진 화면(`/admin/`)에서 입력하고 주마다 확정**합니다. 확정한 주만 사이트에 나옵니다. Google Sheet는 예전 기록으로만 남아 있고, 거기에 적어도 사이트에 나오지 않습니다. `matches.json`, `league_table.json`, `player_profiles.json` 등 생성 데이터는 직접 수정하지 않습니다.
+골·도움·출석·경기 결과는 **운영진 화면(`/admin/`)에서 입력하고 주마다 확정**합니다. 경기 종료를 누른 경기는 확정 전에도 사이트에 나오고(문제가 있는 경기는 고칠 때까지 빠짐), 확정은 그 주를 잠그는 마무리 점검입니다. Google Sheet는 예전 기록으로만 남아 있고, 거기에 적어도 사이트에 나오지 않습니다. `matches.json`, `league_table.json`, `player_profiles.json` 등 생성 데이터는 직접 수정하지 않습니다.
 
 자동 갱신을 기다리거나 GitHub의 **Actions → Update League Data → Run workflow**로 갱신할 수 있습니다. 로컬에서는 검증 후 `python scripts/update_data.py`를 실행합니다.
 

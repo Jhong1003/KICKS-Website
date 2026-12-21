@@ -39,6 +39,17 @@ const bumpWeekOf = (matchSql) => `UPDATE league_weeks
 	SET draft_version = draft_version + 1, write_id = ?W
 	WHERE (league_id, week) = (${matchSql})`;
 
+// The site shows an open week's match once it has ended (publishOpen in functions/api/league.js),
+// so a change that may move what it shows raises published_version too, which the 5-minute
+// watcher compares: only in the same batch, only where this write changed a row (`did`), and
+// only where the change can reach the site (`shown`). An extra raise publishes nothing new.
+const bumpPublished = (writeParam, did, shown) => `UPDATE publish_state
+	SET published_version = published_version + 1, write_id = ${writeParam}
+	WHERE id = 1 AND ${did} AND ${shown}`;
+
+// ?1 = match_id: that match has ended (played or cancelled).
+const MATCH_ENDED = `EXISTS (SELECT 1 FROM matches WHERE match_id = ?1 AND status <> 'scheduled')`;
+
 // ---------------------------------------------------------------------------
 // Goals
 // ---------------------------------------------------------------------------
@@ -64,6 +75,7 @@ export function addGoal(g) {
 			bumpWeekOf(`SELECT league_id, week FROM matches WHERE match_id = ?1`).replace("?W", "?3") + ` AND ${did}`,
 			[g.matchId, g.clientId, g.writeId],
 		],
+		[bumpPublished("?3", did, MATCH_ENDED), [g.matchId, g.clientId, g.writeId]],
 		[
 			`INSERT INTO change_log (changed_at, account_id, table_name, row_key, action, after_json, write_id)
 			SELECT ?4, ?5, 'goal_events', ?2, 'insert', json_object(
@@ -108,6 +120,8 @@ export function voidGoal(v) {
 			[v.clientId, v.writeId, v.at, v.reason ?? null],
 		],
 		[bumpWeekOf(weekOfGoal).replace("?W", "?2") + ` AND ${did}`, [v.clientId, v.writeId]],
+		[bumpPublished("?2", did, `EXISTS (SELECT 1 FROM goal_events g JOIN matches m ON m.match_id = g.match_id
+			WHERE g.client_id = ?1 AND m.status <> 'scheduled')`), [v.clientId, v.writeId]],
 		[
 			`INSERT INTO change_log (changed_at, account_id, table_name, row_key, action, reason, write_id)
 			SELECT ?3, ?4, 'goal_events', ?1, 'void', ?5, ?2 WHERE ${did}`,
@@ -157,6 +171,7 @@ export function replaceGoal(r) {
 			bumpWeekOf(`SELECT league_id, week FROM matches WHERE match_id = ?1`).replace("?W", "?3") + ` AND ${did}`,
 			[r.matchId, r.clientId, r.writeId],
 		],
+		[bumpPublished("?3", did, MATCH_ENDED), [r.matchId, r.clientId, r.writeId]],
 		[
 			`INSERT INTO change_log (changed_at, account_id, table_name, row_key, action, after_json, reason, write_id)
 			SELECT ?4, ?5, 'goal_events', ?2, 'insert', json_object(
@@ -234,6 +249,10 @@ export function setAttendance(a) {
 			WHERE league_id = ?1 AND week = ?2 AND ${did}`,
 			[a.league, a.week, a.playerId, a.teamId, a.games, a.writeId],
 		],
+		[
+			bumpPublished("?6", did, `EXISTS (SELECT 1 FROM matches WHERE league_id = ?1 AND week = ?2 AND status <> 'scheduled')`),
+			[a.league, a.week, a.playerId, a.teamId, a.games, a.writeId],
+		],
 	];
 }
 
@@ -258,6 +277,7 @@ export function setMatchStatus(s) {
 		],
 		[bumpWeekOf(`SELECT league_id, week FROM matches WHERE match_id = ?1`).replace("?W", "?3") + ` AND ${did}`,
 			[s.matchId, s.status, s.writeId]],
+		[bumpPublished("?3", did, "1"), [s.matchId, s.status, s.writeId]],
 	];
 }
 

@@ -1,7 +1,11 @@
 -- Everything the public site is built from, read in ONE statement so it is a
 -- single consistent snapshot (a SQLite statement reads one point in time).
--- Only approved weeks: goals and attendance of a week still open for managers
--- (drafts) never appear here, and match scores are only written at approval.
+-- The tables below hold approved weeks only (match scores are written at approval).
+-- 'open' holds the raw rows of weeks not approved yet, never served as they are:
+-- GET /api/league/public passes the snapshot through publishOpen (functions/api/league.js),
+-- which publishes a match of an open week once it has ended and nothing 확정 would refuse
+-- holds it back, marks it provisional and drops the rest of 'open'. Read straight from the
+-- database (d1/build_from_d1.py with wrangler), 'open' is ignored: approved weeks only.
 -- A new league's drawn teams (league_rosters) stand in as week 1 rows with 0 games
 -- until its first week is approved, as they were typed on the Sheet, so the site can
 -- show the teams before kickoff. A player marked 'new' counts as 'active' from their
@@ -47,5 +51,22 @@ SELECT json_object(
 			'own_goal', own_goal, 'minute', minute, 'elapsed_s', elapsed_s))
 		FROM (SELECT g.* FROM goal_events g JOIN matches m ON m.match_id = g.match_id
 			JOIN league_weeks w ON w.league_id = m.league_id AND w.week = m.week
-			WHERE w.approved_at IS NOT NULL AND g.voided_at IS NULL ORDER BY g.sort_order)))
+			WHERE w.approved_at IS NOT NULL AND g.voided_at IS NULL ORDER BY g.sort_order))),
+	'open', json_object(
+		'matches', json((SELECT json_group_array(json_object(
+				'match_id', match_id, 'league_id', league_id, 'week', week,
+				'home_team_id', home_team_id, 'away_team_id', away_team_id, 'status', status))
+			FROM (SELECT m.* FROM matches m JOIN league_weeks w ON w.league_id = m.league_id AND w.week = m.week
+				WHERE w.approved_at IS NULL ORDER BY m.sort_order))),
+		'goals', json((SELECT json_group_array(json_object(
+				'client_id', client_id, 'match_id', match_id, 'for_team_id', for_team_id,
+				'minute', minute, 'elapsed_s', elapsed_s, 'scorer_player_id', scorer_player_id,
+				'assist_player_id', assist_player_id, 'own_goal', own_goal))
+			FROM (SELECT g.* FROM goal_events g JOIN matches m ON m.match_id = g.match_id
+				JOIN league_weeks w ON w.league_id = m.league_id AND w.week = m.week
+				WHERE w.approved_at IS NULL AND g.voided_at IS NULL ORDER BY g.sort_order))),
+		'attendance', json((SELECT json_group_array(json_object(
+				'league_id', league_id, 'week', week, 'player_id', player_id, 'team_id', team_id, 'games', games))
+			FROM (SELECT a.* FROM attendance a JOIN league_weeks w ON w.league_id = a.league_id AND w.week = a.week
+				WHERE w.approved_at IS NULL ORDER BY a.sort_order))))
 ) AS snapshot;
