@@ -183,6 +183,31 @@ try {
 		await first.context().close();
 	}
 
+	// A coupon opened with the member code, then a member's sign-in in another tab: it closes.
+	{
+		const shared = await signedIn("m2@example.test");
+		await shared.goto(`${BASE}/benefits/`);
+		const { members } = await shared.evaluate(() => JSON.parse(document.getElementById("perks-data").textContent));
+		await shared.evaluate((id) => localStorage.setItem("kicks-perks-member", JSON.stringify({ player_id: id, code: "made-up-code" })), members[0].player_id);
+		await shared.route("**/api/my/perks", (route) => route.fulfill({ status: 401, json: { ok: false } }));
+		await shared.route("**/api/perks/redeem", (route) => route.fulfill({ json: { ok: true, redeemed_at: new Date().toISOString() } }));
+		const asked = shared.waitForResponse("**/api/my/perks");
+		await shared.goto(`${BASE}/benefits/`);
+		await asked;
+		const use = shared.locator("button.perk-use:visible:not([disabled])");
+		if (await use.count()) {
+			await use.first().click();
+			await shared.locator("#perk-confirm-ok").click();
+			await shared.locator("#perks-coupon").waitFor();
+			await shared.unroute("**/api/my/perks");
+			await shared.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+			await shared.locator("#perks-hello-name").filter({ hasText: "신모형" }).waitFor();
+			assert.equal(await shared.locator("#perks-coupon").isVisible(), false, "the member-code coupon is closed");
+			ok("a coupon opened with the member code closes once a member is signed in");
+		} else ok("member code, then a member's sign-in (no partner offer open today to try)");
+		await shared.context().close();
+	}
+
 	// A saved member-code card and a slow session answer: the coupon waits for the session.
 	{
 		const slow = await signedIn("m2@example.test");
