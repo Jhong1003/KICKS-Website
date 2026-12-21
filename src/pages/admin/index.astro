@@ -34,16 +34,16 @@ const matchMinutes = {
 			<div class="adm-queue" id="adm-queue" hidden></div>
 
 			<div class="adm-tabs" role="tablist">
-				<button type="button" role="tab" data-tab="matches" aria-selected="true">경기·골</button>
-				<button type="button" role="tab" data-tab="attendance" aria-selected="false">출석</button>
-				<button type="button" role="tab" data-tab="approve" aria-selected="false" id="adm-tab-approve" hidden>확인·확정</button>
-				<button type="button" role="tab" data-tab="names" aria-selected="false" id="adm-tab-names" hidden>선수 이름</button>
+				<button type="button" role="tab" data-adm-tab="matches" aria-selected="true">경기·골</button>
+				<button type="button" role="tab" data-adm-tab="attendance" aria-selected="false">출석</button>
+				<button type="button" role="tab" data-adm-tab="approve" aria-selected="false" id="adm-tab-approve" hidden>확인·확정</button>
+				<button type="button" role="tab" data-adm-tab="names" aria-selected="false" id="adm-tab-names" hidden>선수 이름</button>
 			</div>
 
-			<section data-pane="matches" id="adm-matches"></section>
-			<section data-pane="attendance" id="adm-attendance" hidden></section>
-			<section data-pane="approve" id="adm-approve" hidden></section>
-			<section data-pane="names" id="adm-names" hidden></section>
+			<section data-adm-pane="matches" id="adm-matches"></section>
+			<section data-adm-pane="attendance" id="adm-attendance" hidden></section>
+			<section data-adm-pane="approve" id="adm-approve" hidden></section>
+			<section data-adm-pane="names" id="adm-names" hidden></section>
 			<div class="adm-fixbar" id="adm-fixbar" hidden></div>
 		</div>
 
@@ -62,6 +62,7 @@ const matchMinutes = {
 </BaseLayout>
 
 <script>
+	import { offerGoogleSignIn } from "../../lib/staff-signin.js";
 	const API = "/api/league";
 	const QKEY = "kicks-admin-queue";
 	// A write still unsent after this long is worth telling the user about; a normal
@@ -223,22 +224,6 @@ const matchMinutes = {
 
 	// ---------- reading ----------
 
-	// The club's own Google sign-in, when it is switched on and nobody is signed in with it:
-	// a link under the sign-in message (nothing while it is off: /api/auth/me is 404).
-	async function offerGoogle(node, next) {
-		if (!["kicksuiuc.com", "www.kicksuiuc.com"].includes(location.hostname)) return; // the only hosts it runs on
-		try {
-			const res = await fetch("/api/auth/me", { credentials: "same-origin" });
-			if (!res.ok || (await res.json()).signedIn) return;
-		} catch { return; }
-		const a = document.createElement("a");
-		a.href = `/auth/login?next=${encodeURIComponent(next)}`;
-		a.textContent = "구글 계정으로 로그인";
-		a.style.display = "block";
-		a.style.marginTop = "8px";
-		node.append(a);
-	}
-
 	function showError(text) {
 		$("adm-error").textContent = text;
 		$("adm-error").hidden = false;
@@ -251,7 +236,7 @@ const matchMinutes = {
 			showError(e.message === "sign_in"
 				? "운영진 계정으로 로그인해야 볼 수 있어요. 계정이 없으면 회장에게 이메일을 알려 주세요."
 				: "서버에 연결하지 못했어요. 잠시 후 새로고침해 주세요.");
-			if (e.message === "sign_in") { offerGoogle($("adm-error"), "/admin/"); setCanFix(false); }
+			if (e.message === "sign_in") { offerGoogleSignIn($("adm-error"), "/admin/"); setCanFix(false); }
 			return;
 		}
 		setCanFix(me.canCorrect);
@@ -390,8 +375,8 @@ const matchMinutes = {
 		renderAttendance(viewOnly);
 		if (me.role === "owner") renderApprove(W.approved);
 		if (me.canCorrect) renderNames();
-		for (const b of document.querySelectorAll(".adm-tabs [role=tab]")) b.setAttribute("aria-selected", String(b.dataset.tab === tab));
-		for (const p of document.querySelectorAll("[data-pane]")) p.hidden = p.dataset.pane !== tab;
+		for (const b of document.querySelectorAll(".adm-tabs [role=tab]")) b.setAttribute("aria-selected", String(b.dataset.admTab === tab));
+		for (const p of document.querySelectorAll("[data-adm-pane]")) p.hidden = p.dataset.admPane !== tab;
 	}
 
 	// ---------- fixing a confirmed week (회장, 경기운영팀장, 부회장) ----------
@@ -1156,7 +1141,7 @@ const matchMinutes = {
 	}
 
 	for (const b of document.querySelectorAll(".adm-tabs [role=tab]")) {
-		b.addEventListener("click", () => { tab = b.dataset.tab; render(); if (tab === "names" && !names) loadNames(); });
+		b.addEventListener("click", () => { tab = b.dataset.admTab; render(); if (tab === "names" && !names) loadNames(); });
 	}
 
 	start();
