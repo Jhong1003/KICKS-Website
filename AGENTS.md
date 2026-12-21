@@ -485,7 +485,7 @@ keeps the original `done_at`/`done_by` and records the reapply in the audit log)
   semester's usable presidents (`usableH`; 0 = recovery's grant_h). A .sql export is run
   under SQLite's authorizer (no ATTACH, DETACH, load_extension, other PRAGMAs) after a text
   scan that also refuses VACUUM; paths and database errors are never printed.
-  `verify_restore.py` checks the members tables and all 30 triggers.
+  `verify_restore.py` checks the members tables and all 32 triggers.
   Tests: `node --test tests/members-restore.test.mjs`.
 - Local test D1 only: [wrangler.members-test.jsonc](wrangler.members-test.jsonc)
   (placeholder id, `MEMBERS_DB` only), checked by `d1/local_guard.mjs`
@@ -1002,8 +1002,18 @@ and no e-mail is sent.
   inside their batch, a usable president signed in with an address still theirs and no
   recovery (`presidentGuard` in submit.js, through `op_guards`; refused = 409 `stale`).
   Tests: `node --test tests/recruit-records.test.mjs`.
+- Deleting applications from the retention list ([migrations-members/0012_activity_periods.sql](migrations-members/0012_activity_periods.sql),
+  `setActivityEnd` / `retentionDelete` in intake.js, H only): not accepted or withdrawn ones once today is
+  past selection end + 6 months; accepted ones once past the semester's activity end + 12 months (a date
+  the president records once, on or after the selection end: each application is one semester's, so its
+  activity ends with the semester's). Two taps on its line, one at a time, nothing automatic; the same
+  deletion as `delete` (`deleteSubmission`), with the president and the retention date (kind, selection
+  end, activity end) checked again inside its batch (`retentionGuard`, `op_guards`; refused = 409
+  `stale`). The page reminds whoever deletes to remove the receipt e-mail from the club Gmail's Sent
+  folder. Tests: `node --test tests/recruit-retention.test.mjs`.
 - Routes: `intake/form`, `intake`, `intake/confirm`, `correct`, `link`, `unlink`,
-  `withdraw`, `retention`, `retention/end` (see the top of recruit-admin.js).
+  `withdraw`, `retention`, `retention/end`, `retention/activity-end`, `retention/delete` (see the top of
+  recruit-admin.js).
 - Page: a 수동 접수 tab (H/V/intake task); an application's panel shows the entry,
   confirmation, withdrawal and link facts with their buttons, and 정정 with the original
   and history; 모집 상태 gets 보존 기한 for H. `node d1/recruit_dev.mjs` adds `IN`

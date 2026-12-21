@@ -111,7 +111,7 @@ test("0006: rows written before it are 'skipped', never sent; the same schema in
 	assert.deepEqual(before.prepare("SELECT status FROM email_outbox").all().map((r) => r.status), ["skipped"]);
 	const schema = (raw) => raw.prepare("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").all().map((r) => ({ ...r }));
 	assert.deepEqual(schema(before), schema(openRaw()), "0006 after 0008 (live) = 0006 in name order (fresh)");
-	assert.equal(before.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger'").get().n, 30, "no trigger added or lost");
+	assert.equal(before.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger'").get().n, 32, "no trigger added or lost");
 	assert.deepEqual(before.prepare("PRAGMA foreign_key_check").all(), []);
 	assert.throws(() => before.exec(`UPDATE email_outbox SET status = 'whatever'`), /CHECK/);
 	const text = sqlOf("0006_receipt_mail.sql").replace(/--.*$/gm, "");

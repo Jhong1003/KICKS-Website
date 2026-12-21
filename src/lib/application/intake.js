@@ -12,6 +12,9 @@
 //   * the selection end date (once) and the retention list: the president;
 //   * removing an application's evaluation and contact records after the retention date
 //     (selection end + 6 months), the application itself kept: the president (0008).
+//   * the activity end date (once, 0012) and deleting an application from the retention
+//     list (not accepted or withdrawn: selection end + 6 months; accepted: activity end +
+//     12 months): the president.
 // Originals are never changed: corrections are added rows (the latest counts), a link is
 // undone by marking it, a withdrawal is a row of its own. Every write is one batch with a
 // claimed write_id and an ids-only audit row (no reasons, answers or names in the audit
@@ -22,7 +25,7 @@ import { validateWithDefinition } from "./validate.js";
 import { FORM_TRACK } from "./definition.js";
 import { ACCESS } from "./forms.js";
 import { usableH } from "../members/writes.js";
-import { presidentGuard } from "./submit.js";
+import { presidentGuard, deleteSubmission } from "./submit.js";
 
 const APP_RE = /^[0-9a-f]{32}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -316,6 +319,46 @@ export async function setSelectionEnd(db, { actor, actorEmail, roleSeason, seaso
 }
 
 /**
+ * The president records the day a semester's activity ended (0012) — once, on or after its
+ * selection end, never later than today. Accepted applications of that semester are kept
+ * until a year after it.
+ */
+export async function setActivityEnd(db, { actor, actorEmail, roleSeason, season, date, today }) {
+	if (!can(actor, "recruitment.retention.manage")) return { status: "forbidden" };
+	if (!validDate(date) || date > today || typeof actorEmail !== "string") return { status: "invalid" };
+	const period = await db.prepare("SELECT selection_ended_on FROM selection_periods WHERE season = ?1").bind(season).first();
+	if (!period) return { status: "no_end_date" };
+	if (date < period.selection_ended_on) return { status: "invalid" };
+	const at = nowIso(), w = newWriteId();
+	const guard = presidentGuard(db, { memberId: actor.memberId, email: actorEmail, roleSeason });
+	let r;
+	try {
+		r = await db.batch([
+		guard.first,
+		claim(db, w, at),
+		db.prepare(`INSERT INTO activity_periods (season, activity_ended_on, set_at, set_by, write_id) SELECT ?1, ?2, ?3, ?4, ?5
+			WHERE EXISTS (SELECT 1 FROM selection_periods WHERE season = ?1 AND selection_ended_on <= ?2) AND NOT EXISTS (SELECT 1 FROM activity_periods WHERE season = ?1)`)
+			.bind(season, date, at, actor.memberId, w),
+		db.prepare(`INSERT INTO audit_log (at, actor, action, target_type, target_id, write_id)
+			SELECT ?1, ?2, 'retention.activity_end', 'season', ?3, ?4 WHERE EXISTS (SELECT 1 FROM activity_periods WHERE write_id = ?4)`).bind(at, actor.memberId, season, w),
+		guard.last,
+		]);
+	} catch (e) {
+		if (await guard.refused(e)) return { status: "stale" };
+		throw e;
+	}
+	return r[2].meta?.changes === 1 ? { status: "saved" } : { status: "already_set" };
+}
+
+// What an application is, for its retention date: withdrawn, or with no final "accept" on
+// any track (kept until selection end + 6 months), or accepted (activity end + 12 months).
+// By its own state, never by a duplicate link. The same SQL is checked again inside the
+// deleting batch (retentionGuard).
+const WITHDRAWN_SQL = "EXISTS (SELECT 1 FROM withdrawals w WHERE w.submission_id = s.submission_id)";
+const ACCEPTED_SQL = `EXISTS (SELECT 1 FROM selection_tracks t WHERE t.submission_id = s.submission_id AND
+	(SELECT value FROM selection_records r WHERE r.submission_id = s.submission_id AND r.track = t.track AND r.kind = 'final' ORDER BY record_id DESC LIMIT 1) = 'accept')`;
+
+/**
  * Read-only retention list for the president (§9). With a selection end date E, the
  * limit is E + 6 calendar months; anything is listed only after that day. Applications:
  * withdrawn, or with no final "accept" on any track (not accepted) — by their own state,
@@ -327,14 +370,16 @@ export async function setSelectionEnd(db, { actor, actorEmail, roleSeason, seaso
 export async function retentionList(db, { actor, season, today }) {
 	if (!can(actor, "recruitment.retention.manage")) return { status: "forbidden" };
 	const period = await db.prepare("SELECT selection_ended_on, set_at FROM selection_periods WHERE season = ?1").bind(season).first();
-	if (!period) return { status: "ok", selectionEndedOn: null, expiresAfter: null, today, applications: [], records: [] };
+	const empty = { applications: [], records: [], accepted: [] };
+	if (!period) return { status: "ok", selectionEndedOn: null, expiresAfter: null, activityEndedOn: null, acceptedExpiresAfter: null, today, ...empty };
 	const limit = addMonths(period.selection_ended_on, 6);
-	const base = { status: "ok", selectionEndedOn: period.selection_ended_on, expiresAfter: limit, today };
-	if (today <= limit) return { ...base, applications: [], records: [] };
+	const activity = await db.prepare("SELECT activity_ended_on FROM activity_periods WHERE season = ?1").bind(season).first();
+	const acceptedLimit = activity ? addMonths(activity.activity_ended_on, 12) : null;
+	const base = { status: "ok", selectionEndedOn: period.selection_ended_on, expiresAfter: limit, activityEndedOn: activity?.activity_ended_on ?? null, acceptedExpiresAfter: acceptedLimit, today };
+	if (today <= limit) return { ...base, ...empty };
 	const rows = (await db.prepare(`SELECT s.submission_id, s.reference, s.form_code,
-		EXISTS (SELECT 1 FROM withdrawals w WHERE w.submission_id = s.submission_id) AS withdrawn,
-		EXISTS (SELECT 1 FROM selection_tracks t WHERE t.submission_id = s.submission_id AND
-			(SELECT value FROM selection_records r WHERE r.submission_id = s.submission_id AND r.track = t.track AND r.kind = 'final' ORDER BY record_id DESC LIMIT 1) = 'accept') AS accepted,
+		${WITHDRAWN_SQL} AS withdrawn,
+		${ACCEPTED_SQL} AS accepted,
 		(SELECT COUNT(*) FROM evaluations e WHERE e.submission_id = s.submission_id) AS evaluations,
 		(SELECT COUNT(*) FROM contact_log c WHERE c.submission_id = s.submission_id) AS contacts,
 		(SELECT COUNT(*) FROM assignments a WHERE a.scope = 'app:' || s.submission_id AND a.kind IN ('evaluator', 'contact')) AS tasks
@@ -345,7 +390,63 @@ export async function retentionList(db, { actor, season, today }) {
 		// An application whose only trace is an evaluator or contact task (live or taken back)
 		// is listed too: removing its records removes those tasks.
 		records: rows.filter((r) => r.evaluations || r.contacts || r.tasks).map((r) => ({ id: r.submission_id, reference: r.reference, form: r.form_code, evaluations: r.evaluations, contacts: r.contacts, tasks: r.tasks, accepted: !!r.accepted && !r.withdrawn })),
+		// Accepted and not withdrawn: only once today is past activity end + 12 months.
+		accepted: acceptedLimit && today > acceptedLimit
+			? rows.filter((r) => r.accepted && !r.withdrawn).map((r) => ({ id: r.submission_id, reference: r.reference, form: r.form_code, category: "accepted" }))
+			: [],
 	};
+}
+
+/**
+ * The check the deleting batch runs first (deleteSubmission's `due`): the application is
+ * still in this semester and of the same kind, and the date its limit came from is the one
+ * read here. A false condition breaks op_guards' CHECK and the whole batch is rolled back.
+ */
+function retentionGuard(db, { submissionId, season, category, ended, activityEnded }) {
+	const tag = `rg-${crypto.randomUUID()}`;
+	const condition = category === "accepted"
+		? `EXISTS (SELECT 1 FROM submissions s WHERE s.submission_id = ?2 AND s.season = ?3 AND ${ACCEPTED_SQL} AND NOT ${WITHDRAWN_SQL})
+			AND EXISTS (SELECT 1 FROM activity_periods WHERE season = ?3 AND activity_ended_on = ?5)`
+		: `EXISTS (SELECT 1 FROM submissions s WHERE s.submission_id = ?2 AND s.season = ?3 AND (${WITHDRAWN_SQL} OR NOT ${ACCEPTED_SQL}))`;
+	const full = `${condition} AND EXISTS (SELECT 1 FROM selection_periods WHERE season = ?3 AND selection_ended_on = ?4)`;
+	// Exactly as many values as the condition names (?5 only for an accepted application).
+	const values = category === "accepted" ? [submissionId, season, ended, activityEnded] : [submissionId, season, ended];
+	const params = [tag, ...values];
+	const holds = async () => !!(await db.prepare(`SELECT 1 AS x WHERE ${full.replaceAll("?2", "?1").replaceAll("?3", "?2").replaceAll("?4", "?3").replaceAll("?5", "?4")}`)
+		.bind(...values).first());
+	return {
+		first: db.prepare(`INSERT INTO op_guards (op_id, step, ok) SELECT ?1, 'retention', CASE WHEN ${full} THEN 1 ELSE 0 END`).bind(...params),
+		last: db.prepare("DELETE FROM op_guards WHERE op_id = ?1").bind(tag),
+		refused: async (e) => /CHECK constraint failed: ok = 1/i.test(String(e?.message ?? "")) || !(await holds()),
+	};
+}
+
+/**
+ * The president deletes one application from the retention list (two taps on the page):
+ * not accepted or withdrawn once today is past selection end + 6 months, accepted once
+ * past activity end + 12 months. The same deletion as anywhere else (deleteSubmission: the
+ * id into application_deletions, every record of it removed), with the president and the
+ * retention date checked again inside its batch. Returns { status: "deleted" | "no_change" |
+ * "forbidden" | "invalid" | "not_found" | "no_end_date" | "not_due" | "stale" |
+ * "has_duplicates" }.
+ */
+export async function retentionDelete(db, { actor, actorEmail, roleSeason, season, submissionId, today }) {
+	if (!can(actor, "recruitment.retention.manage") || !can(actor, "applications.delete")) return { status: "forbidden" };
+	if (!APP_RE.test(submissionId ?? "") || !validDate(today) || typeof actorEmail !== "string") return { status: "invalid" };
+	if (await db.prepare("SELECT 1 AS x FROM application_deletions WHERE submission_id = ?1").bind(submissionId).first()) return { status: "no_change" };
+	const row = await db.prepare(`SELECT p.selection_ended_on AS ended, a.activity_ended_on AS activity,
+		${WITHDRAWN_SQL} AS withdrawn, ${ACCEPTED_SQL} AS accepted
+		FROM submissions s LEFT JOIN selection_periods p ON p.season = s.season LEFT JOIN activity_periods a ON a.season = s.season
+		WHERE s.submission_id = ?1 AND s.season = ?2`).bind(submissionId, season).first();
+	if (!row) return { status: "not_found" };
+	if (!row.ended) return { status: "no_end_date" };
+	const category = row.accepted && !row.withdrawn ? "accepted" : "expired";
+	if (category === "accepted" && !row.activity) return { status: "no_end_date" };
+	const limit = category === "accepted" ? addMonths(row.activity, 12) : addMonths(row.ended, 6);
+	if (today <= limit) return { status: "not_due" };
+	const due = retentionGuard(db, { submissionId, season, category, ended: row.ended, activityEnded: row.activity });
+	const r = await deleteSubmission(db, submissionId, { signedIn: { memberId: actor.memberId, email: actorEmail, roleSeason }, due });
+	return { status: r };
 }
 
 // ---- Removing evaluation and contact records (president, 0008) ----

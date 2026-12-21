@@ -81,6 +81,9 @@ const RECOVERY_FILES = [
 const RECORDS_FILES = [
 	"migrations-members/0008_record_deletions.sql",
 	"tests/recruit-records.test.mjs",
+	// Deleting applications from the retention list: the semester's activity end (0012).
+	"migrations-members/0012_activity_periods.sql",
+	"tests/recruit-retention.test.mjs",
 ];
 // Applying the kept deletion lists again after a restore: a library and a command-line
 // tool that write SQL files (never run against anything here), and the backup check.

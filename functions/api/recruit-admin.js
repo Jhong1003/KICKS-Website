@@ -35,6 +35,10 @@
 //   POST /api/recruit/admin/records/delete { season, id }      an application's evaluation and
 //        contact records (and its evaluator / contact tasks) after selection end + 6 months;
 //        the application and its selection records stay                              (H)
+//   POST /api/recruit/admin/retention/activity-end { season, date }  activity end, once (H)
+//   POST /api/recruit/admin/retention/delete { season, id }   delete an application past its
+//        retention date (not accepted / withdrawn: selection end + 6 months; accepted:
+//        activity end + 12 months), checked again inside the batch                   (H)
 //
 // Receipt e-mail (src/lib/application/receipt-mail.js):
 //   GET  /api/recruit/admin/mail?season=SP27      sending state, counts, rows to check (H, V)
@@ -78,7 +82,7 @@ import { submitStaffApplication } from "../../src/lib/application/submit.js";
 import { mailStatus, resolveReceipt, resumeSending, sendTest } from "../../src/lib/application/receipt-mail.js";
 import {
 	mayIntake, mayEnter, intakeForm, possibleDuplicates, confirmApplicant, correctAnswer, linkDuplicate, unlinkDuplicate, withdraw,
-	setSelectionEnd, retentionList, chicagoToday, deleteRecords,
+	setSelectionEnd, retentionList, chicagoToday, deleteRecords, setActivityEnd, retentionDelete,
 } from "../../src/lib/application/intake.js";
 
 const HEADERS = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
@@ -103,7 +107,7 @@ const OUTCOME = {
 	withdrawn: [409, "withdrawn"], merged: [409, "merged"], not_staff_entry: [409, "not_staff_entry"],
 	invalid_value: [422, "invalid_value"], self: [422, "self"], different_kind: [422, "different_kind"], conflict: [409, "conflict"],
 	already_set: [409, "already_set"],
-	deleted: [200, null], records_deleted: [409, "records_deleted"], no_end_date: [409, "no_end_date"], not_due: [409, "not_due"],
+	deleted: [200, null], has_duplicates: [409, "has_duplicates"], records_deleted: [409, "records_deleted"], no_end_date: [409, "no_end_date"], not_due: [409, "not_due"],
 	unavailable: [503, "unavailable"], mail_stopped: [409, "mail_stopped"], mail_held: [409, "mail_held"], mail_off: [409, "mail_off"],
 };
 function outcome(r) {
@@ -128,6 +132,8 @@ const BODY_KEYS = {
 	withdraw: ["season", "id", "channel", "identityVerified"],
 	"retention/end": ["season", "date"],
 	"records/delete": ["season", "id"],
+	"retention/activity-end": ["season", "date"],
+	"retention/delete": ["season", "id"],
 	"mail/resolve": ["season", "outboxId", "action", "seen", "seenAttempt"],
 	"mail/resume": ["season"],
 	"mail/test": ["season"],
@@ -157,6 +163,7 @@ export async function handleRecruitAdmin(request, env, deps = {}) {
 		"evaluation/finalize": ["POST"], selection: ["GET", "POST"], contact: ["POST"],
 		"intake/form": ["GET"], intake: ["POST"], "intake/confirm": ["POST"], correct: ["POST"], link: ["POST"], unlink: ["POST"],
 		withdraw: ["POST"], retention: ["GET"], "retention/end": ["POST"], "records/delete": ["POST"],
+		"retention/activity-end": ["POST"], "retention/delete": ["POST"],
 		mail: ["GET"], "mail/resolve": ["POST"], "mail/resume": ["POST"], "mail/test": ["POST"],
 	};
 	if (!route || !Object.hasOwn(routes, route)) return refuse(404, "not_found");
@@ -271,6 +278,8 @@ export async function handleRecruitAdmin(request, env, deps = {}) {
 		}
 		if (route === "retention/end") return outcome(await setSelectionEnd(db, { ...ctx, actorEmail: email, date: body.date, today }));
 		if (route === "records/delete") return outcome(await deleteRecords(db, { ...ctx, actorEmail: email, submissionId: body.id, today }));
+		if (route === "retention/activity-end") return outcome(await setActivityEnd(db, { ...ctx, actorEmail: email, date: body.date, today }));
+		if (route === "retention/delete") return outcome(await retentionDelete(db, { ...ctx, actorEmail: email, submissionId: body.id, today }));
 		if (route === "mail") {
 			const denied = gate("recruitment.mail.manage");
 			if (denied) return denied;
