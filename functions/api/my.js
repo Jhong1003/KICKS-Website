@@ -41,7 +41,7 @@ import table from "../../src/data/league_table.json" with { type: "json" };
 import schedule from "../../src/data/schedule.json" with { type: "json" };
 import perks from "../../src/data/perks.json" with { type: "json" };
 import { chicagoDate } from "./visits.js";
-import { findPerk, perkIsOpen, REPEAT_WINDOW_MS, recentSQL } from "./perks.js";
+import { findPerk, perkIsOpen, REPEAT_WINDOW_MS, recentSQL, onceSQL } from "./perks.js";
 import { loginEnabled, memberJoinOpen, signedInMember, rows } from "../../src/lib/members/login.js";
 import { loadActorById } from "../../src/lib/members/authz.js";
 import { LOGIN_HOSTS } from "./auth.js";
@@ -278,6 +278,3 @@ async function memberRoute(path, request, env, { db, season, me, now: readAt, cl
 	return json({ ok: true, redeemedAt: row?.redeemed_at ?? iso, now: at, ...card });
 }
 
-/** insertSQL, only when the same person hasn't opened the same coupon since ?5. */
-const onceSQL = `INSERT INTO perk_redemptions (perk_id, player_id, redeemed_at, chicago_date)
-	SELECT ?1, ?2, ?3, ?4 WHERE NOT EXISTS (SELECT 1 FROM perk_redemptions WHERE player_id = ?2 AND perk_id = ?1 AND redeemed_at >= ?5)`;
