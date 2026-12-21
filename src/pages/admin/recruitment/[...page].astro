@@ -952,7 +952,11 @@ export function getStaticPaths() {
 	  async function drawRetention() {
 	    const box = $("ra-retention");
 	    if (!me.intakeCan.retention) { box.replaceChildren(); return; }
-	    const r = await api(`retention?season=${encodeURIComponent(season)}`);
+	    // The semester this list is for: every write below goes to it, and an answer that comes
+	    // back after the semester was switched is dropped (the newer call draws instead).
+	    const shown = season;
+	    const r = await api(`retention?season=${encodeURIComponent(shown)}`);
+	    if (season !== shown) return;
 	    if (!r.body.ok) { box.replaceChildren(); return; }
 	    const x = r.body;
 	    const parts = [el("h2", { text: "보존 기한" })];
@@ -962,16 +966,30 @@ export function getStaticPaths() {
 	      parts.push(el("p", { class: "ra-note", text: "선발 종료일이 아직 기록되지 않아 만료 대상을 계산하지 않습니다. 기록은 한 번만 할 수 있고 바꿀 수 없습니다." }),
 	        el("div", { class: "ra-decide" }, d, el("button", { type: "button", class: "ra-small-btn", text: "선발 종료일 기록 (한 번만)", onclick: async () => {
 	          if (!d.value) { out.textContent = "날짜를 골라 주세요."; return; }
-	          const res = await api("retention/end", { season, date: d.value });
+	          const res = await api("retention/end", { season: shown, date: d.value });
 	          res.body.ok ? drawRetention() : (out.textContent = res.body.code === "bad_request" ? "오늘이나 그 이전 날짜만 기록할 수 있습니다." : a3Msg(res.body.code));
 	        } })), out);
 	    } else {
-	      parts.push(el("p", { class: "ra-note", text: `선발 종료일 ${x.selectionEndedOn} · 보존 기한 ${x.expiresAfter}까지 (다음 날부터 만료) · 오늘 ${x.today}. 이 목록은 읽기 전용이며 자동·일괄 삭제는 없습니다.` }));
+	      parts.push(el("p", { class: "ra-note", text: `선발 종료일 ${x.selectionEndedOn} · 보존 기한 ${x.expiresAfter}까지 (다음 날부터 만료) · 오늘 ${x.today}. 기한이 지난 것만 보이고, 자동·일괄 삭제는 없습니다. 하나씩 두 번 눌러야 지워집니다.` }),
+	        el("p", { class: "ra-note", text: "지원서를 지우기 전에 지원서 탭에서 그 번호의 이메일을 확인해 두세요. 지운 뒤 공식 Gmail 보낸편지함에서 그 주소로 검색해 접수 확인 메일도 직접 지워야 합니다." }));
 	      parts.push(el("p", { class: "ra-qhead", text: `불합격·철회 지원서 (만료 ${x.applications.length}건)` }),
-	        el("ul", { class: "ra-forms" }, ...x.applications.map((p) => el("li", { text: `${p.reference} · ${FORM_LABEL[p.form]} · ${p.category === "withdrawn" ? "철회" : "불합격·미선발"}` }))),
+	        el("ul", { class: "ra-forms" }, ...x.applications.map((p) => applicationItem(shown, p, p.category === "withdrawn" ? "철회" : "불합격·미선발"))),
 	        el("p", { class: "ra-qhead", text: `평가·연락 기록 (만료 ${x.records.length}건)` }),
-	        el("ul", { class: "ra-forms" }, ...x.records.map((p) => recordItem(p))),
-	        el("p", { class: "ra-note", text: "합격 지원서 원본은 활동 종료 후 1년 기준으로, 회원 등록 연결 단계에서 다룹니다." }));
+	        el("ul", { class: "ra-forms" }, ...x.records.map((p) => recordItem(shown, p))),
+	        el("p", { class: "ra-qhead", text: x.acceptedExpiresAfter ? `합격 지원서 (만료 ${x.accepted.length}건)` : "합격 지원서" }));
+	      if (!x.activityEndedOn) {
+	        const d = el("input", { type: "date", "aria-label": "활동 종료일" });
+	        const out = el("p", { class: "ra-msg", role: "status" });
+	        parts.push(el("p", { class: "ra-note", text: "합격 지원서는 활동이 끝나고 1년 뒤 삭제합니다. 이 학기 활동이 끝난 날을 기록하면 그때부터 계산합니다. 기록은 한 번만 할 수 있고 바꿀 수 없습니다." }),
+	          el("div", { class: "ra-decide" }, d, el("button", { type: "button", class: "ra-small-btn", text: "활동 종료일 기록 (한 번만)", onclick: async () => {
+	            if (!d.value) { out.textContent = "날짜를 골라 주세요."; return; }
+	            const res = await api("retention/activity-end", { season: shown, date: d.value });
+	            res.body.ok ? drawRetention() : (out.textContent = res.body.code === "bad_request" ? "선발 종료일부터 오늘까지의 날짜만 기록할 수 있습니다." : res.body.code === "already_set" ? "활동 종료일은 이미 기록되어 있습니다(변경 불가)." : a3Msg(res.body.code));
+	          } })), out);
+	      } else {
+	        parts.push(el("p", { class: "ra-note", text: `활동 종료일 ${x.activityEndedOn} · 보존 기한 ${x.acceptedExpiresAfter}까지 (다음 날부터 만료).` }),
+	          el("ul", { class: "ra-forms" }, ...x.accepted.map((p) => applicationItem(shown, p, "합격"))));
+	      }
 	    }
 	    box.replaceChildren(...parts);
 	  }
@@ -1044,7 +1062,7 @@ export function getStaticPaths() {
 	  }
 	  // One expired evaluation / contact entry: the president removes its records with two taps
 	  // (the application, its answers and selection records stay).
-	  function recordItem(p) {
+	  function recordItem(forSeason, p) {
 	    const li = el("li", { text: `${p.reference} · 평가 ${p.evaluations}건 · 연락 ${p.contacts}건 · 업무 연결 ${p.tasks}건${p.accepted ? " · 합격 지원서: 원본은 보존" : ""} ` });
 	    const out = el("span", { class: "ra-msg", role: "status" });
 	    const btn = el("button", { type: "button", class: "ra-small-btn", text: "기록 삭제" });
@@ -1057,8 +1075,29 @@ export function getStaticPaths() {
 	        return;
 	      }
 	      btn.disabled = true;
-	      const res = await api("records/delete", { season, id: p.id });
+	      const res = await api("records/delete", { season: forSeason, id: p.id });
 	      res.body.ok ? drawRetention() : ((out.textContent = a3Msg(res.body.code)), (btn.disabled = false), (armed = false), (btn.textContent = "기록 삭제"));
+	    };
+	    li.append(btn, out);
+	    return li;
+	  }
+	  // One expired application: the president deletes it with two taps (answers and every
+	  // record of it go; the server checks the retention date again inside the deletion).
+	  function applicationItem(forSeason, p, kind) {
+	    const li = el("li", { text: `${p.reference} · ${FORM_LABEL[p.form]} · ${kind} ` });
+	    const out = el("span", { class: "ra-msg", role: "status" });
+	    const btn = el("button", { type: "button", class: "ra-small-btn", text: "지원서 삭제" });
+	    let armed = false;
+	    btn.onclick = async () => {
+	      if (!armed) {
+	        armed = true;
+	        btn.textContent = "한 번 더 누르면 삭제 (되돌릴 수 없음)";
+	        out.textContent = "답변과 평가·연락·선발 기록이 모두 지워집니다. 지웠다는 사실만 번호로 남습니다. 이메일을 확인해 두었는지 먼저 봐 주세요.";
+	        return;
+	      }
+	      btn.disabled = true;
+	      const res = await api("retention/delete", { season: forSeason, id: p.id });
+	      res.body.ok ? drawRetention() : ((out.textContent = a3Msg(res.body.code)), (btn.disabled = false), (armed = false), (btn.textContent = "지원서 삭제"));
 	    };
 	    li.append(btn, out);
 	    return li;

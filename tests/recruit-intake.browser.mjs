@@ -349,11 +349,11 @@ try {
 		const { context, page } = await as("H");
 		await page.waitForSelector("#ra-retention h2");
 		assert.match(await page.locator("#ra-retention").innerText(), /선발 종료일이 아직 기록되지 않아/);
-		// Made-up expired data: a selection end more than six calendar months ago, an accepted
-		// application with a contact record. Listing only; nothing is deleted.
+		// Made-up expired data: a selection end twenty months ago (more than six), an accepted
+		// application with a contact record. Listing only; nothing is deleted yet.
 		assert.equal(await direct(page, "selection", { season: SEASON, id: ids.new_manager, track: "club", kind: "final", value: "accept", seen: 0 }), 200);
 		assert.equal(await direct(page, "contact", { season: SEASON, id: ids.new_manager, kind: "interview", status: "contacted" }), 200);
-		const old = new Date(); old.setMonth(old.getMonth() - 7);
+		const old = new Date(); old.setMonth(old.getMonth() - 20);
 		const ended = old.toLocaleDateString("en-CA", { timeZone: "America/Chicago" });
 		await page.fill('#ra-retention input[type=date]', ended);
 		await page.click("text=선발 종료일 기록 (한 번만)");
@@ -369,7 +369,9 @@ try {
 		for (const secret of ["테스트지원", "Test Applicant", "Manual Entry", "Backup Person", "example.com"]) assert.ok(!text.includes(secret), `no ${secret}`);
 		assert.equal(count("selection_periods"), 1);
 		assert.equal(count("submissions"), 5, "listing deletes nothing");
-		assert.deepEqual(await page.locator("#ra-retention button").allInnerTexts(), ["기록 삭제"], "one record-removal button; no bulk delete or export; the date can't be set again");
+		assert.deepEqual(await page.locator("#ra-retention button").allInnerTexts(), ["지원서 삭제", "지원서 삭제", "지원서 삭제", "지원서 삭제", "기록 삭제", "활동 종료일 기록 (한 번만)"],
+			"one button per expired item; no bulk delete or export; the selection end can't be set again");
+		assert.match(text, /합격 지원서\n/, "accepted ones wait for the activity end");
 		await page.screenshot({ path: `${SHOTS}/05-retention.png`, fullPage: true });
 		await context.close();
 	}
@@ -401,7 +403,52 @@ try {
 		assert.equal(await direct(page, "retention/end", { season: SEASON, date: "2026-01-01" }), 403);
 		await context.close();
 	}
-	ok("president records an old selection end once; the list fills with made-up expired applications and records, references only; records removed with two taps, application kept; vice-president refused");
+	{
+		// Deleting from the list: the activity end once, then two taps per application.
+		const { context, page } = await as("H");
+		await page.waitForSelector("#ra-retention h2");
+		const act = new Date(); act.setMonth(act.getMonth() - 14);
+		const actEnded = act.toLocaleDateString("en-CA", { timeZone: "America/Chicago" });
+		const actInput = page.locator('#ra-retention input[aria-label="활동 종료일"]');
+		await actInput.fill(actEnded);
+		await page.click("text=활동 종료일 기록 (한 번만)");
+		await page.waitForFunction(() => document.getElementById("ra-retention").innerText.includes("활동 종료일 2"));
+		let text = await page.locator("#ra-retention").innerText();
+		assert.match(text, new RegExp(`활동 종료일 ${actEnded}`));
+		assert.match(text, /합격 지원서 \(만료 1건\)/);
+		assert.match(text, new RegExp(`${refs.new_manager} · [^\n]*합격`));
+		assert.equal(count("activity_periods"), 1);
+		await page.screenshot({ path: `${SHOTS}/05c-retention-delete.png`, fullPage: true });
+		const item = (ref) => page.locator("#ra-retention li", { hasText: `${ref} · ` }).filter({ has: page.locator("button", { hasText: /지원서 삭제|한 번 더/ }) });
+		await item(refs.manual).locator("button").click();
+		await page.waitForFunction(() => document.getElementById("ra-retention").innerText.includes("한 번 더 누르면 삭제"));
+		assert.equal(count("submissions", `submission_id = '${ids.manual}'`), 1, "one tap removes nothing");
+		await item(refs.manual).locator("button").click();
+		await page.waitForFunction(() => document.getElementById("ra-retention").innerText.includes("불합격·철회 지원서 (만료 3건)"));
+		assert.equal(count("submissions", `submission_id = '${ids.manual}'`), 0);
+		assert.equal(count("application_deletions", `submission_id = '${ids.manual}'`), 1);
+		await item(refs.new_manager).locator("button").click();
+		await item(refs.new_manager).locator("button").click();
+		await page.waitForFunction(() => document.getElementById("ra-retention").innerText.includes("합격 지원서 (만료 0건)"));
+		assert.equal(count("submissions", `submission_id = '${ids.new_manager}'`), 0);
+		assert.equal(count("selection_records", `submission_id = '${ids.new_manager}'`), 0);
+		// new_player is the kept application of a live duplicate (returning_player): refused.
+		await item(refs.new_player).locator("button").click();
+		await item(refs.new_player).locator("button").click();
+		await page.waitForFunction(() => /연결된 중복 지원서가 있어 삭제할 수 없습니다/.test(document.getElementById("ra-retention").innerText));
+		assert.equal(count("submissions", `submission_id = '${ids.new_player}'`), 1, "kept while a duplicate points at it");
+		text = await page.locator("#ra-retention").innerText();
+		for (const secret of ["테스트지원", "Test Applicant", "Manual Entry", "Backup Person", "example.com"]) assert.ok(!text.includes(secret), `no ${secret}`);
+		await page.screenshot({ path: `${SHOTS}/05d-retention-deleted.png`, fullPage: true });
+		await context.close();
+	}
+	{
+		const { context, page } = await as("V");
+		assert.equal(await direct(page, "retention/delete", { season: SEASON, id: ids.manual }), 403);
+		assert.equal(await direct(page, "retention/activity-end", { season: SEASON, date: "2026-01-01" }), 403);
+		await context.close();
+	}
+	ok("president records an old selection end once; the list fills with made-up expired applications and records, references only; records removed with two taps, application kept; activity end once, then expired applications deleted with two taps, a linked one refused; vice-president refused");
 
 	// ── Deleting: kept application refused while a duplicate points at it ──────────
 	{

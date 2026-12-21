@@ -336,16 +336,23 @@ function deletionStatements(db, id, { reapply = false } = {}) {
  * Returns "deleted" | "no_change" (already deleted) | "not_found" | "invalid" |
  * "has_duplicates" (live duplicates point at it: nothing was deleted).
  */
-export async function deleteSubmission(db, submissionId, { signedIn = null } = {}) {
+export async function deleteSubmission(db, submissionId, { signedIn = null, due = null } = {}) {
 	if (!ID_RE.test(submissionId ?? "")) return "invalid";
 	const row = await db.prepare(`SELECT EXISTS (SELECT 1 FROM submissions WHERE submission_id = ?1) AS live,
 		EXISTS (SELECT 1 FROM application_deletions WHERE submission_id = ?1) AS done`).bind(submissionId).first();
 	if (!row.live && !row.done) return "not_found";
+	// From the retention list (intake.js retentionDelete) only while still live: a kept deletion
+	// answers no_change there, never a second run.
+	if (due && !row.live) return "no_change";
 	const guard = signedIn ? presidentGuard(db, signedIn) : null;
+	// `due`: one more check inside the batch (retentionGuard in intake.js): the application is
+	// still past its retention date as the list showed it. False = nothing removed, "stale".
+	const checks = [guard, due].filter(Boolean);
 	try {
-		await db.batch(guard ? [guard.first, ...deletionStatements(db, submissionId), guard.last] : deletionStatements(db, submissionId));
+		await db.batch([...checks.map((c) => c.first), ...deletionStatements(db, submissionId), ...checks.map((c) => c.last)]);
 	} catch (e) {
 		if (guard && await guard.refused(e)) return "stale";
+		if (due && await due.refused(e)) return "stale";
 		const linked = await db.prepare("SELECT 1 AS x FROM submission_links WHERE primary_id = ?1 AND unlinked_at IS NULL").bind(submissionId).first();
 		if (linked) return "has_duplicates";
 		throw e;
