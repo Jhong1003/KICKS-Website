@@ -43,6 +43,7 @@ import { handleMembersAdmin, handleWhoami } from "../functions/api/members-admin
 import { handleMembersRecovery, handleClaim } from "../functions/api/members-recovery.js";
 import { LOCAL_PLAYERS, localMyData } from "./local_members.mjs";
 import { handleMy, isMyPath } from "../functions/api/my.js";
+import { handleStaff, isStaffPath } from "../functions/api/staff.js";
 import { handleAuth, isAuthPath } from "../functions/api/auth.js";
 import recruitment from "../src/data/recruitment.json";
 
@@ -75,7 +76,10 @@ function localRecoveryUntil(request) {
 }
 
 /** Made-up Google accounts: the first two are new, then one waiting, two members linked to players and one not (d1/local_members.mjs). */
-const ACCOUNTS = [["local-new1", "new.member@example.test"], ["local-new2", "second.new@example.test"], ["local-m6", "m6@example.test"], ["local-m2", "m2@example.test"], ["local-m3", "m3@example.test"], ["local-m4", "m4@example.test"]];
+const ACCOUNTS = [["local-new1", "new.member@example.test"], ["local-new2", "second.new@example.test"], ["local-m6", "m6@example.test"], ["local-m2", "m2@example.test"], ["local-m3", "m3@example.test"], ["local-m4", "m4@example.test"],
+	// The made-up staff of d1/recruit_dev.mjs, for the staff page (/staff/): signed in as a made-up
+	// Workspace account of example.test (`hd`), which the staff sign-in needs (googleOwnsAddress).
+	...["h", "v", "md", "tr", "pr", "ev", "member"].map((k) => [`local-${k}`, `${k}@example.test`, "example.test"])];
 const LOCAL_CLIENT = "1-local.apps.googleusercontent.com";
 
 async function localAuth(request, env, url) {
@@ -98,7 +102,7 @@ function localGoogle(url) {
 	const state = url.searchParams.get("state") ?? "", nonce = url.searchParams.get("nonce") ?? "";
 	const back = (p) => `/auth/callback?${new URLSearchParams({ state, ...p })}`.replace(/&/g, "&amp;");
 	return new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>made-up Google</title><h1>시험용 구글 계정</h1><ul>${
-		ACCOUNTS.map(([sub, email]) => `<li><a href="${back({ code: JSON.stringify({ sub, email, nonce }) })}">${email}</a></li>`).join("")}<li><a href="${back({ error: "access_denied" })}">취소</a></li></ul>`,
+		ACCOUNTS.map(([sub, email, hd]) => `<li><a href="${back({ code: JSON.stringify({ sub, email, nonce, ...(hd ? { hd } : {}) }) })}">${email}</a></li>`).join("")}<li><a href="${back({ error: "access_denied" })}">취소</a></li></ul>`,
 	{ headers: { "Content-Type": "text/html; charset=utf-8" } });
 }
 
@@ -127,6 +131,9 @@ export default {
 		// My KICKS on a made-up league (localMyData): week 3 is always a few days ahead.
 		if (isMyPath(url.pathname)) return handleMy(request, { ...env, GOOGLE_CLIENT_ID: LOCAL_CLIENT, GOOGLE_CLIENT_SECRET: "made-up-local", KICKS_CURRENT_SEASON: recruitment.season, MEMBER_JOIN: "on" },
 			{ hosts: [...LOOPBACK], allowHttp: true, visits: localVisits, ...localMyData() });
+		// The staff page (/staff/): the same Google stand-in session as /my/.
+		if (isStaffPath(url.pathname)) return handleStaff(request, { ...env, GOOGLE_CLIENT_ID: LOCAL_CLIENT, GOOGLE_CLIENT_SECRET: "made-up-local", KICKS_CURRENT_SEASON: recruitment.season },
+			{ hosts: [...LOOPBACK], allowHttp: true });
 		if (url.pathname.startsWith("/api/members/admin/")) return handleMembersAdmin(request, env, { signedInEmail: localSignIn, roleSeason: recruitment.season, players: LOCAL_PLAYERS });
 		if (url.pathname.startsWith("/api/members/recovery/")) {
 			return handleMembersRecovery(request, env, { signedInEmail: localSignIn, roleSeason: recruitment.season, recoveryUntil: localRecoveryUntil(request) });

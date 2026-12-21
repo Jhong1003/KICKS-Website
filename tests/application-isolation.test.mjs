@@ -208,6 +208,22 @@ const JOIN_MEMBER_FILES = [
 	"tests/members-my.browser.mjs",
 ];
 
+/** The staff page (/staff/): each role's work list, over the members database. */
+const STAFF_BOARD_FILES = [
+	"migrations-members/0013_staff_board.sql",
+	"src/lib/staff/board.js",
+	"src/lib/staff/app.ts",
+	"functions/api/staff.js",
+	"src/pages/staff/index.astro",
+	"worker/index.js",
+	"wrangler.jsonc",
+	"d1/recruit_local_worker.mjs",
+	"tests/staff-board.test.mjs",
+	"tests/staff-board.browser.mjs",
+	"tests/worker.test.mjs",
+	"tests/members-test-env.test.mjs",
+];
+
 /** Application B-1: the server side, run only by the local-only Worker and the tests. */
 const B1_FILES = [
 	"migrations-members/0002_recruitment.sql",
@@ -390,7 +406,7 @@ test("BaseLayout keeps analytics on by default", () => {
 	assert.match(layout, /analytics = true,/);
 	assert.match(layout, /\{analytics && <script async src="https:\/\/www\.googletagmanager\.com\/gtag\/js\?id=G-ZKK1G0QSJ8"><\/script>\}/);
 	assert.equal((layout.match(/analytics=\{false\}/g) ?? []).length, 0);
-	const pages = walk(join(root, "src/pages")).filter((p) => p.endsWith(".astro") && !p.includes("apply-preview") && !p.includes("admin/recruitment") && !p.includes("admin/recovery") && !p.endsWith("/src/pages/my.astro"));
+	const pages = walk(join(root, "src/pages")).filter((p) => p.endsWith(".astro") && !p.includes("apply-preview") && !p.includes("admin/recruitment") && !p.includes("admin/recovery") && !p.endsWith("/src/pages/my.astro") && !p.endsWith("/src/pages/staff/index.astro"));
 	for (const p of pages) assert.doesNotMatch(readFileSync(p, "utf8"), /analytics=\{false\}/, p);
 });
 
@@ -463,7 +479,7 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 	// restore tool adds restore.js under src/lib/members (imported by nothing on the site). The
 	// test environment adds test-build.js there (a flag that is false in the live build) and
 	// hides the local stand-in switches in the two admin screens in its build.
-	const excluded = [...LIVE_CONNECT_FILES, ...LOGIN_FILES.filter((f) => !f.startsWith("tests/")), ...RECEIPT_FILES.filter((f) => !f.startsWith("tests/")), ...JOIN_MEMBER_FILES.filter((f) => !f.startsWith("tests/")), "src/lib/members/restore.js", "src/lib/members/test-build.js", "src/pages/admin/recovery/[...page].astro", ...RECORDS_FILES.filter((f) => !f.startsWith("tests/")), ...STAFF_OPS_FILES.filter((f) => !f.startsWith("tests/")), ...RECOVERY_FILES.filter((f) => !f.startsWith("tests/")), "functions/api/recruit.js", "migrations-members/0002_recruitment.sql", "migrations-members/0003_selection.sql", "migrations-members/0004_intake.sql", "functions/api/recruit-admin.js",
+	const excluded = [...LIVE_CONNECT_FILES, ...LOGIN_FILES.filter((f) => !f.startsWith("tests/")), ...RECEIPT_FILES.filter((f) => !f.startsWith("tests/")), ...JOIN_MEMBER_FILES.filter((f) => !f.startsWith("tests/")), ...STAFF_BOARD_FILES.filter((f) => !f.startsWith("tests/")), "src/lib/members/restore.js", "src/lib/members/test-build.js", "src/pages/admin/recovery/[...page].astro", ...RECORDS_FILES.filter((f) => !f.startsWith("tests/")), ...STAFF_OPS_FILES.filter((f) => !f.startsWith("tests/")), ...RECOVERY_FILES.filter((f) => !f.startsWith("tests/")), "functions/api/recruit.js", "migrations-members/0002_recruitment.sql", "migrations-members/0003_selection.sql", "migrations-members/0004_intake.sql", "functions/api/recruit-admin.js",
 		"src/pages/admin/recruitment/[...page].astro", "src/lib/members/authz.js",
 		// The league records entry screen (/admin/) is league work, not recruiting: its look may change.
 		"src/pages/admin/index.astro",
@@ -493,7 +509,7 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 	const deleted = execFileSync("git", ["diff", "--name-only", "--diff-filter=D", base], { cwd: root, encoding: "utf8" }).trim().split("\n").filter(Boolean);
 	// The approved-files list holds only for a branch that changes the recruiting code itself
 	// (its tests alone don't count): other work, such as fixing an unrelated test, is not bound by it.
-	const recruitFiles = [...LIVE_CONNECT_FILES, ...APP_FILES, ...B1_FILES, ...B2_FILES, ...B2_REMOVED, ...ADMIN1_FILES, ...ADMIN2_FILES, ...ADMIN3_FILES, ...STAFF_OPS_FILES, ...RECOVERY_FILES, ...RECORDS_FILES, ...RESTORE_FILES, ...TEST_ENV_FILES, ...RECEIPT_FILES, ...LOGIN_FILES, ...JOIN_MEMBER_FILES];
+	const recruitFiles = [...LIVE_CONNECT_FILES, ...APP_FILES, ...B1_FILES, ...B2_FILES, ...B2_REMOVED, ...ADMIN1_FILES, ...ADMIN2_FILES, ...ADMIN3_FILES, ...STAFF_OPS_FILES, ...RECOVERY_FILES, ...RECORDS_FILES, ...RESTORE_FILES, ...TEST_ENV_FILES, ...RECEIPT_FILES, ...LOGIN_FILES, ...JOIN_MEMBER_FILES, ...STAFF_BOARD_FILES];
 	// The league's own API and page are on the list for their sign-in, but changing only those is league work.
 	const leagueOwn = ["functions/api/league.js", "src/pages/admin/index.astro"];
 	const recruitCode = new Set(recruitFiles.filter((f) => !f.startsWith("tests/") && !leagueOwn.includes(f)));

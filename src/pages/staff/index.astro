@@ -1,82 +1,301 @@
 ---
-// Staff tools in one place, linked from the footer ("운영진"). Each tool keeps
-// its own unlock (the Google sign-in for /admin and /admin/finance, staff key). The box at
-// the top is the club's own Google sign-in (functions/api/auth.js): hidden while that is
-// switched off (/api/auth/me answers 404), otherwise "sign in" or the name and "sign out". The older
-// match log (/match-log/, /match-log/import/) is no longer listed but still works by address. The team-balance pages (/rate)
-// are owner-only and deliberately not listed here.
+// The staff page (운영진 페이지), reached from the About page's "운영진 소개" heading. Signed in
+// with the club's Google sign-in (functions/api/auth.js); everything comes from /api/staff/*
+// (functions/api/staff.js), which decides on every request what each person may see and
+// change. Each role's work list, its handover note and the club's shared links; under 관리,
+// the admin screens the person may use (each keeps its own sign-in check). While the Google
+// sign-in is switched off (/api/staff/board answers 404) the page lists the admin screens as
+// before. Korean only, noindex, no analytics; drawn by src/lib/staff/app.ts.
 import BaseLayout from "../../layouts/BaseLayout.astro";
-import T from "../../components/T.astro";
-
-const tools = [
-	{ href: "/admin/", en: "League records", ko: "경기 기록", den: "Match days: clock, goals and assists, attendance, then the week's sign-off. Saved as you go. For the president, the match operations lead and match managers.", dko: "경기 날 시계, 골·도움, 출석을 입력하고 주마다 확정해요. 입력하는 대로 바로 저장돼요. 회장, 경기운영팀장, Match 매니저가 써요." },
-	{ href: "/admin/finance/", en: "Club money", ko: "회계", den: "The semester ledger, dues, reimbursements and SORF. For the president, vice president and treasurer.", dko: "학기 장부, 회비, 정산, SORF를 관리해요. 회장, 부회장, 재무장이 써요." },
-	{ href: "/benefits/admin/", en: "Benefit usage", ko: "혜택 사용 기록", den: "Who opened which partner coupon, and when.", dko: "누가 언제 어떤 파트너 쿠폰을 열었는지 볼 수 있어요." },
-];
+import { TOOLS } from "../../lib/staff/app";
 ---
 
-<BaseLayout title="Staff | KICKS" description="KICKS staff tools." noindex defaultLang="ko">
-	<main>
-		<section class="content-section staff" aria-labelledby="staff-title">
-			<p class="section-label"><T en="STAFF" ko="운영진" /></p>
-			<h1 id="staff-title"><T en="Staff tools" ko="운영진 페이지" /></h1>
-			<div class="staff-login" id="staff-login" hidden>
-				<p class="staff-login-who" id="staff-login-who"></p>
-				<a class="k-btn" id="staff-login-in" href="/auth/login?next=/staff/" hidden><T en="Sign in with Google" ko="구글 계정으로 로그인" /></a>
-				<button class="k-btn" type="button" id="staff-login-out" hidden><T en="Sign out" ko="로그아웃" /></button>
+<BaseLayout title="운영진 | KICKS" description="KICKS 운영진 페이지" noindex defaultLang="ko" header="custom" analytics={false}>
+	<header class="st-top">
+		<a href="/" class="st-logo"><img src="/kicks-logo-black.webp" alt="KICKS" width="78" height="26" /></a>
+		<b>운영진</b>
+		<span class="st-who" id="st-who"></span>
+		<button type="button" class="st-out" id="st-out" hidden>로그아웃</button>
+	</header>
+	<nav class="mnav" id="st-mnav" aria-label="운영진 메뉴" hidden></nav>
+	<div class="st-shell">
+		<nav class="side" id="st-side" aria-label="운영진 메뉴" hidden></nav>
+		<main id="st-main">
+			<div id="st-gate">
+				<h1>운영진 페이지</h1>
+				<p class="sub" id="st-msg">불러오는 중…</p>
+				<a class="btn" id="st-in" href="/auth/login?next=/staff/" hidden>구글 계정으로 로그인</a>
+				<button type="button" class="btn btn--ghost" id="st-retry" hidden>다시 불러오기</button>
+				<ul class="st-tools" id="st-tools" hidden>
+					{TOOLS.map((t) => <li><a href={t.href}>{t.name} →</a></li>)}
+				</ul>
 			</div>
-			<ul class="staff-list">
-				{tools.map((t) => (
-					<li>
-						<a class="staff-card" href={t.href}>
-							<span class="staff-name"><T en={t.en} ko={t.ko} /> →</span>
-							<span class="staff-desc"><T en={t.den} ko={t.dko} /></span>
-						</a>
-					</li>
-				))}
-			</ul>
-		</section>
-	</main>
+		</main>
+	</div>
+	<p class="toast" id="st-toast" role="status" aria-live="polite"></p>
 </BaseLayout>
 
-<script is:inline>
-	(async () => {
-		const box = document.getElementById("staff-login");
-		let me;
-		if (!["kicksuiuc.com", "www.kicksuiuc.com"].includes(location.hostname)) return; // the only hosts it runs on
+<script>
+	import { drawStaff, newView, type Board } from "../../lib/staff/app";
+
+	const $ = (id: string) => document.getElementById(id)!;
+	const side = $("st-side"), mnav = $("st-mnav"), main = $("st-main"), gate = $("st-gate");
+	const view = newView();
+	let board: Board | null = null;
+	let busy = false;
+
+	function toast(text: string) {
+		const t = $("st-toast");
+		t.textContent = text;
+		t.classList.add("on");
+		clearTimeout((toast as any).timer);
+		(toast as any).timer = setTimeout(() => t.classList.remove("on"), 1900);
+	}
+	function gateOnly(msg: string, opts: { signIn?: boolean; retry?: boolean; tools?: boolean; out?: boolean } = {}) {
+		board = null;
+		$("st-who").textContent = "";
+		side.replaceChildren();
+		mnav.replaceChildren();
+		side.hidden = mnav.hidden = true;
+		main.replaceChildren(gate);
+		$("st-msg").textContent = msg;
+		$("st-in").hidden = !opts.signIn;
+		$("st-retry").hidden = !opts.retry;
+		$("st-tools").hidden = !opts.tools;
+		$("st-out").hidden = !opts.out;
+	}
+	function redraw() {
+		if (!board) return;
+		side.hidden = mnav.hidden = false;
+		drawStaff({ side, mnav, main }, board, view, api, redraw);
+	}
+	const MESSAGES: Record<string, string> = {
+		changed: "다른 곳에서 먼저 바뀌었어요. 새로 불러왔어요.",
+		conflict: "다른 곳에서 먼저 바뀌었어요. 새로 불러왔어요.",
+		taken: "이미 있는 이름이에요.",
+		forbidden: "이 역할에서는 바꿀 수 없어요.",
+		not_found: "이미 지워진 항목이에요. 새로 불러왔어요.",
+		bad_request: "입력한 내용을 다시 확인해 주세요.",
+		signed_out: "로그인이 끝났어요. 다시 로그인해 주세요.",
+		not_staff: "이번 학기 운영진 역할이 없어요.",
+	};
+	const api = {
+		async load() {
+			let res: Response;
+			try {
+				res = await fetch("/api/staff/board", { credentials: "same-origin", headers: { Accept: "application/json" } });
+			} catch {
+				if (board) { toast("연결이 불안정해요. 잠시 후 다시 해 주세요."); return; }
+				return gateOnly("연결이 불안정해요. 잠시 후 다시 불러와 주세요.", { retry: true });
+			}
+			const type = res.headers.get("Content-Type") ?? "";
+			if (res.status === 404 || !type.includes("application/json")) return gateOnly("운영진 도구", { tools: true });
+			const body = await res.json().catch(() => null);
+			if (res.status === 401) return gateOnly("운영진 페이지는 동아리에 등록된 구글 계정으로 로그인해요.", { signIn: true });
+			if (res.status === 403) return gateOnly("이번 학기 운영진 역할이 있는 사람만 볼 수 있어요.", { out: true });
+			if (!res.ok || !body?.ok) {
+				if (board) { toast("잠시 후 다시 해 주세요."); return; }
+				return gateOnly("지금은 불러올 수 없어요. 잠시 후 다시 불러와 주세요.", { retry: true });
+			}
+			board = body as Board;
+			$("st-who").textContent = board.me.name;
+			$("st-out").hidden = false;
+			redraw();
+		},
+		async post(path: string, payload: unknown, ok = "저장했어요") {
+			if (busy) return false;
+			busy = true;
+			try {
+				const res = await fetch(`/api/staff/${path}`, { method: "POST", credentials: "same-origin",
+					headers: { "Content-Type": "application/json", "X-Kicks-Staff": "1" }, body: JSON.stringify(payload) });
+				const body = await res.json().catch(() => null);
+				if (res.ok && body?.ok) { toast(ok); return true; }
+				const code = body?.code ?? "";
+				if (res.status === 401 || res.status === 403 && code === "not_staff") { await api.load(); return false; }
+				toast(MESSAGES[code] ?? "저장하지 못했어요. 잠시 후 다시 눌러 주세요.");
+				if (["changed", "conflict", "not_found"].includes(code)) await api.load();
+				return false;
+			} catch {
+				toast("연결이 불안정해요. 다시 눌러 주세요.");
+				return false;
+			} finally {
+				busy = false;
+			}
+		},
+		toast,
+	};
+
+	$("st-retry").addEventListener("click", () => { $("st-msg").textContent = "불러오는 중…"; api.load(); });
+	$("st-out").addEventListener("click", async () => {
+		const out = $("st-out") as HTMLButtonElement;
+		out.disabled = true;
 		try {
-			const res = await fetch("/api/auth/me", { credentials: "same-origin" });
-			if (!res.ok) return; // switched off (404) or unavailable: no box
-			me = await res.json();
-		} catch { return; }
-		const who = document.getElementById("staff-login-who");
-		if (me.signedIn) {
-			who.textContent = `${me.name || "운영진"} · 로그인됨`;
-			const out = document.getElementById("staff-login-out");
-			out.hidden = false;
-			out.addEventListener("click", async () => {
-				out.disabled = true;
-				try {
-					const r = await fetch("/auth/logout", { method: "POST", credentials: "same-origin", headers: { "X-Kicks-Auth": "1" } });
-					if (r.ok) { location.reload(); return; }
-				} catch {}
-				out.disabled = false;
-				who.textContent = "로그아웃하지 못했어요. 잠시 후 다시 눌러 주세요.";
-			});
-		} else {
-			who.textContent = "운영진 도구는 동아리에 등록된 구글 계정으로 로그인해요.";
-			document.getElementById("staff-login-in").hidden = false;
-		}
-		box.hidden = false;
-	})();
+			const r = await fetch("/auth/logout", { method: "POST", credentials: "same-origin", headers: { "X-Kicks-Auth": "1" } });
+			if (r.ok) { location.reload(); return; }
+		} catch {}
+		out.disabled = false;
+		toast("로그아웃하지 못했어요. 잠시 후 다시 눌러 주세요.");
+	});
+	api.load();
 </script>
 
-<style>
-	.staff-list { display: grid; gap: 12px; margin: 24px 0 0; padding: 0; list-style: none; }
-	.staff-card { display: grid; gap: 6px; padding: 18px 20px; border: 1px solid var(--color-sage, #d9dfd0); border-radius: 16px; background: #fff; color: inherit; text-decoration: none; }
-	.staff-card:hover { border-color: var(--color-forest, #3f5128); }
-	.staff-name { font-weight: 800; font-size: 1.1rem; }
-	.staff-login { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 20px 0 0; }
-	.staff-login-who { margin: 0; color: var(--color-muted, #5c6355); }
-	.staff-desc { color: var(--color-muted, #5c6355); font-size: 0.92rem; }
+<style is:global>
+	.st-top, .st-shell, .mnav, .toast { --olive: #3f5128; --olive-soft: #f5f5f4; --cream: #fafafa; --ink: #161616; --muted: #55554f; --faint: #55554f; --memo: #a0a09a; --line: #e8e8e4; --red: #c0392b; }
+	.st-top { display: flex; align-items: center; gap: 10px; padding: 12px max(20px, calc((100vw - 1024px) / 2)); border-bottom: 1px solid var(--line); }
+	.st-top img { display: block; height: 26px; width: auto; }
+	.st-top b { font-size: 0.95rem; }
+	.st-who { margin-left: auto; font-size: 0.85rem; color: var(--muted); }
+	.st-out { padding: 4px 0; border: 0; background: none; color: var(--olive); font: inherit; font-size: 0.85rem; cursor: pointer; }
+	.st-shell { display: grid; grid-template-columns: 200px minmax(0, 760px); gap: 64px; justify-content: center; padding: 32px 24px 80px; color: var(--ink); word-break: keep-all; overflow-wrap: anywhere; }
+	.st-shell button, .st-shell input, .st-shell select, .st-shell textarea, .mnav button { font: inherit; color: inherit; }
+	.st-shell button, .mnav button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+	.st-shell [hidden], .mnav[hidden], .st-top [hidden] { display: none !important; }
+	.st-shell .side[hidden] + main { grid-column: 1 / -1; max-width: 760px; }
+	.side { position: sticky; top: 20px; max-height: calc(100vh - 40px); overflow-y: auto; align-self: start; display: grid; gap: 2px; }
+	.side button, .side a { display: flex; justify-content: space-between; align-items: center; min-height: 44px; padding: 0 14px; border: 0; background: none; text-align: left; font-weight: 600; color: inherit; text-decoration: none; }
+	.side button[aria-current="true"] { background: var(--olive); color: #fff; }
+	.side button[aria-current="true"] .cnt { color: rgba(255,255,255,.8); }
+	.side .cnt { color: var(--faint); font-size: 0.82rem; font-weight: 600; }
+	.side-label { margin: 18px 14px 4px; color: var(--faint); font-size: 0.75rem; font-weight: 700; }
+	.side-label:first-child { margin-top: 0; }
+	.side-tools { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); display: grid; }
+	.side-tools a { min-height: 36px; font-size: 0.88rem; font-weight: 500; color: var(--muted); }
+	.side-tools a:hover { color: var(--olive); }
+	.late-dot { display: inline-block; width: 5px; height: 5px; margin-left: 6px; border-radius: 50%; vertical-align: middle; position: relative; top: -1px; background: #d0675b; }
+	[aria-current="true"] .late-dot, [aria-pressed="true"] .late-dot { background: #f0a59b; }
+	.mnav { display: none; }
+	.st-shell h1 { margin: 0; font-size: 1.75rem; font-weight: 800; letter-spacing: -0.01em; }
+	.st-shell .sub { margin: 4px 0 0; color: var(--muted); }
+	.st-shell .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; margin-top: 20px; padding: 0 20px; border: 0; background: var(--olive); color: #fff; font-weight: 700; text-decoration: none; }
+	.st-shell .btn--ghost { background: #fff; color: var(--ink); border: 1px solid var(--line); }
+	.st-shell .pn-actions .btn { margin-top: 4px; min-height: 42px; }
+	.st-tools { list-style: none; margin: 20px 0 0; padding: 0; display: grid; gap: 8px; }
+	.st-tools a { display: block; padding: 14px 16px; border: 1px solid var(--line); color: inherit; font-weight: 700; text-decoration: none; }
+	.st-shell .rows { list-style: none; margin: 0; padding: 0; }
+	.task-row { display: flex; align-items: flex-start; }
+	.check { flex: 0 0 auto; width: 44px; height: 46px; border: 0; background: none; position: relative; }
+	.check::before { content: ""; position: absolute; left: 2px; top: 12px; width: 22px; height: 22px; border: 2px solid #8f8f88; border-radius: 50%; background: #fff; box-sizing: border-box; }
+	.check[aria-pressed="true"]::before { background: var(--olive); border-color: var(--olive); }
+	.check[aria-pressed="true"]::after { content: ""; position: absolute; left: 10px; top: 16px; width: 5px; height: 10px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+	.check:disabled { cursor: default; opacity: 0.5; }
+	.task-body { flex: 1; min-width: 0; padding: 10px 0 9px; border: 0; background: none; text-align: left; }
+	.task-line { display: flex; gap: 10px; justify-content: space-between; align-items: baseline; }
+	.task-title { font-weight: 500; }
+	.task-due { flex: 0 0 auto; color: var(--faint); font-size: 0.8rem; }
+	.task-note { display: block; margin-top: 2px; color: var(--memo); font-size: 0.84rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+	.task--done .task-title { color: var(--memo); text-decoration: line-through; }
+	.task--open { background: var(--cream); }
+	.areas { margin-top: 8px; }
+	.area { margin-top: 40px; }
+	.area-head { display: flex; align-items: baseline; gap: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+	.area-head h3 { margin: 0; font-size: 1.05rem; font-weight: 700; }
+	.area .rows { margin-top: 4px; }
+	.due-word.late, .due-word.soon { display: inline-block; padding: 1px 8px; border-radius: 999px; color: #fff; font-size: 0.78rem; font-weight: 600; line-height: 1.5; }
+	.due-word.late { background: var(--red); }
+	.due-word.soon { background: var(--olive); }
+	.due-word.near { color: var(--ink); font-weight: 600; }
+	.due-date { color: var(--faint); font-weight: 400; }
+	.due-far { font-size: 0.86rem; }
+	.quiet-link { display: flex; align-items: center; min-height: 40px; padding: 0; border: 0; background: none; font-size: 0.9rem; }
+	.inline-add { display: flex; gap: 8px; align-items: center; margin: 4px 0 0 44px; flex-wrap: wrap; }
+	.inline-add input:not([type="date"]) { flex: 1 1 160px; min-width: 0; min-height: 40px; padding: 0 10px; border: 0; border-bottom: 1px solid var(--olive); outline: none; font-size: 0.95rem; background: none; }
+	.inline-add button { border: 0; background: none; color: var(--olive); font-weight: 700; padding: 0 6px; min-height: 40px; }
+	.inline-add .x { color: var(--faint); font-weight: 500; }
+	.add-area-wrap { margin-top: 36px; }
+	.add-area-wrap .inline-add { margin-left: 0; }
+	.quiet-empty { margin: 32px 0 0; color: var(--faint); }
+	.head-add { margin-left: auto; padding: 4px 0 4px 12px; border: 0; background: none; font-size: 0.82rem; white-space: nowrap; }
+	.panel { padding: 0 14px 16px 44px; }
+	.hist { list-style: none; margin: 14px 0 0; padding: 0 0 0 12px; border-left: 2px solid var(--line); font-size: 0.9rem; }
+	.hist li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 10px; padding: 3px 0; }
+	.hist time { margin-left: auto; color: var(--faint); font-size: 0.8rem; white-space: nowrap; }
+	details.fold summary { list-style: none; cursor: pointer; display: flex; align-items: center; min-height: 48px; margin-top: 8px; border-bottom: 1px solid var(--line); font-size: 0.85rem; font-weight: 700; color: var(--muted); }
+	details.fold summary::-webkit-details-marker { display: none; }
+	details.fold summary::after { content: "보기 ›"; margin-left: 8px; font-weight: 500; }
+	details.fold[open] summary::after { content: "접기"; }
+	.past-done { margin-top: 48px; }
+	details.fold.past-done > summary { min-height: 0; margin-top: 0; border-bottom: 0; font-weight: 400; font-size: 0.86rem; }
+	details.fold.past-done > summary::after { content: none; }
+	.past-done .past-area { margin: 22px 0 4px; color: var(--muted); font-size: 0.86rem; font-weight: 600; }
+	.del-task { display: block; margin: 14px 0 0 auto; padding: 6px 0; border: 0; background: none; font-size: 0.82rem; }
+	.h3-edit { padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: text; text-align: left; }
+	@media (hover: hover) { .h3-edit:hover { text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 4px; } }
+	.rename { display: flex; gap: 10px; flex: 1; align-items: baseline; flex-wrap: wrap; }
+	.rename input { flex: 1; min-width: 0; padding: 2px 0; border: 0; border-bottom: 2px solid var(--olive); font-size: 1.05rem; font-weight: 700; background: none; outline: none; }
+	.rename button, .task-edit button { padding: 4px 0; border: 0; background: none; color: var(--olive); font-size: 0.86rem; font-weight: 600; }
+	.task-edit { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 2px 0 12px; }
+	.task-edit input { padding: 6px 0; border: 0; border-bottom: 1px solid var(--line); background: none; font-size: 0.92rem; outline: none; }
+	.task-edit input:focus { border-bottom-color: var(--olive); }
+	.task-edit input[name="title"] { flex: 1 1 220px; min-width: 0; }
+	.task-edit input[name="due"] { flex: 0 0 auto; color: var(--muted); }
+	.memo-acts { margin-left: 10px; white-space: nowrap; }
+	.memo-act { padding: 2px 0 2px 8px; border: 0; background: none; font-size: 0.78rem; }
+	.memo-edit { display: flex; gap: 10px; width: 100%; }
+	.memo-edit input { flex: 1; min-width: 0; padding: 4px 0; border: 0; border-bottom: 2px solid var(--olive); background: none; outline: none; }
+	.memo-edit button { padding: 4px 0; border: 0; background: none; color: var(--olive); font-size: 0.86rem; font-weight: 600; }
+	.memo-add { display: flex; gap: 14px; align-items: center; margin: 4px 0 0; }
+	.memo-add input { flex: 1; min-width: 0; padding: 6px 0; border: 0; border-bottom: 1px solid var(--line); background: none; font-size: 0.92rem; outline: none; }
+	.memo-add input:focus { border-bottom-color: var(--olive); }
+	.memo-add button { flex: 0 0 auto; padding: 6px 0; border: 0; background: none; font-size: 0.86rem; }
+	.head-add, .m-link, .memo-add button, .memo-act, .del-task, .quiet-link, .past-done > summary { color: var(--olive) !important; font-weight: 500 !important; }
+	.memo-act.armed, .del-task.armed { color: var(--red) !important; font-weight: 600 !important; }
+	.m-link { padding: 4px 0; border: 0; background: none; font-size: 0.84rem; }
+	.rep-mark { display: inline-block; margin-left: 8px; padding: 0 7px; border: 1px solid var(--line); border-radius: 999px; color: var(--olive); font-size: 0.74rem; font-weight: 600; line-height: 1.6; vertical-align: 2px; white-space: nowrap; }
+	.rep-set { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 8px; color: var(--muted); font-size: 0.86rem; }
+	.rep-set select, .rep-pick, .due-pick { min-height: 34px; padding: 0 6px; border: 1px solid var(--line); background: #fff; font-size: 0.86rem; }
+	.inline-add .rep-pick, .inline-add .due-pick { flex: 0 0 auto; }
+	.club-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 16px 0 0; }
+	.club-row .ho-link { min-height: 30px; font-size: 0.82rem; }
+	.club-row .m-link { margin-left: 6px; }
+	.cl-edit { margin: 16px 0 0; padding: 12px 14px; background: var(--cream); }
+	.ho-link { display: inline-flex; align-items: center; min-height: 34px; padding: 0 12px; border: 1px solid var(--line); border-radius: 999px; background: #fff; color: var(--ink); font-size: 0.86rem; font-weight: 600; text-decoration: none; }
+	.ho-link:hover { border-color: var(--olive); color: var(--olive); }
+	.ho-links { display: flex; flex-wrap: wrap; gap: 6px; }
+	details.handover { margin: 14px 0 4px; }
+	.ho-body, .ho-edit { padding: 12px 0 6px; }
+	.ho-body { position: relative; }
+	.ho-editbtn { position: absolute; top: -36px; right: 0; }
+	.ho-edit { display: grid; gap: 6px; }
+	.ho-edit, .ho-edit * { box-sizing: border-box; min-width: 0; }
+	.ho-edit textarea { width: 100%; max-width: 100%; padding: 8px 10px; border: 1px solid var(--line); font-size: 0.94rem; line-height: 1.6; resize: vertical; }
+	.ho-edit textarea:focus { outline: none; border-color: var(--olive); }
+	.ho-grid { display: grid; grid-template-columns: 1.3fr 1fr 1.2fr; gap: 28px; padding: 14px 16px; background: var(--cream); }
+	.ho-h { margin: 0 0 8px; color: var(--olive); font-size: 0.78rem; font-weight: 700; letter-spacing: 0.02em; }
+	.ho-h span { color: var(--faint); font-weight: 400; }
+	.ho-edit .ho-h { margin: 10px 0 2px; color: var(--muted); }
+	.ho-what { margin: 0; padding-left: 18px; font-size: 0.92rem; }
+	.ho-contacts { list-style: none; margin: 0; padding: 0; font-size: 0.9rem; }
+	.ho-contacts span { color: var(--muted); }
+	.hint { margin: 0; color: var(--faint); font-size: 0.88rem; }
+	.opt-rows { display: grid; gap: 6px; margin: 6px 0 4px; }
+	.opt-row { display: flex; gap: 6px; align-items: center; }
+	.opt-row input { flex: 1 1 0; width: 0; min-height: 42px; padding: 0 10px; border: 1px solid var(--line); background: #fff; font-size: 0.94rem; }
+	.opt-row input:focus { outline: none; border-color: var(--olive); }
+	.opt-x { flex: 0 0 36px; height: 36px; border: 0; background: none; color: var(--muted); font-size: 1.35rem; line-height: 1; }
+	.opt-add { justify-self: start; padding: 6px 0; border: 0; background: none; color: var(--olive); font-weight: 700; font-size: 0.9rem; }
+	.pn-actions { display: flex; gap: 8px; }
+	.chip { min-height: 38px; padding: 0 14px; border: 1px solid var(--line); border-radius: 999px; background: #fff; font-size: 0.88rem; font-weight: 600; white-space: nowrap; }
+	.chip[aria-pressed="true"] { background: var(--olive); border-color: var(--olive); color: #fff; }
+	.toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 20; margin: 0; background: #161616; color: #fff; padding: 10px 18px; font-size: 0.9rem; opacity: 0; transition: opacity .2s; pointer-events: none; white-space: nowrap; }
+	.toast.on { opacity: 1; }
+	@media (max-width: 760px) {
+		.st-top { padding: 10px 16px; }
+		.st-shell { display: block; padding: 22px 16px 60px; }
+		.side { display: none !important; }
+		.mnav { display: block; position: sticky; top: 0; z-index: 10; background: rgba(255,255,255,.97); border-bottom: 1px solid var(--line); }
+		.mnav-main { display: flex; gap: 6px; padding: 10px 16px 6px; overflow-x: auto; scrollbar-width: none; }
+		.mnav-main::-webkit-scrollbar { display: none; }
+		.mnav .chip--me { border-color: var(--olive); }
+		.mnav .late-dot { margin-right: 3px; }
+		.mnav .cnt { color: var(--faint); font-weight: 600; }
+		.mnav .chip[aria-pressed="true"] .cnt { color: #fff; opacity: .8; }
+		.mnav-more { display: flex; gap: 16px; padding: 0 16px 8px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; white-space: nowrap; }
+		.mnav-more::-webkit-scrollbar { display: none; }
+		.mnav-more a { flex: 0 0 auto; min-height: 32px; display: inline-flex; align-items: center; color: var(--muted); font-size: 0.85rem; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line); }
+		.mnav-label { flex: 0 0 auto; align-self: center; margin-right: -6px; color: var(--faint); font-size: 0.78rem; font-weight: 700; }
+		.st-shell h1 { font-size: 1.55rem; }
+		.panel { padding-left: 14px; }
+		.ho-grid { grid-template-columns: 1fr; gap: 14px; }
+		.inline-add { margin-left: 0; }
+	}
 </style>

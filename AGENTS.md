@@ -1822,15 +1822,15 @@ cards whose HTML changed. Locally: `NODE_PATH=<dir with playwright> CHROME_PATH=
 - KakaoTalk caches previews per URL: an old share can keep its old picture; the
   Kakao developers "공유 디버거" clears it.
 
-### Staff tools (/staff)
+### Staff page (/staff)
 
-`/staff/` (reached by tapping the word "운영진" in the About page's "운영진 소개" heading — styled as plain text; noindex, robots-disallowed) lists the staff
-tools: league records (`/admin/`, the D1 entry screen; also the league pages' footer
-"Manager" link), club money (`/admin/finance/`) and benefit usage (`/benefits/admin/`).
-The older match log (`/match-log/`, `/match-log/import/`) is no longer linked but still
-works by address. Each keeps its own unlock. The team-balance
-pages (`/rate/admin`, `/rate/balance`) are owner-only and deliberately not listed. The
-president reaches them by tapping "회장" on their own board card (also plain-looking).
+`/staff/` (reached by tapping the word "운영진" in the About page's "운영진 소개" heading — styled as plain text; noindex, robots-disallowed, no analytics) is the staff's own page, signed in with the club's Google sign-in (stage 1 of the staff page plan; the first 4 weeks are a trial). A tab per role (all eight, readable by any staff member of the current semester; one's own role opens first, a red dot on a role with a late task), and under a grey **관리** heading the admin screens the person may use: 모집 관리 (H), 회계 (H, V, TR), 리그 기록 (H, V, MD, MM), 혜택 사용 기록 (H). Each keeps its own sign-in check; the list only hides links.
+
+- Each role tab: the club's shared links (president edits), the role's 인수인계 메모 (하는 일 / 자주 쓰는 링크 / 연락처; the role or the president edits), and its work list in 구분 (areas; seeded per role, more added by the role, renamed by the president), most urgent area first. A task: title, due date (7 days ahead unless the president sets one; the president alone changes title or date, or deletes), optional repeat (매주 / 매달 / 매 학기: ticking it done makes the next round in the same batch; undoing the tick removes that round while untouched), notes (the writer, while still holding the role, or the president edits or deletes). Done this week stays in the list; older under 지난 끝난 일 보기.
+- Tables [migrations-members/0013_staff_board.sql](migrations-members/0013_staff_board.sql) in `kicks-members`: `staff_areas`, `staff_tasks` (soft delete, `rev`, `client_id` so a resend adds nothing), `staff_task_notes`, `staff_handover`, `staff_club_links`, and `staff_task_log` (add / done / reopen / edit / delete, `for_other` when the president acts for another role) for the trial's numbers. Rules [src/lib/staff/board.js](src/lib/staff/board.js): every write re-checks inside its SQL that the person holds that role (or H) this semester, active and not purged; a tick carries `from`, edits carry `rev` (409 otherwise). A purged member's work stays, without a name; someone who wrote or ticked something earlier keeps their name on it after their role ends (only people who held a role can write here). Notes, tasks and the handover are free text and stay through a purge: a deletion request covering them is done by the president editing them. A resend with the same `client_id` must be the same request (`add_key`, SHA-256 of who and what) or it is 409; notes carry `rev` like tasks; `for_other` is read inside the log row's own SQL.
+- API [functions/api/staff.js](functions/api/staff.js) (`/api/staff/*`, Worker-first): `GET board`, POST `task/add|check|edit|repeat|delete`, `note/add|edit|delete`, `area/add|rename`, `handover`, `links`; 404 while the Google sign-in is off or off kicksuiuc.com / www; POSTs same-origin + `X-Kicks-Staff: 1` + JSON ≤ 16 KB; no session 401, no staff role this semester 403. The page ([src/pages/staff/index.astro](src/pages/staff/index.astro) over [src/lib/staff/app.ts](src/lib/staff/app.ts)) draws text only, nothing in storage; while the API answers 404 it lists the admin screens as before.
+- Try it: `node d1/recruit_dev.mjs`, then `http://127.0.0.1:8798/staff/` as h@, v@, md@, tr@, pr@, ev@ (a match manager) or member@ example.test (made-up Workspace accounts on the local sign-in page). Tests: `node --test tests/staff-board.test.mjs`; `PLAYWRIGHT_MODULE=<playwright index.mjs> node tests/staff-board.browser.mjs` (wipes its state).
+- The older match log (`/match-log/`, `/match-log/import/`) is no longer linked but still works by address. The team-balance pages (`/rate/admin`, `/rate/balance`) are owner-only and deliberately not listed; the president reaches them by tapping "회장" on their own board card.
 
 ### Member perks
 

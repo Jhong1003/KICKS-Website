@@ -5,7 +5,7 @@
 // databases are SQLite in memory with made-up rows.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -264,10 +264,13 @@ test("test build config: refuses to build in any other mode", () => {
 // The schema check (`node d1/members_restore.mjs schema <export>`)
 // ---------------------------------------------------------------------------
 
+// Every members migration, in name order (as the schema check reads them).
+const MIGRATIONS = readdirSync("migrations-members").filter((f) => f.endsWith(".sql")).sort();
+
 function migrated() {
 	const db = new DatabaseSync(":memory:");
-	for (const f of ["0001_members_core", "0002_recruitment", "0003_selection", "0004_intake", "0005_staff_ops", "0006_receipt_mail", "0007_recovery", "0008_record_deletions", "0009_login", "0010_member_players", "0011_rsvp", "0012_activity_periods"]) {
-		db.exec(readFileSync(`migrations-members/${f}.sql`, "utf8"));
+	for (const f of MIGRATIONS) {
+		db.exec(readFileSync(`migrations-members/${f}`, "utf8"));
 	}
 	return db;
 }
@@ -308,8 +311,8 @@ test("schema: a .sqlite export keeps every trigger, sqlite-like names included",
 	try {
 		const file = join(dir, "export.sqlite");
 		const db = new DatabaseSync(file);
-		for (const f of ["0001_members_core", "0002_recruitment", "0003_selection", "0004_intake", "0005_staff_ops", "0006_receipt_mail", "0007_recovery", "0008_record_deletions", "0009_login", "0010_member_players", "0011_rsvp", "0012_activity_periods"]) {
-			db.exec(readFileSync(`migrations-members/${f}.sql`, "utf8"));
+		for (const f of MIGRATIONS) {
+			db.exec(readFileSync(`migrations-members/${f}`, "utf8"));
 		}
 		db.close();
 		assert.equal(compareSchema(schemaObjects(loadDatabase(file).raw), migrationSchema()).ok, true);

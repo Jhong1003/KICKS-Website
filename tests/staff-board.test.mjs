@@ -1,0 +1,406 @@
+// The staff page's work lists (functions/api/staff.js over src/lib/staff/board.js) against
+// SQLite with every migrations-members file. Sessions are the real sign-in sessions
+// (openSession); made-up people only.
+// Run: node --test tests/staff-board.test.mjs
+import test from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { readdirSync, readFileSync } from "node:fs";
+import worker from "../worker/index.js";
+import { handleStaff, isStaffPath } from "../functions/api/staff.js";
+import { nextDue, addDays, chicagoDate, cleanUrl, cleanLine, validDate, DEFAULT_DUE_DAYS } from "../src/lib/staff/board.js";
+import { createMember, grantRole, revokeRole, purgeMember } from "../src/lib/members/writes.js";
+import { openSession, sha256hex, randomToken, SESSION_COOKIE } from "../src/lib/members/login.js";
+
+const S = "SP27", HOST = "https://kicksuiuc.com", AT = "2026-12-16T12:00:00Z";
+const NOW = Date.parse("2027-01-12T18:00:00Z"); // a Tuesday noon in Chicago
+let n = 0;
+const wid = () => `t${++n}`;
+const mid = (k) => `M_${k.toUpperCase().padEnd(16, "0")}`;
+const hex = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+function wrap(raw) {
+	const statement = (sql, args = []) => ({
+		bind: (...next) => statement(sql, next),
+		async first() { return raw.prepare(sql).get(...args) ?? null; },
+		async all() { return { results: raw.prepare(sql).all(...args) }; },
+		async run() {
+			const hook = db.before; db.before = null; // a single-statement write: the same moment
+			if (hook) await hook();
+			return { meta: { changes: Number(raw.prepare(sql).run(...args).changes) } };
+		},
+		now() { return /^\s*(SELECT|WITH)\b/i.test(sql) ? { results: raw.prepare(sql).all(...args), meta: { changes: 0 } } : { results: [], meta: { changes: Number(raw.prepare(sql).run(...args).changes) } }; },
+	});
+	const db = {
+		raw, before: null, prepare: (sql) => statement(sql),
+		async batch(list) {
+			const hook = db.before; db.before = null; // something that happens between the look and the batch
+			if (hook) await hook();
+			raw.exec("BEGIN");
+			try { const out = list.map((s) => s.now()); raw.exec("COMMIT"); return out; } catch (e) { raw.exec("ROLLBACK"); throw e; }
+		},
+	};
+	db.run = (pairs) => db.batch(pairs.map(([sql, p]) => db.prepare(sql).bind(...p)));
+	return db;
+}
+function database() {
+	const dir = new URL("../migrations-members/", import.meta.url), raw = new DatabaseSync(":memory:");
+	raw.exec("PRAGMA foreign_keys = ON");
+	for (const f of readdirSync(dir).filter((x) => x.endsWith(".sql")).sort()) raw.exec(readFileSync(new URL(f, dir), "utf8"));
+	return wrap(raw);
+}
+const PEOPLE = { h: "H", v: "V", tr: "TR", pr: "PR", mm: "MM" };
+async function setup() {
+	const db = database();
+	for (const [k, role] of Object.entries(PEOPLE)) {
+		await db.run(createMember({ memberId: mid(k), displayName: `Test ${k}`, email: `${k}@example.test`, season: S, by: "setup", at: AT, writeId: wid() }));
+		await db.run(grantRole({ memberId: mid(k), season: S, role, by: "setup", at: AT, writeId: wid() }));
+	}
+	// An ordinary member: active this semester, no role.
+	await db.run(createMember({ memberId: mid("x"), displayName: "Test x", email: "x@example.test", season: S, by: "setup", at: AT, writeId: wid() }));
+	const env = { MEMBERS_DB: db, GOOGLE_CLIENT_ID: "1234567890-abcdefghijklmnop.apps.googleusercontent.com", GOOGLE_CLIENT_SECRET: "test-secret-value", KICKS_CURRENT_SEASON: S };
+	const cookies = {};
+	for (const k of [...Object.keys(PEOPLE), "x"]) {
+		const raw = randomToken();
+		const r = await openSession(db, { sub: `sub-${k}`, email: `${k}@example.test`, authoritative: true, season: S, sessionHash: await sha256hex(raw), now: NOW, writeId: wid() });
+		assert.ok(!r.error, r.error);
+		cookies[k] = raw;
+	}
+	return { db, env, cookies };
+}
+function client(t, who) {
+	const headers = (extra = {}) => ({ Cookie: `${SESSION_COOKIE}=${t.cookies[who]}`, ...extra });
+	return {
+		get: async (path = "board") => {
+			const res = await handleStaff(new Request(`${HOST}/api/staff/${path}`, { headers: headers() }), t.env, { now: NOW });
+			return { status: res.status, body: await res.json() };
+		},
+		post: async (path, body, extra = {}) => {
+			const res = await handleStaff(new Request(`${HOST}/api/staff/${path}`, { method: "POST", body: JSON.stringify(body),
+				headers: headers({ Origin: HOST, "X-Kicks-Staff": "1", "Content-Type": "application/json", ...extra }) }), t.env, { now: NOW });
+			return { status: res.status, body: await res.json() };
+		},
+	};
+}
+const areaOf = (t, role) => Number(t.db.raw.prepare("SELECT area_id FROM staff_areas WHERE role = ? ORDER BY area_id LIMIT 1").get(role).area_id);
+const task = (t, id) => t.db.raw.prepare("SELECT * FROM staff_tasks WHERE task_id = ?").get(id);
+const count = (t, table, where = "1", ...p) => Number(t.db.raw.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${where}`).get(...p).n);
+
+test("dates: next rounds, defaults and what counts as a date", () => {
+	assert.equal(nextDue("2027-01-15", "week"), "2027-01-22");
+	assert.equal(nextDue("2027-01-31", "month"), "2027-02-28");
+	assert.equal(nextDue("2027-12-15", "month"), "2028-01-15");
+	assert.equal(nextDue("2027-04-15", "semester"), "2027-11-15");
+	assert.equal(nextDue("2027-09-10", "semester"), "2028-02-10");
+	assert.equal(addDays("2027-01-12", DEFAULT_DUE_DAYS), "2027-01-19");
+	assert.equal(chicagoDate(Date.parse("2027-01-13T03:00:00Z")), "2027-01-12");
+	for (const bad of ["2027-02-30", "27-01-01", "2027-1-1", null, 20270101]) assert.equal(validDate(bad), false);
+	assert.equal(cleanUrl("javascript:alert(1)"), null);
+	assert.equal(cleanUrl("https://user:pw@example.com/"), null);
+	assert.equal(cleanUrl("https://drive.google.com/x"), "https://drive.google.com/x");
+	assert.equal(cleanLine("  a   b ", 10), "a b");
+	assert.equal(cleanLine("a\u202eb", 10), null);
+});
+
+test("closed: off without the sign-in, on other hosts, without a session, for an ordinary member", async () => {
+	const t = await setup();
+	assert.equal((await handleStaff(new Request(`${HOST}/api/staff/board`), { ...t.env, GOOGLE_CLIENT_ID: "" }, { now: NOW })).status, 404);
+	assert.equal((await handleStaff(new Request("https://kicks-website.example.workers.dev/api/staff/board"), t.env, { now: NOW })).status, 404);
+	assert.equal((await handleStaff(new Request(`${HOST}/api/staff/board`), t.env, { now: NOW })).status, 401);
+	const x = await client(t, "x").get();
+	assert.equal(x.status, 403);
+	assert.equal(x.body.code, "not_staff");
+	assert.equal((await handleStaff(new Request(`${HOST}/api/staff/nope`), t.env)).status, 404);
+	assert.equal((await handleStaff(new Request(`${HOST}/api/staff/board?x=1`, { headers: { Cookie: `${SESSION_COOKIE}=${t.cookies.h}` } }), t.env, { now: NOW })).status, 400);
+	assert.ok(isStaffPath("/api/staff/board"));
+});
+
+test("posts: same origin, the header and JSON only", async () => {
+	const t = await setup();
+	const c = client(t, "pr");
+	const body = { clientId: hex(), role: "PR", area: areaOf(t, "PR"), title: "포스터", repeat: null };
+	assert.equal((await c.post("task/add", body, { Origin: "https://evil.example" })).status, 403);
+	assert.equal((await c.post("task/add", body, { "X-Kicks-Staff": "0" })).status, 403);
+	assert.equal((await c.post("task/add", body, { "Sec-Fetch-Site": "cross-site" })).status, 403);
+	assert.equal((await c.post("task/add", body, { "Content-Type": "text/plain" })).status, 415);
+	assert.equal(count(t, "staff_tasks"), 0);
+	const big = await c.post("task/add", { ...body, title: "x".repeat(20000) });
+	assert.equal(big.status, 413);
+});
+
+test("a role works on its own list; another role reads it but changes nothing", async () => {
+	const t = await setup();
+	const pr = client(t, "pr"), mm = client(t, "mm");
+	const add = await pr.post("task/add", { clientId: hex(), role: "PR", area: areaOf(t, "PR"), title: "신학기 포스터", repeat: null });
+	assert.equal(add.status, 200);
+	assert.equal(add.body.due, "2027-01-19"); // seven days from today in Chicago
+	const id = add.body.id;
+	// Match manager: sees it, may not add, tick, note, repeat, edit or delete on PR's list.
+	const board = await mm.get();
+	assert.equal(board.status, 200);
+	assert.ok(board.body.tasks.some((x) => x.id === id && x.title === "신학기 포스터"));
+	assert.equal((await mm.post("task/add", { clientId: hex(), role: "PR", area: null, title: "몰래", repeat: null })).status, 403);
+	assert.equal((await mm.post("task/check", { task: id, from: "open" })).status, 403);
+	assert.equal((await mm.post("note/add", { clientId: hex(), task: id, body: "x" })).status, 403);
+	assert.equal((await mm.post("task/repeat", { task: id, rev: 0, repeat: "week" })).status, 403);
+	assert.equal((await mm.post("area/add", { role: "PR", name: "몰래" })).status, 403);
+	assert.equal((await mm.post("handover", { role: "PR", rev: 0, what: "x", links: [], contacts: [] })).status, 403);
+	// Only the president edits a title or a date, deletes, renames an area, sets club links.
+	assert.equal((await pr.post("task/edit", { task: id, rev: 0, title: "고친 제목", due: "2027-01-30" })).status, 403);
+	assert.equal((await pr.post("task/delete", { task: id, rev: 0 })).status, 403);
+	assert.equal((await pr.post("area/rename", { area: areaOf(t, "PR"), from: "포스트", name: "새 이름" })).status, 403);
+	assert.equal((await pr.post("links", { rev: 0, links: [["로고", "https://example.com/logo"]] })).status, 403);
+	assert.equal((await pr.post("task/add", { clientId: hex(), role: "PR", area: null, title: "날짜 지정", repeat: null, due: "2027-02-01" })).status, 403);
+	// The role itself: note, tick.
+	assert.equal((await pr.post("note/add", { clientId: hex(), task: id, body: "로고 크게" })).status, 200);
+	assert.equal((await pr.post("task/check", { task: id, from: "open" })).status, 200);
+	assert.equal(task(t, id).status, "done");
+	assert.equal(task(t, id).done_by, mid("pr"));
+	const log = t.db.raw.prepare("SELECT kind, for_other FROM staff_task_log WHERE task_id = ? ORDER BY log_id").all(id);
+	assert.deepEqual(log.map((r) => [r.kind, r.for_other]), [["add", 0], ["done", 0]]);
+});
+
+test("the president works on any list; work for another role is counted as done for it", async () => {
+	const t = await setup();
+	const h = client(t, "h");
+	const add = await h.post("task/add", { clientId: hex(), role: "MM", area: areaOf(t, "MM"), title: "조끼 개수 확인", repeat: null, due: "2027-01-16" });
+	assert.equal(add.status, 200);
+	const id = add.body.id;
+	assert.equal((await h.post("task/edit", { task: id, rev: 0, title: "조끼·공 개수 확인", due: "2027-01-17" })).status, 200);
+	assert.equal(task(t, id).due, "2027-01-17");
+	assert.equal((await h.post("task/check", { task: id, from: "open" })).status, 200);
+	const log = t.db.raw.prepare("SELECT kind, for_other FROM staff_task_log WHERE task_id = ? ORDER BY log_id").all(id);
+	assert.deepEqual(log.map((r) => [r.kind, r.for_other]), [["add", 1], ["edit", 1], ["done", 1]]);
+	// Own role's task: not counted as for another.
+	const own = await h.post("task/add", { clientId: hex(), role: "H", area: null, title: "안건 정리", repeat: null });
+	assert.equal(t.db.raw.prepare("SELECT for_other FROM staff_task_log WHERE task_id = ?").get(own.body.id).for_other, 0);
+	assert.equal((await h.post("links", { rev: 0, links: [["로고 원본", "https://example.com/logo"]] })).status, 200);
+	assert.equal((await h.post("links", { rev: 0, links: [] })).status, 409); // on top of what it saw
+	assert.equal((await h.post("links", { rev: 1, links: [["x", "javascript:alert(1)"]] })).status, 400);
+	assert.equal((await h.post("task/delete", { task: id, rev: 2 })).status, 200);
+	assert.ok(!(await h.get()).body.tasks.some((x) => x.id === id));
+});
+
+test("repeating: done makes the next round once; undoing takes it back while untouched", async () => {
+	const t = await setup();
+	const mm = client(t, "mm");
+	const add = await mm.post("task/add", { clientId: hex(), role: "MM", area: areaOf(t, "MM"), title: "경기 공지", repeat: "week" });
+	const id = add.body.id;
+	const done = await mm.post("task/check", { task: id, from: "open" });
+	assert.equal(done.status, 200);
+	assert.equal(done.body.next.due, nextDue(add.body.due, "week"));
+	assert.equal((await mm.post("task/check", { task: id, from: "open" })).status, 409); // already done
+	assert.equal(count(t, "staff_tasks", "spawned_from = ? AND deleted_at IS NULL", id), 1);
+	// Back to open: the untouched next round goes.
+	assert.equal((await mm.post("task/check", { task: id, from: "done" })).status, 200);
+	assert.equal(count(t, "staff_tasks", "spawned_from = ? AND deleted_at IS NULL", id), 0);
+	// Done again: a next round again; with a note on it, undoing keeps it.
+	const again = await mm.post("task/check", { task: id, from: "open" });
+	await mm.post("note/add", { clientId: hex(), task: again.body.next.task_id, body: "목요일까지" });
+	await mm.post("task/check", { task: id, from: "done" });
+	assert.equal(count(t, "staff_tasks", "spawned_from = ? AND deleted_at IS NULL", id), 1);
+	assert.equal((await mm.post("task/repeat", { task: again.body.next.task_id, rev: 0, repeat: "month" })).status, 200);
+});
+
+test("resends and races: the same add once; a stale edit or tick is refused", async () => {
+	const t = await setup();
+	const pr = client(t, "pr"), h = client(t, "h");
+	const body = { clientId: hex(), role: "PR", area: null, title: "릴스", repeat: null };
+	const a = await pr.post("task/add", body), b = await pr.post("task/add", body);
+	assert.equal(a.body.id, b.body.id);
+	assert.equal(count(t, "staff_tasks"), 1);
+	assert.equal((await pr.post("task/add", { ...body, title: "다른 것" })).status, 409);
+	const noteBody = { clientId: hex(), task: a.body.id, body: "30초 안으로" };
+	assert.equal((await pr.post("note/add", noteBody)).body.id, (await pr.post("note/add", noteBody)).body.id);
+	assert.equal(count(t, "staff_task_notes"), 1);
+	await h.post("task/edit", { task: a.body.id, rev: 0, title: "하이라이트 릴스", due: "2027-01-20" });
+	assert.equal((await h.post("task/edit", { task: a.body.id, rev: 0, title: "옛 화면", due: "2027-01-21" })).status, 409);
+	assert.equal(task(t, a.body.id).title, "하이라이트 릴스");
+});
+
+test("a role taken back while a request is on its way changes nothing", async () => {
+	const t = await setup();
+	const pr = client(t, "pr");
+	const id = (await pr.post("task/add", { clientId: hex(), role: "PR", area: null, title: "게시물", repeat: null })).body.id;
+	t.db.before = async () => { await t.db.run(revokeRole({ memberId: mid("pr"), season: S, role: "PR", by: mid("h"), at: AT, writeId: wid() })); };
+	const r = await pr.post("task/check", { task: id, from: "open" });
+	assert.notEqual(r.status, 200);
+	assert.equal(task(t, id).status, "open");
+	assert.equal(count(t, "staff_task_log", "kind = 'done'"), 0);
+	assert.equal((await pr.get()).status, 403); // no role left: not staff
+});
+
+test("notes: the writer or the president edits and removes them", async () => {
+	const t = await setup();
+	const pr = client(t, "pr"), h = client(t, "h");
+	const id = (await pr.post("task/add", { clientId: hex(), role: "PR", area: null, title: "게시물", repeat: null })).body.id;
+	const note = (await h.post("note/add", { clientId: hex(), task: id, body: "회장 메모" })).body.id;
+	assert.equal((await pr.post("note/edit", { note, rev: 0, body: "고침" })).status, 403);
+	const own = (await pr.post("note/add", { clientId: hex(), task: id, body: "내 메모" })).body.id;
+	assert.equal((await pr.post("note/edit", { note: own, rev: 0, body: "내 메모 고침" })).status, 200);
+	// Two screens on the same note: the older one is refused, never saved over the newer.
+	assert.equal((await h.post("note/edit", { note: own, rev: 0, body: "옛 화면에서 고침" })).status, 409);
+	assert.equal((await h.post("note/delete", { note: own, rev: 0 })).status, 409);
+	assert.equal(t.db.raw.prepare("SELECT body FROM staff_task_notes WHERE note_id = ?").get(own).body, "내 메모 고침");
+	assert.equal((await h.post("note/delete", { note: own, rev: 1 })).status, 200);
+	assert.equal((await pr.post("note/delete", { note: own, rev: 2 })).status, 404);
+	const board = (await pr.get()).body;
+	assert.deepEqual(board.notes.map((x) => x.body), ["회장 메모"]);
+	assert.equal(board.names[mid("h")], "Test h");
+});
+
+test("handover and areas: the role writes, the president renames; links are checked", async () => {
+	const t = await setup();
+	const tr = client(t, "tr"), h = client(t, "h");
+	const hand = { role: "TR", rev: 0, what: "장부·회비 관리\n\nSORF 신청", links: [["회계 화면", "https://kicksuiuc.com/admin/finance/"]], contacts: [["SORF 사무실", "학교", "홈페이지 문의"]] };
+	assert.equal((await tr.post("handover", hand)).status, 200);
+	assert.equal((await tr.post("handover", hand)).status, 409); // rev 0 again: someone wrote it already
+	assert.equal((await tr.post("handover", { ...hand, rev: 1, links: [["x", "ftp://example.com/"]] })).status, 400);
+	assert.equal((await tr.post("handover", { ...hand, rev: 1, links: [["이름만", ""]] })).status, 400);
+	assert.equal((await h.post("handover", { ...hand, rev: 1, what: "회장이 고침" })).status, 200);
+	const board = (await tr.get()).body;
+	assert.equal(board.handover.TR.what, "회장이 고침");
+	assert.equal(board.handover.TR.rev, 2);
+	const area = (await tr.post("area/add", { role: "TR", name: "굿즈 판매" })).body.id;
+	assert.equal((await tr.post("area/add", { role: "TR", name: "굿즈 판매" })).body.id, area);
+	assert.equal((await h.post("area/rename", { area, from: "굿즈 판매", name: "굿즈" })).status, 200);
+	assert.equal((await h.post("area/rename", { area, from: "굿즈 판매", name: "다시" })).status, 409);
+	assert.equal((await h.post("area/rename", { area, from: "굿즈", name: "재무제표" })).status, 409); // taken
+});
+
+test("a purged member's work stays, without their name", async () => {
+	const t = await setup();
+	const pr = client(t, "pr");
+	const id = (await pr.post("task/add", { clientId: hex(), role: "PR", area: null, title: "게시물", repeat: null })).body.id;
+	await pr.post("note/add", { clientId: hex(), task: id, body: "메모" });
+	await t.db.run(revokeRole({ memberId: mid("pr"), season: S, role: "PR", by: mid("h"), at: AT, writeId: wid() }));
+	await t.db.run(purgeMember({ memberId: mid("pr"), reasonCode: "request", season: S, by: mid("h"), at: AT, writeId: wid() }));
+	const board = (await client(t, "h").get()).body;
+	assert.ok(board.tasks.some((x) => x.id === id));
+	assert.equal(board.names[mid("pr")], null);
+});
+
+test("the live Worker routes /api/staff/ here", async () => {
+	const t = await setup();
+	const res = await worker.fetch(new Request(`${HOST}/api/staff/board`), { ...t.env, ASSETS: { fetch: () => new Response("asset") } });
+	assert.equal(res.status, 401);
+	assert.equal(res.headers.get("Cache-Control"), "private, no-store");
+});
+
+test("a role taken back mid-request, another role kept: the SQL still refuses (each write)", async () => {
+	const t = await setup();
+	const pr = client(t, "pr");
+	await t.db.run(grantRole({ memberId: mid("pr"), season: S, role: "MM", by: "setup", at: AT, writeId: wid() }));
+	const id = (await pr.post("task/add", { clientId: hex(), role: "PR", area: null, title: "게시물", repeat: null })).body.id;
+	const revoke = async () => { await t.db.run(revokeRole({ memberId: mid("pr"), season: S, role: "PR", by: mid("h"), at: AT, writeId: wid() })); };
+	t.db.before = revoke;
+	assert.equal((await pr.post("task/check", { task: id, from: "open" })).status, 403);
+	assert.equal(task(t, id).status, "open");
+	assert.equal(count(t, "staff_task_log", "kind = 'done'"), 0);
+	// Still MM, no longer PR: a PR task's repeat and notes are refused too.
+	assert.equal((await pr.post("task/repeat", { task: id, rev: 0, repeat: "week" })).status, 403);
+	assert.equal((await pr.post("note/add", { clientId: hex(), task: id, body: "메모" })).status, 403);
+	assert.equal(count(t, "staff_task_notes"), 0);
+	// The same for the president who keeps another role (a second president first: the last
+	// usable one can't be taken back).
+	const h = client(t, "h");
+	await t.db.run(grantRole({ memberId: mid("v"), season: S, role: "H", by: "setup", at: AT, writeId: wid() }));
+	await t.db.run(grantRole({ memberId: mid("h"), season: S, role: "TR", by: "setup", at: AT, writeId: wid() }));
+	const mm = (await client(t, "mm").post("task/add", { clientId: hex(), role: "MM", area: null, title: "장비", repeat: null })).body.id;
+	t.db.before = async () => { await t.db.run(revokeRole({ memberId: mid("h"), season: S, role: "H", by: "setup", at: AT, writeId: wid() })); };
+	assert.equal((await h.post("task/check", { task: mm, from: "open" })).status, 403);
+	assert.equal(t.db.raw.prepare("SELECT COUNT(*) AS n FROM role_grants WHERE member_id = ? AND role = 'H' AND revoked_at IS NULL").get(mid("h")).n, 0);
+	assert.equal(task(t, mm).status, "open");
+});
+
+test("a tick on top of an older look is refused: the next round is never missing or misdated", async () => {
+	const t = await setup();
+	const mm = client(t, "mm"), h = client(t, "h");
+	const id = (await mm.post("task/add", { clientId: hex(), role: "MM", area: null, title: "경기 공지", repeat: null })).body.id;
+	// Someone sets it to repeat weekly between the look and the tick.
+	t.db.before = async () => { await t.db.run([["UPDATE staff_tasks SET repeat = 'week', rev = rev + 1 WHERE task_id = ?", [id]]]); };
+	assert.equal((await mm.post("task/check", { task: id, from: "open" })).status, 409);
+	assert.equal(task(t, id).status, "open");
+	// Done now: its next round is there, dated from the current due date.
+	await h.post("task/edit", { task: id, rev: 1, title: "경기 공지", due: "2027-02-01" });
+	const done = await mm.post("task/check", { task: id, from: "open" });
+	assert.equal(done.status, 200);
+	assert.equal(done.body.next.due, "2027-02-08");
+});
+
+test("a resend must be the same request: other area, repeat, date or person is a conflict", async () => {
+	const t = await setup();
+	const mm = client(t, "mm"), h = client(t, "h");
+	const body = { clientId: hex(), role: "MM", area: areaOf(t, "MM"), title: "공 확인", repeat: "week" };
+	const a = await mm.post("task/add", body);
+	assert.equal(a.status, 200);
+	for (const other of [{ repeat: "month" }, { area: null }]) assert.equal((await mm.post("task/add", { ...body, ...other })).status, 409);
+	assert.equal((await h.post("task/add", body)).status, 409); // another person, same id
+	// The president renames it; the first request sent again still gets its task.
+	await h.post("task/edit", { task: a.body.id, rev: 0, title: "공·조끼 확인", due: a.body.due });
+	assert.equal((await mm.post("task/add", body)).body.id, a.body.id);
+	assert.equal(count(t, "staff_tasks"), 1);
+	const note = { clientId: hex(), task: a.body.id, body: "목요일" };
+	assert.equal((await mm.post("note/add", note)).status, 200);
+	assert.equal((await h.post("note/add", note)).status, 409);
+});
+
+test("trial log: repeat changes are logged; for_other is read when the row is written", async () => {
+	const t = await setup();
+	const pr = client(t, "pr"), h = client(t, "h");
+	const id = (await pr.post("task/add", { clientId: hex(), role: "PR", area: null, title: "게시물", repeat: null })).body.id;
+	assert.equal((await h.post("task/repeat", { task: id, rev: 0, repeat: "month" })).status, 200);
+	assert.equal((await pr.post("task/repeat", { task: id, rev: 1, repeat: null })).status, 200);
+	const log = t.db.raw.prepare("SELECT kind, for_other FROM staff_task_log WHERE task_id = ? ORDER BY log_id").all(id);
+	assert.deepEqual(log.map((r) => [r.kind, r.for_other]), [["add", 0], ["edit", 1], ["edit", 0]]);
+	// The president who also holds PR, PR taken back on the way: logged as for another role.
+	await t.db.run(grantRole({ memberId: mid("h"), season: S, role: "PR", by: "setup", at: AT, writeId: wid() }));
+	t.db.before = async () => { await t.db.run(revokeRole({ memberId: mid("h"), season: S, role: "PR", by: "setup", at: AT, writeId: wid() })); };
+	assert.equal((await h.post("task/check", { task: id, from: "open" })).status, 200);
+	assert.equal(t.db.raw.prepare("SELECT for_other FROM staff_task_log WHERE task_id = ? AND kind = 'done'").get(id).for_other, 1);
+});
+
+test("POST takes application/json only", async () => {
+	const t = await setup();
+	const pr = client(t, "pr");
+	const body = { clientId: hex(), role: "PR", area: null, title: "x", repeat: null };
+	assert.equal((await pr.post("task/add", body, { "Content-Type": "application/json-invalid" })).status, 415);
+	assert.equal((await pr.post("task/add", body, { "Content-Type": "application/json; charset=utf-8" })).status, 200);
+});
+
+// Each write on its own, with the role taken back between the look and the batch while the
+// person keeps another role: the SQL alone must refuse it.
+for (const [name, role, keep, act] of [
+	["task/check", "PR", "MM", async (c, id) => c.post("task/check", { task: id, from: "open" })],
+	["task/repeat", "PR", "MM", async (c, id) => c.post("task/repeat", { task: id, rev: 0, repeat: "week" })],
+	["note/add", "PR", "MM", async (c, id) => c.post("note/add", { clientId: hex(), task: id, body: "메모" })],
+	["task/add with a date (H taken back, the task's role kept)", "H", "PR", async (c) => c.post("task/add", { clientId: hex(), role: "PR", area: null, title: "날짜", repeat: null, due: "2027-02-01" })],
+]) {
+	test(`mid-request: ${name} writes nothing`, async () => {
+		const t = await setup();
+		const who = role === "H" ? "h" : "pr";
+		await t.db.run(grantRole({ memberId: mid(who), season: S, role: keep, by: "setup", at: AT, writeId: wid() }));
+		if (role === "H") await t.db.run(grantRole({ memberId: mid("v"), season: S, role: "H", by: "setup", at: AT, writeId: wid() }));
+		const id = (await client(t, "pr").post("task/add", { clientId: hex(), role: "PR", area: null, title: "게시물", repeat: null })).body.id;
+		const before = { tasks: count(t, "staff_tasks"), notes: count(t, "staff_task_notes"), log: count(t, "staff_task_log"), rev: task(t, id).rev };
+		t.db.before = async () => { await t.db.run(revokeRole({ memberId: mid(who), season: S, role, by: "setup", at: AT, writeId: wid() })); };
+		const r = await act(client(t, who), id);
+		assert.equal(r.status, 403, JSON.stringify(r.body));
+		assert.deepEqual({ tasks: count(t, "staff_tasks"), notes: count(t, "staff_task_notes"), log: count(t, "staff_task_log"), rev: task(t, id).rev }, before);
+	});
+}
+
+test("a note's task deleted meanwhile: the edit or removal writes nothing", async () => {
+	const t = await setup();
+	const pr = client(t, "pr"), h = client(t, "h");
+	const id = (await pr.post("task/add", { clientId: hex(), role: "PR", area: null, title: "게시물", repeat: null })).body.id;
+	const note = (await pr.post("note/add", { clientId: hex(), task: id, body: "메모" })).body.id;
+	const gone = async () => { t.db.raw.prepare("UPDATE staff_tasks SET deleted_at = ?, deleted_by = ? WHERE task_id = ?").run(AT, mid("h"), id); };
+	t.db.before = gone; // between the look and the UPDATE
+	assert.equal((await pr.post("note/edit", { note, rev: 0, body: "고침" })).status, 409);
+	t.db.raw.prepare("UPDATE staff_tasks SET deleted_at = NULL, deleted_by = NULL WHERE task_id = ?").run(id);
+	t.db.before = gone;
+	assert.equal((await h.post("note/delete", { note, rev: 0 })).status, 409);
+	const row = t.db.raw.prepare("SELECT body, rev, deleted_at FROM staff_task_notes WHERE note_id = ?").get(note);
+	assert.deepEqual([row.body, row.rev, row.deleted_at], ["메모", 0, null]);
+});
