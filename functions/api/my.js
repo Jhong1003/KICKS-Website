@@ -94,8 +94,14 @@ async function ownDues(db, season, playerId) {
 	}
 }
 
-/** Answering closes at 22:00 Chicago time, two days before the match day (Thursday for a Saturday). */
-export const RSVP_CLOSE = { daysBefore: 2, time: "22:00" };
+/**
+ * The last minute for answering, Chicago time: 23:59 two days before the match day (Thursday
+ * 11:59 PM for a Saturday). That minute itself still counts (`rsvpOpen`); the screen shows it.
+ */
+export const RSVP_CLOSE = { daysBefore: 2, time: "23:59" };
+
+/** Still open at `now` for a match on `date`: up to and including the closing minute. */
+export const rsvpOpen = (now, date) => chicagoClock(now) <= rsvpCloses(date);
 
 /** "YYYY-MM-DD HH:MM" in Chicago, comparable as text. */
 export function chicagoClock(now) {
@@ -131,7 +137,7 @@ async function readMatch(db, season, me, now, data) {
 	const closes = rsvpCloses(e.date);
 	const base = {
 		league: e.league, week: e.week, date: e.date, time: e.time_ko ?? e.time ?? null, location: e.location ?? null,
-		closes, open: !!mine && chicagoClock(now) < closes,
+		closes, open: !!mine && rsvpOpen(now, e.date),
 	};
 	if (!mine) return { match: { ...base, team: null, fixtures: [], answer: null, teams: [] }, why: me.player_id ? "not_drawn" : "no_link" };
 	const fixtures = data.matches.filter((m) => m.league === e.league && m.week === e.week
@@ -232,7 +238,7 @@ async function memberRoute(path, request, env, { db, season, me, now: readAt, cl
 		const e = nextWeek(season, at, data);
 		// Only the week the screen offers, only for someone on a team in it, only before it closes.
 		if (!e || e.league !== b.league || e.week !== b.week || !me.player_id || !section(data, me.player_id, e.league)) return refuse(409, "not_yours");
-		if (chicagoClock(at) >= rsvpCloses(e.date)) return refuse(409, "closed");
+		if (!rsvpOpen(at, e.date)) return refuse(409, "closed");
 		// Written only while the member is still what was checked above: not purged, active this
 		// semester, linked to the same player. A purge, a deactivation or an unlink that lands while
 		// this request is on its way leaves nothing behind. The same answer again keeps its time.

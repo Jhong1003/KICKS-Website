@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
 import worker from "../worker/index.js";
 import { handleAuth } from "../functions/api/auth.js";
-import { handleMy, isMyPath, rsvpCloses, chicagoClock, nextWeek } from "../functions/api/my.js";
+import { handleMy, isMyPath, rsvpCloses, rsvpOpen, chicagoClock, nextWeek } from "../functions/api/my.js";
 import { approveRequest, unlinkPlayer, setTerms, endSignIns } from "../src/lib/members/join.js";
 import { createMember, grantRole, purgeMember } from "../src/lib/members/writes.js";
 
@@ -286,7 +286,7 @@ const myPost = (b, path, body, { now = NOW, headers = {}, deps = {} } = {}) => b
 const myGet = (b, path, { now = NOW, deps = {} } = {}) => b.record({ path, deps: { ...SP, now, ...deps } });
 const answer = (b, a, opts) => myPost(b, "/api/my/rsvp", { league: L, week: 1, answer: a }, opts);
 
-test("the next match: the member's own team and matches, closing two days before at 22:00 Chicago", async () => {
+test("the next match: the member's own team and matches, closing two days before at 23:59 Chicago", async () => {
 	const all = await setup();
 	const a = await member(all, "a", "김시험", "P901");
 	inJanuary(all.db);
@@ -294,7 +294,7 @@ test("the next match: the member's own team and matches, closing two days before
 	assert.equal(status, 200);
 	assert.equal(body.why, null);
 	const m = body.match;
-	assert.deepEqual([m.league, m.week, m.date, m.location, m.closes, m.open, m.answer], [L, 1, "2027-01-23", "ARC", "2027-01-21 22:00", true, null]);
+	assert.deepEqual([m.league, m.week, m.date, m.location, m.closes, m.open, m.answer], [L, 1, "2027-01-23", "ARC", "2027-01-21 23:59", true, null]);
 	assert.deepEqual(m.team, { name: "레드", color: "#d33" });
 	assert.deepEqual(m.fixtures.map((f) => [f.round, f.against.name]), [[1, "블루"], [2, "그린"]], "only the member's own team's matches");
 	assert.deepEqual(m.teams.map((t) => [t.name, t.mine, t.yes, t.no]), [["레드", true, [], []], ["블루", false, [], []], ["그린", false, [], []]]);
@@ -336,10 +336,11 @@ test("answering: only the offered week, only someone drawn into it, only before 
 		[a, { league: L, week: 2, answer: "yes" }], [a, { league: "SP27-L2", week: 1, answer: "yes" }]]) {
 		assert.deepEqual(await myPost(who, "/api/my/rsvp", body), [409, { ok: false, code: "not_yours" }]);
 	}
-	// Until 21:59 on the Thursday; from 22:00 it is closed.
-	assert.equal((await answer(a, "yes", { now: chicago("2027-01-21T21:59:00") }))[0], 200);
-	assert.deepEqual(await answer(a, "no", { now: chicago("2027-01-21T22:00:00") }), [409, { ok: false, code: "closed" }]);
-	assert.equal((await myGet(a, "/api/my/match", { now: chicago("2027-01-21T22:00:00") }))[1].match.open, false);
+	// Up to and including 23:59 on the Thursday; from Friday 00:00 it is closed.
+	assert.equal((await answer(a, "yes", { now: chicago("2027-01-21T23:59:59") }))[0], 200);
+	assert.equal((await myGet(a, "/api/my/match", { now: chicago("2027-01-21T23:59:59") }))[1].match.open, true);
+	assert.deepEqual(await answer(a, "no", { now: chicago("2027-01-22T00:00:00") }), [409, { ok: false, code: "closed" }]);
+	assert.equal((await myGet(a, "/api/my/match", { now: chicago("2027-01-22T00:00:00") }))[1].match.open, false);
 	assert.equal(db.raw.prepare("SELECT answer FROM rsvp WHERE member_id = ?").get(a.memberId).answer, "yes");
 	// Malformed or not from the page.
 	for (const body of ['{"league":"SP27-L1","week":1,"answer":"maybe"}', '{"league":"SP27-L1","week":"1","answer":"yes"}', "[1]", "{", "x".repeat(1001)]) {
@@ -465,24 +466,32 @@ test("the deadline is judged when the answer has arrived, not when it started", 
 	const all = await setup(), { db } = all;
 	const a = await member(all, "a", "김시험", "P901");
 	inJanuary(db);
-	let t = chicago("2027-01-21T21:59:59");
-	const later = async () => { t = chicago("2027-01-21T22:00:01"); };
+	let t = chicago("2027-01-21T23:59:59");
+	const later = async () => { t = chicago("2027-01-22T00:00:01"); };
 	assert.deepEqual(await slowPost(a, all.env, "/api/my/rsvp", { league: L, week: 1, answer: "yes" }, later, { now: () => t }), [409, { ok: false, code: "closed" }]);
 	assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM rsvp").get().n, 0);
 	// Arrived in time: stored with the time it arrived.
-	t = chicago("2027-01-21T21:58:00");
-	const sooner = async () => { t = chicago("2027-01-21T21:59:00"); };
+	t = chicago("2027-01-21T23:58:00");
+	const sooner = async () => { t = chicago("2027-01-21T23:59:00"); };
 	assert.equal((await slowPost(a, all.env, "/api/my/rsvp", { league: L, week: 1, answer: "yes" }, sooner, { now: () => t }))[0], 200);
-	assert.equal(db.raw.prepare("SELECT answered_at FROM rsvp").get().answered_at, new Date(chicago("2027-01-21T21:59:00")).toISOString());
+	assert.equal(db.raw.prepare("SELECT answered_at FROM rsvp").get().answered_at, new Date(chicago("2027-01-21T23:59:00")).toISOString());
 });
 
-test("Chicago time: closing two days before at 22:00, across daylight saving and midnight", () => {
-	assert.equal(rsvpCloses("2027-01-23"), "2027-01-21 22:00");
-	assert.equal(rsvpCloses("2027-03-01"), "2027-02-27 22:00", "across the end of February");
-	assert.equal(rsvpCloses("2027-01-01"), "2026-12-30 22:00", "across the new year");
+test("Chicago time: closing two days before at 23:59, across daylight saving and midnight", () => {
+	assert.equal(rsvpCloses("2027-01-23"), "2027-01-21 23:59");
+	assert.equal(rsvpCloses("2027-03-01"), "2027-02-27 23:59", "across the end of February");
+	assert.equal(rsvpCloses("2027-01-01"), "2026-12-30 23:59", "across the new year");
+	// The closing minute itself is still open; the next minute (the next day in Chicago) isn't.
+	assert.equal(rsvpOpen(chicago("2027-01-21T23:59:59"), "2027-01-23"), true);
+	assert.equal(rsvpOpen(chicago("2027-01-22T00:00:00"), "2027-01-23"), false);
 	// Daylight saving starts 2027-03-14: CST (UTC-6) before, CDT (UTC-5) after.
-	assert.equal(rsvpCloses("2027-03-16"), "2027-03-14 22:00");
-	assert.equal(chicagoClock(Date.parse("2027-03-15T02:59:00Z")), "2027-03-14 21:59", "summer time: 21:59 is still open");
+	assert.equal(rsvpCloses("2027-03-16"), "2027-03-14 23:59");
+	assert.equal(rsvpOpen(Date.parse("2027-03-15T04:59:59Z"), "2027-03-16"), true, "summer time: 23:59:59 CDT is still open");
+	assert.equal(rsvpOpen(Date.parse("2027-03-15T05:00:00Z"), "2027-03-16"), false, "00:00 CDT");
+	assert.equal(rsvpOpen(Date.parse("2027-03-14T05:59:59Z"), "2027-03-15"), true, "winter time the night before the change: 23:59:59 CST");
+	assert.equal(rsvpOpen(Date.parse("2027-03-14T06:00:00Z"), "2027-03-15"), false);
+	assert.equal(rsvpOpen(Date.parse("2027-07-10T04:59:00Z"), "2027-07-11"), true);
+	assert.equal(chicagoClock(Date.parse("2027-03-15T02:59:00Z")), "2027-03-14 21:59");
 	assert.equal(chicagoClock(Date.parse("2027-03-15T03:00:00Z")), "2027-03-14 22:00");
 	assert.equal(chicagoClock(Date.parse("2027-03-14T03:59:00Z")), "2027-03-13 21:59", "winter time, the night before the change");
 	assert.equal(chicagoClock(Date.parse("2027-07-10T02:59:00Z")), "2027-07-09 21:59");
