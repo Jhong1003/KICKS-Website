@@ -62,8 +62,11 @@ export function drawApp(root: HTMLElement, a: AppData, t: Tools) {
 	const week = (n: number) => t.both(t.weekLabel(n, "en"), t.weekLabel(n, "ko"));
 	const league = (id: string) => { const [s, l] = id.split("-L"); return `${s} · LEAGUE ${l}`; };
 	const closesText = (m: Match) => {
-		const [d] = m.closes.split(" ");
-		return t.both(`Answer by ${t.formatShortDate(d, "en")}, 10 PM`, `${t.formatShortDate(d, "ko")} 밤 10시 마감`);
+		// "2027-01-21 23:59" → "Answer by Thu, Jan 21, 11:59 PM" / "1월 21일 (목) 밤 11시 59분까지"
+		const [d, hm = "23:59"] = m.closes.split(" ");
+		const [h, min] = hm.split(":").map(Number), h12 = h % 12 || 12, mm = String(min).padStart(2, "0");
+		const ko = `${h >= 18 ? "밤" : h >= 12 ? "오후" : "오전"} ${h12}시${min ? ` ${min}분` : ""}`;
+		return t.both(`Answer by ${t.formatShortDate(d, "en")}, ${h12}:${mm} ${h >= 12 ? "PM" : "AM"}`, `${t.formatShortDate(d, "ko")} ${ko}까지`);
 	};
 	const m = a.match, cur = a.record.leagues.find((l) => l.league.startsWith(`${a.record.season}-`)) ?? null;
 	root.querySelector("[data-team-line]")!.textContent = cur?.team ? `· ${cur.team.name}` : "";

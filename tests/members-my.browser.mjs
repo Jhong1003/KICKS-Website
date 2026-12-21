@@ -88,7 +88,7 @@ try {
 	const home = await pane(page, "home").innerText();
 	assert.match(home, /안녕하세요,\s*신모형님/);
 	assert.match(home, /3주차 참석 여부 알려 주기/, "the answer still to give is on the home screen");
-	assert.match(home, /밤 10시 마감/);
+	assert.match(home, /\(목\) 밤 11시 59분까지/, "the closing day and time, plainly");
 	assert.match(home, /멤버 혜택/);
 	assert.ok(await fits(page));
 	await shot(page, "1-home-phone");

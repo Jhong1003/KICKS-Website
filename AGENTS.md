@@ -507,7 +507,7 @@ to join: `MEMBER_JOIN` in wrangler.jsonc, only `"on"` opens it (write `"off"` to
   the member id for someone who isn't a player, without the member code). No dues tab or settlement
   yet (agenda 8-1). `GET /api/my/match` / `POST /api/my/rsvp`: the next league week of this semester
   from schedule.json; answering only that week, only for someone drawn into the league, until
-  `RSVP_CLOSE` in functions/api/my.js (two days before the match day, 22:00 Chicago; change it
+  `RSVP_CLOSE` in functions/api/my.js (two days before the match day, 23:59 Chicago, that minute included; change it
   there). **An answer is a plan, never attendance**: table `rsvp` (migrations-members/0011_rsvp.sql,
   one row per member and league week, deleted with a purge and again by the restore tool), never
   read by the league records. Try it: `node d1/recruit_dev.mjs`, then sign in as m2@example.test
