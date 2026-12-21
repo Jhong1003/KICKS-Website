@@ -163,6 +163,8 @@ const LOGIN_FILES = [
 	// Staff screens offer the own Google sign-in when it is on.
 	"src/pages/admin/index.astro",
 	"src/pages/staff/index.astro",
+	// The league and finance screens share that sign-in link.
+	"src/lib/staff-signin.js",
 	// No web recovery on the live site: the president's SQL keys instead.
 	"d1/members_runbook.mjs",
 	"tests/members-runbook.test.mjs",

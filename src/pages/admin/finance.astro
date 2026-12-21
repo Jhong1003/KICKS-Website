@@ -40,6 +40,7 @@ const players = (profiles as any[])
 </BaseLayout>
 
 <script>
+	import { offerGoogleSignIn } from "../../lib/staff-signin.js";
 	const API = "/api/finance";
 	const BKEY = "kicks-finance-book"; // only which semester was open last; no money data is kept here
 	const $ = (id) => document.getElementById(id);
@@ -270,29 +271,13 @@ const players = (profiles as any[])
 
 	// ---------- start ----------
 
-	// The club's own Google sign-in, when it is switched on and nobody is signed in with it:
-	// a link under the sign-in message (nothing while it is off: /api/auth/me is 404).
-	async function offerGoogle(node, next) {
-		if (!["kicksuiuc.com", "www.kicksuiuc.com"].includes(location.hostname)) return; // the only hosts it runs on
-		try {
-			const res = await fetch("/api/auth/me", { credentials: "same-origin" });
-			if (!res.ok || (await res.json()).signedIn) return;
-		} catch { return; }
-		const a = document.createElement("a");
-		a.href = `/auth/login?next=${encodeURIComponent(next)}`;
-		a.textContent = "구글 계정으로 로그인";
-		a.style.display = "block";
-		a.style.marginTop = "8px";
-		node.append(a);
-	}
-
 	async function start() {
 		try {
 			me = await get("me");
 		} catch (e) {
 			fill($("fin-error"), e.status === 403 ? "회계 화면을 쓸 권한이 없습니다. 회장·부회장·재무장만 쓸 수 있어요." : "불러오지 못했습니다. 로그인한 뒤 새로고침해 주세요.");
 			$("fin-error").hidden = false;
-			if (e.status === 401) offerGoogle($("fin-error"), "/admin/finance/");
+			if (e.status === 401) offerGoogleSignIn($("fin-error"), "/admin/finance/");
 			return;
 		}
 		$("fin-me").textContent = `운영진 전용 · ${me.name} (${me.title ?? ROLE[me.role]})`;

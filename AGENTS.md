@@ -630,6 +630,9 @@ is its own, apart from the receipt e-mail's.
 - Screens: /staff/ shows a 구글 계정으로 로그인 / 로그아웃 box, and the league, finance and
   recruiting pages add a 구글 계정으로 로그인 link under their sign-in message — only on
   kicksuiuc.com / www and only while /api/auth/me answers (hidden while the sign-in is off).
+  League and finance share it ([src/lib/staff-signin.js](src/lib/staff-signin.js)); the recruiting page keeps an
+  inline copy (its scripts stay inline). The league page's tabs are `data-adm-tab` / `data-adm-pane`,
+  so they never meet the recruiting page's `data-tab` / `data-pane` if the screens share a page.
 - Tests: `node --test tests/members-login.test.mjs` (Google is a stand-in; tokens are signed
   with a made-up key and checked by the real `jose` code).
 
