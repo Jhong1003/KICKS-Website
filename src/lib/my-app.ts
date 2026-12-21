@@ -1,0 +1,191 @@
+// The member's screens on /my/ (홈 · 경기 날 · 내 시즌), drawn from what /api/my/record and
+// /api/my/match answered (functions/api/my.js). Everything is set as text, nothing is parsed as
+// HTML, and every sentence is in both languages, like the rest of the site.
+type Lang = "en" | "ko";
+type Team = { name: string; color: string } | null;
+export type Match = {
+	league: string; week: number; date: string; time: string | null; location: string | null; closes: string; open: boolean;
+	team: Team; fixtures: { round: number | null; status: string; against: Team }[]; answer: "yes" | "no" | null;
+	teams: { name: string; color: string; mine: boolean; yes: string[]; no: string[] }[];
+};
+type League = {
+	league: string; team: Team; place: { rank: number; of: number } | null;
+	totals: { goals: number; assists: number; weeksAttended: number; weeksPlayed: number };
+	weeks: { week: number; team: string | null; games: number; goals: number; assists: number }[];
+};
+export type AppData = {
+	record: { season: string; name: string; player: { id: string | null; name: string | null } | null; leagues: League[] };
+	match: Match | null; why: string | null;
+	calendar: { league: string; week: number; date: string }[];
+	upcoming: { date: string; type: string; league: string | null; week: number | null; title: string; titleKo: string | null }[];
+	perks: { active: boolean; valid_until?: string }[];
+	today: Date;
+};
+type Tools = {
+	tab: string;
+	both: (en: string, ko: string) => Node;
+	formatShortDate: (iso: string, lang: Lang) => string;
+	weekLabel: (week: number, lang: Lang) => string;
+	go: (tab: string) => void;
+	rsvp: (answer: "yes" | "no") => void;
+};
+
+type Kid = Node | string | null | undefined | false;
+/** `html` is the element's first content: a node (two languages from t.both) or plain text. */
+function el(tag: string, attrs: Record<string, string | Node | ((e: Event) => void)> = {}, ...kids: Kid[]) {
+	const node = document.createElement(tag);
+	for (const [k, v] of Object.entries(attrs)) {
+		if (typeof v === "function") node.addEventListener(k.slice(2), v);
+		else if (k === "html") node.append(v);
+		else node.setAttribute(k, v as string);
+	}
+	for (const kid of kids) if (kid) node.append(kid);
+	return node;
+}
+const cat = (...parts: Kid[]) => { const f = document.createDocumentFragment(); for (const x of parts) if (x) f.append(x); return f; };
+const SVG = "http://www.w3.org/2000/svg";
+/** A small line icon: paths, and optionally one circle. */
+function icon(paths: string[], circle?: { cx: number; cy: number; r: number }) {
+	const svg = document.createElementNS(SVG, "svg");
+	svg.setAttribute("viewBox", "0 0 24 24");
+	svg.setAttribute("aria-hidden", "true");
+	for (const d of paths) { const p = document.createElementNS(SVG, "path"); p.setAttribute("d", d); svg.append(p); }
+	if (circle) { const c = document.createElementNS(SVG, "circle"); for (const [k, v] of Object.entries(circle)) c.setAttribute(k, String(v)); svg.append(c); }
+	return svg;
+}
+const dot = (team: Team) => el("span", { class: "my-dot", style: `background:${team?.color ?? "#999"}` });
+const chicagoToday = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(d);
+
+export function drawApp(root: HTMLElement, a: AppData, t: Tools) {
+	const T = (en: string, ko: string, tag = "span", cls = "") => el(tag, { html: t.both(en, ko), ...(cls ? { class: cls } : {}) });
+	const day = (iso: string) => t.both(t.formatShortDate(iso, "en"), t.formatShortDate(iso, "ko"));
+	const week = (n: number) => t.both(t.weekLabel(n, "en"), t.weekLabel(n, "ko"));
+	const league = (id: string) => { const [s, l] = id.split("-L"); return `${s} · LEAGUE ${l}`; };
+	const closesText = (m: Match) => {
+		const [d] = m.closes.split(" ");
+		return t.both(`Answer by ${t.formatShortDate(d, "en")}, 10 PM`, `${t.formatShortDate(d, "ko")} 밤 10시 마감`);
+	};
+	const m = a.match, cur = a.record.leagues.find((l) => l.league.startsWith(`${a.record.season}-`)) ?? null;
+	root.querySelector("[data-team-line]")!.textContent = cur?.team ? `· ${cur.team.name}` : "";
+
+	const pill = () => {
+		if (!m || !m.team) return null;
+		if (m.answer === "yes") return T("Coming", "참석", "span", "my-pill is-yes");
+		if (m.answer === "no") return T("Not coming", "불참", "span", "my-pill is-no");
+		return m.open ? T("Not answered", "응답 전", "span", "my-pill is-todo") : T("Closed", "마감", "span", "my-pill");
+	};
+	const why = () => a.why === "no_link"
+		? T("You can answer once the president links you to your player.", "회장이 선수 연결을 마치면 참석 응답을 할 수 있어요.", "p", "my-muted")
+		: a.why === "not_drawn" ? T("You're not on a team in this league yet.", "이번 리그 팀에 아직 들어가 있지 않아요.", "p", "my-muted") : null;
+	const answerButton = (answer: "yes" | "no", en: string, ko: string) => {
+		const b = el("button", { type: "button", class: `is-${answer}${m?.answer === answer ? " is-on" : ""}`, "aria-pressed": String(m?.answer === answer), onclick: () => t.rsvp(answer) }, T(en, ko));
+		(b as HTMLButtonElement).disabled = !m?.open;
+		return b;
+	};
+	const answerButtons = () => el("div", { class: "my-rsvp" }, answerButton("yes", "Coming", "참석"), answerButton("no", "Not coming", "불참"));
+
+	// ----- 홈 -----
+	const home = root.querySelector<HTMLElement>('[data-pane="home"]')!;
+	const today = chicagoToday(a.today);
+	const upcoming = a.upcoming;
+	const openPerks = a.perks.filter((p) => p.active && (!p.valid_until || p.valid_until >= today)).length;
+	const todos: Node[] = [];
+	if (m?.team && m.open && !m.answer) {
+		todos.push(el("button", { type: "button", class: "my-todo", onclick: () => t.go("match") },
+			el("span", { class: "my-todo-mark" }),
+			el("span", {}, el("b", { html: t.both(`Are you coming to week ${m.week}?`, `${m.week}주차 참석 여부 알려 주기`) }), el("small", { html: closesText(m) }))));
+	}
+	home.replaceChildren(
+		el("div", { class: "my-hello" },
+			el("p", { class: "my-kicker" }, cur ? league(cur.league) : a.record.season),
+			el("h1", { class: "my-h1", html: t.both("Hi, ", "안녕하세요, ") }, el("span", {}, a.record.name), T("", "님"))),
+		m ? el("div", { class: "my-hero" },
+			el("div", { class: "my-hero-top" }, el("span", { class: "my-hero-label", html: t.both(`Next match · ${t.weekLabel(m.week, "en")}`, `다음 경기 · ${t.weekLabel(m.week, "ko")}`) }), pill()),
+			el("div", { class: "my-hero-when" }, el("strong", { html: day(m.date) }), m.time ? el("span", {}, ` ${m.time}`) : null),
+			m.location ? el("p", { class: "my-hero-where" }, m.location) : null,
+			m.team && m.fixtures.length ? el("div", { class: "my-hero-games" }, ...m.fixtures.map((f) => el("div", {},
+				el("small", { html: f.round ? t.both(`Round ${f.round}`, `${f.round}라운드`) : "" }),
+				el("b", {}, "vs ", f.against?.name ?? "TBD")))) : null,
+			el("div", { class: "my-hero-foot" },
+				m.team ? el("span", { class: "my-team-chip" }, dot(m.team), m.team.name) : el("span"),
+				m.team && m.open ? el("div", { class: "my-hero-rsvp" }, answerButton("yes", "Coming", "참석"), answerButton("no", "Not coming", "불참")) : null,
+				el("button", { type: "button", class: "my-hero-more", onclick: () => t.go("match") }, T("Match info", "경기 정보"))))
+			: el("div", { class: "my-box" }, T("No league match is scheduled yet.", "다음 리그 일정이 아직 없어요.", "p", "my-muted")),
+		el("div", { class: "my-box" },
+			el("div", { class: "my-box-head" }, T("To do", "할 일", "h2"), el("span", { class: "my-muted" }, String(todos.length))),
+			...(todos.length ? todos : [el("div", { class: "my-done", html: t.both("Nothing to do right now", "지금은 할 일이 없어요") })])),
+		upcoming.length ? el("div", { class: "my-box" }, T("Coming up", "다가오는 일정", "h2"),
+			...upcoming.map((e) => el("div", { class: "my-line" },
+				el("span", { class: "my-line-date", html: day(e.date) }),
+				e.type === "league" && e.league && e.week ? el("span", { html: t.both(`League · ${t.weekLabel(e.week, "en")}`, `리그 ${t.weekLabel(e.week, "ko")}`) }) : T(e.title, e.titleKo ?? e.title)))) : null,
+		el("a", { class: "my-perks-link", href: "/benefits/" },
+			el("span", { class: "my-perks-icon" }, icon(["M4 9h16v11H4zM2 6h20v3H2zM12 6v14"])),
+			el("span", { html: t.both(`Member benefits · ${openPerks} coupon${openPerks === 1 ? "" : "s"}`, `멤버 혜택 · 쿠폰 ${openPerks}개 사용 가능`) }),
+			el("span", { "aria-hidden": "true" }, "›")),
+	);
+
+	// ----- 경기 날 -----
+	const match = root.querySelector<HTMLElement>('[data-pane="match"]')!;
+	if (!m) {
+		match.replaceChildren(el("div", { class: "my-box" }, T("No league match is scheduled yet.", "다음 리그 일정이 아직 없어요.", "p", "my-muted")));
+	} else {
+		const sel = m.teams.find((x) => x.mine) ?? m.teams[0];
+		const picked = match.querySelector<HTMLElement>("[data-picked]")?.dataset.picked;
+		const shown = m.teams.find((x) => x.name === picked) ?? sel;
+		const names = (list: string[]) => list.length ? list.join(", ") : "–";
+		match.replaceChildren(
+			el("div", { class: "my-box" },
+				el("p", { class: "my-kicker", html: t.both(`${league(m.league)} · ${t.weekLabel(m.week, "en")}`, `${league(m.league)} · ${t.weekLabel(m.week, "ko")}`) }),
+				el("p", { class: "my-big", html: day(m.date) }),
+				m.time ? el("p", { class: "my-muted" }, m.time) : null,
+				m.location ? el("div", { class: "my-place" }, el("span", {}, icon(["M12 21s-7-6.5-7-12a7 7 0 0 1 14 0c0 5.5-7 12-7 12z"], { cx: 12, cy: 9, r: 2.5 })), el("b", {}, m.location)) : null,
+				m.team ? el("div", { class: "my-fixtures" },
+					el("div", { class: "my-fixtures-head" }, dot(m.team), T("My team ", "내 팀 "), el("b", {}, m.team.name)),
+					...m.fixtures.map((f) => el("div", { class: "my-fixture" },
+						el("span", { class: "my-muted", html: f.round ? t.both(`Round ${f.round}`, `${f.round}라운드`) : "" }),
+						el("span", {}, "vs ", f.against ? dot(f.against) : null, f.against?.name ?? "TBD"),
+						f.status === "cancelled" ? T("Cancelled", "취소", "span", "my-muted") : null))) : why()),
+			m.team ? el("div", { class: "my-box" },
+				T("Are you coming this week?", "이번 주 경기에 오시나요?", "h2"),
+				answerButtons(),
+				el("p", { class: "my-muted", html: m.open ? cat(closesText(m), t.both(" · you can change it until then", " · 마감 전까지 바꿀 수 있어요")) : t.both("Answers are closed for this week.", "이번 주 응답은 마감됐어요.") })) : null,
+			m.teams.length ? el("div", { class: "my-box", "data-picked": shown?.name ?? "" },
+				el("div", { class: "my-box-head" }, T("Who's coming", "참석 명단", "h2"), T("Members only", "현재 멤버만 볼 수 있어요", "span", "my-muted")),
+				el("div", { class: "my-chips" }, ...m.teams.map((x) => el("button", { type: "button", class: x === shown ? "is-on" : "", "aria-pressed": String(x === shown),
+					onclick: (e: Event) => { (e.currentTarget as HTMLElement).closest<HTMLElement>("[data-picked]")!.dataset.picked = x.name; drawApp(root, a, t); } }, dot(x), x.name))),
+				el("div", { class: "my-counts" },
+					el("div", { class: "is-yes" }, T("Coming", "참석", "small"), el("b", { html: t.both(`${shown.yes.length}`, `${shown.yes.length}명`) })),
+					el("div", {}, T("Not coming", "불참", "small"), el("b", { html: t.both(`${shown.no.length}`, `${shown.no.length}명`) }))),
+				el("p", {}, T("Coming ", "참석 ", "b", "my-yes"), names(shown.yes)),
+				el("p", { class: "my-muted" }, T("Not coming ", "불참 ", "b"), names(shown.no)),
+				T("Only answers saying they're coming count. The match staff still take attendance on the day.", "참석이라고 답한 사람만 세요. 실제 출석은 경기 날 운영진이 따로 기록해요.", "p", "my-note")) : null,
+		);
+	}
+
+	// ----- 내 시즌 -----
+	const season = root.querySelector<HTMLElement>('[data-pane="season"]')!;
+	const dates = new Map(a.calendar.filter((e) => e.league === cur?.league).map((e) => [e.week, e.date]));
+	const md = (iso: string) => { const [, mo, d] = iso.split("-").map(Number); return `${mo}/${d}`; };
+	const tile = (en: string, ko: string, value: Node | string) => el("div", { class: "my-tile" }, T(en, ko, "small"), el("b", {}, value));
+	season.replaceChildren(
+		el("div", { class: "my-hello" }, el("p", { class: "my-kicker" }, cur ? league(cur.league) : a.record.season), T("My season", "내 시즌 기록", "h1", "my-h1")),
+		!a.record.player ? el("div", { class: "my-box" }, T("No league record yet: the president links you to your player.", "리그 기록이 아직 없어요. 회장이 선수 연결을 마치면 여기에 보여요.", "p", "my-muted"))
+			: !cur ? el("div", { class: "my-box" }, T("No record in this semester's leagues yet.", "이번 학기 리그 기록이 아직 없어요.", "p", "my-muted"))
+			: el("div", { class: "my-season" },
+				el("div", { class: "my-box my-team-line" }, dot(cur.team), el("b", {}, cur.team?.name ?? ""),
+					cur.place ? el("span", { class: "my-muted", html: t.both(`#${cur.place.rank} of ${cur.place.of}`, `리그 ${cur.place.rank}위 / ${cur.place.of}팀`) }) : null),
+				el("div", { class: "my-tiles" },
+					tile("Weeks", "출석", el("span", {}, `${cur.totals.weeksAttended}`, el("small", {}, " / ", t.both(`${cur.totals.weeksPlayed} wk`, `${cur.totals.weeksPlayed}주`)))),
+					tile("Games", "경기", String(cur.weeks.reduce((n, w) => n + w.games, 0))),
+					tile("Goals", "골", String(cur.totals.goals)),
+					tile("Assists", "도움", String(cur.totals.assists))),
+				el("div", { class: "my-box" }, T("Week by week", "주차별", "h2"),
+					...cur.weeks.map((w) => el("div", { class: "my-line" },
+						el("span", { class: "my-line-week" }, week(w.week), dates.get(w.week) ? ` · ${md(dates.get(w.week)!)}` : ""),
+						w.games > 0 ? el("span", { class: "my-yes", html: t.both(`Played · ${w.games} games`, `참석 · ${w.games}경기`) }) : T("Absent", "불참", "span", "my-muted"),
+						el("span", { html: t.both(`${w.goals} G ${w.assists} A`, `${w.goals}골 ${w.assists}도움`) }))),
+					T("A week shows here once the match staff confirm its results.", "경기운영팀이 그 주 결과를 확정한 뒤에 반영돼요.", "p", "my-note")),
+				a.record.player.id ? el("a", { class: "k-link", href: `/players/${a.record.player.id}/?league=${cur.league}` }, T("My public player page →", "내 선수 페이지 →")) : null),
+	);
+	void t.tab;
+}

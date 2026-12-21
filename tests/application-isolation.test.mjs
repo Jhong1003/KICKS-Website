@@ -194,6 +194,11 @@ const JOIN_MEMBER_FILES = [
 	"src/pages/privacy.astro",
 	"public/robots.txt",
 	"wrangler.jsonc",
+	// My KICKS screens (home, match day, season, member benefits), behind the same switch.
+	"migrations-members/0011_rsvp.sql",
+	"src/lib/my-app.ts",
+	"src/pages/benefits/index.astro",
+	"tests/members-my.browser.mjs",
 ];
 
 /** Application B-1: the server side, run only by the local-only Worker and the tests. */
@@ -349,7 +354,8 @@ test("the members' page /my/: one way to ask to join, behind its switch; nothing
 	assert.match(read("src/lib/members/login.js"), /memberJoinOpen = \(env\) => env\?\.MEMBER_JOIN === "on";/);
 	const page = read("src/pages/my.astro");
 	assert.doesNotMatch(page, /localStorage|sessionStorage|console\.|innerHTML|document\.cookie/);
-	assert.deepEqual([...page.matchAll(/\bfetch\(([^,]+),/g)].map((m) => m[1].trim()), ["API", "API", '"/auth/logout"']);
+	assert.deepEqual([...page.matchAll(/\bfetch\(([^,]+),/g)].map((m) => m[1].trim()), ["API", "path", '"/api/my/rsvp"', "API", '"/auth/logout"']);
+	assert.doesNotMatch(read("src/lib/my-app.ts"), /innerHTML|outerHTML|insertAdjacentHTML|localStorage|sessionStorage|fetch\(/, "drawn as text, asks nothing itself");
 	assert.match(page, /noindex analytics=\{false\}/);
 	for (const f of ["src/components/Header.astro", "src/components/Footer.astro", "src/pages/sitemap.xml.ts"]) assert.doesNotMatch(read(f), /["'`]\/my\//, `${f}: not linked yet`);
 });

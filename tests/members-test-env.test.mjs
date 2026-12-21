@@ -266,16 +266,16 @@ test("test build config: refuses to build in any other mode", () => {
 
 function migrated() {
 	const db = new DatabaseSync(":memory:");
-	for (const f of ["0001_members_core", "0002_recruitment", "0003_selection", "0004_intake", "0005_staff_ops", "0006_receipt_mail", "0007_recovery", "0008_record_deletions", "0009_login", "0010_member_players"]) {
+	for (const f of ["0001_members_core", "0002_recruitment", "0003_selection", "0004_intake", "0005_staff_ops", "0006_receipt_mail", "0007_recovery", "0008_record_deletions", "0009_login", "0010_member_players", "0011_rsvp"]) {
 		db.exec(readFileSync(`migrations-members/${f}.sql`, "utf8"));
 	}
 	return db;
 }
 const TRIGGER = readFileSync("migrations-members/0007_recovery.sql", "utf8").match(/CREATE TRIGGER IF NOT EXISTS recovery_state_fixed[\s\S]*?END;/)[0];
 
-test("schema: a database made by the migrations matches them; 29 triggers", () => {
+test("schema: a database made by the migrations matches them; 30 triggers", () => {
 	const expected = migrationSchema();
-	assert.equal([...expected.keys()].filter((k) => k.startsWith("trigger ")).length, 29);
+	assert.equal([...expected.keys()].filter((k) => k.startsWith("trigger ")).length, 30);
 	const r = compareSchema(schemaObjects(migrated()), expected);
 	assert.equal(r.ok, true);
 	assert.equal(r.same, expected.size);
@@ -308,7 +308,7 @@ test("schema: a .sqlite export keeps every trigger, sqlite-like names included",
 	try {
 		const file = join(dir, "export.sqlite");
 		const db = new DatabaseSync(file);
-		for (const f of ["0001_members_core", "0002_recruitment", "0003_selection", "0004_intake", "0005_staff_ops", "0006_receipt_mail", "0007_recovery", "0008_record_deletions", "0009_login", "0010_member_players"]) {
+		for (const f of ["0001_members_core", "0002_recruitment", "0003_selection", "0004_intake", "0005_staff_ops", "0006_receipt_mail", "0007_recovery", "0008_record_deletions", "0009_login", "0010_member_players", "0011_rsvp"]) {
 			db.exec(readFileSync(`migrations-members/${f}.sql`, "utf8"));
 		}
 		db.close();

@@ -41,7 +41,8 @@ import { handleRecruit } from "../functions/api/recruit.js";
 import { handleRecruitAdmin } from "../functions/api/recruit-admin.js";
 import { handleMembersAdmin, handleWhoami } from "../functions/api/members-admin.js";
 import { handleMembersRecovery, handleClaim } from "../functions/api/members-recovery.js";
-import { LOCAL_PLAYERS } from "./local_members.mjs";
+import { LOCAL_PLAYERS, localMyData } from "./local_members.mjs";
+import { handleMy, isMyPath } from "../functions/api/my.js";
 import { handleAuth, isAuthPath } from "../functions/api/auth.js";
 import recruitment from "../src/data/recruitment.json";
 
@@ -73,8 +74,8 @@ function localRecoveryUntil(request) {
 	return /(?:^|;\s*)kicks-local-recovery-until=([0-9T:.\-Z]{1,30})(?:;|$)/.exec(request.headers.get("Cookie") ?? "")?.[1];
 }
 
-/** Made-up Google accounts: the first two are new, then one waiting and two members (d1/local_members.mjs). */
-const ACCOUNTS = [["local-new1", "new.member@example.test"], ["local-new2", "second.new@example.test"], ["local-m6", "m6@example.test"], ["local-m2", "m2@example.test"], ["local-m3", "m3@example.test"]];
+/** Made-up Google accounts: the first two are new, then one waiting, two members linked to players and one not (d1/local_members.mjs). */
+const ACCOUNTS = [["local-new1", "new.member@example.test"], ["local-new2", "second.new@example.test"], ["local-m6", "m6@example.test"], ["local-m2", "m2@example.test"], ["local-m3", "m3@example.test"], ["local-m4", "m4@example.test"]];
 const LOCAL_CLIENT = "1-local.apps.googleusercontent.com";
 
 async function localAuth(request, env, url) {
@@ -101,12 +102,31 @@ function localGoogle(url) {
 	{ headers: { "Content-Type": "text/html; charset=utf-8" } });
 }
 
+/** The coupon log in memory: the local test has no VISITS_DB (local_guard allows MEMBERS_DB only). */
+const opened = [];
+const localVisits = {
+	prepare: (sql) => ({
+		bind: (...v) => ({
+			first: async () => (/^\s*SELECT/i.test(sql) ? opened.filter((o) => o.who === v[0] && o.perk === v[1] && o.at >= v[2]).at(-1) ?? null : null),
+			// The insert in functions/api/my.js: only when nothing since v[4] for this person and coupon.
+			run: async () => {
+				if (opened.some((o) => o.who === v[1] && o.perk === v[0] && o.at >= v[4])) return { success: true, meta: { changes: 0 } };
+				opened.push({ perk: v[0], who: v[1], at: v[2], redeemed_at: v[2] });
+				return { success: true, meta: { changes: 1 } };
+			},
+		}),
+	}),
+};
+
 export default {
 	async fetch(request, env) {
 		const url = new URL(request.url);
 		if (!LOOPBACK.has(url.hostname)) return new Response("local test only", { status: 403 });
 		if (url.pathname === "/local-google") return localGoogle(url);
 		if (isAuthPath(url.pathname)) return localAuth(request, env, url);
+		// My KICKS on a made-up league (localMyData): week 3 is always a few days ahead.
+		if (isMyPath(url.pathname)) return handleMy(request, { ...env, GOOGLE_CLIENT_ID: LOCAL_CLIENT, GOOGLE_CLIENT_SECRET: "made-up-local", KICKS_CURRENT_SEASON: recruitment.season, MEMBER_JOIN: "on" },
+			{ hosts: [...LOOPBACK], allowHttp: true, visits: localVisits, ...localMyData() });
 		if (url.pathname.startsWith("/api/members/admin/")) return handleMembersAdmin(request, env, { signedInEmail: localSignIn, roleSeason: recruitment.season, players: LOCAL_PLAYERS });
 		if (url.pathname.startsWith("/api/members/recovery/")) {
 			return handleMembersRecovery(request, env, { signedInEmail: localSignIn, roleSeason: recruitment.season, recoveryUntil: localRecoveryUntil(request) });
