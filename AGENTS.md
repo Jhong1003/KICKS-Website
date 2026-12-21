@@ -192,7 +192,7 @@ write "every match completed": ask that none is still `scheduled`.
   isn't marked present, a goal on the wrong side for its scorer's team (the
   other side for an own goal), a live goal in a cancelled match, or a player marked
   for another team than in the nearest earlier or later recorded week with no such
-  move in transfers.json (`team_moved`, `unlistedMoves`: the data update would refuse it). Goals are
+  move in transfers.json, among all recorded weeks or the confirmed ones alone (`team_moved`, `unlistedMoves`: the data update would refuse it). Goals are
   voided, never deleted. A fix (고치기) is one batch, `replaceGoal`: the
   corrected goal goes in and the old one is voided together, or neither.
   Attendance and match-status writes carry `from` (what the phone saw before

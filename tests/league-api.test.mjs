@@ -317,3 +317,21 @@ test("확정 is refused while someone is marked for another team than last week,
 	assert.equal((await owner("approve", { league: L, week: 2, seenVersion: fixed.draftVersion })).status, 200);
 });
 
+test("확정 checks a team move against the confirmed weeks too: an open week in between may never be shown", async () => {
+	const { env, mgr, owner } = setup();
+	env.LEAGUE_DB.raw.exec(`INSERT INTO matches (match_id, league_id, week, home_team_id, away_team_id, sort_order) VALUES
+		('SP27-L1-W02-M01', '${L}', 2, 'T1', 'T2', 2), ('SP27-L1-W03-M01', '${L}', 3, 'T1', 'T2', 3);
+		INSERT INTO league_weeks (league_id, week) VALUES ('${L}', 2), ('${L}', 3);`);
+	await mgr("attendance", { league: L, week: 1, playerId: "P001", teamId: "T1", games: 6, from: null });
+	await mgr("attendance", { league: L, week: 1, playerId: "P002", teamId: "T2", games: 6, from: null });
+	for (const m of [M1, M2]) await mgr("match-status", { matchId: m, status: "played", from: "scheduled" });
+	assert.equal((await owner("approve", { league: L, week: 1, seenVersion: (await owner(`week?league=${L}&week=1`)).data.draftVersion })).status, 200);
+	// Week 2 stays open (its match never ends), with P002 already on T1, as in week 3.
+	await mgr("attendance", { league: L, week: 2, playerId: "P002", teamId: "T1", games: 6, from: null });
+	for (const p of ["P001", "P002"]) await mgr("attendance", { league: L, week: 3, playerId: p, teamId: "T1", games: 6, from: null });
+	await mgr("match-status", { matchId: "SP27-L1-W03-M01", status: "played", from: "scheduled" });
+	const week = (await owner(`week?league=${L}&week=3`)).data;
+	assert.deepEqual(week.problems.filter((p) => p.code === "team_moved"), [{ level: "block", code: "team_moved", playerId: "P002" }]);
+	assert.equal((await owner("approve", { league: L, week: 3, seenVersion: week.draftVersion })).data.status, "blocked");
+});
+

@@ -185,12 +185,16 @@ export async function readWeek(db, league, week) {
 	}
 	squad = [...squad, ...last.filter((r) => !marked.has(r.player_id))];
 	const players = await all("SELECT player_id, name FROM players WHERE status <> 'inactive' ORDER BY name");
-	// A team move nobody listed in transfers.json would stop every data update after 확정.
-	const others = await all("SELECT player_id, team_id, week FROM attendance WHERE league_id = ?1 AND week <> ?2", league, week);
+	// A team move nobody listed in transfers.json would stop every data update after 확정. Checked
+	// against every recorded week, and against the confirmed weeks alone: an open week in between
+	// may never be on the site, and then the confirmed weeks meet each other directly.
+	const others = await all(`SELECT a.player_id, a.team_id, a.week, w.approved_at IS NOT NULL AS confirmed FROM attendance a
+		JOIN league_weeks w ON w.league_id = a.league_id AND w.week = a.week WHERE a.league_id = ?1 AND a.week <> ?2`, league, week);
 	const names = new Map(attendance.map((a) => [a.player_id, a.name]));
 	const teamNames = new Map(teams.map((t) => [t.team_id, t.name]));
-	const moves = unlistedMoves(league, week, attendance, others, (id) => names.get(id), (id) => teamNames.get(id))
-		.map((playerId) => ({ level: "block", code: "team_moved", playerId }));
+	const moved = new Set([others, others.filter((r) => r.confirmed)].flatMap((rows) =>
+		unlistedMoves(league, week, attendance, rows, (id) => names.get(id), (id) => teamNames.get(id))));
+	const moves = [...moved].map((playerId) => ({ level: "block", code: "team_moved", playerId }));
 	return {
 		league, week, draftVersion: state.draft_version, approved: state.approved_at != null,
 		approvedVersion: state.approved_version, teams, matches, goals, attendance, squad, squadFromWeek, players,
