@@ -444,9 +444,10 @@ const cards = perks.map((perk) => {
 				if (before) location.reload();
 				return;
 			}
-			// Someone else now (signed in as another member in another tab): nothing of the last
-			// card stays on screen, an open coupon or a question about one included.
-			if (before && before !== `${body.name}|${body.team?.name ?? ""}`) {
+			// Someone else now (signed in as another member in another tab, or as a member after a
+			// coupon opened with the member code): nothing of the last card stays on screen, an open
+			// coupon or a question about one included.
+			if (before !== `${body.name}|${body.team?.name ?? ""}`) {
 				closeCoupon();
 				confirmDialog.close();
 			}
