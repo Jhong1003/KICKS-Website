@@ -16,7 +16,7 @@ function d1(db) {
         bind: (...args) => ({
           first: async () => stmt.get(...args) ?? null,
           all: async () => ({ results: stmt.all(...args) }),
-          run: async () => stmt.run(...args),
+          run: async () => ({ meta: { changes: Number(stmt.run(...args).changes) } }),
         }),
         all: async () => ({ results: stmt.all() }),
       };
@@ -117,6 +117,12 @@ test('redeem logs once per 30 minutes per member and restaurant; log needs the s
   assert.deepEqual([again.repeat, again.redeemed_at], [true, first.redeemed_at]);
   const later = await (await onRequest({ request: post('/api/perks/redeem', body), env, now: now + REPEAT_WINDOW_MS + 1 })).json();
   assert.equal(later.repeat, false);
+  // Two taps at once (two phones): one row, the same opening for both.
+  const at = now + 3 * REPEAT_WINDOW_MS;
+  const both = await Promise.all([0, 1].map(async () => (await onRequest({ request: post('/api/perks/redeem', body), env, now: at })).json()));
+  assert.equal(both[0].redeemed_at, both[1].redeemed_at);
+  assert.deepEqual(both.map((x) => x.repeat).sort(), [false, true]);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM perk_redemptions').get().n, 3);
   const row = db.prepare('SELECT * FROM perk_redemptions ORDER BY id LIMIT 1').get();
   assert.deepEqual([row.player_id, row.chicago_date], [member, '2026-10-20']);
 
@@ -124,8 +130,8 @@ test('redeem logs once per 30 minutes per member and restaurant; log needs the s
   assert.equal((await onRequest({ request: log(), env })).status, 401);
   assert.equal((await onRequest({ request: log('Bearer wrong'), env })).status, 401);
   const data = await (await onRequest({ request: log('Bearer staff-key'), env })).json();
-  assert.deepEqual(data.totals, [{ perk_id: target.perk_id, uses: 2, members: 1 }]);
-  assert.equal(data.redemptions.length, 2);
+  assert.deepEqual(data.totals, [{ perk_id: target.perk_id, uses: 3, members: 1 }]);
+  assert.equal(data.redemptions.length, 3);
   assert.equal((await onRequest({ request: log('Bearer staff-key'), env: { VISITS_DB: env.VISITS_DB } })).status, 503);
   db.close();
 });

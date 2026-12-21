@@ -96,20 +96,23 @@ export async function onRequest({ request, env, now = Date.now() }) {
 export const recentSQL = `SELECT redeemed_at FROM perk_redemptions
   WHERE player_id = ?1 AND perk_id = ?2 AND redeemed_at >= ?3
   ORDER BY redeemed_at DESC LIMIT 1`;
-export const insertSQL = `INSERT INTO perk_redemptions (perk_id, player_id, redeemed_at, chicago_date)
-  VALUES (?1, ?2, ?3, ?4)`;
+/**
+ * One opening, logged only when the same person hasn't opened the same coupon since ?5: one
+ * statement, so two taps at once (or two phones) still log one row. Shared with /api/my/perk.
+ */
+export const onceSQL = `INSERT INTO perk_redemptions (perk_id, player_id, redeemed_at, chicago_date)
+  SELECT ?1, ?2, ?3, ?4 WHERE NOT EXISTS (SELECT 1 FROM perk_redemptions WHERE player_id = ?2 AND perk_id = ?1 AND redeemed_at >= ?5)`;
 
 async function handleRedeem(body, env, now) {
   const date = chicagoDate(new Date(now));
   const perk = findPerk(body.perk_id);
   if (!perkIsOpen(perk, date)) return respond({ error: 'perk' }, 404);
   const since = new Date(now - REPEAT_WINDOW_MS).toISOString();
-  const recent = await env.VISITS_DB.prepare(recentSQL)
-    .bind(body.player_id, perk.perk_id, since).first();
-  if (recent) return respond({ ok: true, redeemed_at: recent.redeemed_at, repeat: true, now });
   const redeemedAt = new Date(now).toISOString();
-  await env.VISITS_DB.prepare(insertSQL).bind(perk.perk_id, body.player_id, redeemedAt, date).run();
-  return respond({ ok: true, redeemed_at: redeemedAt, repeat: false, now });
+  const r = await env.VISITS_DB.prepare(onceSQL).bind(perk.perk_id, body.player_id, redeemedAt, date, since).run();
+  const logged = Boolean(r?.meta?.changes);
+  const recent = logged ? null : await env.VISITS_DB.prepare(recentSQL).bind(body.player_id, perk.perk_id, since).first();
+  return respond({ ok: true, redeemed_at: recent?.redeemed_at ?? redeemedAt, repeat: !logged, now });
 }
 
 export const totalsSQL = `SELECT perk_id, COUNT(*) AS uses, COUNT(DISTINCT player_id) AS members

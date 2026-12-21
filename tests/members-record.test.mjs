@@ -245,10 +245,11 @@ test("routed on the live Worker, before the static files; switched off it is not
 	for (const p of ["/my/", "/api/myx", "/api/mystery"]) assert.equal(isMyPath(p), false);
 	const res = await worker.fetch(new Request(HOST + PATH), { MEMBER_JOIN: "off", ASSETS: { fetch() { throw Error("not the static files"); } } });
 	assert.equal(res.status, 404);
-	// It writes only a member's own answer (rsvp) and a coupon opening (perk_redemptions): nothing else.
+	// It writes only a member's own answer (rsvp) and a coupon opening (perks.js's onceSQL): nothing else.
 	const code = readFileSync(new URL("../functions/api/my.js", import.meta.url), "utf8");
 	assert.doesNotMatch(code, /console\.|\bfetch\(|UPDATE (?!SET answer)|DELETE/);
-	assert.deepEqual(code.match(/INSERT INTO \w+/g), ["INSERT INTO rsvp", "INSERT INTO perk_redemptions"]);
+	assert.deepEqual(code.match(/INSERT INTO \w+/g), ["INSERT INTO rsvp"]);
+	assert.match(code, /visits\.prepare\(onceSQL\)/);
 });
 
 // ---------------------------------------------------------------------------
