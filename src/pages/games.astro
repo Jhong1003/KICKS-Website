@@ -1,0 +1,66 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import T from "../components/T.astro";
+const games = [
+  ["keeper", "Keeper Challenge", "Read the shot and dive. Three goals conceded ends the game.", "슛 방향을 읽고 몸을 날리세요. 세 골을 내주면 끝이에요."],
+  ["freekick", "Free Kick", "Bend the ball past the wall and keeper in ten attempts.", "수비벽을 넘겨 골문 구석으로. 기회는 열 번이에요."],
+  ["7v7", "7v7 Challenge", "Pass into space and score in all ten stages.", "빈 공간으로 패스하고 골을 넣어보세요. 7대7, 총 10단계예요."],
+];
+---
+<BaseLayout title="KICKS Arcade | KICKS" description="Play Keeper Challenge, Free Kick and 7v7 Challenge and see the latest leaders.">
+ <main class="k-page arcade">
+  <a class="k-link mg-back" href="/#mini-games">← <T en="Home" ko="홈" /></a>
+  <h1 class="k-h1">KICKS Arcade</h1>
+  {games.map(([id,title,en,ko])=>(
+   <a class="game" href={`/${id}/`}>
+    <img width="800" height="600" alt="" src={`/${id}/card.${id==='7v7'?'svg':'webp'}`} />
+    <div>
+     <h2 class="k-h2">{title}</h2>
+     <T as="p" en={en} ko={ko} />
+     <div class="leader k-meta" data-leader={id==="7v7"?"seven":id} hidden></div>
+     <span class="k-btn"><T en="Play" ko="플레이" /> →</span>
+    </div>
+   </a>
+  ))}
+ </main>
+</BaseLayout>
+<script>
+ const leaders = document.querySelectorAll<HTMLElement>("[data-leader]");
+ async function load(el:HTMLElement) {
+  if (document.hidden || el.dataset.busy) return;
+  el.dataset.busy="1";
+  try {
+   const res=await fetch("/api/"+el.dataset.leader,{cache:"no-store",signal:AbortSignal.timeout(8000)});
+   if(!res.ok)throw Error();
+   const first=(await res.json()).entries?.[0];
+   if(!first){el.hidden=true;return}
+   const seven=el.dataset.leader==="seven";
+   const time=seven?Math.floor(first.seconds/60)+":"+(first.seconds%60).toFixed(2).padStart(5,"0"):"";
+   const stage=seven?(first.clear===10?"CLEAR":"Stage "+(first.clear+1)):"";
+   el.replaceChildren();
+   for(const lang of ["en","ko"]){
+    const ko=lang==="ko", span=document.createElement("span");
+    span.dataset.lang=lang;
+    span.textContent=(ko?"1위 ":"#1 ")+first.name+" · "+(seven?
+      stage+" · "+first.tries+(ko?"회":" tries")+" · "+time:
+      first.score.toLocaleString("en-US")+(ko?"점":" pts"));
+    el.append(span);
+   }
+   el.hidden=false;
+  } catch {el.hidden=true} finally {delete el.dataset.busy}
+ }
+ const refresh=()=>leaders.forEach(load);
+ refresh();setInterval(refresh,30000);
+ document.addEventListener("visibilitychange",refresh);
+</script>
+<style>
+ .arcade{max-width:calc(900px + var(--k-gutter)*2)}
+ h1{margin-bottom:24px}
+ .game{display:grid;grid-template-columns:36% 1fr;align-items:center;gap:clamp(16px,4vw,44px);padding:24px 0;border-top:1px solid var(--k-line);color:var(--k-ink);text-decoration:none}
+ img{width:100%;height:auto;aspect-ratio:4/3;object-fit:contain}
+ .game:hover .k-btn{background:#29381b}
+ .game :global(p){color:#494949;margin:9px 0;line-height:1.55;text-wrap:pretty}
+ .leader{overflow-wrap:anywhere}
+ .k-btn{margin-top:14px}
+ @media(max-width:620px){.game{grid-template-columns:35% minmax(0,1fr);padding:18px 0;gap:12px}.game h2{font-size:1.08rem}.game :global(p),.leader{font-size:.8rem}.k-btn{min-height:38px;padding:0 13px;margin-top:9px}}
+</style>

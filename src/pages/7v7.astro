@@ -1,0 +1,107 @@
+---
+import "../styles/arcade.css";
+import BaseLayout from "../layouts/BaseLayout.astro";
+import T from "../components/T.astro";
+---
+<BaseLayout title="7v7 Challenge | KICKS" description="Score across ten 7v7 stages and climb the leaderboard.">
+<main class="k-page mg">
+<a class="k-link mg-back" href="/games/">← <T en="Mini games" ko="미니게임" /></a>
+<h1 class="k-h1">7v7 Challenge</h1>
+<T as="p" class="mg-intro" en="20 seconds per stage. Your best result counts even if you stop before stage 10." ko="한 단계에 20초. 10단계를 다 깨지 않아도 기록이 남아요." />
+<div class="seven">
+<div class="arena welcome">
+<header><span>7v7 Challenge</span><button id="sound">♪ OFF</button></header>
+<section><div>STAGE <strong id="stage"></strong><small> / 10</small></div><div><T en="Tries" ko="도전" /> <span id="best"></span></div><strong id="clock">20.0</strong></section><nav></nav>
+<div class="pitch"><canvas width="1200" height="1560" aria-label="7v7"></canvas>
+<form id="intro">
+<h2><T en="Ready to attack?" ko="첫 공격을 시작할까요?" /></h2>
+<p><T en="Tap a teammate or space to pass." ko="동료나 빈 공간을 탭하면 패스해요." /><br/>
+<T en="Tap the top goal to shoot." ko="위쪽 골대를 탭하면 슛을 날려요." /><br/>
+<T en="Retry the same stage if you miss." ko="실패해도 같은 단계에서 다시 도전할 수 있어요." /></p>
+<label for="nick"><T en="Leaderboard nickname" ko="랭킹에 표시할 닉네임" /></label>
+<input id="nick" maxlength="12" autocomplete="off" enterkeyhint="go" required />
+<small><T en="Your nickname and best result are public." ko="닉네임과 최고 기록은 전체 순위표에 공개돼요." /></small>
+<button type="submit"><T en="Start" ko="시작" /></button>
+</form><div id="result" hidden></div></div>
+<footer><span id="label"></span><span>● KICKS　<span style="color:#b33e32">● AWAY</span></span></footer>
+<div class="actions"><button id="watch" hidden>↻ Replay</button><button id="go">Kick off →</button></div>
+</div>
+<p id="sync" role="status"></p>
+<div id="ranking" class="mg-board">
+<h2>Leaderboard</h2>
+<div class="tabs"><button id="global" aria-pressed="true"><T en="Global" ko="전체 랭킹" /></button><button id="local" aria-pressed="false"><T en="This device" ko="이 기기" /></button></div>
+<p id="scope"></p><p id="recent"></p>
+<div class="cols"><span>#</span><span><T en="Nickname" ko="닉네임" /></span><span><T en="Stage" ko="도달" /></span><span><T en="Tries" ko="도전" /></span><span><T en="Time" ko="시간" /></span></div><div id="rows"></div>
+</div></div></main></BaseLayout>
+<script>
+ import "../lib/seven/client.js";
+</script>
+<style is:global>
+.seven{
+*{box-sizing:border-box}.arena{width:min(94vw,458px,calc((100svh - 200px)/1.3));min-width:min(94vw,290px);padding:10px 0}header,section,footer{display:flex;align-items:center;justify-content:space-between}b{font:italic 1000 24px Arial;letter-spacing:-1.7px;color:#3f5128}header span{margin-left:10px;letter-spacing:-.7px;font-weight:700;font-size:19px}button{cursor:pointer;color:inherit;font:inherit;border:0;touch-action:manipulation}#sound{background:transparent;font:bold 11px Arial;padding:10px 0 10px 10px}section{margin:9px 0 8px;font-size:11px;font-weight:700;letter-spacing:1px}strong{font-size:21px;letter-spacing:-.7px;font-variant-numeric:tabular-nums}small{color:#728067;font-size:13px}nav{display:flex;gap:4px;margin-bottom:10px}i{background:#dce2d3;height:5px;flex:1;border-radius:1px}canvas{width:100%;display:block;border-radius:14px;touch-action:none;box-shadow:0 5px 14px #22321718}footer{height:27px;font-size:12px;font-weight:600}#go{width:100%;background:#3f5128;color:white;font-weight:700;height:46px;border-radius:10px;font-size:16px}#go:disabled{opacity:1;background:#e5e9de;color:#384c27;font-size:13px}#go:not(:disabled):active{transform:scale(.985)}
+header a{color:#3f5128;text-decoration:none;font-size:13px;font-weight:bold}header span{font-size:24px;letter-spacing:-1.1px}canvas{box-shadow:none;border-radius:6px}#go{border-radius:4px}#result{font-weight:bold;text-align:center;padding:8px;font-size:13px}header span{font-size:clamp(18px,5.6vw,24px)}#go{border-radius:0}header div{display:flex;align-items:center}
+/* Keep scrolling and pinch zoom outside the playing surface. */
+.arena,.pitch,.actions,footer,header,section,nav{touch-action:manipulation}
+.pitch{position:relative}
+#intro{position:absolute;inset:0;border:1px solid #dedfd6;background:rgba(249,248,244,.91);border-radius:7px;text-align:center;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:10px;word-break:keep-all}
+#intro h2{font-size:clamp(21px,5.7vw,25px);letter-spacing:-.05em;margin:0 0 20px}
+#intro p{font-size:14px;color:#444;line-height:1.75;margin:0 0 20px}
+#intro label{font-size:13px;font-weight:700;color:#484b45;margin-bottom:7px}
+input{width:min(78%,236px);padding:12px;border:1px solid #bfc3b9;border-radius:6px;text-align:center;font-size:16px;background:white;color:#111}
+input:focus{outline:2px solid #526736;outline-offset:1px}
+#intro button{font-weight:bold;background:#3f5128;color:white;padding:14px 32px;font-size:16px;margin-top:24px}
+#intro small{font-size:12px;margin-top:9px;color:#575e50}
+.welcome #go,.welcome footer,.welcome header span,.arena:not(.welcome) #intro{display:none}
+#result{overflow-wrap:anywhere;line-height:1.65}
+@media(max-width:355px),(max-height:660px){#intro p{font-size:13px;margin-bottom:12px}#intro h2{margin-bottom:12px}#intro button{margin-top:16px}}
+@media(min-width:761px){
+ .arena{width:min(94vw,504px,calc((100svh - 184px)/1.3));padding:6px 0}
+ section{margin:6px 0}
+ @media(max-height:820px){
+  .arena{width:min(94vw,504px,calc((100svh - 164px)/1.3))}
+  #sound{padding-block:5px}
+  #go{height:42px}
+  footer{height:23px}
+ }
+}
+
+.arena{margin:auto;min-height:0;display:flex;flex-direction:column;justify-content:center}
+#ranking{margin:14px auto 64px;width:min(94vw,720px);font-size:14px}
+#ranking h2{font-size:23px;letter-spacing:-.7px;margin:0 0 12px}
+#scope,#recent{color:#54584d;line-height:1.6;font-size:13px;overflow-wrap:anywhere}
+#rows{padding:10px 0}
+summary,.cols{display:grid;grid-template-columns:26px minmax(0,1fr) 54px 43px 68px;align-items:center;text-align:right}
+summary span:nth-child(-n+2),.cols span:nth-child(-n+2){text-align:left;overflow-wrap:anywhere}
+summary{cursor:pointer;min-height:46px;font-weight:600}
+summary::-webkit-details-marker{display:none}summary span:nth-child(2):after{content:' ⌄';color:#64774e}
+details[open] summary span:nth-child(2):after{content:' ⌃'}
+details{border-bottom:1px solid #ddd}details[open]{background:#f7f6f2}
+.cols{border-bottom:2px solid #3f5128;padding:10px 0;color:#62645f;font-size:12px}
+.type{color:#3f5128;font-weight:bold;margin-left:26px}
+.stats{display:grid;grid-template-columns:1fr auto;gap:7px;text-align:left;font-weight:400;padding:12px 14px}
+.stats span:nth-child(even){text-align:right;font-weight:700}
+.stats span:last-child:nth-child(odd){grid-column:1/-1;color:#555;font-size:12px}
+#result{position:absolute;inset:0;background:#f8f8f3f5;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:8px;overflow:auto}
+#result h2{letter-spacing:-.6px;margin:0 0 4px}#result .stats{width:min(100%,330px);margin:8px 0;line-height:1.25}
+#result[hidden]{display:none}
+.actions{display:flex;gap:6px}#watch{flex:0 0 35%;background:#e6ebde;color:#384d24;font-weight:700}
+@media(max-height:660px){#result .stats{gap:4px}}
+#ranking{margin-top:12px}
+@media(max-height:620px){.arena:not(.welcome){min-width:0;width:min(94vw,calc((100svh - 145px)/1.3))}.arena:not(.welcome) header{height:26px}.arena:not(.welcome) section{margin:4px 0}.arena:not(.welcome) footer{height:21px}#go{height:38px;font-size:12px}#watch{font-size:12px}#result{justify-content:safe center}}
+@media(orientation:landscape) and (max-height:510px){.arena:not(.welcome){width:min(86vw,calc((100svh - 58px)/1.3))}.arena:not(.welcome) header,.arena:not(.welcome) footer,.arena:not(.welcome) nav{display:none}.arena:not(.welcome) section{margin:0 0 3px}strong{font-size:15px}.actions{min-height:30px}#go{height:30px}#go:disabled{font-size:0}#go:disabled:after{content:'7v7 Challenge';font-size:12px}}
+
+ .arena{max-width:100%;min-width:0;scroll-margin-top:4px}
+ .arena.welcome header{justify-content:flex-end}
+ #intro{overflow:auto;justify-content:safe center;padding:8px}
+ #intro small{line-height:1.35}
+ .tabs{display:flex;gap:8px;margin:15px 0}
+ .tabs button{background:white;padding:10px 14px;border:1px solid #ccc}
+ .tabs [aria-pressed="true"]{background:var(--k-olive);color:white;border-color:var(--k-olive)}
+ #sync{font-size:14px;color:var(--k-olive);text-align:center;min-height:1.4em;margin:8px 0 24px}
+ #rows>.entry{display:grid;grid-template-columns:26px minmax(0,1fr) 54px 43px 68px;text-align:right;padding:12px 0;border-bottom:1px solid #ddd;font-variant-numeric:tabular-nums}
+ .entry span:nth-child(-n+2){text-align:left;overflow-wrap:anywhere}
+ .entry:first-child{font-weight:700;color:var(--k-olive)}
+ #ranking{width:100%;margin-bottom:40px}
+ @media(max-width:380px){#intro h2{font-size:19px}#intro p,#intro small{font-size:12px}#intro button{margin-top:10px}}
+}
+</style>

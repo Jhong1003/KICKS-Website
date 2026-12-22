@@ -1,4 +1,5 @@
 ---
+import "../styles/arcade.css";
 // /keeper — KICKS Keeper, a small goalkeeper reaction game.
 //
 // Shots come from a server-issued seed (src/lib/keeper/rules.js, shared with
@@ -16,7 +17,7 @@ import T from "../components/T.astro";
 
 <BaseLayout ogImage={pageOgImage("keeper")} title="Keeper Challenge | KICKS" description="Save as many shots as you can and climb the KICKS keeper leaderboard.">
 	<main class="k-page keeper-page mg">
-		<a class="k-link mg-back" href="/#mini-games">← <T en="Mini games" ko="미니게임" /></a>
+		<a class="k-link mg-back" href="/games/">← <T en="Mini games" ko="미니게임" /></a>
 		<section class="mg-section" aria-labelledby="keeper-title">
 			<h1 class="k-h1" id="keeper-title"><T en="Keeper Challenge" ko="골키퍼 챌린지" /></h1>
 			<T

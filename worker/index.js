@@ -1,3 +1,4 @@
+import { onRequest as seven } from '../functions/api/seven.js';
 import { onRequest as visits } from '../functions/api/visits.js';
 import { onRequest as perks } from '../functions/api/perks.js';
 import { onRequest as keeper } from '../functions/api/keeper.js';
@@ -17,6 +18,7 @@ export default {
     if (pathname === '/api/visits') {
       return visits({ request, env });
     }
+    if (pathname === '/api/seven') return seven({ request, env });
     if (pathname === '/api/keeper') {
       return keeper({ request, env });
     }

@@ -1,4 +1,5 @@
 ---
+import "../styles/arcade.css";
 // /freekick — KICKS Free Kick, a swipe-to-shoot mini game with a leaderboard.
 //
 // Swipe up from the ball: the line's end is where the ball goes (a short flick
@@ -13,7 +14,7 @@ import T from "../components/T.astro";
 
 <BaseLayout ogImage={pageOgImage("freekick")} title="Free Kick Challenge | KICKS" description="Curl free kicks over the wall and past the KICKS keeper.">
 	<main class="k-page fk-page mg">
-		<a class="k-link mg-back" href="/#mini-games">← <T en="Mini games" ko="미니게임" /></a>
+		<a class="k-link mg-back" href="/games/">← <T en="Mini games" ko="미니게임" /></a>
 		<section class="mg-section" aria-labelledby="fk-title">
 			<h1 class="k-h1" id="fk-title"><T en="Free Kick Challenge" ko="프리킥 챌린지" /></h1>
 			<T

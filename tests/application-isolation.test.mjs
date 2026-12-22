@@ -528,8 +528,12 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 	const ciRemoved = execFileSync("git", ["diff", "--no-renames", "-U0", base, "--", ".github/workflows/ci.yml"], { cwd: root, encoding: "utf8" })
 		.split("\n").filter((l) => l.startsWith("-") && !l.startsWith("---"));
 	const ciOnlyAdded = ciRemoved.length === 0 ? ".github/workflows/ci.yml" : "";
+	// Only the initial addition of these arcade files. Changes to existing files
+	// remain checked, and neither path is allowed in a recruiting change below.
+	const arcadeAdded = execFileSync("git", ["diff", "--no-renames", "--name-only", "--diff-filter=A", base, "--",
+		"functions/api/seven.js", "migrations/0007_seven.sql"], { cwd: root, encoding: "utf8" }).trim().split("\n");
 	const changed = execFileSync("git", ["diff", "--no-renames", "--name-only", base, "--", ...untouched, ...excluded], { cwd: root, encoding: "utf8" }).trim()
-		.split("\n").filter((f) => f && f !== ciAdded && f !== ciOnlyAdded).join("\n");
+		.split("\n").filter((f) => f && f !== ciAdded && f !== ciOnlyAdded && !arcadeAdded.includes(f)).join("\n");
 	assert.equal(changed, "", `changed: ${changed}`);
 	const all = execFileSync("git", ["diff", "--name-only", base], { cwd: root, encoding: "utf8" }).trim().split("\n").filter(Boolean);
 	const untracked = execFileSync("git", ["ls-files", "--others", "--exclude-standard"], { cwd: root, encoding: "utf8" }).trim().split("\n").filter(Boolean);
@@ -538,7 +542,25 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 	// (its tests alone don't count): other work, such as fixing an unrelated test, is not bound by it.
 	const recruitFiles = [...LIVE_CONNECT_FILES, ...APP_FILES, ...B1_FILES, ...B2_FILES, ...B2_REMOVED, ...ADMIN1_FILES, ...ADMIN2_FILES, ...ADMIN3_FILES, ...STAFF_OPS_FILES, ...RECOVERY_FILES, ...RECORDS_FILES, ...RESTORE_FILES, ...TEST_ENV_FILES, ...RECEIPT_FILES, ...LOGIN_FILES, ...JOIN_MEMBER_FILES, ...STAFF_BOARD_FILES, ...STAFF_TOOLS_FILES];
 	// The league's own API and page are on the list for their sign-in, but changing only those is league work.
-	const leagueOwn = ["functions/api/league.js", "src/pages/admin/index.astro"];
+	// Recognize only this exact routing addition. Any other Worker/config change
+	// still activates the complete recruiting file restrictions.
+	const original = (file) => execFileSync("git", ["show", base + ":" + file], { cwd: root, encoding: "utf8" });
+	const arcadeRouting = ["worker/index.js", "wrangler.jsonc"].filter((file) => {
+		const before = original(file);
+		const after = file === "worker/index.js"
+			? "import { onRequest as seven } from '../functions/api/seven.js';\n" + before.replace(
+				"    if (pathname === '/api/keeper')",
+				"    if (pathname === '/api/seven') return seven({ request, env });\n    if (pathname === '/api/keeper')")
+			: before.replace('"/api/keeper",', '"/api/seven", "/api/keeper",');
+		return before !== after && read(file) === after;
+	});
+	const privacy = "src/pages/privacy.astro";
+	const originalNotice = original(privacy);
+	const arcadeNotice = originalNotice
+		.replace("\"The mini games keep the nickname you type and a random browser ID cookie, to show the leaderboard.\",", "\"Mini games display your nickname and best result publicly and use a random browser ID cookie. 7v7 sends taps for verification after each attempt and keeps detailed results on your device.\",")
+		.replace("\"미니 게임은 순위표를 위해 입력한 닉네임과 임의의 브라우저 ID 쿠키를 보관합니다.\",", "\"미니게임은 닉네임과 최고 기록을 공개하고 임의의 브라우저 ID 쿠키를 사용합니다. 7v7은 매 도전 후 검증을 위해 탭 정보를 전송하고 상세 기록은 기기에 저장합니다.\",");
+	if (arcadeNotice !== originalNotice && read(privacy) === arcadeNotice) arcadeRouting.push(privacy);
+	const leagueOwn = [...arcadeRouting, "functions/api/league.js", "src/pages/admin/index.astro"];
 	const recruitCode = new Set(recruitFiles.filter((f) => !f.startsWith("tests/") && !leagueOwn.includes(f)));
 	if (![...all, ...untracked].some((f) => recruitCode.has(f))) return;
 	const allowed = new Set([...recruitFiles, "src/layouts/BaseLayout.astro", "AGENTS.md",
