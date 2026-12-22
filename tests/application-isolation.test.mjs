@@ -229,6 +229,16 @@ const STAFF_BOARD_FILES = [
 	"tests/members-test-env.test.mjs",
 ];
 
+/** Staff page stage 3: the admin screens shown inside /staff/. The recruiting page only gains
+ * BaseLayout's `embeddable` (no site chrome when framed by /staff/); `_headers` lets only this
+ * site frame /admin/*; shell.css holds the rule that hides the chrome. */
+const STAFF_TOOLS_FILES = [
+	"public/_headers",
+	"src/styles/shell.css",
+	"src/pages/admin/index.astro",
+	"src/pages/admin/finance.astro",
+];
+
 /** Application B-1: the server side, run only by the local-only Worker and the tests. */
 const B1_FILES = [
 	"migrations-members/0002_recruitment.sql",
@@ -411,8 +421,20 @@ test("BaseLayout keeps analytics on by default", () => {
 	assert.match(layout, /analytics = true,/);
 	assert.match(layout, /\{analytics && <script async src="https:\/\/www\.googletagmanager\.com\/gtag\/js\?id=G-ZKK1G0QSJ8"><\/script>\}/);
 	assert.equal((layout.match(/analytics=\{false\}/g) ?? []).length, 0);
-	const pages = walk(join(root, "src/pages")).filter((p) => p.endsWith(".astro") && !p.includes("apply-preview") && !p.includes("admin/recruitment") && !p.includes("admin/recovery") && !p.endsWith("/src/pages/my.astro") && !p.endsWith("/src/pages/staff/index.astro"));
+	const pages = walk(join(root, "src/pages")).filter((p) => p.endsWith(".astro") && !p.includes("apply-preview") && !p.includes("admin/recruitment") && !p.includes("admin/recovery") && !p.endsWith("/src/pages/my.astro") && !p.endsWith("/src/pages/staff/index.astro")
+		// The league and finance screens are shown inside the staff page, which has none.
+		&& !p.endsWith("/src/pages/admin/index.astro") && !p.endsWith("/src/pages/admin/finance.astro"));
 	for (const p of pages) assert.doesNotMatch(readFileSync(p, "utf8"), /analytics=\{false\}/, p);
+});
+
+test("staff page stage 3: only this site frames the admin screens; they and the staff page send no analytics", () => {
+	const headers = read("public/_headers");
+	for (const path of ["/admin", "/admin/*"]) assert.match(headers, new RegExp(`^${path.replace("*", "\\*")}\n  Content-Security-Policy: frame-ancestors 'self'\n  X-Frame-Options: SAMEORIGIN$`, "m"), path);
+	for (const path of ["/staff", "/staff/*"]) assert.match(headers, new RegExp(`^${path.replace("*", "\\*")}\n  Content-Security-Policy: frame-ancestors 'none'\n  X-Frame-Options: DENY$`, "m"), path);
+	for (const p of ["src/pages/admin/index.astro", "src/pages/admin/finance.astro", "src/pages/admin/recruitment/[...page].astro"]) { assert.match(read(p), /<BaseLayout [^>]*analytics=\{false\}/, p); assert.match(read(p), /<BaseLayout [^>]* embeddable>/, p); }
+	const built = join(root, "dist");
+	if (!existsSync(built)) return;
+	for (const p of ["admin/index.html", "admin/finance/index.html", "admin/recruitment/index.html", "staff/index.html"]) assert.doesNotMatch(readFileSync(join(built, p), "utf8"), /googletagmanager/, p);
 });
 
 const dist = join(root, "dist");
@@ -514,7 +536,7 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 	const deleted = execFileSync("git", ["diff", "--name-only", "--diff-filter=D", base], { cwd: root, encoding: "utf8" }).trim().split("\n").filter(Boolean);
 	// The approved-files list holds only for a branch that changes the recruiting code itself
 	// (its tests alone don't count): other work, such as fixing an unrelated test, is not bound by it.
-	const recruitFiles = [...LIVE_CONNECT_FILES, ...APP_FILES, ...B1_FILES, ...B2_FILES, ...B2_REMOVED, ...ADMIN1_FILES, ...ADMIN2_FILES, ...ADMIN3_FILES, ...STAFF_OPS_FILES, ...RECOVERY_FILES, ...RECORDS_FILES, ...RESTORE_FILES, ...TEST_ENV_FILES, ...RECEIPT_FILES, ...LOGIN_FILES, ...JOIN_MEMBER_FILES, ...STAFF_BOARD_FILES];
+	const recruitFiles = [...LIVE_CONNECT_FILES, ...APP_FILES, ...B1_FILES, ...B2_FILES, ...B2_REMOVED, ...ADMIN1_FILES, ...ADMIN2_FILES, ...ADMIN3_FILES, ...STAFF_OPS_FILES, ...RECOVERY_FILES, ...RECORDS_FILES, ...RESTORE_FILES, ...TEST_ENV_FILES, ...RECEIPT_FILES, ...LOGIN_FILES, ...JOIN_MEMBER_FILES, ...STAFF_BOARD_FILES, ...STAFF_TOOLS_FILES];
 	// The league's own API and page are on the list for their sign-in, but changing only those is league work.
 	const leagueOwn = ["functions/api/league.js", "src/pages/admin/index.astro"];
 	const recruitCode = new Set(recruitFiles.filter((f) => !f.startsWith("tests/") && !leagueOwn.includes(f)));

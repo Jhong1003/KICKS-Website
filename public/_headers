@@ -1,0 +1,18 @@
+# Response headers for the static pages (Workers Static Assets; the API answers set their own).
+# The admin screens may be shown only inside this site's own staff page (/staff/), never framed
+# by another site; the staff page itself is never framed.
+/admin
+  Content-Security-Policy: frame-ancestors 'self'
+  X-Frame-Options: SAMEORIGIN
+
+/admin/*
+  Content-Security-Policy: frame-ancestors 'self'
+  X-Frame-Options: SAMEORIGIN
+
+/staff
+  Content-Security-Policy: frame-ancestors 'none'
+  X-Frame-Options: DENY
+
+/staff/*
+  Content-Security-Policy: frame-ancestors 'none'
+  X-Frame-Options: DENY

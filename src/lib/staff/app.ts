@@ -41,11 +41,12 @@ export type Api = {
 
 const REPEATS: [Repeat | "", string][] = [["", "반복 안 함"], ["week", "매주"], ["month", "매달"], ["semester", "매 학기"]];
 const repName = (r: Repeat | null) => REPEATS.find(([k]) => k === r)?.[1] ?? "";
-/** The admin screens, under 관리, for whoever may use them (as decided 2026-12-21). */
-export const TOOLS: { href: string; name: string; roles: Role[] }[] = [
-	{ href: "/admin/recruitment/", name: "모집 관리", roles: ["H"] },
-	{ href: "/admin/finance/", name: "회계", roles: ["H", "V", "TR"] },
-	{ href: "/admin/", name: "리그 기록", roles: ["H", "V", "MD", "MM"] },
+/** The admin screens, under 관리, for whoever may use them (as decided 2026-12-21). The first
+ * three open inside this page (`inside`); each still checks the person's rights on its own. */
+export const TOOLS: { href: string; name: string; roles: Role[]; inside?: boolean }[] = [
+	{ href: "/admin/recruitment/", name: "모집 관리", roles: ["H"], inside: true },
+	{ href: "/admin/finance/", name: "회계", roles: ["H", "V", "TR"], inside: true },
+	{ href: "/admin/", name: "리그 기록", roles: ["H", "V", "MD", "MM"], inside: true },
 	{ href: "/benefits/admin/", name: "혜택 사용 기록", roles: ["H"] },
 ];
 
@@ -84,14 +85,16 @@ export type View = {
 	role: Role | null; openTask: number | null; adding: string | null; renaming: number | null;
 	editingNote: number | null; confirm: string | null; handEdit: Role | null; linksEdit: boolean;
 	justDone: Set<number>; handOpen: Set<Role>; pastOpen: boolean;
-	screen: "role" | "meeting" | "all" | "polls" | "settled" | "events" | ""; openEv: number | null; openTpl: number | null; evDraft: { tpl: number; id: string; name: string; on: string } | null;
+	screen: "role" | "meeting" | "all" | "polls" | "settled" | "events" | "tool" | ""; tool: string | null;
+	/** An admin screen is shown only once a board read after it was asked for says the same person may still open it. */
+	toolOk: "yes" | "checking" | "failed"; openEv: number | null; openTpl: number | null; evDraft: { tpl: number; id: string; name: string; on: string } | null;
 	tplEdit: { id: number | null; rev: number; clientId: string; name: string; rows: [Role, string, string, "before" | "after"][] } | null; setQ: string; setAdding: boolean; setDraft: { id: string; body: string; on: string } | null; openPoll: number | null; makingPoll: boolean; picks: Map<number, number[]>; reasonDraft: Map<number, string>; meetOpen: Set<string>;
 	openItem: number | null; addingItem: boolean; itemAsk: boolean; asking: number | null; dateEdit: boolean; prepAdding: Role | null; preOpen: string | null;
 	live: boolean; step: number; ended: number | null; talk: Map<number, { text: string; rev: number }>; pending: { item: number; body: string; id: string; role?: Role | null } | null;
 };
 export const newView = (): View => ({ role: null, openTask: null, adding: null, renaming: null, editingNote: null, confirm: null, handEdit: null, linksEdit: false,
 	justDone: new Set(), handOpen: new Set(), pastOpen: false, screen: "", openPoll: null, makingPoll: false, picks: new Map(), reasonDraft: new Map(), meetOpen: new Set(),
-	openItem: null, addingItem: false, itemAsk: false, asking: null, dateEdit: false, prepAdding: null, preOpen: null, live: false, step: 1, ended: null, talk: new Map(), pending: null, setQ: "", setAdding: false, setDraft: null, openEv: null, openTpl: null, evDraft: null, tplEdit: null });
+	openItem: null, addingItem: false, itemAsk: false, asking: null, dateEdit: false, prepAdding: null, preOpen: null, live: false, step: 1, ended: null, talk: new Map(), pending: null, setQ: "", setAdding: false, setDraft: null, tool: null, toolOk: "checking", openEv: null, openTpl: null, evDraft: null, tplEdit: null });
 /** The 논의 내용 save under way, if any (see saveTalk). */
 let talkSaving: Promise<boolean> | null = null;
 
@@ -112,7 +115,7 @@ export function meetingLabel(date: string | null, time: string | null) {
 	return out;
 }
 
-export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HTMLElement }, b: Board, v: View, api: Api, redraw: () => void) {
+export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HTMLElement; tool: HTMLElement }, b: Board, v: View, api: Api, redraw: () => void) {
 	const isH = b.me.roles.includes("H");
 	const canWork = (role: Role) => isH || b.me.roles.includes(role);
 	const roleName = (r: Role) => b.roles.find((x) => x.code === r)?.name ?? r;
@@ -145,7 +148,7 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 			el("button", { type: "button", "aria-current": String(v.screen === "polls"), onclick: goPolls }, el("span", {}, "투표", pollDot()), el("span", { class: "cnt" }, String(openPolls().length))),
 			isH ? el("button", { type: "button", "aria-current": String(v.screen === "events"), onclick: goEvents }, el("span", {}, "행사")) : null,
 			el("button", { type: "button", "aria-current": String(v.screen === "settled"), onclick: goSettled }, el("span", {}, "확정 사항"))),
-		tools.length ? el("div", { class: "side-tools" }, el("p", { class: "side-label" }, "관리"), ...tools.map((t) => el("a", { href: t.href }, t.name))) : null,
+		tools.length ? el("div", { class: "side-tools" }, el("p", { class: "side-label" }, "관리"), ...tools.map(toolLink)) : null,
 	));
 	root.mnav.replaceChildren(...kids(
 		el("div", { class: "mnav-main" }, ...kids(b.trial ? el("button", { type: "button", class: "chip", "aria-pressed": String(v.screen === "all"), onclick: goAll }, "전체") : null), ...b.roles.map((r) => el("button", { type: "button", class: `chip${b.me.roles.includes(r.code) ? " chip--me" : ""}`, "aria-pressed": String(v.screen === "role" && r.code === role), onclick: go(r.code) },
@@ -154,8 +157,38 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 			el("button", { type: "button", class: "chip", "aria-pressed": String(v.screen === "polls"), onclick: goPolls }, "투표", pollDot(), " ", el("span", { class: "cnt" }, String(openPolls().length))),
 			isH ? el("button", { type: "button", class: "chip", "aria-pressed": String(v.screen === "events"), onclick: goEvents }, "행사") : null,
 			el("button", { type: "button", class: "chip", "aria-pressed": String(v.screen === "settled"), onclick: goSettled }, "확정 사항")),
-		tools.length ? el("div", { class: "mnav-more" }, el("span", { class: "mnav-label" }, "관리"), ...tools.map((t) => el("a", { href: t.href }, t.name))) : null,
+		tools.length ? el("div", { class: "mnav-more" }, el("span", { class: "mnav-label" }, "관리"), ...tools.map(toolLink)) : null,
 	));
+
+	// ---- an admin screen, inside this page ----
+	// Each one's frame is made once and kept (hidden while another screen shows), so nothing
+	// typed in it is lost by a redraw or by looking at something else meanwhile.
+	const allowed = tools.filter((t) => t.inside);
+	// Another person signed in on this browser: nothing the last one had open stays.
+	if (root.tool.dataset.member !== b.me.memberId) { root.tool.querySelectorAll("iframe").forEach((f) => f.remove()); root.tool.dataset.member = b.me.memberId; }
+	for (const f of [...root.tool.querySelectorAll<HTMLIFrameElement>("iframe")]) if (!allowed.some((t) => t.href === f.dataset.href)) f.remove();
+	const shown = v.screen === "tool" ? allowed.find((t) => t.href === v.tool) : undefined;
+	if (v.screen === "tool" && !shown) { v.screen = ""; v.tool = null; } // the right was taken away meanwhile
+	root.main.hidden = !!shown;
+	root.tool.hidden = !shown;
+	document.body.classList.toggle("tool-full", shown?.href === "/admin/");
+	if (shown) {
+		let frame = root.tool.querySelector<HTMLIFrameElement>(`iframe[data-href="${shown.href}"]`);
+		if (!frame && v.toolOk === "yes") {
+			frame = el("iframe", { src: shown.href, title: shown.name, "data-href": shown.href, class: "tool-frame" }) as HTMLIFrameElement;
+			root.tool.append(frame);
+		}
+		// Until the sign-in and the right are checked again, no kept screen shows (a redraw meanwhile included).
+		const ok = v.toolOk === "yes";
+		for (const f of root.tool.querySelectorAll<HTMLIFrameElement>("iframe")) f.hidden = !ok || f !== frame;
+		const wait = root.tool.querySelector<HTMLElement>(".tool-wait")!;
+		wait.hidden = ok;
+		wait.textContent = v.toolOk === "failed" ? "연결이 불안정해서 열지 못했어요. 메뉴에서 다시 눌러 주세요." : "확인하는 중…";
+		root.tool.querySelector(".tool-back b")!.textContent = shown.name;
+		root.mnav.querySelector('[aria-pressed="true"]')?.scrollIntoView({ inline: "center", block: "nearest" });
+		return;
+	}
+	if (!v.screen) v.screen = isH && b.trial ? "all" : "role";
 
 	if (v.screen === "events" && !isH) v.screen = "role";
 	if (v.screen === "meeting" || v.screen === "all" || v.screen === "polls" || v.screen === "settled" || v.screen === "events") {
@@ -181,6 +214,17 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 	function goPolls() { v.screen = "polls"; v.confirm = null; redraw(); scrollTo({ top: 0 }); }
 	function goSettled() { v.screen = "settled"; v.confirm = null; redraw(); scrollTo({ top: 0 }); }
 	function goEvents() { v.screen = "events"; v.confirm = null; redraw(); scrollTo({ top: 0 }); }
+	/** A 관리 entry: the inside ones open here (a new tab still opens the page itself). */
+	function toolLink(t: (typeof TOOLS)[number]) {
+		if (!t.inside) return el("a", { href: t.href }, t.name);
+		const on = v.screen === "tool" && v.tool === t.href;
+		return el("a", { href: t.href, "aria-current": String(on), onclick: (e: Event) => {
+			const m = e as MouseEvent;
+			if (m.metaKey || m.ctrlKey || m.shiftKey || m.button) return;
+			// Shown only after the board is read again: the sign-in and the right are checked first.
+			e.preventDefault(); v.screen = "tool"; v.tool = t.href; v.confirm = null; v.toolOk = "checking"; redraw(); void api.load(); scrollTo({ top: 0 });
+		} }, t.name);
+	}
 
 	// ---- 행사 (the president): events made from templates, and the templates ----
 	function whenLabel(n: number) { return n > 0 ? `${n}일 전` : n < 0 ? `${-n}일 후` : "당일"; }

@@ -21,6 +21,9 @@ interface Props {
 	defaultLang?: "en" | "ko";
 	/** Google Analytics on this page. On everywhere; off only for local previews (apply-preview). */
 	analytics?: boolean;
+	/** An admin screen the staff page (/staff/) shows inside itself: drawn without the site's
+	 * header, footer and season look when it is, and its links leave the frame. */
+	embeddable?: boolean;
 }
 
 const {
@@ -31,6 +34,7 @@ const {
 	ogImage: ogImagePath = homeOgImage(),
 	defaultLang,
 	analytics = true,
+	embeddable = false,
 } = Astro.props;
 
 // Astro.site (set in astro.config.mjs) makes these absolute regardless of
@@ -96,8 +100,25 @@ const canonicalUrl = new URL(canonicalPath, Astro.site).toString();
 			from the visitor's own date before first paint. ?theme=<id> previews
 			a theme for this tab, ?theme=none turns it off.
 		-->
+		{embeddable && <script is:inline>
+			// Shown inside the staff page (same site, /staff/): no site chrome, and any link that
+			// isn't another admin screen opens in the whole window (a sign-in returns to /staff/).
+			(function () {
+				try {
+					if (window.top === window || window.top.location.origin !== location.origin || window.top.location.pathname.indexOf("/staff/") !== 0) return;
+				} catch (e) { return; }
+				document.documentElement.dataset.embed = "staff";
+				document.addEventListener("click", function (e) {
+					var a = e.target instanceof Element ? e.target.closest("a[href]") : null;
+					if (!a || (a.target && a.target !== "_self")) return; // a link that opens elsewhere (a receipt in a new tab) stays so
+					if (a.origin === location.origin && a.pathname === "/auth/login") { a.href = "/auth/login?next=" + encodeURIComponent("/staff/"); a.target = "_top"; return; }
+					if (a.origin !== location.origin || a.pathname.indexOf("/admin/") !== 0) a.target = "_top";
+				}, true);
+			})();
+		</script>}
 		<script is:inline define:vars={{ seasonThemes: SEASON_THEMES }}>
 			(function () {
+				if (document.documentElement.dataset.embed) return; // inside the staff page: plain
 				var KEY = "kicks-theme-preview";
 				var forced = null;
 				try {

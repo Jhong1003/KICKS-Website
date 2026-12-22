@@ -14,7 +14,7 @@ const players = (profiles as any[])
 	.sort((a, b) => a.name.localeCompare(b.name, "ko"));
 ---
 
-<BaseLayout title="회계 | KICKS" description="KICKS 운영진 회계" noindex defaultLang="ko">
+<BaseLayout title="회계 | KICKS" description="KICKS 운영진 회계" noindex defaultLang="ko" analytics={false} embeddable>
 	<main class="fin" data-players={JSON.stringify(players)}>
 		<div class="fin-top">
 			<h1>회계</h1>
