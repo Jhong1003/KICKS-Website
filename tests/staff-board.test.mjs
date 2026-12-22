@@ -432,11 +432,18 @@ test("meeting decisions: the president writes them; one with a role is that role
 	const board = (await cl.get()).body;
 	assert.deepEqual(board.decisions.map((x) => [x.topic, x.role, !!x.task]), [["개강 회식", "PR", true], ["포스터 인쇄비", null, false], ["CRCE 연락", "V", true]]);
 	assert.equal(board.tasks.find((x) => x.id === a.body.task).decision, a.body.id);
-	// Removing a decision keeps the work it made.
+	// Removing a decision keeps the work it made once someone has touched it (a note here) ...
+	assert.equal((await cl.post("note/add", { clientId: hex(), task: a.body.task, body: "예약 문의함" })).status, 200);
 	assert.equal((await h.post("decision/delete", { decision: a.body.id, rev: 1 })).status, 409);
-	assert.equal((await h.post("decision/delete", { decision: a.body.id, rev: 0 })).status, 200);
+	const del = await h.post("decision/delete", { decision: a.body.id, rev: 0 });
+	assert.deepEqual([del.status, del.body.taskKept], [200, true]);
 	assert.equal(task(t, a.body.task).deleted_at, null);
 	assert.equal((await cl.get()).body.decisions.length, 2);
+	// ... and takes it along while untouched (a role picked by mistake).
+	const del2 = await h.post("decision/delete", { decision: dated.body.id, rev: 0 });
+	assert.deepEqual([del2.status, del2.body.taskKept], [200, false]);
+	assert.ok(task(t, dated.body.task).deleted_at);
+	assert.deepEqual(t.db.raw.prepare("SELECT kind FROM staff_task_log WHERE task_id = ? ORDER BY log_id").all(dated.body.task).map((r) => r.kind), ["add", "delete"]);
 });
 
 test("meeting decisions: the president's role taken back on the way writes no decision and no task", async () => {
@@ -617,4 +624,126 @@ test("polls: the database's clock past the closing time refuses a late vote as c
 	assert.deepEqual((await pr.post("poll/close", { poll: p.body.id, rev: 0 })).body.code, "closed");
 	assert.equal(t.db.raw.prepare("SELECT picks FROM staff_poll_votes WHERE poll_id = ?").get(p.body.id).picks, "[0]");
 	assert.equal((await pr.post("poll/add", { clientId: hex(), kind: "choice", title: "y", options: ["가", "나"], closes: "2027-01-12 12:01", toAgenda: false })).status, 400);
+});
+
+// ---- meetings (migrations-members/0016_staff_meetings.sql) ----
+const agendaRow = (t, id) => t.db.raw.prepare("SELECT * FROM staff_agenda WHERE item_id = ?").get(id);
+
+test("meetings: anyone puts items on the agenda and answers questions; the president plans, runs and ends it", async () => {
+	const t = await setup();
+	const h = client(t, "h"), pr = client(t, "pr"), tr = client(t, "tr"), x = client(t, "x");
+	// The next meeting's day and time: the president only, not in the past, a time needs a day.
+	assert.equal((await pr.post("meeting/next", { meeting: null, rev: 0, date: "2027-01-14", time: "20:00" })).status, 403);
+	assert.equal((await h.post("meeting/next", { meeting: null, rev: 0, date: "2027-01-11", time: null })).status, 400);
+	assert.equal((await h.post("meeting/next", { meeting: null, rev: 0, date: null, time: "20:00" })).status, 400);
+	assert.equal((await h.post("meeting/next", { meeting: null, rev: 0, date: "2027-01-14", time: "20:00" })).status, 200);
+	let b = (await pr.get()).body;
+	assert.deepEqual([b.meeting.date, b.meeting.time, b.meeting.started], ["2027-01-14", "20:00", false]);
+	assert.equal((await h.post("meeting/next", { meeting: null, rev: 0, date: "2027-01-15", time: null })).status, 409); // one is planned already
+	assert.equal((await h.post("meeting/next", { meeting: b.meeting.id, rev: 0, date: "2027-01-15", time: "19:30" })).status, 200);
+	assert.equal((await h.post("meeting/next", { meeting: b.meeting.id, rev: 0, date: "2027-01-16", time: null })).status, 409); // stale
+	// Items: anyone on the staff, not an ordinary member; resends add nothing.
+	const add = { clientId: hex(), title: "개강 회식", ask: false };
+	const i1 = await pr.post("agenda/add", add);
+	assert.equal(i1.status, 200);
+	assert.equal((await pr.post("agenda/add", add)).body.id, i1.body.id);
+	assert.equal((await pr.post("agenda/add", { ...add, title: "다른 것" })).status, 409);
+	assert.equal((await x.post("agenda/add", { clientId: hex(), title: "x", ask: false })).status, 403);
+	assert.equal((await pr.post("agenda/add", { clientId: hex(), title: "가".repeat(41), ask: false })).status, 400);
+	const i2 = await tr.post("agenda/add", { clientId: hex(), title: "펀드레이징으로 해 볼 만한 것", ask: true });
+	assert.equal(agendaRow(t, i2.body.id).ask, "펀드레이징으로 해 볼 만한 것");
+	// A question: whoever put it there or the president, once; not by someone else.
+	assert.equal((await tr.post("agenda/ask", { item: i1.body.id, ask: "가고 싶은 곳" })).status, 403);
+	assert.equal((await pr.post("agenda/ask", { item: i1.body.id, ask: "가고 싶은 곳 하나씩" })).status, 200);
+	assert.equal((await h.post("agenda/ask", { item: i1.body.id, ask: "또 다른 질문" })).status, 409);
+	// Answers: everyone on the staff, one each; "" takes it back.
+	assert.equal((await tr.post("agenda/answer", { item: i1.body.id, body: "고기집" })).status, 200);
+	assert.equal((await tr.post("agenda/answer", { item: i1.body.id, body: "치킨집" })).status, 200);
+	assert.equal((await h.post("agenda/answer", { item: i1.body.id, body: "한식당" })).status, 200);
+	assert.equal((await h.post("agenda/answer", { item: i1.body.id, body: "" })).status, 200);
+	assert.equal((await x.post("agenda/answer", { item: i1.body.id, body: "나도" })).status, 403);
+	const i3 = await tr.post("agenda/add", { clientId: hex(), title: "질문 없는 것", ask: false });
+	assert.equal((await pr.post("agenda/answer", { item: i3.body.id, body: "답" })).status, 400);
+	// Taking an item off: whoever put it there or the president.
+	assert.equal((await pr.post("agenda/remove", { item: i3.body.id, rev: 0 })).status, 403);
+	assert.equal((await tr.post("agenda/remove", { item: i3.body.id, rev: 0 })).status, 200);
+	assert.equal((await tr.post("agenda/answer", { item: i3.body.id, body: "답" })).status, 404);
+	// A poll put on the agenda gets its own item; one without doesn't.
+	const p1 = await pr.post("poll/add", { clientId: hex(), kind: "choice", title: "회식 장소", options: ["고기집", "치킨집"], closes: null, toAgenda: true });
+	await pr.post("poll/add", { clientId: hex(), kind: "choice", title: "안 올림", options: ["가", "나"], closes: null, toAgenda: false });
+	b = (await tr.get()).body;
+	assert.deepEqual(b.agenda.map((a) => [a.title, a.poll === p1.body.id, a.ask, a.answers.map((y) => y.body)]),
+		[["개강 회식", false, "가고 싶은 곳 하나씩", ["치킨집"]], ["펀드레이징으로 해 볼 만한 것", false, "펀드레이징으로 해 볼 만한 것", []], ["회식 장소", true, null, []]]);
+	assert.equal((await pr.post("agenda/ask", { item: b.agenda[2].id, ask: "?" })).status, 400); // a poll asks already
+	// 회의 전 할 일: the president gives one; the role (or the president) marks it done.
+	assert.equal((await pr.post("prep/add", { clientId: hex(), role: "TR", body: "x" })).status, 403);
+	const prep = await h.post("prep/add", { clientId: hex(), role: "TR", body: "1월 지출 정리해 오기" });
+	assert.equal((await pr.post("prep/done", { prep: prep.body.id, done: true })).status, 403);
+	assert.equal((await tr.post("prep/done", { prep: prep.body.id, done: true })).status, 200);
+	assert.equal((await tr.post("prep/done", { prep: prep.body.id, done: true })).status, 200); // already so
+	assert.equal((await pr.get()).body.prep[0].doneBy, mid("tr"));
+	// The 논의 내용 and decisions wait for the meeting to start.
+	assert.equal((await h.post("decision/add", { clientId: hex(), meetingOn: "2027-01-12", item: i1.body.id, body: "고기집", role: "CL" })).status, 409);
+	b = (await h.get()).body;
+	assert.equal((await pr.post("meeting/start", { meeting: b.meeting.id, rev: b.meeting.rev })).status, 403);
+	assert.equal((await h.post("meeting/end", { meeting: b.meeting.id, rev: b.meeting.rev })).status, 409); // not started
+	assert.equal((await h.post("meeting/start", { meeting: b.meeting.id, rev: b.meeting.rev })).status, 200);
+	b = (await h.get()).body;
+	assert.deepEqual([b.meeting.started, b.meeting.heldOn], [true, "2027-01-12"]);
+	assert.equal((await h.post("meeting/next", { meeting: b.meeting.id, rev: b.meeting.rev, date: "2027-01-20", time: null })).status, 409); // started
+	assert.equal((await pr.post("agenda/talk", { item: i1.body.id, rev: 2, talk: "x" })).status, 403);
+	const item1 = b.agenda.find((a) => a.id === i1.body.id);
+	assert.equal((await h.post("agenda/talk", { item: i1.body.id, rev: item1.rev, talk: "인원부터\n알아야 해요" })).status, 200);
+	assert.equal((await h.post("agenda/talk", { item: i1.body.id, rev: item1.rev, talk: "덮어쓰기" })).status, 409);
+	const dec = await h.post("decision/add", { clientId: hex(), meetingOn: "2027-01-12", item: i1.body.id, body: "고기집, 1/31 저녁", role: "CL" });
+	assert.equal(dec.status, 200);
+	const drow = t.db.raw.prepare("SELECT topic, item_id FROM staff_decisions WHERE decision_id = ?").get(dec.body.id);
+	assert.deepEqual([drow.topic, drow.item_id], ["개강 회식", i1.body.id]);
+	// An item with a decision on it stays: removing it would leave the decision with nowhere to show.
+	const irev = t.db.raw.prepare("SELECT rev FROM staff_agenda WHERE item_id = ?").get(i1.body.id).rev;
+	const kept = await h.post("agenda/remove", { item: i1.body.id, rev: irev });
+	assert.deepEqual([kept.status, kept.body.code], [409, "decided"]);
+	assert.equal((await h.post("decision/add", { clientId: hex(), meetingOn: "2027-01-13", item: i1.body.id, body: "x", role: null })).status, 409); // not the day it's held
+	// Ending it: the agenda and the 회의 전 할 일 become its record and take no more writes.
+	assert.equal((await h.post("meeting/end", { meeting: b.meeting.id, rev: b.meeting.rev })).status, 200);
+	b = (await tr.get()).body;
+	assert.equal(b.meeting, null);
+	assert.deepEqual(b.meetings.map((m) => m.heldOn), ["2027-01-12"]);
+	const ended = b.meetings[0].id;
+	assert.deepEqual(b.agenda.map((a) => a.meeting), [ended, ended, ended]);
+	assert.equal(b.agenda[0].talk, "인원부터\n알아야 해요");
+	assert.equal(b.prep[0].meeting, ended);
+	assert.equal((await tr.post("agenda/answer", { item: i1.body.id, body: "늦은 답" })).status, 409);
+	assert.equal((await h.post("agenda/talk", { item: i1.body.id, rev: 3, talk: "나중에" })).status, 409);
+	assert.equal((await tr.post("prep/done", { prep: prep.body.id, done: false })).status, 409);
+	assert.equal((await h.post("decision/add", { clientId: hex(), meetingOn: "2027-01-12", item: i1.body.id, body: "x", role: null })).status, 409);
+	// New items go to the next meeting; starting without a planned one makes one held today.
+	const i4 = await pr.post("agenda/add", { clientId: hex(), title: "다음 것", ask: false });
+	assert.equal(agendaRow(t, i4.body.id).meeting_id, null);
+	assert.equal((await h.post("meeting/start", { meeting: null, rev: 0 })).status, 200);
+	assert.equal((await h.get()).body.meeting.heldOn, "2027-01-12");
+});
+
+test("meetings: a write whose writer loses the role on the way, or meets the meeting's end, changes nothing", async () => {
+	const t = await setup();
+	const h = client(t, "h"), pr = client(t, "pr");
+	const i = await pr.post("agenda/add", { clientId: hex(), title: "안건", ask: true });
+	const revoke = (k, role) => async () => { await t.db.run(revokeRole({ memberId: mid(k), season: S, role, by: "setup", at: AT, writeId: wid() })); };
+	t.db.before = revoke("pr", "PR");
+	assert.equal((await pr.post("agenda/answer", { item: i.body.id, body: "답" })).status, 403);
+	assert.equal(t.db.raw.prepare("SELECT count(*) n FROM staff_agenda_answers").get().n, 0);
+	// The meeting ends between the look and the write: the answer goes nowhere.
+	const v = client(t, "v");
+	await h.post("meeting/start", { meeting: null, rev: 0 });
+	const m = (await h.get()).body.meeting;
+	t.db.before = async () => { await h.post("meeting/end", { meeting: m.id, rev: m.rev }); };
+	const late = await v.post("agenda/answer", { item: i.body.id, body: "늦게" });
+	assert.deepEqual([late.status, late.body.code], [409, "closed"]);
+	// The president's role taken back on the way: the meeting doesn't end.
+	await h.post("meeting/start", { meeting: null, rev: 0 });
+	const m2 = (await h.get()).body.meeting;
+	// (raw: the members rules never let a semester lose its last president)
+	t.db.before = async () => { t.db.raw.exec(`UPDATE role_grants SET revoked_at = '${AT}', revoked_by = 'setup' WHERE member_id = '${mid("h")}' AND role = 'H'`); };
+	assert.equal((await h.post("meeting/end", { meeting: m2.id, rev: m2.rev })).status, 403);
+	assert.equal(t.db.raw.prepare("SELECT ended_at FROM staff_meetings WHERE meeting_id = ?").get(m2.id).ended_at, null);
 });

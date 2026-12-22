@@ -12,12 +12,23 @@
 //   POST /api/staff/note/add       { clientId, task, body }
 //   POST /api/staff/note/edit      { note, rev, body }
 //   POST /api/staff/note/delete    { note, rev }
-//   POST /api/staff/decision/add   { clientId, meetingOn, topic, body, role|null, due? }  (president)
+//   POST /api/staff/decision/add   { clientId, meetingOn, topic|item, body, role|null, due? }  (president)
 //   POST /api/staff/decision/delete { decision, rev }  (president)
 //   POST /api/staff/poll/add       { clientId, kind: choice|time, title, options, closes|null, toAgenda }
 //   POST /api/staff/poll/vote      { poll, picks }   ([] takes the vote back)
 //   POST /api/staff/poll/reason    { poll, reason }  ("" removes it)
 //   POST /api/staff/poll/close     { poll, rev }     (its maker or the president)
+//   POST /api/staff/meeting/next   { meeting|null, rev, date|null, time|null }  (president)
+//   POST /api/staff/meeting/start  { meeting|null, rev }  (president)
+//   POST /api/staff/meeting/end    { meeting, rev }       (president)
+//   POST /api/staff/agenda/add     { clientId, title, ask }
+//   POST /api/staff/agenda/ask     { item, ask }          (who put it there, or the president)
+//   POST /api/staff/agenda/answer  { item, body }         ("" takes it back)
+//   POST /api/staff/agenda/remove  { item, rev }          (who put it there, or the president)
+//   POST /api/staff/agenda/talk    { item, rev, talk }    (president)
+//   POST /api/staff/prep/add       { clientId, role, body }  (president)
+//   POST /api/staff/prep/done      { prep, done }
+//   POST /api/staff/prep/remove    { prep, rev }          (president)
 //   POST /api/staff/area/add       { role, name }
 //   POST /api/staff/area/rename    { area, from, name }                president
 //   POST /api/staff/handover       { role, rev, what, links, contacts }
@@ -30,7 +41,8 @@
 import { loginEnabled, signedInMember } from "../../src/lib/members/login.js";
 import { LOGIN_HOSTS } from "./auth.js";
 import { readLimited } from "./recruit.js";
-import { loadStaff, readBoard, addTask, checkTask, editTask, setRepeat, deleteTask, addNote, editNote, addArea, renameArea, saveHandover, saveClubLinks, addDecision, deleteDecision, addPoll, votePoll, pollReason, closePoll } from "../../src/lib/staff/board.js";
+import { loadStaff, readBoard, addTask, checkTask, editTask, setRepeat, deleteTask, addNote, editNote, addArea, renameArea, saveHandover, saveClubLinks, addDecision, deleteDecision, addPoll, votePoll, pollReason, closePoll,
+	setMeeting, startMeeting, endMeeting, addAgenda, askAgenda, answerAgenda, removeAgenda, talkAgenda, addPrep, donePrep, removePrep } from "../../src/lib/staff/board.js";
 
 const HEADERS = {
 	"Cache-Control": "private, no-store",
@@ -52,8 +64,11 @@ const WRITES = {
 	"area/add": addArea, "area/rename": renameArea, "handover": saveHandover, "links": saveClubLinks,
 	"decision/add": addDecision, "decision/delete": deleteDecision,
 	"poll/add": addPoll, "poll/vote": votePoll, "poll/reason": pollReason, "poll/close": closePoll,
+	"meeting/next": setMeeting, "meeting/start": startMeeting, "meeting/end": endMeeting,
+	"agenda/add": addAgenda, "agenda/ask": askAgenda, "agenda/answer": answerAgenda, "agenda/remove": removeAgenda, "agenda/talk": talkAgenda,
+	"prep/add": addPrep, "prep/done": donePrep, "prep/remove": removePrep,
 };
-const STATUS = { closed: 409, not_voted: 409, forbidden: 403, not_found: 404, changed: 409, conflict: 409, taken: 409, bad_request: 400, unavailable: 503 };
+const STATUS = { closed: 409, decided: 409, not_voted: 409, forbidden: 403, not_found: 404, changed: 409, conflict: 409, taken: 409, bad_request: 400, unavailable: 503 };
 
 /** deps: { hosts?, allowHttp?, now? } — stand-ins for tests and the local Worker. */
 export async function handleStaff(request, env, deps = {}) {

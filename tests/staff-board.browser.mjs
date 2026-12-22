@@ -138,12 +138,13 @@ try {
 		const weekly = page.locator(".task", { has: page.locator(".task-title", { hasText: "이번 주 경기 공지 올리기" }) });
 		await weekly.locator(".check").click();
 		await toastSays(page, "다음 회차");
+		await page.locator(".task-title", { hasText: "이번 주 경기 공지 올리기" }).nth(1).waitFor(); // the list is read again after the toast
 		assert.equal(await page.locator(".task-title", { hasText: "이번 주 경기 공지 올리기" }).count(), 2); // done one (kept this week) + next round
 		await page.locator(".task--open .task-body, .task:not(.task--done) .task-body", { hasText: "조끼·공 개수 확인" }).first().click();
 		assert.equal(await page.locator(".task-edit").count(), 0);
 		assert.equal(await page.locator(".del-task").count(), 0);
-		await page.locator(".memo-add input").fill("장비 상자에 붙여 두기");
-		await page.locator(".memo-add button").click();
+		await page.locator(".panel .memo-add input").fill("장비 상자에 붙여 두기");
+		await page.locator(".panel .memo-add button").click();
 		await page.locator(".hist li", { hasText: "장비 상자에 붙여 두기" }).waitFor();
 		// Handover note: write it.
 		await page.locator("details.handover > summary").click();
@@ -197,50 +198,110 @@ try {
 		ok("president: delete in two taps, rename an area");
 	}
 
-	// 회의: the president writes a decision for PR (a task appears there) and one record only;
-	// the summary copies in the agreed shape. Others read it, with no form.
+	// 회의: PR puts an item on the agenda with a question; the president plans the meeting and
+	// gives TR a 회의 전 할 일; TR answers and marks it done from the TR tab; the president runs
+	// the meeting (논의 내용, a decision that becomes Club's task), ends it, copies the summary;
+	// the record shows under 지난 회의, read only for others.
 	{
+		const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
+		const pr = await signedIn("pr@example.test");
+		await pr.locator("#st-main h1", { hasText: "PR 매니저" }).waitFor();
+		await pr.locator(".item-add input").fill("개강 회식");
+		await pr.locator(".item-add .chip", { hasText: "의견 모으기" }).click();
+		await pr.locator(".item-add .memo-add button").click();
+		await toastSays(pr, "다음 회의에 올렸어요");
+		await pr.locator(".my-item", { hasText: "개강 회식" }).waitFor();
+		await pr.context().close();
+
 		const page = await signedIn("h@example.test");
 		await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE });
 		await page.locator("#st-side button", { hasText: "회의" }).click();
-		await page.locator("#st-main h1", { hasText: "회의" }).waitFor();
-		const form = page.locator(".dec-form");
-		await form.locator('input[aria-label="회의 날짜"]').fill("2027-01-14");
-		await form.locator('input[aria-label="안건"]').fill("개강 회식");
-		await form.locator('input[aria-label="정한 것"]').fill("고기집, 1/31 저녁 7시");
-		await form.locator(".role-pick .chip", { hasText: "Club 매니저" }).click();
-		// Due today, so 전체 lists it under this week below.
-		await form.locator('input[aria-label^="마감일"]').fill(new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date()));
-		await form.locator(".btn", { hasText: "남기기" }).click();
-		await toastSays(page, "Club 매니저 할 일로");
-		await page.locator(".decs li", { hasText: "고기집, 1/31 저녁 7시" }).waitFor();
-		const form2 = page.locator(".dec-form");
-		await form2.locator('input[aria-label="회의 날짜"]').fill("2027-01-14");
-		await form2.locator('input[aria-label="안건"]').fill("포스터 인쇄비");
-		await form2.locator('input[aria-label="정한 것"]').fill("$30까지 동아리 돈");
-		await form2.locator(".role-pick .chip", { hasText: "기록만" }).click();
-		await form2.locator(".btn", { hasText: "남기기" }).click();
-		await toastSays(page, "기록했어요");
-		await page.locator(".decs li", { hasText: "$30까지" }).waitFor();
-		await page.locator(".copy-sum").first().click();
-		await toastSays(page, "요약을 복사했어요");
-		const copied = await page.evaluate(() => navigator.clipboard.readText());
-		assert.equal(copied, "[KICKS 운영진 회의] 1/14 (목)\n\n• 개강 회식: 고기집, 1/31 저녁 7시 (Club 매니저)\n• 포스터 인쇄비: $30까지 동아리 돈");
-		await shot(page, "3-desk-meeting");
-		// From the decision to the task it made.
-		await page.locator(".decs .m-link", { hasText: "Club 매니저 할 일" }).click();
-		await page.locator("#st-main h1", { hasText: "Club 매니저" }).waitFor();
-		await page.locator(".task--open .task-title", { hasText: "고기집" }).locator(".rep-mark", { hasText: "회의" }).waitFor();
+		await page.locator("#st-main h1", { hasText: "다음 회의" }).waitFor();
+		await page.locator(".date-edit").click();
+		await page.locator('.date-form input[type="date"]').fill(today);
+		await page.locator('.date-form input[type="time"]').fill("20:00");
+		await page.locator(".date-form button", { hasText: "저장" }).click();
+		await toastSays(page, "회의 날짜를 정했어요");
+		await page.locator(".meet-head .sub", { hasText: "오후 8시" }).waitFor();
+		await page.locator("#st-side button", { hasText: "재무장" }).click();
+		await page.locator(".pre-add").click();
+		await page.locator(".pre input").fill("1월 지출 한 장으로 정리해 오기");
+		await page.locator(".pre .memo-add button", { hasText: "주기" }).click();
+		await toastSays(page, "회의 전 할 일을 줬어요");
+		await page.locator(".pre-t", { hasText: "1월 지출" }).waitFor();
 		await page.context().close();
+
+		const tr = await signedIn("tr@example.test", PHONE);
+		await tr.locator("#st-main h1", { hasText: "재무장" }).waitFor();
+		assert.equal(await tr.locator(".pre-list > li").count(), 2);
+		await tr.locator(".pre-line", { hasText: "개강 회식" }).locator(".pre-act").click();
+		await tr.locator(".pre .memo-add input").fill("고기집이요");
+		await tr.locator(".pre .memo-add button").click();
+		await toastSays(tr, "의견을 남겼어요");
+		await tr.locator(".pre-line", { hasText: "1월 지출" }).locator(".pre-act", { hasText: "했어요" }).click();
+		await toastSays(tr, "했어요");
+		await tr.locator(".pre").waitFor({ state: "detached" });
+		assert.ok(await fits(tr));
+		await shot(tr, "3-phone-role-pre");
+		await tr.context().close();
+
+		const h = await signedIn("h@example.test");
+		await h.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE });
+		await h.locator("#st-main h1", { hasText: "전체" }).waitFor();
+		await h.locator(".next-box .next-n").waitFor();
+		await h.locator(".next-box").click();
+		await h.locator(".m-row", { hasText: "개강 회식" }).click();
+		await h.locator(".m-answers li", { hasText: "고기집이요" }).waitFor();
+		await shot(h, "3-desk-meeting");
+		await h.locator(".meet-head .btn", { hasText: "회의 시작" }).click();
+		await toastSays(h, "회의를 시작했어요");
+		await h.locator(".live-title", { hasText: "개강 회식" }).waitFor();
+		await h.locator(".talk").fill("인원부터 알아야 해요");
+		await h.locator('input[aria-label="결정한 것"]').fill("고기집, 1/31 저녁 7시");
+		await h.locator(".memo-add button", { hasText: "추가" }).click();
+		await h.locator(".decision .chip", { hasText: "Club 매니저" }).click();
+		await toastSays(h, "Club 매니저 할 일로");
+		await h.locator(".decs li", { hasText: "고기집, 1/31 저녁 7시" }).waitFor();
+		await shot(h, "3-desk-live");
+		await h.locator(".live-nav .btn", { hasText: "회의 끝내기" }).click();
+		await h.locator(".live-nav .btn", { hasText: "한 번 더 누르면 끝나요" }).click();
+		await toastSays(h, "지난 회의에 남겼어요");
+		await h.locator("#st-main h1", { hasText: "회의 끝" }).waitFor();
+		const d = new Date(`${today}T12:00:00Z`);
+		const expected = `[KICKS 운영진 회의] ${d.getUTCMonth() + 1}/${d.getUTCDate()} (${"일월화수목금토"[d.getUTCDay()]})\n\n• 개강 회식: 고기집, 1/31 저녁 7시 (Club 매니저)`;
+		assert.equal(await h.locator(".summary").innerText(), expected);
+		await h.locator(".btn", { hasText: "요약 복사" }).click();
+		await toastSays(h, "요약을 복사했어요");
+		assert.equal(await h.evaluate(() => navigator.clipboard.readText()), expected);
+		await h.locator(".btn", { hasText: "닫기" }).click();
+		await h.locator("#st-main h1", { hasText: "다음 회의" }).waitFor();
+		await h.locator(".meet-head .sub", { hasText: "날짜 미정" }).waitFor();
+		await h.locator(".past-done > summary").click();
+		await h.locator(".meet > summary").first().click();
+		await h.locator(".pm-talk", { hasText: "인원부터" }).waitFor();
+		// From the decision to the task it made; due today so 전체 lists it below.
+		await h.locator(".decs .m-link", { hasText: "Club 매니저 할 일" }).click();
+		await h.locator("#st-main h1", { hasText: "Club 매니저" }).waitFor();
+		await h.locator(".task--open .task-title", { hasText: "고기집" }).locator(".rep-mark", { hasText: "회의" }).waitFor();
+		await h.evaluate(async (due) => {
+			const b = await (await fetch("/api/staff/board")).json();
+			const t = b.tasks.find((x) => x.title.startsWith("고기집"));
+			await fetch("/api/staff/task/edit", { method: "POST", headers: { "Content-Type": "application/json", "X-Kicks-Staff": "1" }, body: JSON.stringify({ task: t.id, rev: t.rev, title: t.title, due }) });
+		}, today);
+		await h.context().close();
+
 		const other = await signedIn("tr@example.test", PHONE);
 		await other.locator("#st-mnav .chip", { hasText: "회의" }).click();
+		await other.locator("#st-main h1", { hasText: "다음 회의" }).waitFor();
+		assert.equal(await other.locator(".meet-head .btn").count(), 0);
+		await other.locator(".past-done > summary").click();
+		await other.locator(".meet > summary").first().click();
 		await other.locator(".decs li", { hasText: "고기집" }).waitFor();
-		assert.equal(await other.locator(".dec-form").count(), 0);
 		assert.equal(await other.locator(".decs .memo-act").count(), 0);
 		assert.ok(await fits(other));
 		await shot(other, "4-phone-meeting");
 		await other.context().close();
-		ok("meeting: decisions become tasks, summary copies, others read only");
+		ok("meeting: agenda, questions, 회의 전 할 일, the meeting, its record and summary");
 	}
 
 	// 전체: late work across roles, this week's, the numbers; a row opens its task. Nobody else has it.
@@ -330,13 +391,20 @@ try {
 		await md.locator(".poll-row", { hasText: "인펄슨" }).click();
 		assert.equal(await md.locator(".poll-foot .memo-act").count(), 0); // not theirs to close
 		await md.context().close();
-		ok("polls: make, vote with a reason, see who picked what, close");
+		// The poll put on the agenda shows on the next meeting's agenda with its result.
+		const h = await signedIn("h@example.test");
+		await h.locator("#st-side button", { hasText: "회의" }).click();
+		await h.locator(".m-row", { hasText: "개강 회식 어디로" }).locator(".m-side--done", { hasText: "결정됨: 고기집" }).waitFor();
+		assert.equal(await h.locator(".m-row", { hasText: "인펄슨" }).count(), 0);
+		await h.context().close();
+		ok("polls: make, vote with a reason, see who picked what, close; on the agenda");
 	}
 
 	assert.deepEqual(errors, [], "no page errors");
 	assert.deepEqual(outside, [], "nothing outside 127.0.0.1");
 	ok("no errors, nothing outside");
 } finally {
+	if (errors.length) console.error("page errors:", errors);
 	await browser?.close();
 	dev.kill("SIGINT");
 	await new Promise((r) => dev.once("exit", r));
