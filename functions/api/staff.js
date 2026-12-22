@@ -12,6 +12,8 @@
 //   POST /api/staff/note/add       { clientId, task, body }
 //   POST /api/staff/note/edit      { note, rev, body }
 //   POST /api/staff/note/delete    { note, rev }
+//   POST /api/staff/decision/add   { clientId, meetingOn, topic, body, role|null, due? }  (president)
+//   POST /api/staff/decision/delete { decision, rev }  (president)
 //   POST /api/staff/area/add       { role, name }
 //   POST /api/staff/area/rename    { area, from, name }                president
 //   POST /api/staff/handover       { role, rev, what, links, contacts }
@@ -24,7 +26,7 @@
 import { loginEnabled, signedInMember } from "../../src/lib/members/login.js";
 import { LOGIN_HOSTS } from "./auth.js";
 import { readLimited } from "./recruit.js";
-import { loadStaff, readBoard, addTask, checkTask, editTask, setRepeat, deleteTask, addNote, editNote, addArea, renameArea, saveHandover, saveClubLinks } from "../../src/lib/staff/board.js";
+import { loadStaff, readBoard, addTask, checkTask, editTask, setRepeat, deleteTask, addNote, editNote, addArea, renameArea, saveHandover, saveClubLinks, addDecision, deleteDecision } from "../../src/lib/staff/board.js";
 
 const HEADERS = {
 	"Cache-Control": "private, no-store",
@@ -44,6 +46,7 @@ const WRITES = {
 	"task/add": addTask, "task/check": checkTask, "task/edit": editTask, "task/repeat": setRepeat, "task/delete": deleteTask,
 	"note/add": addNote, "note/edit": editNote, "note/delete": (db, me, b, now) => editNote(db, me, b, now, true),
 	"area/add": addArea, "area/rename": renameArea, "handover": saveHandover, "links": saveClubLinks,
+	"decision/add": addDecision, "decision/delete": deleteDecision,
 };
 const STATUS = { forbidden: 403, not_found: 404, changed: 409, conflict: 409, taken: 409, bad_request: 400, unavailable: 503 };
 

@@ -211,6 +211,7 @@ const JOIN_MEMBER_FILES = [
 /** The staff page (/staff/): each role's work list, over the members database. */
 const STAFF_BOARD_FILES = [
 	"migrations-members/0013_staff_board.sql",
+	"migrations-members/0014_staff_decisions.sql",
 	"src/lib/staff/board.js",
 	"src/lib/staff/app.ts",
 	"functions/api/staff.js",

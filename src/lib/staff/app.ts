@@ -5,8 +5,9 @@
 
 type Role = "H" | "V" | "MD" | "TR" | "TD" | "PR" | "CL" | "MM";
 type Task = { id: number; role: Role; area: number | null; title: string; due: string; repeat: Repeat | null; status: "open" | "done";
-	doneAt: string | null; doneBy: string | null; createdAt: string; createdBy: string; next: number | null; rev: number };
+	doneAt: string | null; doneBy: string | null; createdAt: string; createdBy: string; next: number | null; rev: number; decision: number | null };
 type Repeat = "week" | "month" | "semester";
+type Decision = { id: number; meetingOn: string; topic: string; body: string; role: Role | null; task: number | null; rev: number };
 type Note = { id: number; task: number; body: string; by: string; at: string; edited: boolean; rev: number };
 type Hand = { what: string; links: string[][]; contacts: string[][]; rev: number };
 export type Board = {
@@ -18,6 +19,7 @@ export type Board = {
 	tasks: Task[]; notes: Note[];
 	handover: Partial<Record<Role, Hand>>;
 	clubLinks: { links: string[][]; rev: number };
+	decisions: Decision[];
 };
 export type Api = {
 	load: () => Promise<void>;
@@ -70,9 +72,17 @@ export type View = {
 	role: Role | null; openTask: number | null; adding: string | null; renaming: number | null;
 	editingNote: number | null; confirm: string | null; handEdit: Role | null; linksEdit: boolean;
 	justDone: Set<number>; handOpen: Set<Role>; pastOpen: boolean;
+	screen: "role" | "meeting"; decRole: Role | null | undefined; meetOpen: Set<string>; decTopic: string; decDate: string;
 };
 export const newView = (): View => ({ role: null, openTask: null, adding: null, renaming: null, editingNote: null, confirm: null, handEdit: null, linksEdit: false,
-	justDone: new Set(), handOpen: new Set(), pastOpen: false });
+	justDone: new Set(), handOpen: new Set(), pastOpen: false, screen: "role", decRole: undefined, meetOpen: new Set(), decTopic: "", decDate: "" });
+
+/** The meeting's summary for the group chat: date line, blank line, one "• 안건: 결정 (역할)" per decision. */
+export function meetingSummary(date: string, list: { topic: string; body: string; role: string | null }[], roleName: (r: string) => string) {
+	const d = new Date(`${date}T12:00:00Z`);
+	return [`[KICKS 운영진 회의] ${d.getUTCMonth() + 1}/${d.getUTCDate()} (${DAYS[d.getUTCDay()]})`, "",
+		...list.map((x) => `• ${x.topic}: ${x.body}${x.role ? ` (${roleName(x.role)})` : ""}`)].join("\n");
+}
 
 export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HTMLElement }, b: Board, v: View, api: Api, redraw: () => void) {
 	const isH = b.me.roles.includes("H");
@@ -84,21 +94,29 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 	if (!v.role) v.role = b.me.roles[0];
 	const role = v.role;
 	const tools = TOOLS.filter((t) => t.roles.some((r) => b.me.roles.includes(r)));
-	const go = (r: Role) => () => { v.role = r; v.openTask = v.adding = null; v.renaming = v.editingNote = null; v.confirm = null; v.handEdit = null; v.linksEdit = false; v.justDone = new Set(); redraw(); scrollTo({ top: 0 }); };
+	const go = (r: Role) => () => { v.screen = "role"; v.role = r; v.openTask = v.adding = null; v.renaming = v.editingNote = null; v.confirm = null; v.handEdit = null; v.linksEdit = false; v.justDone = new Set(); redraw(); scrollTo({ top: 0 }); };
 
 	// ---- menu (left on a computer, chips on a phone) ----
 	const lateDot = (r: Role) => (late(r) ? el("span", { class: "late-dot", title: "마감 지난 일" }) : null);
 	root.side.replaceChildren(...kids(
 		el("p", { class: "side-label" }, "역할"),
-		...b.roles.map((r) => el("button", { type: "button", "aria-current": String(r.code === role), onclick: go(r.code) },
+		...b.roles.map((r) => el("button", { type: "button", "aria-current": String(v.screen === "role" && r.code === role), onclick: go(r.code) },
 			el("span", {}, r.name, lateDot(r.code)), el("span", { class: "cnt" }, String(open(r.code).length)))),
+		el("div", { class: "side-more" }, el("button", { type: "button", "aria-current": String(v.screen === "meeting"), onclick: goMeeting }, el("span", {}, "회의"))),
 		tools.length ? el("div", { class: "side-tools" }, el("p", { class: "side-label" }, "관리"), ...tools.map((t) => el("a", { href: t.href }, t.name))) : null,
 	));
 	root.mnav.replaceChildren(...kids(
-		el("div", { class: "mnav-main" }, ...b.roles.map((r) => el("button", { type: "button", class: `chip${b.me.roles.includes(r.code) ? " chip--me" : ""}`, "aria-pressed": String(r.code === role), onclick: go(r.code) },
-			r.name, lateDot(r.code), " ", el("span", { class: "cnt" }, String(open(r.code).length))))),
+		el("div", { class: "mnav-main" }, ...b.roles.map((r) => el("button", { type: "button", class: `chip${b.me.roles.includes(r.code) ? " chip--me" : ""}`, "aria-pressed": String(v.screen === "role" && r.code === role), onclick: go(r.code) },
+			r.name, lateDot(r.code), " ", el("span", { class: "cnt" }, String(open(r.code).length)))),
+			el("button", { type: "button", class: "chip", "aria-pressed": String(v.screen === "meeting"), onclick: goMeeting }, "회의")),
 		tools.length ? el("div", { class: "mnav-more" }, el("span", { class: "mnav-label" }, "관리"), ...tools.map((t) => el("a", { href: t.href }, t.name))) : null,
 	));
+
+	if (v.screen === "meeting") {
+		root.main.replaceChildren(...meeting());
+		root.mnav.querySelector('[aria-pressed="true"]')?.scrollIntoView({ inline: "center", block: "nearest" });
+		return;
+	}
 
 	// ---- one role ----
 	const edit = canWork(role);
@@ -109,6 +127,91 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 		clubRow(), handover(role), areas(role, edit),
 	));
 	root.mnav.querySelector('[aria-pressed="true"]')?.scrollIntoView({ inline: "center", block: "nearest" });
+
+	function goMeeting() { v.screen = "meeting"; v.confirm = null; redraw(); scrollTo({ top: 0 }); }
+	function openTaskOf(id: number) {
+		const t = b.tasks.find((x) => x.id === id);
+		if (!t) return;
+		v.screen = "role"; v.role = t.role; v.openTask = id; v.adding = null; v.confirm = null;
+		redraw();
+		document.getElementById(`task-${id}`)?.scrollIntoView({ block: "center" });
+	}
+
+	// ---- 회의: what each meeting decided; the president writes it during the meeting ----
+	function meeting(): Node[] {
+		const out: Node[] = [el("h1", {}, "회의")];
+		if (isH) out.push(decisionForm());
+		const dates = [...new Set(b.decisions.map((d) => d.meetingOn))];
+		if (!dates.length) out.push(el("p", { class: "quiet-empty" }, "아직 남긴 결정이 없어요"));
+		dates.forEach((date, i) => {
+			const list = b.decisions.filter((d) => d.meetingOn === date);
+			const d = new Date(`${date}T12:00:00Z`);
+			const fold = el("details", { class: "fold meet", open: i === 0 || v.meetOpen.has(date) },
+				el("summary", {}, `${d.getUTCMonth() + 1}/${d.getUTCDate()} (${DAYS[d.getUTCDay()]}) 회의 · 결정 ${list.length}`));
+			fold.addEventListener("toggle", () => { if ((fold as HTMLDetailsElement).open) v.meetOpen.add(date); else v.meetOpen.delete(date); });
+			fold.append(el("ul", { class: "decs" }, ...list.map((x) => {
+				const t = x.task != null ? b.tasks.find((k) => k.id === x.task) : null;
+				const armed = v.confirm === `dec:${x.id}`;
+				return el("li", {},
+					el("p", { class: "dec-line" }, el("b", {}, `${x.topic}: `), x.body),
+					el("p", { class: "dec-meta" },
+						x.role ? (t ? el("button", { type: "button", class: "m-link", onclick: () => openTaskOf(t.id) }, `${roleName(x.role)} 할 일${t.status === "done" ? " · 끝남" : ""} →`) : roleName(x.role)) : "기록만",
+						isH ? el("button", { type: "button", class: `memo-act${armed ? " armed" : ""}`, onclick: async () => {
+							if (!armed) { v.confirm = `dec:${x.id}`; redraw(); return; }
+							v.confirm = null;
+							if (await api.post("decision/delete", { decision: x.id, rev: x.rev }, "지웠어요")) await api.load();
+						} }, armed ? "한 번 더 누르면 삭제" : "삭제") : null));
+			})));
+			fold.append(el("button", { type: "button", class: "m-link copy-sum", onclick: async () => {
+				const text = meetingSummary(date, list, (r) => roleName(r as Role));
+				try { await navigator.clipboard.writeText(text); api.toast("요약을 복사했어요"); } catch { api.toast("복사하지 못했어요"); }
+			} }, "요약 복사"));
+			out.push(fold);
+		});
+		return out;
+	}
+
+	function decisionForm() {
+		// The date and 안건 stay for the next decision of the same item; what was decided never does.
+		const date = el("input", { type: "date", value: v.decDate || b.today, "aria-label": "회의 날짜", class: "due-pick" }) as HTMLInputElement;
+		const topic = el("input", { value: v.decTopic, placeholder: "안건 (짧게, 예: 개강 회식)", maxlength: "40", autocomplete: "off", "aria-label": "안건" }) as HTMLInputElement;
+		const body = el("input", { placeholder: "정한 것", maxlength: "80", autocomplete: "off", "aria-label": "정한 것" }) as HTMLInputElement;
+		const due = el("input", { type: "date", class: "due-pick", "aria-label": "마감일 (비우면 7일 뒤)" }) as HTMLInputElement;
+		const pick = el("div", { class: "role-pick", role: "group", "aria-label": "맡을 역할" });
+		const choices: [Role | null, string][] = [...b.roles.map((r) => [r.code, r.name] as [Role, string]), [null, "기록만"]];
+		const paint = () => {
+			pick.replaceChildren(...choices.map(([code, name]) => el("button", { type: "button", class: "chip", "aria-pressed": String(v.decRole === code), onclick: () => { v.decRole = code; paint(); due.disabled = code === null; } }, name)));
+		};
+		paint();
+		due.disabled = v.decRole === null;
+		let id = clientId();
+		const f = el("form", { class: "dec-form" },
+			el("p", { class: "ho-h" }, "결정 적기"),
+			el("div", { class: "dec-row" }, date, topic), body,
+			el("p", { class: "hint" }, "맡을 역할을 고르면 그 역할 할 일이 바로 생겨요"), pick,
+			el("div", { class: "dec-row" }, el("label", { class: "rep-set" }, "마감 ", due), el("button", { class: "btn" }, "남기기")));
+		f.addEventListener("submit", async (e) => {
+			e.preventDefault();
+			if (!topic.value.trim() || !body.value.trim()) { api.toast("안건과 정한 것을 적어 주세요"); return; }
+			if (v.decRole === undefined) { api.toast("맡을 역할이나 기록만을 골라 주세요"); return; }
+			const payload: Record<string, unknown> = { clientId: id, meetingOn: date.value || b.today, topic: topic.value, body: body.value, role: v.decRole };
+			if (v.decRole && due.value) payload.due = due.value;
+			if (await api.post("decision/add", payload, v.decRole ? `${roleName(v.decRole)} 할 일로 넣었어요` : "기록했어요")) {
+				// Saved: empty the decision before anything else, so the same one can't go in twice
+				// under a new id if the refresh below fails.
+				body.value = "";
+				due.value = "";
+				id = clientId();
+				v.decRole = undefined;
+				paint();
+				v.decTopic = topic.value;
+				v.decDate = date.value;
+				v.meetOpen.add(date.value || b.today);
+				await api.load();
+			}
+		});
+		return f;
+	}
 
 	function clubRow() {
 		const links = b.clubLinks.links;
@@ -208,7 +311,7 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 				}
 			} });
 		const bodyBtn = el("button", { type: "button", class: "task-body", "aria-expanded": String(isOpen), onclick: () => { v.openTask = isOpen ? null : t.id; v.confirm = v.editingNote = null; redraw(); } },
-			el("span", { class: "task-line" }, el("span", { class: "task-title" }, t.title, t.repeat ? el("span", { class: "rep-mark", title: `${repName(t.repeat)} 반복` }, `↻ ${repName(t.repeat)}`) : null), dueBadge(t)),
+			el("span", { class: "task-line" }, el("span", { class: "task-title" }, t.title, t.decision != null ? el("span", { class: "rep-mark" }, "회의") : null, t.repeat ? el("span", { class: "rep-mark", title: `${repName(t.repeat)} 반복` }, `↻ ${repName(t.repeat)}`) : null), dueBadge(t)),
 			last ? el("span", { class: "task-note" }, `${last.body} · ${who(last.by)} · ${ago(last.at, b.today)}`) : null);
 		li.append(el("div", { class: "task-row" }, check, bodyBtn));
 		if (!isOpen) return li;
