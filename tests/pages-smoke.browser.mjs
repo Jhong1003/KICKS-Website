@@ -49,7 +49,7 @@ const league = JSON.parse(fs.readFileSync(new URL("../src/data/leagues.json", im
 const PAGES = [
 	"/", "/about/", "/league/", `/league/${league}/`, firstUnder(`league/${league}/team`), "/players/", firstUnder("players"),
 	"/schedule/", "/hall-of-fame/", "/gallery/", firstUnder("gallery"), "/full-matches/", "/partners/", "/benefits/",
-	"/join/", "/app/", "/privacy/", "/dream-team/", "/keeper/", "/freekick/", "/staff/",
+	"/join/", "/app/", "/privacy/", "/dream-team/", "/games/", "/7v7/", "/keeper/", "/freekick/", "/staff/",
 ];
 
 let browser;

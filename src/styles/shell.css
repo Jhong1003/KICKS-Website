@@ -1144,3 +1144,9 @@ a.k-chip:focus-visible {
 	letter-spacing: -0.02em;
 
 }
+
+/* Shared arcade column. Keep each game's natural pitch aspect ratio. */
+.k-page.mg {max-width:calc(720px + 2 * var(--k-gutter))}
+.mg .mg-body {grid-template-columns:minmax(0,1fr); gap:32px}
+.k-page.mg .mg-body .mg-board {width:100%;max-width:none;margin:0}
+.k-page.mg .mg-body .mg-game {width:100%;max-width:none;margin:0}
