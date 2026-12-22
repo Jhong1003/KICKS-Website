@@ -81,6 +81,7 @@ import { TOOLS } from "../../lib/staff/app";
 		closed: "이미 마감됐거나 끝난 회의예요. 새로 불러왔어요.",
 		not_voted: "먼저 투표해 주세요.",
 		decided: "이 안건에 적은 결정이 있어서 뺄 수 없어요. 결정을 먼저 지워 주세요.",
+		not_started: "논의 내용은 회의를 시작한 뒤에 적을 수 있어요.",
 	};
 	let loads = 0; // each board read numbered: an answer overtaken by a newer read is dropped
 	const api = {
@@ -346,6 +347,9 @@ import { TOOLS } from "../../lib/staff/app";
 	.dec-meta { display: flex; gap: 12px; align-items: center; margin: 2px 0 0; color: var(--faint); font-size: 0.84rem; }
 	.dec-meta .memo-act { margin-left: auto; }
 	.copy-sum { margin-top: 10px; }
+	.talk-clash { margin-top: 8px; padding: 10px 12px; background: var(--cream); }
+	.talk-clash .label { margin-top: 0; }
+	.talk-mine { margin: 6px 0; white-space: pre-wrap; font-size: 0.92rem; }
 	/* 행사 */
 	.ev .m-row { padding: 12px 0; }
 	.ev { border-bottom: 1px solid var(--line); }

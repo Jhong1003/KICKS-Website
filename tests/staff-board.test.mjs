@@ -684,6 +684,8 @@ test("meetings: anyone puts items on the agenda and answers questions; the presi
 	assert.equal((await pr.get()).body.prep[0].doneBy, mid("tr"));
 	// The 논의 내용 and decisions wait for the meeting to start.
 	assert.equal((await h.post("decision/add", { clientId: hex(), meetingOn: "2027-01-12", item: i1.body.id, body: "고기집", role: "CL" })).status, 409);
+	const early = await h.post("agenda/talk", { item: i1.body.id, rev: (await h.get()).body.agenda.find((a) => a.id === i1.body.id).rev, talk: "x" });
+	assert.deepEqual([early.status, early.body.code], [409, "not_started"]);
 	b = (await h.get()).body;
 	assert.equal((await pr.post("meeting/start", { meeting: b.meeting.id, rev: b.meeting.rev })).status, 403);
 	assert.equal((await h.post("meeting/end", { meeting: b.meeting.id, rev: b.meeting.rev })).status, 409); // not started
@@ -783,8 +785,9 @@ test("확정 사항: the president writes one in and takes it off; closed polls 
 test("행사: the president makes an event from a template, and every role's tasks appear with their due dates", async () => {
 	const t = await setup();
 	const h = client(t, "h"), pr = client(t, "pr");
-	const board = (await pr.get()).body;
+	const board = (await h.get()).body;
 	assert.deepEqual(board.templates.map((x) => x.name), ["개강 행사", "리그 주간", "종강 시상식"]);
+	assert.equal("templates" in (await pr.get()).body, false); // the president's list only
 	const tpl = board.templates[0];
 	const ev = { clientId: hex(), template: tpl.id, rev: tpl.rev, name: " 봄 개강 행사 ", on: "2027-01-25" };
 	assert.equal((await pr.post("event/add", { ...ev, clientId: hex() })).status, 403);
@@ -841,4 +844,40 @@ test("행사: templates are the president's; bad rows are refused; a template ta
 	assert.equal((await h.post("template/delete", { template: a.body.id, rev: 0 })).status, 200);
 	assert.equal((await h.post("event/add", { clientId: hex(), template: a.body.id, rev: 1, name: "MT", on: "2027-02-20" })).status, 404);
 	assert.equal((await h.get()).body.templates.some((x) => x.id === a.body.id), false);
+});
+
+test("review fixes: a meeting's polls close with it; a resend after midnight; a task already gone is not 'kept'", async () => {
+	const t = await setup();
+	const h = client(t, "h"), pr = client(t, "pr"), tr = client(t, "tr");
+	// A poll on the agenda closes when the meeting ends, so its record never moves afterwards.
+	const poll = await pr.post("poll/add", { clientId: hex(), kind: "choice", title: "회식 장소", options: ["가", "나"], closes: null, toAgenda: true });
+	const other = await pr.post("poll/add", { clientId: hex(), kind: "choice", title: "안건 아님", options: ["가", "나"], closes: null, toAgenda: false });
+	assert.equal((await tr.post("poll/vote", { poll: poll.body.id, picks: [0] })).status, 200);
+	await h.post("meeting/next", { meeting: null, rev: 0, date: "2027-01-12", time: null });
+	let b = (await h.get()).body;
+	assert.equal((await h.post("meeting/start", { meeting: b.meeting.id, rev: b.meeting.rev })).status, 200);
+	b = (await h.get()).body;
+	assert.equal((await h.post("meeting/end", { meeting: b.meeting.id, rev: b.meeting.rev })).status, 200);
+	b = (await h.get()).body;
+	assert.deepEqual([b.polls.find((p) => p.id === poll.body.id).closed, b.polls.find((p) => p.id === other.body.id).closed], [true, false]);
+	assert.equal((await tr.post("poll/vote", { poll: poll.body.id, picks: [1] })).body.code, "closed");
+	// An event made late on its own day, answered after midnight: the same answer, nothing twice.
+	const tpl = b.templates[0];
+	const late = Date.parse("2027-01-13T05:50:00Z"); // 23:50 on the 12th in Chicago
+	const send = async (now) => {
+		const res = await handleStaff(new Request(`${HOST}/api/staff/event/add`, { method: "POST", body: JSON.stringify(ev),
+			headers: { Cookie: `${SESSION_COOKIE}=${t.cookies.h}`, Origin: HOST, "X-Kicks-Staff": "1", "Content-Type": "application/json" } }), t.env, { now });
+		return { status: res.status, body: await res.json() };
+	};
+	const ev = { clientId: hex(), template: tpl.id, rev: tpl.rev, name: "당일 행사", on: "2027-01-12" };
+	const first = await send(late);
+	assert.equal(first.status, 200);
+	const again = await send(late + 20 * 60e3);
+	assert.deepEqual([again.status, again.body.id], [200, first.body.id]);
+	assert.equal(count(t, "staff_events"), 1);
+	// Deleting a decision whose task was deleted already: nothing is "kept".
+	const d = await h.post("decision/add", { clientId: hex(), meetingOn: "2027-01-12", topic: "포스터", body: "금요일까지", role: "PR" });
+	assert.equal((await h.post("task/delete", { task: d.body.task, rev: 0 })).status, 200);
+	const del = await h.post("decision/delete", { decision: d.body.id, rev: 0 });
+	assert.deepEqual([del.status, del.body.taskKept], [200, false]);
 });

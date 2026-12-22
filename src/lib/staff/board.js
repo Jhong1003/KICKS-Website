@@ -131,32 +131,34 @@ export const canWork = (me, role) => isH(me) || me.roles.includes(role);
 /** Everything the page shows, for any staff member. */
 export async function readBoard(db, me, now) {
 	const s = me.season;
-	const [people, areas, tasks, notes, handover, links, decisions, polls, votes, meetings, agenda, answers, prep, settled, templates, events] = await Promise.all([
+	// One batch = one consistent read: a meeting ending or an event being made never shows half done.
+	const [people, areas, tasks, notes, handover, linksRows, decisions, polls, votes, meetings, agenda, answers, prep, settled, templates, events] = await db.batch([
 		db.prepare(`SELECT g.role, m.member_id, m.display_name FROM role_grants g
 			JOIN members m ON m.member_id = g.member_id AND m.purged_at IS NULL
 			JOIN member_terms t ON t.member_id = m.member_id AND t.season = ?1 AND t.status = 'active'
-			WHERE g.season = ?1 AND g.revoked_at IS NULL ORDER BY m.display_name`).bind(s).all(),
-		db.prepare("SELECT area_id, role, name FROM staff_areas ORDER BY area_id").all(),
+			WHERE g.season = ?1 AND g.revoked_at IS NULL ORDER BY m.display_name`).bind(s),
+		db.prepare("SELECT area_id, role, name FROM staff_areas ORDER BY area_id"),
 		db.prepare(`SELECT task_id, role, area_id, title, due, repeat, status, done_at, done_by, created_at, created_by, spawned_from, rev, decision_id, event_id
-			FROM staff_tasks WHERE deleted_at IS NULL ORDER BY due, task_id`).all(),
+			FROM staff_tasks WHERE deleted_at IS NULL ORDER BY due, task_id`),
 		db.prepare(`SELECT n.note_id, n.task_id, n.body, n.by_member, n.at, n.edited_at, n.rev FROM staff_task_notes n
 			JOIN staff_tasks k ON k.task_id = n.task_id AND k.deleted_at IS NULL
-			WHERE n.deleted_at IS NULL ORDER BY n.note_id DESC`).all(),
-		db.prepare("SELECT role, what, links, contacts, rev FROM staff_handover").all(),
-		db.prepare("SELECT links, rev FROM staff_club_links WHERE id = 1").first(),
+			WHERE n.deleted_at IS NULL ORDER BY n.note_id DESC`),
+		db.prepare("SELECT role, what, links, contacts, rev FROM staff_handover"),
+		db.prepare("SELECT links, rev FROM staff_club_links WHERE id = 1"),
 		db.prepare(`SELECT decision_id, meeting_on, topic, body, role, item_id, created_by, rev FROM staff_decisions
-			WHERE deleted_at IS NULL ORDER BY meeting_on DESC, decision_id`).all(),
-		db.prepare("SELECT poll_id, kind, title, options, closes_at, to_agenda, created_by, closed_at, rev FROM staff_polls ORDER BY poll_id DESC").all(),
-		db.prepare("SELECT poll_id, member_id, picks, reason FROM staff_poll_votes ORDER BY at").all(),
-		db.prepare("SELECT meeting_id, meets_on, meets_at, held_on, started_at, ended_at, rev FROM staff_meetings ORDER BY meeting_id DESC").all(),
-		db.prepare("SELECT item_id, meeting_id, poll_id, title, ask, talk, created_by, rev FROM staff_agenda WHERE deleted_at IS NULL ORDER BY item_id").all(),
+			WHERE deleted_at IS NULL ORDER BY meeting_on DESC, decision_id`),
+		db.prepare("SELECT poll_id, kind, title, options, closes_at, to_agenda, created_by, closed_at, rev FROM staff_polls ORDER BY poll_id DESC"),
+		db.prepare("SELECT poll_id, member_id, picks, reason FROM staff_poll_votes ORDER BY at"),
+		db.prepare("SELECT meeting_id, meets_on, meets_at, held_on, started_at, ended_at, rev FROM staff_meetings ORDER BY meeting_id DESC"),
+		db.prepare("SELECT item_id, meeting_id, poll_id, title, ask, talk, created_by, rev FROM staff_agenda WHERE deleted_at IS NULL ORDER BY item_id"),
 		db.prepare(`SELECT a.item_id, a.member_id, a.body FROM staff_agenda_answers a
-			JOIN staff_agenda i ON i.item_id = a.item_id AND i.deleted_at IS NULL ORDER BY a.at`).all(),
-		db.prepare("SELECT prep_id, meeting_id, role, body, created_by, done_by, rev FROM staff_meeting_prep WHERE deleted_at IS NULL ORDER BY prep_id").all(),
-		db.prepare("SELECT settled_id, settled_on, body, rev FROM staff_settled WHERE deleted_at IS NULL ORDER BY settled_on DESC, settled_id DESC").all(),
-		db.prepare("SELECT template_id, name, items, rev FROM staff_event_templates WHERE deleted_at IS NULL ORDER BY template_id").all(),
-		db.prepare("SELECT event_id, template_id, name, held_on FROM staff_events ORDER BY held_on, event_id").all(),
+			JOIN staff_agenda i ON i.item_id = a.item_id AND i.deleted_at IS NULL ORDER BY a.at`),
+		db.prepare("SELECT prep_id, meeting_id, role, body, created_by, done_by, rev FROM staff_meeting_prep WHERE deleted_at IS NULL ORDER BY prep_id"),
+		db.prepare("SELECT settled_id, settled_on, body, rev FROM staff_settled WHERE deleted_at IS NULL ORDER BY settled_on DESC, settled_id DESC"),
+		db.prepare("SELECT template_id, name, items, rev FROM staff_event_templates WHERE deleted_at IS NULL ORDER BY template_id"),
+		db.prepare("SELECT event_id, template_id, name, held_on FROM staff_events ORDER BY held_on, event_id"),
 	]);
+	const links = linksRows.results[0] ?? null;
 	// Names of everyone named on the page (people now, and whoever wrote or ticked something).
 	const ids = new Set([...tasks.results.flatMap((t) => [t.done_by, t.created_by]), ...notes.results.map((n) => n.by_member), ...polls.results.map((p) => p.created_by), ...votes.results.map((v) => v.member_id),
 		...agenda.results.map((a) => a.created_by), ...answers.results.map((a) => a.member_id), ...prep.results.map((x) => x.done_by)].filter((x) => x && x !== "setup"));
@@ -200,7 +202,8 @@ export async function readBoard(db, me, now) {
 			const m = meetings.results.find((x) => !x.ended_at);
 			return m ? { id: m.meeting_id, date: m.meets_on, time: m.meets_at, heldOn: m.held_on, started: !!m.started_at, rev: m.rev } : null;
 		})(),
-		templates: templates.results.map((x) => ({ id: x.template_id, name: x.name, items: JSON.parse(x.items), rev: x.rev })),
+		// The templates are the president's working list: nobody else is sent them.
+		...(isH(me) ? { templates: templates.results.map((x) => ({ id: x.template_id, name: x.name, items: JSON.parse(x.items), rev: x.rev })) } : {}),
 		events: events.results.map((x) => ({ id: x.event_id, template: x.template_id, name: x.name, on: x.held_on })),
 		settled: settled.results.map((x) => ({ id: x.settled_id, on: x.settled_on, body: x.body, rev: x.rev })),
 		meetings: meetings.results.filter((m) => m.ended_at).map((m) => ({ id: m.meeting_id, heldOn: m.held_on })),
@@ -587,7 +590,7 @@ export async function deleteDecision(db, me, b, now) {
 			SELECT task_id, 'delete', role, ?1, ${forOtherSql}, ?4, ?5 FROM staff_tasks WHERE decision_id = ?3 AND write_id = ?5`).bind(me.memberId, me.season, b.decision, at, wid),
 	]);
 	if (changed(r)) {
-		const task = await db.prepare("SELECT task_id FROM staff_tasks WHERE decision_id = ?1").bind(b.decision).first();
+		const task = await db.prepare("SELECT task_id FROM staff_tasks WHERE decision_id = ?1 AND deleted_at IS NULL").bind(b.decision).first();
 		return { status: "ok", taskKept: !!task && !changed(gone) };
 	}
 	const again = await db.prepare("SELECT rev FROM staff_decisions WHERE decision_id = ?1 AND deleted_at IS NULL").bind(b.decision).first();
@@ -794,6 +797,11 @@ export async function endMeeting(db, me, b, now) {
 			AND EXISTS (SELECT 1 FROM staff_meetings WHERE meeting_id = ?1 AND write_id = ?2 AND ended_at IS NOT NULL)`).bind(b.meeting, wid),
 		db.prepare(`UPDATE staff_meeting_prep SET meeting_id = ?1 WHERE meeting_id IS NULL AND deleted_at IS NULL
 			AND EXISTS (SELECT 1 FROM staff_meetings WHERE meeting_id = ?1 AND write_id = ?2 AND ended_at IS NOT NULL)`).bind(b.meeting, wid),
+		// A poll on this meeting's agenda closes with it, so its record never moves afterwards.
+		db.prepare(`UPDATE staff_polls SET closed_at = ?4, closed_by = ?1, rev = rev + 1
+			WHERE closed_at IS NULL AND (closes_at IS NULL OR (closes_at > ?4 AND closes_at > ${DB_NOW}))
+			AND poll_id IN (SELECT poll_id FROM staff_agenda WHERE meeting_id = ?3 AND deleted_at IS NULL AND poll_id IS NOT NULL)
+			AND EXISTS (SELECT 1 FROM staff_meetings WHERE meeting_id = ?3 AND write_id = ?5 AND ended_at IS NOT NULL)`).bind(me.memberId, me.season, b.meeting, at, wid),
 	]);
 	if (changed(r)) return { status: "ok" };
 	const again = await db.prepare("SELECT rev FROM staff_meetings WHERE meeting_id = ?1 AND ended_at IS NULL").bind(b.meeting).first();
@@ -882,12 +890,15 @@ export async function talkAgenda(db, me, b, now) {
 	const talk = b.talk === "" ? null : cleanLines(b.talk, LIMITS.talk);
 	if (!Number.isInteger(b.item) || !Number.isInteger(b.rev) || (b.talk !== "" && !talk)) return { status: "bad_request" };
 	if (!isH(me)) return { status: "forbidden" };
-	const r = await db.prepare(`UPDATE staff_agenda SET talk = ?4, rev = rev + 1 WHERE item_id = ?3 AND rev = ?5 AND meeting_id IS NULL AND deleted_at IS NULL AND ${holds(["H"])}`)
+	const r = await db.prepare(`UPDATE staff_agenda SET talk = ?4, rev = rev + 1 WHERE item_id = ?3 AND rev = ?5 AND meeting_id IS NULL AND deleted_at IS NULL
+		AND EXISTS (SELECT 1 FROM staff_meetings WHERE ended_at IS NULL AND started_at IS NOT NULL) AND ${holds(["H"])}`)
 		.bind(me.memberId, me.season, b.item, talk || null, b.rev).run();
 	if (changed(r)) return { status: "ok" };
 	const st = await itemState(db, b.item);
 	if (st.status !== "open") return st;
-	return st.row.rev === b.rev ? { status: "forbidden" } : { status: "changed" };
+	if (st.row.rev !== b.rev) return { status: "changed" };
+	const live = await db.prepare("SELECT 1 FROM staff_meetings WHERE ended_at IS NULL AND started_at IS NOT NULL").first();
+	return live ? { status: "forbidden" } : { status: "not_started" };
 }
 
 /** POST prep/add { clientId, role, body } — the president: something one role does before the next meeting. */
@@ -1031,15 +1042,17 @@ export async function deleteTemplate(db, me, b, now) {
  */
 export async function addEvent(db, me, b, now) {
 	const name = cleanLine(b.name, 30), today = chicagoDate(now);
-	if (!isClientId(b.clientId) || !Number.isInteger(b.template) || !Number.isInteger(b.rev) || !name || !validDate(b.on) || b.on < today) return { status: "bad_request" };
+	if (!isClientId(b.clientId) || !Number.isInteger(b.template) || !Number.isInteger(b.rev) || !name || !validDate(b.on)) return { status: "bad_request" };
 	if (!isH(me)) return { status: "forbidden" };
 	const key = await addKey(["event", me.memberId, b.template, b.rev, name, b.on]);
 	const resent = async () => {
 		const same = await db.prepare("SELECT e.event_id, e.add_key, (SELECT count(*) FROM staff_tasks t WHERE t.event_id = e.event_id AND t.deleted_at IS NULL) AS n FROM staff_events e WHERE e.client_id = ?1").bind(b.clientId).first();
 		return same && (same.add_key === key ? { status: "ok", id: same.event_id, tasks: same.n } : { status: "conflict" });
 	};
+	// A resend is answered as before, even after midnight made its day "past".
 	const earlier = await resent();
 	if (earlier) return earlier;
+	if (b.on < today) return { status: "bad_request" };
 	const at = iso(now), wid = writeId();
 	await db.batch([
 		db.prepare(`INSERT INTO staff_events (client_id, add_key, template_id, name, held_on, created_at, created_by, write_id)
