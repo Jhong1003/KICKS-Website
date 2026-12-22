@@ -538,7 +538,9 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 		// (an ended match) also raises published_version there.
 		"src/lib/league-writes.js",
 		// The club money page (/admin/finance/) is finance work, not recruiting: its wording may change.
-		"src/pages/admin/finance.astro"].map((f) => `:(exclude)${f}`);
+		"src/pages/admin/finance.astro",
+		// Club charges (agenda 8-1) are finance work too: their tables in the finance database.
+		"migrations-finance/0003_charges.sql"].map((f) => `:(exclude)${f}`);
 	// The pull request check (.github/workflows/ci.yml) may be added; once it is on main,
 	// changing or removing it is caught like any other file here.
 	// --no-renames: a workflow renamed to ci.yml shows as the old file removed, never as an addition.
@@ -580,7 +582,9 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 		.replace("\"미니 게임은 순위표를 위해 입력한 닉네임과 임의의 브라우저 ID 쿠키를 보관합니다.\",", "\"미니게임은 닉네임과 최고 기록을 공개하고 임의의 브라우저 ID 쿠키를 사용합니다. 7v7은 매 도전 후 검증을 위해 탭 정보를 전송하고 상세 기록은 기기에 저장합니다.\",");
 	if (arcadeNotice !== originalNotice && read(privacy) === arcadeNotice) arcadeRouting.push(privacy);
 	const leagueOwn = [...arcadeRouting, "functions/api/league.js", "src/pages/admin/index.astro"];
-	const recruitCode = new Set(recruitFiles.filter((f) => !f.startsWith("tests/") && !leagueOwn.includes(f)));
+	// The same for club money: its API and page are on the list for their sign-in, but changing only those is finance work.
+	const financeOwn = ["functions/api/finance.js", "src/pages/admin/finance.astro"];
+	const recruitCode = new Set(recruitFiles.filter((f) => !f.startsWith("tests/") && !leagueOwn.includes(f) && !financeOwn.includes(f)));
 	if (![...all, ...untracked].some((f) => recruitCode.has(f))) return;
 	const allowed = new Set([...recruitFiles, "src/layouts/BaseLayout.astro", "AGENTS.md",
 		// The same query as in functions/api/league.js, which is on the list: the two change together.

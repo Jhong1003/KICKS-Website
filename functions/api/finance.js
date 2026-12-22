@@ -84,9 +84,44 @@ async function membersExist(w, refs) {
 	const want = [...new Set(refs)];
 	if (!want.length) return true;
 	if (!w.membersDb) return false;
-	const found = await w.membersDb.prepare(`SELECT member_id FROM members WHERE purged_at IS NULL AND member_id IN (${want.map(() => "?").join(", ")})`).bind(...want).all();
+	// A list goes in as one JSON value: D1 takes at most 100 bound values per statement.
+	const found = await w.membersDb.prepare("SELECT member_id FROM members WHERE purged_at IS NULL AND member_id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(want)).all();
 	return (found.results ?? []).length === want.length;
 }
+
+/**
+ * Who each line is, made whole from the live player links in the members database: a member gets their linked
+ * player and a player their linked member, and a member given together with a player must be that player's member
+ * ("not_same_person"). So one person never holds two lines under two ids: the unique member_ref / player_id
+ * indexes catch it in the SQL, and two rows of one request that turn out to be one person are "same_person".
+ * Every member given must exist and not be purged ("no_member"). Without the members database no member id is
+ * taken and players stay as given. Rows: { member, player, ... }.
+ */
+async function resolvePeople(w, rows) {
+	const members = [...new Set(rows.map((r) => r.member).filter(Boolean))];
+	const players = [...new Set(rows.map((r) => r.player).filter(Boolean))];
+	if (!w.membersDb) return members.length ? { error: "no_member" } : { rows };
+	if (!members.length && !players.length) return { rows };
+	if (!(await membersExist(w, members))) return { error: "no_member" };
+	const links = (await w.membersDb.prepare(`SELECT p.member_id, p.player_id FROM member_players p
+		JOIN members m ON m.member_id = p.member_id AND m.purged_at IS NULL
+		WHERE p.unlinked_at IS NULL AND (p.member_id IN (SELECT value FROM json_each(?1)) OR p.player_id IN (SELECT value FROM json_each(?2)))`)
+		.bind(JSON.stringify(members), JSON.stringify(players)).all()).results ?? [];
+	const playerOf = new Map(links.map((l) => [l.member_id, l.player_id])), memberOf = new Map(links.map((l) => [l.player_id, l.member_id]));
+	const out = [];
+	for (const r of rows) {
+		if (r.member) {
+			const linked = playerOf.get(r.member) ?? null;
+			if (r.player && r.player !== linked) return { error: "not_same_person" };
+			out.push({ ...r, player: linked });
+		} else out.push({ ...r, member: r.player ? memberOf.get(r.player) ?? null : null });
+	}
+	const unique = (vals) => new Set(vals).size === vals.length;
+	if (!unique(out.map((r) => r.member).filter(Boolean)) || !unique(out.map((r) => r.player).filter(Boolean))) return { error: "same_person" };
+	return { rows: out };
+}
+/** A list as one bound value, read in SQL with json_each (D1 takes at most 100 bound values per statement). */
+const jsonList = (values) => JSON.stringify(values);
 
 // ---------------------------------------------------------------------------
 // Statements: [sql, params] with anonymous ? placeholders, run as one batch
@@ -130,13 +165,15 @@ function addEntry(w, e, cond = "1", condParams = []) {
 	const row = { book_id: w.book, recorded_at: w.at, recorded_by: w.by, write_id: w.id, merchant: null, purpose: null, receipt_key: null,
 		linked_grant_id: null, grant_item_id: null, dues_member_id: null, reimbursement_id: null, grant_id: null, transfer_id: null, event_id: null, pay_method: null, note: null, proof: "receipt",
 		charge_line_id: null, ...e };
-	const did = "EXISTS (SELECT 1 FROM entries WHERE client_id = ? AND write_id = ?)";
+	// This very row, not just any row of the batch with that client id.
+	const did = `EXISTS (SELECT 1 FROM entries WHERE client_id = ? AND write_id = ? AND account_id = ? AND cents = ?
+		AND dues_member_id IS ? AND reimbursement_id IS ? AND charge_line_id IS ?)`;
 	return [
 		S(`INSERT INTO entries (${ENTRY_COLS.join(", ")}) SELECT ${ENTRY_COLS.map(() => "?").join(", ")}
 			WHERE EXISTS (SELECT 1 FROM money_accounts WHERE account_id = ? AND book_id = ? AND opening_on <= ?) AND ${cond} AND ${UNLOCKED} AND ${IN_BOOK}
 			ON CONFLICT (client_id) DO NOTHING`,
 		...ENTRY_COLS.map((c) => row[c]), row.account_id, w.book, row.occurred_on, ...condParams, w.book, row.occurred_on, w.book, row.occurred_on),
-		...logged(w, did, [row.client_id, w.id], {
+		...logged(w, did, [row.client_id, w.id, row.account_id, row.cents, row.dues_member_id, row.reimbursement_id, row.charge_line_id], {
 			table: "entries", key: row.client_id, action: "insert", bump: true,
 			after: { account_id: row.account_id, source: row.source, occurred_on: row.occurred_on, category: row.category,
 				merchant: row.merchant, purpose: row.purpose, cents: row.cents },
@@ -144,10 +181,22 @@ function addEntry(w, e, cond = "1", condParams = []) {
 	];
 }
 
-/** Settles the open "송금했어요" on a line as confirmed, only where this batch booked the payment `clientId`. */
+/** Settles the open "송금했어요" on a line as confirmed, only where this batch booked the payment `clientId` on that very line. */
 function closeReport(w, key, lineId, clientId) {
 	return S(`UPDATE pay_reports SET state = 'confirmed', closed_at = ?, closed_by = ?, write_id = ? WHERE ${key} = ? AND state = 'open'
-		AND EXISTS (SELECT 1 FROM entries WHERE client_id = ? AND write_id = ?)`, w.at, w.by, w.id, lineId, clientId, w.id);
+		AND EXISTS (SELECT 1 FROM entries WHERE client_id = ? AND write_id = ? AND ${key} = ? AND voided_at IS NULL AND cents > 0)`,
+	w.at, w.by, w.id, lineId, clientId, w.id, lineId);
+}
+
+/**
+ * The page's list of payments to book: [{ <idKey>, clientId, seenCents }], 1..120, each line and each client id once.
+ * seenCents is the amount the treasurer's screen showed: only that is booked.
+ */
+function payList(raw, idKey) {
+	const items = Array.isArray(raw) && raw.length >= 1 && raw.length <= 120 ? raw : undefined;
+	if (!items || items.some((m) => !id(m?.[idKey]) || !CLIENT_ID.test(m?.clientId ?? "") || !cents(m?.seenCents))) return undefined;
+	if (new Set(items.map((m) => m[idKey])).size !== items.length || new Set(items.map((m) => m.clientId)).size !== items.length) return undefined;
+	return items;
 }
 
 /** Voids the live entries `where` picks; logs and bumps only if any was voided. */
@@ -910,18 +959,23 @@ const ACTIONS_MORE = {
 				member: ref(m?.memberRef, MEMBER_REF) }))
 			: undefined;
 		if (bad(list) || list.some((m) => bad(m.name, m.player, m.member))) return { error: "bad_members" };
-		if (!(await membersExist(w, list.map((m) => m.member).filter(Boolean)))) return { error: "no_member", code: 404 };
+		const people = await resolvePeople(w, list);
+		if (people.error) return { error: people.error, code: people.error === "no_member" ? 404 : 400 };
 		const did = "EXISTS (SELECT 1 FROM dues_members WHERE book_id = ? AND write_id = ?)";
 		return {
 			statements: [
-				...list.map((m) => S(`INSERT INTO dues_members (book_id, name, player_id, member_ref, cents, sort_order, write_id)
+				// Someone already on the list (by name, member or player) is skipped; the log names only who went in.
+				...people.rows.map((m) => S(`INSERT INTO dues_members (book_id, name, player_id, member_ref, cents, sort_order, write_id)
 					SELECT ?, ?, ?, ?, (SELECT default_dues_cents FROM books WHERE book_id = ?),
 						COALESCE((SELECT MAX(sort_order) FROM dues_members WHERE book_id = ?), -1) + 1, ?
-					WHERE NOT EXISTS (SELECT 1 FROM dues_members WHERE book_id = ? AND (name = ? OR member_ref = ?))`,
-					w.book, m.name, m.player, m.member, w.book, w.book, w.id, w.book, m.name, m.member)),
-				...logged(w, did, [w.book, w.id], { table: "dues_members", key: w.book, action: "insert", after: list.map((m) => m.name) }),
+					WHERE NOT EXISTS (SELECT 1 FROM dues_members WHERE book_id = ? AND (name = ? OR member_ref = ? OR player_id = ?))`,
+					w.book, m.name, m.player, m.member, w.book, w.book, w.id, w.book, m.name, m.member, m.player)),
+				S(`INSERT INTO changes (book_id, at, by, table_name, row_key, action, after_json, write_id)
+					SELECT ?, ?, ?, 'dues_members', ?, 'insert', (SELECT json_group_array(name) FROM (SELECT name FROM dues_members WHERE book_id = ? AND write_id = ? ORDER BY sort_order)), ?
+					WHERE ${did}`, w.book, w.at, w.by, String(w.book), w.book, w.id, w.id, w.book, w.id),
 			],
-			result: { status: "saved" },
+			check: async () => "saved",
+			count: async () => (await all(db, "SELECT COUNT(*) AS n FROM dues_members WHERE book_id = ? AND write_id = ?", w.book, w.id))[0].n,
 		};
 	},
 	async "dues/amount"(db, me, body, w) {
@@ -973,29 +1027,39 @@ const ACTIONS_MORE = {
 		};
 	},
 	async "dues/pay"(db, me, body, w) {
-		return ACTIONS["dues/pay-many"](db, me, { ...body, members: [{ memberId: body.memberId, clientId: body.clientId }] }, w);
+		return ACTIONS["dues/pay-many"](db, me, { ...body, members: [{ memberId: body.memberId, clientId: body.clientId, seenCents: body.seenCents }] }, w);
 	},
 	async "dues/pay-many"(db, me, body, w) {
-		// Several members confirmed at once, each its own entry; one live payment per member,
-		// so someone already confirmed (or a resend) is simply skipped.
+		// Several members confirmed at once, each its own entry at the amount the screen showed. All of them or
+		// none: if anyone on the list was paid, waived or changed amount since, nothing is written.
 		const account = id(body.accountId), how = method(body.payMethod), note = text(body.note, 200, false);
-		const list = Array.isArray(body.members) && body.members.length >= 1 && body.members.length <= 120 ? body.members : undefined;
-		if (bad(account, how, note, list) || !isDate(body.occurredOn) || list.some((m) => !id(m?.memberId) || !CLIENT_ID.test(m?.clientId ?? ""))) return { error: "bad_dues" };
-		const rows = await all(db, `SELECT member_id, name, cents FROM dues_members WHERE book_id = ? AND member_id IN (${list.map(() => "?").join(", ")})`, w.book, ...list.map((m) => m.memberId));
-		if (rows.length !== new Set(list.map((m) => m.memberId)).size) return { error: "no_member", code: 404 };
+		const list = payList(body.members, "memberId");
+		if (bad(account, how, note, list) || !isDate(body.occurredOn)) return { error: "bad_dues" };
+		const rows = await all(db, "SELECT member_id, name, cents FROM dues_members WHERE book_id = ? AND member_id IN (SELECT value FROM json_each(?))",
+			w.book, jsonList(list.map((m) => m.memberId)));
+		if (rows.length !== list.length) return { error: "no_member", code: 404 };
 		const by = new Map(rows.map((r) => [r.member_id, r]));
+		if (list.some((m) => by.get(m.memberId).cents !== m.seenCents)) return { status: "changed_elsewhere", code: 409 };
+		// Checked again inside every INSERT, over the whole list, leaving out what this batch itself wrote: so the
+		// first INSERT passes exactly when all do.
+		const gate = `NOT EXISTS (SELECT 1 FROM json_each(?) j LEFT JOIN dues_members d ON d.member_id = json_extract(j.value, '$[0]') AND d.book_id = ?
+			WHERE d.member_id IS NULL OR d.waived <> 0 OR d.cents <> json_extract(j.value, '$[1]')
+			OR EXISTS (SELECT 1 FROM entries e WHERE e.dues_member_id = d.member_id AND e.voided_at IS NULL AND e.write_id IS NOT ?))`;
+		const gateParams = [jsonList(list.map((m) => [m.memberId, m.seenCents])), w.book, w.id];
+		const why = async () => {
+			const now = await all(db, `SELECT d.member_id, d.waived, d.cents, EXISTS (SELECT 1 FROM entries e WHERE e.dues_member_id = d.member_id AND e.voided_at IS NULL) AS paid
+				FROM dues_members d WHERE d.book_id = ? AND d.member_id IN (SELECT value FROM json_each(?))`, w.book, jsonList(list.map((m) => m.memberId)));
+			if (now.length === list.length && now.every((r) => r.paid)) return "already_paid";
+			if (list.length > 1) return "not_all";
+			return now[0]?.paid ? "already_paid" : now[0]?.waived ? "waived" : "changed_elsewhere";
+		};
 		return {
 			statements: list.flatMap((m) => { const r = by.get(m.memberId); return [...addEntry(w, { client_id: m.clientId, account_id: account, source: "dues", occurred_on: body.occurredOn,
-				category: "회비", purpose: `회비 · ${r.name}`, cents: r.cents, dues_member_id: m.memberId, pay_method: how, note },
-			"NOT EXISTS (SELECT 1 FROM entries WHERE dues_member_id = ? AND voided_at IS NULL) AND EXISTS (SELECT 1 FROM dues_members WHERE member_id = ? AND waived = 0)",
-			[m.memberId, m.memberId]),
+				category: "회비", purpose: `회비 · ${r.name}`, cents: m.seenCents, dues_member_id: m.memberId, pay_method: how, note }, gate, gateParams),
 			// The member's "송금했어요" on this line, if any, is settled by this payment in the same batch.
 			closeReport(w, "dues_member_id", m.memberId, m.clientId)]; }),
-			...(list.length === 1 ? { clientId: list[0].clientId, refused: "already_paid" } : {
-				check: async () => {
-					const done = await all(db, `SELECT client_id FROM entries WHERE write_id = ? AND client_id IN (${list.map(() => "?").join(", ")})`, w.id, ...list.map((m) => m.clientId));
-					return done.length ? "saved" : "already_paid";
-				},
+			...(list.length === 1 ? { clientId: list[0].clientId, refused: why } : {
+				check: async () => ((await one(db, "SELECT 1 AS x FROM entries WHERE write_id = ? AND source = 'dues'", w.id)) ? "saved" : await why()),
 				count: async () => (await all(db, "SELECT COUNT(*) AS n FROM entries WHERE write_id = ? AND source = 'dues'", w.id))[0].n,
 			}),
 		};
@@ -1005,22 +1069,30 @@ const ACTIONS_MORE = {
 		// player id decides). Not while the member's "송금했어요" waits, so a report never changes hands.
 		const member = id(body.memberId), memberRef = ref(body.memberRef, MEMBER_REF);
 		if (bad(member, memberRef)) return { error: "bad_dues" };
-		const before = await one(db, "SELECT member_ref FROM dues_members WHERE member_id = ? AND book_id = ?", member, w.book);
+		const before = await one(db, "SELECT member_ref, player_id FROM dues_members WHERE member_id = ? AND book_id = ?", member, w.book);
 		if (!before) return { error: "no_member", code: 404 };
 		if ((before.member_ref ?? null) === memberRef) return { status: "unchanged" };
-		if (memberRef && !(await membersExist(w, [memberRef]))) return { error: "no_member", code: 404 };
+		// The member's own player, if they are one: a line kept for another player can't become theirs, and nobody
+		// else on the list may already be them under their player id.
+		let linked = null;
+		if (memberRef) {
+			const people = await resolvePeople(w, [{ member: memberRef, player: null }]);
+			if (people.error) return { error: people.error, code: 404 };
+			linked = people.rows[0].player;
+			if (before.player_id && before.player_id !== linked) return { error: "not_same_person" };
+		}
 		const did = "EXISTS (SELECT 1 FROM dues_members WHERE member_id = ? AND write_id = ?)";
 		return {
 			statements: [
-				S(`UPDATE dues_members SET member_ref = ?, write_id = ? WHERE member_id = ? AND member_ref IS ?
+				S(`UPDATE dues_members SET member_ref = ?, player_id = COALESCE(player_id, ?), write_id = ? WHERE member_id = ? AND member_ref IS ? AND player_id IS ?
 					AND NOT EXISTS (SELECT 1 FROM pay_reports WHERE dues_member_id = ? AND state = 'open')
-					AND (? IS NULL OR NOT EXISTS (SELECT 1 FROM dues_members d WHERE d.book_id = ? AND d.member_ref = ?))`,
-					memberRef, w.id, member, before.member_ref, member, memberRef, w.book, memberRef),
+					AND (? IS NULL OR NOT EXISTS (SELECT 1 FROM dues_members d WHERE d.book_id = ? AND d.member_id <> ? AND (d.member_ref = ? OR d.player_id = ?)))`,
+					memberRef, linked, w.id, member, before.member_ref, before.player_id, member, memberRef, w.book, member, memberRef, linked),
 				...logged(w, did, [member, w.id], { table: "dues_members", key: member, action: "update", before: { member_ref: before.member_ref }, after: { member_ref: memberRef } }),
 			],
 			check: async () => ((await one(db, "SELECT write_id FROM dues_members WHERE member_id = ?", member))?.write_id === w.id ? "saved"
 				: (await one(db, "SELECT 1 AS x FROM pay_reports WHERE dues_member_id = ? AND state = 'open'", member)) ? "report_open"
-				: memberRef && (await one(db, "SELECT 1 AS x FROM dues_members WHERE book_id = ? AND member_ref = ?", w.book, memberRef)) ? "member_taken" : "changed_elsewhere"),
+				: memberRef && (await one(db, "SELECT 1 AS x FROM dues_members WHERE book_id = ? AND member_id <> ? AND (member_ref = ? OR player_id = ?)", w.book, member, memberRef, linked)) ? "member_taken" : "changed_elsewhere"),
 		};
 	},
 	async "dues/unpay"(db, me, body, w) {
@@ -1160,7 +1232,7 @@ const ACTIONS_MORE = {
 		const g = await one(db, "SELECT label FROM grants WHERE grant_id = ? AND book_id = ?", grant, w.book);
 		if (!g) return { error: "no_grant", code: 404 };
 		const ids = parts.map((p) => p.itemId);
-		const rows = ids.length ? await all(db, `SELECT item_id, name FROM grant_items WHERE grant_id = ? AND item_id IN (${ids.map(() => "?").join(", ")}) ORDER BY sort_order`, grant, ...ids) : [];
+		const rows = ids.length ? await all(db, "SELECT item_id, name FROM grant_items WHERE grant_id = ? AND item_id IN (SELECT value FROM json_each(?)) ORDER BY sort_order", grant, jsonList(ids)) : [];
 		if (rows.length !== ids.length) return { error: "bad_grant" };
 		const ready = `EXISTS (SELECT 1 FROM grant_items WHERE item_id = ? AND decision = 'approved' AND carried_to IS NULL)
 			AND (EXISTS (SELECT 1 FROM entries WHERE grant_item_id = ? AND voided_at IS NULL) OR EXISTS (SELECT 1 FROM grant_items WHERE item_id = ? AND carried_bought_cents > 0))`;
@@ -1329,7 +1401,7 @@ const ACTIONS_MORE = {
 		// Several approved requests paid at once (one Zelle to one person, say): each still gets its own payout
 		// entry, written in one batch. If any of them changed since the screen showed it, nothing is written.
 		const list = Array.isArray(body.items) && body.items.length >= 1 && body.items.length <= 60 ? body.items : undefined;
-		if (bad(list) || new Set(list.map((x) => x?.reqId)).size !== list.length) return { error: "bad_request" };
+		if (bad(list) || new Set(list.map((x) => x?.reqId)).size !== list.length || new Set(list.map((x) => x?.clientId)).size !== list.length) return { error: "bad_request" };
 		const plans = [];
 		for (const x of list) {
 			const plan = await ACTIONS["reimb/pay"](db, me, { ...x, accountId: body.accountId, occurredOn: body.occurredOn }, w);
@@ -1489,7 +1561,8 @@ const CHARGE_ACTIONS = {
 		const split = body.splitCents == null ? null : cents(body.splitCents);
 		const lines = bad(split) ? undefined : chargeLines(body.lines, split);
 		if (bad(title, payNote, event, due, category, split, lines) || !CLIENT_ID.test(body.clientId ?? "")) return { error: "bad_charge" };
-		if (!(await membersExist(w, lines.map((l) => l.member).filter(Boolean)))) return { error: "no_member", code: 404 };
+		const people = await resolvePeople(w, lines);
+		if (people.error) return { error: people.error, code: people.error === "no_member" ? 404 : 400 };
 		const [cond, condParams] = links(w, null, event);
 		const did = "EXISTS (SELECT 1 FROM charges WHERE client_id = ? AND write_id = ?)";
 		return {
@@ -1498,7 +1571,7 @@ const CHARGE_ACTIONS = {
 					SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${cond} ON CONFLICT (client_id) DO NOTHING`,
 					w.book, body.clientId, title, due, payNote, category, event, w.at, w.by, w.id, ...condParams),
 				// The lines go in only with the charge this batch made, so a resend adds nothing.
-				...lines.map((l, i) => S(`INSERT INTO charge_lines (charge_id, name, member_ref, player_id, cents, sort_order, write_id)
+				...people.rows.map((l, i) => S(`INSERT INTO charge_lines (charge_id, name, member_ref, player_id, cents, sort_order, write_id)
 					SELECT charge_id, ?, ?, ?, ?, ?, ? FROM charges WHERE client_id = ? AND write_id = ?`, l.name, l.member, l.player, l.cents, i, w.id, body.clientId, w.id)),
 				...logged(w, did, [body.clientId, w.id], { table: "charges", key: body.clientId, action: "insert",
 					after: { title, due_on: due, category, event_id: event, lines: lines.map((l) => ({ name: l.name, cents: l.cents })) } }),
@@ -1545,17 +1618,25 @@ const CHARGE_ACTIONS = {
 	async "charge/line-add"(db, me, body, w) {
 		const charge = id(body.chargeId), lines = chargeLines(body.lines, null);
 		if (bad(charge, lines)) return { error: "bad_charge" };
-		if (!(await membersExist(w, lines.map((l) => l.member).filter(Boolean)))) return { error: "no_member", code: 404 };
+		const people = await resolvePeople(w, lines);
+		if (people.error) return { error: people.error, code: people.error === "no_member" ? 404 : 400 };
 		const did = "EXISTS (SELECT 1 FROM charge_lines WHERE charge_id = ? AND write_id = ?)";
+		const added = async () => (await all(db, "SELECT COUNT(*) AS n FROM charge_lines WHERE charge_id = ? AND write_id = ?", charge, w.id))[0].n;
 		return {
 			statements: [
-				...lines.map((l) => S(`INSERT INTO charge_lines (charge_id, name, member_ref, player_id, cents, sort_order, write_id)
+				// Someone already on the charge (by name, member or player) is skipped; the log names only who went in.
+				...people.rows.map((l) => S(`INSERT INTO charge_lines (charge_id, name, member_ref, player_id, cents, sort_order, write_id)
 					SELECT ?, ?, ?, ?, ?, COALESCE((SELECT MAX(sort_order) FROM charge_lines WHERE charge_id = ?), -1) + 1, ?
 					WHERE ${LIVE_CHARGE} AND NOT EXISTS (SELECT 1 FROM charge_lines WHERE charge_id = ? AND (name = ? OR member_ref = ? OR player_id = ?))`,
 					charge, l.name, l.member, l.player, l.cents, charge, w.id, charge, w.book, charge, l.name, l.member, l.player)),
-				...logged(w, did, [charge, w.id], { table: "charge_lines", key: charge, action: "insert", after: lines.map((l) => ({ name: l.name, cents: l.cents })) }),
+				S(`INSERT INTO changes (book_id, at, by, table_name, row_key, action, after_json, write_id)
+					SELECT ?, ?, ?, 'charge_lines', ?, 'insert',
+						(SELECT json_group_array(json_object('name', name, 'cents', cents)) FROM (SELECT name, cents FROM charge_lines WHERE charge_id = ? AND write_id = ? ORDER BY sort_order)), ?
+					WHERE ${did}`, w.book, w.at, w.by, String(charge), charge, w.id, w.id, charge, w.id),
 			],
-			check: async () => ((await one(db, "SELECT 1 AS x FROM charge_lines WHERE charge_id = ? AND write_id = ?", charge, w.id)) ? "saved" : "unchanged"),
+			// How many went in, so the page can say who was already there.
+			check: async () => ((await added()) ? "saved" : (await one(db, `SELECT 1 AS x WHERE ${LIVE_CHARGE}`, charge, w.book)) ? "already_listed" : "charge_cancelled"),
+			count: added,
 		};
 	},
 	async "charge/line-amount"(db, me, body, w) {
@@ -1610,74 +1691,81 @@ const CHARGE_ACTIONS = {
 		};
 	},
 	async "charge/pay"(db, me, body, w) {
-		return CHARGE_ACTIONS["charge/pay-many"](db, me, { ...body, lines: [{ lineId: body.lineId, clientId: body.clientId }] }, w);
+		return CHARGE_ACTIONS["charge/pay-many"](db, me, { ...body, lines: [{ lineId: body.lineId, clientId: body.clientId, seenCents: body.seenCents }] }, w);
 	},
 	async "charge/pay-many"(db, me, body, w) {
-		// The money for these lines arrived (seen in the account): one income entry each, at the line's amount.
+		// The money for these lines arrived (seen in the account): one income entry each, at the amount the screen
+		// showed. All of them or none: if anyone on the list was paid, waived, changed amount or had their charge
+		// cancelled since, nothing is written.
 		const account = id(body.accountId), how = method(body.payMethod), note = text(body.note, 200, false);
-		const list = Array.isArray(body.lines) && body.lines.length >= 1 && body.lines.length <= 120 ? body.lines : undefined;
-		if (bad(account, how, note, list) || !isDate(body.occurredOn) || list.some((m) => !id(m?.lineId) || !CLIENT_ID.test(m?.clientId ?? ""))
-			|| new Set(list.map((m) => m.lineId)).size !== list.length) return { error: "bad_charge" };
+		const list = payList(body.lines, "lineId");
+		if (bad(account, how, note, list) || !isDate(body.occurredOn)) return { error: "bad_charge" };
+		const ids = jsonList(list.map((m) => m.lineId));
 		const rows = await all(db, `SELECT l.line_id, l.name, l.cents, c.title, c.category, c.event_id FROM charge_lines l JOIN charges c ON c.charge_id = l.charge_id
-			WHERE c.book_id = ? AND l.line_id IN (${list.map(() => "?").join(", ")})`, w.book, ...list.map((m) => m.lineId));
+			WHERE c.book_id = ? AND l.line_id IN (SELECT value FROM json_each(?))`, w.book, ids);
 		if (rows.length !== list.length) return { error: "no_line", code: 404 };
 		const by = new Map(rows.map((r) => [r.line_id, r]));
+		if (list.some((m) => by.get(m.lineId).cents !== m.seenCents)) return { status: "changed_elsewhere", code: 409 };
+		// Checked again inside every INSERT, over the whole list, leaving out what this batch itself wrote: so the
+		// first INSERT passes exactly when all do.
+		const gate = `NOT EXISTS (SELECT 1 FROM json_each(?) j LEFT JOIN charge_lines l ON l.line_id = json_extract(j.value, '$[0]')
+			LEFT JOIN charges c ON c.charge_id = l.charge_id AND c.book_id = ?
+			WHERE c.charge_id IS NULL OR c.cancelled_at IS NOT NULL OR l.waived <> 0 OR l.cents <> json_extract(j.value, '$[1]')
+			OR EXISTS (SELECT 1 FROM entries e WHERE e.charge_line_id = l.line_id AND e.voided_at IS NULL AND e.cents > 0 AND e.write_id IS NOT ?))`;
+		const gateParams = [jsonList(list.map((m) => [m.lineId, m.seenCents])), w.book, w.id];
+		const why = async () => {
+			const now = await all(db, `SELECT l.line_id, l.waived, c.cancelled_at, ${LINE_PAID.replace("?", "l.line_id")} AS paid
+				FROM charge_lines l JOIN charges c ON c.charge_id = l.charge_id WHERE c.book_id = ? AND l.line_id IN (SELECT value FROM json_each(?))`, w.book, ids);
+			if (now.length === list.length && now.every((r) => r.paid)) return "already_paid";
+			if (list.length > 1) return "not_all";
+			return now[0]?.paid ? "already_paid" : now[0]?.cancelled_at ? "charge_cancelled" : now[0]?.waived ? "waived" : "changed_elsewhere";
+		};
 		return {
 			statements: list.flatMap((m) => {
 				const r = by.get(m.lineId);
 				return [
 					...addEntry(w, { client_id: m.clientId, account_id: account, source: "direct", occurred_on: body.occurredOn, category: r.category,
-						purpose: `${r.title} · ${r.name}`, cents: r.cents, charge_line_id: m.lineId, event_id: r.event_id, pay_method: how, note, proof: "payment" },
-					// Booked at the amount read above, while the line is still owed and its charge live.
-					`NOT ${LINE_PAID} AND EXISTS (SELECT 1 FROM charge_lines l JOIN charges c ON c.charge_id = l.charge_id
-						WHERE l.line_id = ? AND l.waived = 0 AND l.cents = ? AND c.cancelled_at IS NULL)`, [m.lineId, m.lineId, r.cents]),
+						purpose: `${r.title} · ${r.name}`, cents: m.seenCents, charge_line_id: m.lineId, event_id: r.event_id, pay_method: how, note, proof: "payment" },
+					gate, gateParams),
 					closeReport(w, "charge_line_id", m.lineId, m.clientId),
 				];
 			}),
-			...(list.length === 1 ? {
-				clientId: list[0].clientId,
-				refused: async () => {
-					const now = await lineOf(db, list[0].lineId, w.book);
-					return (await one(db, `SELECT 1 AS x WHERE ${LINE_PAID}`, list[0].lineId)) ? "already_paid"
-						: now.cancelled_at ? "charge_cancelled" : now.waived ? "waived" : now.cents !== by.get(list[0].lineId).cents ? "changed_elsewhere" : "refused";
-				},
-			} : {
-				check: async () => {
-					const done = await all(db, `SELECT client_id FROM entries WHERE write_id = ? AND client_id IN (${list.map(() => "?").join(", ")})`, w.id, ...list.map((m) => m.clientId));
-					return done.length ? "saved" : "already_paid";
-				},
+			...(list.length === 1 ? { clientId: list[0].clientId, refused: why } : {
+				check: async () => ((await one(db, "SELECT 1 AS x FROM entries WHERE write_id = ? AND charge_line_id IS NOT NULL", w.id)) ? "saved" : await why()),
 				count: async () => (await all(db, "SELECT COUNT(*) AS n FROM entries WHERE write_id = ? AND charge_line_id IS NOT NULL", w.id))[0].n,
 			}),
 		};
 	},
 	async "charge/unpay"(db, me, body, w) {
-		// The president takes back a confirmation (wrong person, money never came). Not while a refund on it stands.
-		const line = id(body.lineId), reason = text(body.reason, 200);
-		if (bad(line, reason)) return { error: "bad_charge" };
+		// The president takes back a confirmation (wrong person, money never came): the very payment their screen
+		// showed (entryId), so an old dialog never takes back a payment booked again since. Not while a refund on it stands.
+		const line = id(body.lineId), entry = id(body.entryId), reason = text(body.reason, 200);
+		if (bad(line, entry, reason)) return { error: "bad_charge" };
 		if (!(await lineOf(db, line, w.book))) return { error: "no_line", code: 404 };
 		return {
-			statements: voidEntries(w, `source = 'direct' AND charge_line_id = ? AND cents > 0
+			statements: voidEntries(w, `entry_id = ? AND source = 'direct' AND charge_line_id = ? AND cents > 0
 				AND NOT EXISTS (SELECT 1 FROM entries x WHERE x.charge_line_id = entries.charge_line_id AND x.voided_at IS NULL AND x.cents < 0)`,
-			[line], reason, `charge:${line}`),
+			[entry, line], reason, `charge:${line}`),
 			check: async () => ((await one(db, "SELECT 1 AS x FROM entries WHERE void_write_id = ?", w.id)) ? "voided"
-				: (await one(db, "SELECT 1 AS x FROM entries WHERE charge_line_id = ? AND voided_at IS NULL AND cents < 0", line)) ? "has_refund" : "unchanged"),
+				: (await one(db, "SELECT 1 AS x FROM entries WHERE charge_line_id = ? AND voided_at IS NULL AND cents < 0", line)) ? "has_refund" : "changed_elsewhere"),
 		};
 	},
 	async "charge/refund"(db, me, body, w) {
 		// Money sent back to the person on a paid line (the dinner cost less, they couldn't come, ...): spending on
-		// the same line, all refunds together never more than was paid.
-		const line = id(body.lineId), account = id(body.accountId), amount = cents(body.cents), how = method(body.payMethod), note = text(body.note, 200, false);
-		if (bad(line, account, amount, how, note) || !isDate(body.occurredOn) || !CLIENT_ID.test(body.clientId ?? "")) return { error: "bad_charge" };
+		// the same line, against the very payment the screen showed (paymentId), all refunds together never more than it.
+		const line = id(body.lineId), payment = id(body.paymentId), account = id(body.accountId), amount = cents(body.cents), how = method(body.payMethod), note = text(body.note, 200, false);
+		if (bad(line, payment, account, amount, how, note) || !isDate(body.occurredOn) || !CLIENT_ID.test(body.clientId ?? "")) return { error: "bad_charge" };
 		const row = await lineOf(db, line, w.book);
 		if (!row) return { error: "no_line", code: 404 };
+		const live = "EXISTS (SELECT 1 FROM entries WHERE entry_id = ? AND charge_line_id = ? AND voided_at IS NULL AND cents > 0)";
 		return {
 			statements: addEntry(w, { client_id: body.clientId, account_id: account, source: "direct", occurred_on: body.occurredOn,
 				category: row.category === "행사 수입" ? "행사·모임" : "기타 지출", purpose: `환불 · ${row.title} · ${row.name}`, cents: -amount,
 				charge_line_id: line, event_id: row.event_id, pay_method: how, note, proof: "payment" },
-			`(SELECT COALESCE(SUM(-cents), 0) FROM entries WHERE charge_line_id = ? AND voided_at IS NULL AND cents < 0) + ?
-				<= COALESCE((SELECT cents FROM entries WHERE charge_line_id = ? AND voided_at IS NULL AND cents > 0), 0)`, [line, amount, line]),
+			`${live} AND (SELECT COALESCE(SUM(-cents), 0) FROM entries WHERE charge_line_id = ? AND voided_at IS NULL AND cents < 0) + ?
+				<= (SELECT cents FROM entries WHERE entry_id = ?)`, [payment, line, line, amount, payment]),
 			clientId: body.clientId,
-			refused: "too_much",
+			refused: async () => ((await one(db, `SELECT 1 AS x WHERE ${live}`, payment, line)) ? "too_much" : "changed_elsewhere"),
 		};
 	},
 	async "report/reject"(db, me, body, w) {

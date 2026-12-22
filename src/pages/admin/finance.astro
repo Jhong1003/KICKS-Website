@@ -122,6 +122,10 @@ const players = (profiles as any[])
 		item_not_ready: "승인되고 구매 기록이 있는 물품만 환급과 연결할 수 있습니다.",
 		month_locked: "마감한 달에 영향을 주는 변경이라 저장하지 않았습니다. 회장이 그 달 마감을 먼저 풀어야 합니다.",
 		unchanged: "바뀐 내용이 없습니다.", cancelled: "취소했습니다.", removed: "명단에서 뺐습니다.", exists: "이미 있습니다.",
+		not_all: "고른 사람 중 그사이 확인·면제되었거나 금액이 바뀐 사람이 있어 아무것도 기록하지 않았습니다. 다시 불러왔으니 확인하고 다시 골라 주세요.",
+		already_listed: "고른 사람이 모두 이미 이 청구에 있습니다.",
+		same_person: "같은 사람이 두 번 들어 있습니다 (회원과 그 회원의 선수 이름). 한 번만 골라 주세요.",
+		not_same_person: "회원과 선수가 서로 다른 사람으로 연결되어 있습니다. 회원 탭의 선수 연결을 확인해 주세요.",
 		report_open: "회원의 '송금했어요'가 기다리고 있습니다. 먼저 납부 확인하거나 반려해 주세요.", charge_cancelled: "취소된 청구라 받을 수 없습니다.",
 		has_refund: "환불 기록이 있어 납부 확인을 취소할 수 없습니다. 장부에서 환불을 먼저 취소해 주세요.", too_much: "받은 금액보다 많이 돌려줄 수 없습니다.",
 		member_taken: "그 회원은 이 장부의 다른 회비 줄에 이미 연결되어 있습니다.", waived: "면제된 사람입니다.", no_member: "회원 명단에서 찾을 수 없습니다. 새로고침해 주세요.",
@@ -989,7 +993,7 @@ const players = (profiles as any[])
 			const c = common();
 			confirmDialog("한 번에 납부 확인", `${who.length}명 · 총 ${money(sum(who))} · ${c.occurredOn} · ${acct.selectedOptions[0]?.textContent ?? ""}${c.payMethod ? ` · ${c.payMethod}` : ""}\n${who.map((d) => d.name).join(", ")}\n\n같은 날 같은 계좌로 들어온 사람만 함께 확인하세요. 날짜나 계좌가 다르면 따로 확인합니다.`,
 				`${who.length}명 확인`, async (yb) => {
-					const r = await act("dues/pay-many", { ...c, members: [...picked].map((memberId) => ({ memberId, clientId: newId() })) }, yb);
+					const r = await act("dues/pay-many", { ...c, members: who.map((d) => ({ memberId: d.member_id, clientId: newId(), seenCents: d.cents })) }, yb);
 					if (r.ok) flash(`${r.data.count ?? who.length}명의 회비를 수입으로 기록했습니다.`);
 				});
 		}, "is-primary");
@@ -1001,7 +1005,7 @@ const players = (profiles as any[])
 		const unpaid = by("unpaid").map((d) => el("tr", {},
 			td((() => { const c = el("input", { type: "checkbox", class: "fin-due-pick", "aria-label": `${d.name} 선택` }); c.addEventListener("change", () => { c.checked ? picked.add(d.member_id) : picked.delete(d.member_id); updateBulk(); }); return c; })()),
 			td([lineName(d), d.report ? [el("br"), reportNote(d.report, d.cents)] : null]), td(money(d.cents), "num"), td(el("div", { class: "fin-acts" },
-			btn("납부 확인", (ev) => act("dues/pay", { memberId: d.member_id, clientId: newId(), ...common() }, ev.currentTarget), "is-primary"),
+			btn("납부 확인", (ev) => act("dues/pay", { memberId: d.member_id, clientId: newId(), seenCents: d.cents, ...common() }, ev.currentTarget), "is-primary"),
 			d.report ? rejectBtn(d.report, d.name) : null,
 			btn("금액 바꾸기", () => openDialog(`${d.name} 회비 금액`, form(async (fd, _f, b) => { const v = toCents(fd.get("cents")); if (!v) return flash("금액을 확인해 주세요.", true); await act("dues/amount", { memberId: d.member_id, cents: v }, b); },
 				field("회비 ($)", moneyInput("cents", (d.cents / 100).toFixed(2))), el("div", { class: "fin-acts is-wide" }, el("button", { class: "fin-btn is-primary" }, "저장"), btn("닫기", closeDialog, "is-quiet")))), "is-quiet"),
@@ -1019,7 +1023,8 @@ const players = (profiles as any[])
 		const addForm = form(async (_fd, f, b) => {
 			const members = picker.read(f);
 			if (!members.length) return flash("추가할 사람을 골라 주세요.", true);
-			await act("dues/add", { members }, b);
+			const r = await act("dues/add", { members }, b);
+			if (r.ok && r.data.count < members.length) flash(`${r.data.count}명 추가했습니다. ${members.length - r.data.count}명은 이미 명단에 있어 건너뛰었습니다.`);
 		},
 		picker.nodes,
 		el("button", { class: "fin-btn is-primary" }, "명단에 추가"));
@@ -1077,13 +1082,13 @@ const players = (profiles as any[])
 			const x = common();
 			confirmDialog("한 번에 납부 확인", `${c.title} · ${who.length}명 · 총 ${money(who.reduce((s, l) => s + l.cents, 0))} · ${x.occurredOn}${x.payMethod ? ` · ${x.payMethod}` : ""}\n${who.map((l) => l.name).join(", ")}\n\n같은 날 같은 계좌로 들어온 사람만 함께 확인하세요.`,
 				`${who.length}명 확인`, async (yb) => {
-					const r = await act("charge/pay-many", { ...x, lines: [...picked].map((lineId) => ({ lineId, clientId: newId() })) }, yb);
+					const r = await act("charge/pay-many", { ...x, lines: who.map((l) => ({ lineId: l.line_id, clientId: newId(), seenCents: l.cents })) }, yb);
 					if (r.ok) flash(`${r.data.count ?? who.length}명의 청구를 수입으로 기록했습니다.`);
 				});
 		}, "is-primary");
 		const actions = (l) => {
 			if (l.status === "unpaid" && open) return [
-				btn("납부 확인", (ev) => act("charge/pay", { lineId: l.line_id, clientId: newId(), ...common() }, ev.currentTarget), "is-primary"),
+				btn("납부 확인", (ev) => act("charge/pay", { lineId: l.line_id, clientId: newId(), seenCents: l.cents, ...common() }, ev.currentTarget), "is-primary"),
 				l.report ? rejectBtn(l.report, l.name) : null,
 				btn("금액 바꾸기", () => openDialog(`${l.name} · ${c.title} 금액`, form(async (fd, _f, b) => { const v = toCents(fd.get("cents")); if (!v) return flash("금액을 확인해 주세요.", true); await act("charge/line-amount", { lineId: l.line_id, cents: v }, b); },
 					field("금액 ($)", moneyInput("cents", (l.cents / 100).toFixed(2))), el("div", { class: "fin-acts is-wide" }, el("button", { class: "fin-btn is-primary" }, "저장"), btn("닫기", closeDialog, "is-quiet")))), "is-quiet"),
@@ -1093,7 +1098,7 @@ const players = (profiles as any[])
 			if (l.status === "paid") return [
 				btn("환불", () => refundDialog(c, l), "is-quiet"),
 				me.role === "president" && !l.refunded_cents ? btn("확인 취소", () => askReason("납부 확인 취소", `${l.name} · ${c.title} · ${money(l.paid_cents)} · ${l.paid_on}`, "취소하는 이유 (예: 다른 사람으로 잘못 누름)",
-					(reason, b) => act("charge/unpay", { lineId: l.line_id, reason }, b)), "is-quiet") : null,
+					(reason, b) => act("charge/unpay", { lineId: l.line_id, entryId: l.entry_id, reason }, b)), "is-quiet") : null,
 			];
 			if (l.status === "waived" && open) return btn("면제 해제", (ev) => act("charge/line-waive", { lineId: l.line_id, waived: false }, ev.currentTarget), "is-quiet");
 			return null;
@@ -1150,7 +1155,8 @@ const players = (profiles as any[])
 		openDialog(`${c.title} · 사람 추가`, form(async (fd, f, b) => {
 			const lines = picker.read(f), amount = toCents(fd.get("cents"));
 			if (!lines.length || !amount) return flash("사람과 금액을 확인해 주세요.", true);
-			await act("charge/line-add", { chargeId: c.charge_id, lines: lines.map((l) => ({ ...l, cents: amount })) }, b);
+			const r = await act("charge/line-add", { chargeId: c.charge_id, lines: lines.map((l) => ({ ...l, cents: amount })) }, b);
+			if (r.ok && r.data.count < lines.length) flash(`${r.data.count}명 추가했습니다. ${lines.length - r.data.count}명은 이미 있어 건너뛰었습니다.`);
 		}, field("한 명당 금액 ($)", moneyInput("cents")), picker.nodes,
 		el("div", { class: "fin-acts is-wide" }, el("button", { class: "fin-btn is-primary" }, "추가"), btn("닫기", closeDialog, "is-quiet"))));
 	}
@@ -1159,7 +1165,7 @@ const players = (profiles as any[])
 		openDialog(`${l.name} · ${c.title} 환불`, form(async (fd, _f, b) => {
 			const v = toCents(fd.get("cents"));
 			if (!v || v > left) return flash(`금액을 확인해 주세요 (최대 ${money(left)}).`, true);
-			await act("charge/refund", { lineId: l.line_id, clientId, cents: v, accountId: Number(fd.get("accountId")), occurredOn: fd.get("occurredOn"),
+			await act("charge/refund", { lineId: l.line_id, paymentId: l.entry_id, clientId, cents: v, accountId: Number(fd.get("accountId")), occurredOn: fd.get("occurredOn"),
 				payMethod: fd.get("payMethod") || null, note: String(fd.get("note") ?? "").trim() || null }, b);
 		}, el("p", { class: "fin-note is-wide" }, `받은 금액 ${money(l.paid_cents)}${l.refunded_cents ? ` · 이미 환불 ${money(l.refunded_cents)}` : ""} · 장부에 지출로 한 번 기록됩니다.`),
 		field("돌려준 날", dateInput("occurredOn")), field("보낸 계좌", accountSelect()), field("금액 ($)", moneyInput("cents", (left / 100).toFixed(2))),

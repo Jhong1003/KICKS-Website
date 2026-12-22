@@ -22,7 +22,8 @@ function financeDb() {
 		('staff1@x.com', '임원1', 'staff', 'x', NULL), ('staff2@x.com', '임원2', 'staff', 'x', NULL),
 		('gone@x.com', '전임', 'treasurer', 'x', '2027-01-01')`);
 	const statement = (sql, args = []) => ({
-		bind: (...next) => statement(sql, next),
+		// D1 takes at most 100 bound values per statement; SQLite here would take far more.
+		bind: (...next) => { if (next.length > 100) throw new Error(`${next.length} bound values: D1 takes 100`); return statement(sql, next); },
 		async first() { return db.prepare(sql).get(...args) ?? null; },
 		async all() { return { results: db.prepare(sql).all(...args) }; },
 		async run() { const { changes } = db.prepare(sql).run(...args); return { meta: { changes: Number(changes) } }; },
@@ -103,7 +104,7 @@ test("dues: confirming twice books one payment; undo then confirm again leaves o
 	const { treas, book, personal, pres } = await setup();
 	await treas("dues/add", { book: B, members: [{ name: "가", playerId: "P001" }, { name: "나" }] });
 	const ga = (await book()).dues.find((d) => d.name === "가");
-	const pay = { book: B, memberId: ga.member_id, accountId: personal, occurredOn: "2027-02-06", clientId: cid() };
+	const pay = { book: B, memberId: ga.member_id, accountId: personal, occurredOn: "2027-02-06", clientId: cid(), seenCents: 3000 };
 	assert.equal((await treas("dues/pay", pay)).data.status, "saved");
 	assert.equal((await treas("dues/pay", pay)).data.status, "already_saved", "the same request resent");
 	const second = await treas("dues/pay", { ...pay, clientId: cid() });
@@ -561,8 +562,11 @@ test("dues: several confirmed at once with method and note; someone already paid
 	await treas("dues/add", { book: B, members: ["가", "나", "다"].map((name) => ({ name })) });
 	let b = await book();
 	const [ga, na, da] = b.dues.map((d) => d.member_id);
-	await treas("dues/pay", { book: B, memberId: ga, accountId: personal, occurredOn: "2027-01-30", clientId: cid(), payMethod: "현금" });
-	const many = { book: B, accountId: personal, occurredOn: "2027-01-31", payMethod: "Zelle", note: "1차 확인", members: [ga, na, da].map((memberId) => ({ memberId, clientId: cid() })) };
+	await treas("dues/pay", { book: B, memberId: ga, accountId: personal, occurredOn: "2027-01-30", clientId: cid(), payMethod: "현금", seenCents: 3000 });
+	const all3 = { book: B, accountId: personal, occurredOn: "2027-01-31", payMethod: "Zelle", note: "1차 확인", members: [ga, na, da].map((memberId) => ({ memberId, clientId: cid(), seenCents: 3000 })) };
+	const mixed = await treas("dues/pay-many", all3);
+	assert.deepEqual([mixed.status, mixed.data.status], [409, "not_all"], "someone already paid: nobody is booked");
+	const many = { ...all3, members: all3.members.slice(1) };
 	const r = await treas("dues/pay-many", many);
 	assert.deepEqual([r.data.status, r.data.count], ["saved", 2]);
 	assert.equal((await treas("dues/pay-many", many)).data.status, "already_paid", "a resend books nothing");
