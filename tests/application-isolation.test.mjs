@@ -212,6 +212,7 @@ const JOIN_MEMBER_FILES = [
 const STAFF_BOARD_FILES = [
 	"migrations-members/0013_staff_board.sql",
 	"migrations-members/0014_staff_decisions.sql",
+	"migrations-members/0015_staff_polls.sql",
 	"src/lib/staff/board.js",
 	"src/lib/staff/app.ts",
 	"functions/api/staff.js",

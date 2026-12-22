@@ -14,6 +14,10 @@
 //   POST /api/staff/note/delete    { note, rev }
 //   POST /api/staff/decision/add   { clientId, meetingOn, topic, body, role|null, due? }  (president)
 //   POST /api/staff/decision/delete { decision, rev }  (president)
+//   POST /api/staff/poll/add       { clientId, kind: choice|time, title, options, closes|null, toAgenda }
+//   POST /api/staff/poll/vote      { poll, picks }   ([] takes the vote back)
+//   POST /api/staff/poll/reason    { poll, reason }  ("" removes it)
+//   POST /api/staff/poll/close     { poll, rev }     (its maker or the president)
 //   POST /api/staff/area/add       { role, name }
 //   POST /api/staff/area/rename    { area, from, name }                president
 //   POST /api/staff/handover       { role, rev, what, links, contacts }
@@ -26,7 +30,7 @@
 import { loginEnabled, signedInMember } from "../../src/lib/members/login.js";
 import { LOGIN_HOSTS } from "./auth.js";
 import { readLimited } from "./recruit.js";
-import { loadStaff, readBoard, addTask, checkTask, editTask, setRepeat, deleteTask, addNote, editNote, addArea, renameArea, saveHandover, saveClubLinks, addDecision, deleteDecision } from "../../src/lib/staff/board.js";
+import { loadStaff, readBoard, addTask, checkTask, editTask, setRepeat, deleteTask, addNote, editNote, addArea, renameArea, saveHandover, saveClubLinks, addDecision, deleteDecision, addPoll, votePoll, pollReason, closePoll } from "../../src/lib/staff/board.js";
 
 const HEADERS = {
 	"Cache-Control": "private, no-store",
@@ -47,8 +51,9 @@ const WRITES = {
 	"note/add": addNote, "note/edit": editNote, "note/delete": (db, me, b, now) => editNote(db, me, b, now, true),
 	"area/add": addArea, "area/rename": renameArea, "handover": saveHandover, "links": saveClubLinks,
 	"decision/add": addDecision, "decision/delete": deleteDecision,
+	"poll/add": addPoll, "poll/vote": votePoll, "poll/reason": pollReason, "poll/close": closePoll,
 };
-const STATUS = { forbidden: 403, not_found: 404, changed: 409, conflict: 409, taken: 409, bad_request: 400, unavailable: 503 };
+const STATUS = { closed: 409, not_voted: 409, forbidden: 403, not_found: 404, changed: 409, conflict: 409, taken: 409, bad_request: 400, unavailable: 503 };
 
 /** deps: { hosts?, allowHttp?, now? } — stand-ins for tests and the local Worker. */
 export async function handleStaff(request, env, deps = {}) {

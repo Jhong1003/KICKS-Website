@@ -8,6 +8,9 @@
 //   task title and due date, delete a task, rename an area, the club's shared links
 //                            the president only
 //   edit or remove a note    whoever wrote it, or the president
+//   make a poll, vote, leave a reason (migrations-members/0015_staff_polls.sql)
+//                            anyone holding a staff role this semester
+//   close a poll early       whoever made it (while still staff), or the president
 //   write or remove a meeting decision (migrations-members/0014_staff_decisions.sql)
 //                            the president only; a decision with a role makes that role's task
 //
@@ -20,10 +23,11 @@ export const ROLE_NAMES = Object.freeze({ H: "회장", V: "부회장", MD: "경�
 export const REPEATS = Object.freeze(["week", "month", "semester"]);
 /** A task added without a due date is due this many days later (only the president sets dates). */
 export const DEFAULT_DUE_DAYS = 7;
-export const LIMITS = Object.freeze({ topic: 40, decision: 80, title: 80, note: 500, area: 30, what: 2000, links: 12, linkName: 40, url: 300, contacts: 12, contactPart: 60, clubLinks: 8 });
+export const LIMITS = Object.freeze({ pollTitle: 60, option: 40, options: 12, reason: 80, topic: 40, decision: 80, title: 80, note: 500, area: 30, what: 2000, links: 12, linkName: 40, url: 300, contacts: 12, contactPart: 60, clubLinks: 8 });
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const CLIENT_ID = /^[0-9a-f]{32}$/;
+const isClientId = (x) => typeof x === "string" && CLIENT_ID.test(x);
 const iso = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 const writeId = () => crypto.randomUUID().replaceAll("-", "");
 
@@ -118,7 +122,7 @@ export const canWork = (me, role) => isH(me) || me.roles.includes(role);
 /** Everything the page shows, for any staff member. */
 export async function readBoard(db, me, now) {
 	const s = me.season;
-	const [people, areas, tasks, notes, handover, links, decisions] = await Promise.all([
+	const [people, areas, tasks, notes, handover, links, decisions, polls, votes] = await Promise.all([
 		db.prepare(`SELECT g.role, m.member_id, m.display_name FROM role_grants g
 			JOIN members m ON m.member_id = g.member_id AND m.purged_at IS NULL
 			JOIN member_terms t ON t.member_id = m.member_id AND t.season = ?1 AND t.status = 'active'
@@ -133,9 +137,11 @@ export async function readBoard(db, me, now) {
 		db.prepare("SELECT links, rev FROM staff_club_links WHERE id = 1").first(),
 		db.prepare(`SELECT decision_id, meeting_on, topic, body, role, created_by, rev FROM staff_decisions
 			WHERE deleted_at IS NULL ORDER BY meeting_on DESC, decision_id`).all(),
+		db.prepare("SELECT poll_id, kind, title, options, closes_at, to_agenda, created_by, closed_at, rev FROM staff_polls ORDER BY poll_id DESC").all(),
+		db.prepare("SELECT poll_id, member_id, picks, reason FROM staff_poll_votes ORDER BY at").all(),
 	]);
 	// Names of everyone named on the page (people now, and whoever wrote or ticked something).
-	const ids = new Set([...tasks.results.flatMap((t) => [t.done_by, t.created_by]), ...notes.results.map((n) => n.by_member)].filter((x) => x && x !== "setup"));
+	const ids = new Set([...tasks.results.flatMap((t) => [t.done_by, t.created_by]), ...notes.results.map((n) => n.by_member), ...polls.results.map((p) => p.created_by), ...votes.results.map((v) => v.member_id)].filter((x) => x && x !== "setup"));
 	const names = {};
 	for (const p of people.results) names[p.member_id] = p.display_name;
 	const missing = [...ids].filter((id) => !(id in names));
@@ -146,9 +152,13 @@ export async function readBoard(db, me, now) {
 	}
 	// The president's numbers last, right before answering, with H checked again in their batch;
 	// a president who lost the role meanwhile gets neither the numbers nor H in `me`.
-	const trial = isH(me) ? await trialNumbers(db, me, now) : null;
-	if (isH(me) && !trial) me = { ...me, roles: me.roles.filter((r) => r !== "H") };
-	if (!me.roles.length) return { status: "not_staff" };
+	let trial = isH(me) ? await trialNumbers(db, me, now) : null;
+	// Still staff once everything is read? A role taken away meanwhile shows in the answer, and
+	// someone left with none gets nothing (the API answers not_staff).
+	const fresh = await loadStaff(db, me.memberId, me.season);
+	if (!fresh) return { status: "not_staff" };
+	me = { ...me, roles: fresh.roles };
+	if (!isH(me)) trial = null;
 	return {
 		status: "ok",
 		today: chicagoDate(now),
@@ -163,6 +173,9 @@ export async function readBoard(db, me, now) {
 		clubLinks: links ? { links: JSON.parse(links.links), rev: links.rev } : { links: [], rev: 0 },
 		decisions: decisions.results.map((d) => ({ id: d.decision_id, meetingOn: d.meeting_on, topic: d.topic, body: d.body, role: d.role,
 			task: tasks.results.find((t) => t.decision_id === d.decision_id)?.task_id ?? null, rev: d.rev })),
+		polls: polls.results.map((p) => ({ id: p.poll_id, kind: p.kind, title: p.title, options: JSON.parse(p.options), closes: p.closes_at ? chicagoMinute(Date.parse(p.closes_at)) : null, toAgenda: !!p.to_agenda,
+			by: p.created_by, closed: !pollOpen(p, now), rev: p.rev,
+			votes: votes.results.filter((v) => v.poll_id === p.poll_id).map((v) => ({ by: v.member_id, picks: JSON.parse(v.picks), reason: v.reason })) })),
 		...(trial ? { trial } : {}),
 	};
 }
@@ -228,7 +241,7 @@ async function addKey(parts) {
 
 /** POST task/add { clientId, role, area, title, repeat, due? }. A due date only from the president. */
 export async function addTask(db, me, b, now) {
-	if (!CLIENT_ID.test(b.clientId ?? "") || !ROLE_CODES.includes(b.role)) return { status: "bad_request" };
+	if (!isClientId(b.clientId) || !ROLE_CODES.includes(b.role)) return { status: "bad_request" };
 	const title = cleanLine(b.title, LIMITS.title);
 	const repeat = b.repeat == null || b.repeat === "" ? null : REPEATS.includes(b.repeat) ? b.repeat : undefined;
 	if (!title || repeat === undefined || (b.area != null && !Number.isInteger(b.area))) return { status: "bad_request" };
@@ -355,7 +368,7 @@ export async function deleteTask(db, me, b, now) {
 /** POST note/add { clientId, task, body } — the task's role or the president. */
 export async function addNote(db, me, b, now) {
 	const body = cleanLine(b.body, LIMITS.note);
-	if (!CLIENT_ID.test(b.clientId ?? "") || !Number.isInteger(b.task) || !body) return { status: "bad_request" };
+	if (!isClientId(b.clientId) || !Number.isInteger(b.task) || !body) return { status: "bad_request" };
 	const t = await taskRow(db, b.task);
 	if (!t) return { status: "not_found" };
 	if (!canWork(me, t.role)) return { status: "forbidden" };
@@ -476,7 +489,7 @@ export async function saveClubLinks(db, me, b, now) {
 export async function addDecision(db, me, b, now) {
 	const topic = cleanLine(b.topic, LIMITS.topic), body = cleanLine(b.body, LIMITS.decision);
 	const role = b.role == null ? null : ROLE_CODES.includes(b.role) ? b.role : undefined;
-	if (!CLIENT_ID.test(b.clientId ?? "") || !validDate(b.meetingOn) || !topic || !body || role === undefined
+	if (!isClientId(b.clientId) || !validDate(b.meetingOn) || !topic || !body || role === undefined
 		|| (b.due != null && (!validDate(b.due) || role == null))) return { status: "bad_request" };
 	if (!isH(me)) return { status: "forbidden" };
 	const key = await addKey(["decision", me.memberId, b.meetingOn, topic, body, role, b.due ?? null]);
@@ -517,4 +530,130 @@ export async function deleteDecision(db, me, b, now) {
 	if (changed(r)) return { status: "ok" };
 	const again = await db.prepare("SELECT rev FROM staff_decisions WHERE decision_id = ?1 AND deleted_at IS NULL").bind(b.decision).first();
 	return again && again.rev === b.rev ? { status: "forbidden" } : { status: "changed" };
+}
+
+// ---- polls ----
+/** Chicago local time now, "YYYY-MM-DD HH:MM" (how closes_at is written). */
+export const chicagoMinute = (ms) => {
+	const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+		.formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+	return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
+};
+const pollOpen = (p, now) => !p.closed_at && (!p.closes_at || Date.parse(p.closes_at) > now);
+const MINUTE = /^(\d{4}-\d{2}-\d{2}) ([01]\d|2[0-3]):([0-5]\d)$/;
+const validMinute = (s) => typeof s === "string" && MINUTE.test(s) && validDate(s.slice(0, 10));
+/**
+ * A Chicago time "YYYY-MM-DD HH:MM" as one exact moment, "YYYY-MM-DDTHH:MM:SSZ"; null for a
+ * time that doesn't exist there (the hour skipped in March). The hour that happens twice in
+ * November is taken the first time.
+ */
+export function chicagoToUtc(local) {
+	if (!validMinute(local)) return null;
+	const wall = Date.parse(`${local.replace(" ", "T")}:00Z`);
+	const hits = [5, 6].map((h) => wall + h * 3600000).filter((ms) => chicagoMinute(ms) === local).sort((x, y) => x - y);
+	return hits.length ? iso(hits[0]) : null;
+}
+/**
+ * SQL: the poll ?3 still takes votes — not closed by hand, and its closing moment later than
+ * both the request's time ?4 and the database's own clock when the statement runs.
+ */
+const DB_NOW = "strftime('%Y-%m-%dT%H:%M:%SZ', 'now')";
+/** After a refused write: is the poll still open, by the request's time and the database's clock? */
+async function stillOpen(db, poll, now) {
+	const r = await db.prepare(`SELECT closed_at IS NULL AND (closes_at IS NULL OR (closes_at > ?2 AND closes_at > ${DB_NOW})) AS open FROM staff_polls WHERE poll_id = ?1`).bind(poll, iso(now)).first();
+	return r ? !!r.open : null;
+}
+const pollOpenSql = `EXISTS (SELECT 1 FROM staff_polls p WHERE p.poll_id = ?3 AND p.closed_at IS NULL
+	AND (p.closes_at IS NULL OR (p.closes_at > ?4 AND p.closes_at > ${DB_NOW})))`;
+
+/**
+ * POST poll/add { clientId, kind, title, options, closes|null, toAgenda } — any staff member.
+ * A choice poll's options are text; a time poll's are "YYYY-MM-DD HH:MM", kept in time order.
+ * Repeated options are dropped; at least two must remain. A closing time must be ahead.
+ */
+export async function addPoll(db, me, b, now) {
+	const title = cleanLine(b.title, LIMITS.pollTitle);
+	if (!isClientId(b.clientId) || !["choice", "time"].includes(b.kind) || !title || !Array.isArray(b.options) || b.options.length > LIMITS.options
+		|| typeof b.toAgenda !== "boolean" || (b.closes != null && !chicagoToUtc(b.closes))) return { status: "bad_request" };
+	const opts = b.kind === "time" ? b.options.map((o) => (chicagoToUtc(o) ? o : null)) : b.options.map((o) => cleanLine(o, LIMITS.option));
+	if (opts.some((o) => !o)) return { status: "bad_request" };
+	const list = [...new Set(opts)];
+	if (b.kind === "time") list.sort();
+	if (list.length < 2) return { status: "bad_request" };
+	const closes = b.closes == null ? null : chicagoToUtc(b.closes);
+	const key = await addKey(["poll", me.memberId, b.kind, title, list, closes, b.toAgenda]);
+	const resent = async () => {
+		const same = await db.prepare("SELECT poll_id, add_key FROM staff_polls WHERE client_id = ?1").bind(b.clientId).first();
+		return same && (same.add_key === key ? { status: "ok", id: same.poll_id } : { status: "conflict" });
+	};
+	const earlier = await resent();
+	if (earlier) return earlier;
+	// A new poll's closing moment must be ahead (a resend of one already made is answered above).
+	if (closes && Date.parse(closes) <= now) return { status: "bad_request" };
+	const r = await db.prepare(`INSERT INTO staff_polls (client_id, kind, title, options, closes_at, to_agenda, created_at, created_by, write_id, add_key)
+		SELECT ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?1, ?10, ?11 WHERE ${holds(ROLE_CODES)}
+		AND (?7 IS NULL OR ?7 > ${DB_NOW})
+		ON CONFLICT (client_id) DO NOTHING`).bind(me.memberId, me.season, b.clientId, b.kind, title, JSON.stringify(list), closes, b.toAgenda ? 1 : 0, iso(now), writeId(), key).run();
+	if (!changed(r)) {
+		const same = await resent();
+		if (same) return same;
+		const past = closes && (await db.prepare(`SELECT ?1 <= ${DB_NOW} AS past`).bind(closes).first())?.past;
+		return { status: past ? "bad_request" : "forbidden" };
+	}
+	return (await resent()) || { status: "unavailable" };
+}
+
+/** POST poll/vote { poll, picks } — the whole set of my picks; [] takes my vote back. One pick in a choice poll. */
+export async function votePoll(db, me, b, now) {
+	if (!Number.isInteger(b.poll) || !Array.isArray(b.picks) || b.picks.length > LIMITS.options || !b.picks.every(Number.isInteger)) return { status: "bad_request" };
+	const p = await db.prepare("SELECT poll_id, kind, options, closes_at, closed_at FROM staff_polls WHERE poll_id = ?1").bind(b.poll).first();
+	if (!p) return { status: "not_found" };
+	const n = JSON.parse(p.options).length, picks = [...new Set(b.picks)].sort((x, y) => x - y);
+	if (picks.some((i) => i < 0 || i >= n) || (p.kind === "choice" && picks.length > 1)) return { status: "bad_request" };
+	if (!pollOpen(p, now)) return { status: "closed" };
+	const minute = iso(now);
+	const r = picks.length
+		? await db.prepare(`INSERT INTO staff_poll_votes (poll_id, member_id, picks, at) SELECT ?3, ?1, ?5, ?6 WHERE ${holds(ROLE_CODES)} AND ${pollOpenSql}
+			ON CONFLICT (poll_id, member_id) DO UPDATE SET picks = excluded.picks, at = excluded.at`).bind(me.memberId, me.season, b.poll, minute, JSON.stringify(picks), iso(now)).run()
+		: await db.prepare(`DELETE FROM staff_poll_votes WHERE poll_id = ?3 AND member_id = ?1 AND ${holds(ROLE_CODES)} AND ${pollOpenSql}`).bind(me.memberId, me.season, b.poll, minute).run();
+	if (changed(r)) return { status: "ok" };
+	if (!picks.length) {
+		const had = await db.prepare("SELECT 1 FROM staff_poll_votes WHERE poll_id = ?1 AND member_id = ?2").bind(b.poll, me.memberId).first();
+		if (!had && (await stillOpen(db, b.poll, now)) !== false) return { status: "ok" }; // nothing to take back
+	}
+	return (await stillOpen(db, b.poll, now)) === false ? { status: "closed" } : { status: "forbidden" };
+}
+
+/** POST poll/reason { poll, reason|"" } — my one line, only once I have voted; "" removes it. */
+export async function pollReason(db, me, b, now) {
+	const reason = b.reason === "" ? null : cleanLine(b.reason, LIMITS.reason);
+	if (!Number.isInteger(b.poll) || (b.reason !== "" && !reason)) return { status: "bad_request" };
+	const p = await db.prepare("SELECT closes_at, closed_at FROM staff_polls WHERE poll_id = ?1").bind(b.poll).first();
+	if (!p) return { status: "not_found" };
+	if (!pollOpen(p, now)) return { status: "closed" };
+	const r = await db.prepare(`UPDATE staff_poll_votes SET reason = ?5 WHERE poll_id = ?3 AND member_id = ?1 AND ${holds(ROLE_CODES)} AND ${pollOpenSql}`)
+		.bind(me.memberId, me.season, b.poll, iso(now), reason).run();
+	if (changed(r)) return { status: "ok" };
+	const mine = await db.prepare("SELECT reason FROM staff_poll_votes WHERE poll_id = ?1 AND member_id = ?2").bind(b.poll, me.memberId).first();
+	if ((await stillOpen(db, b.poll, now)) === false) return { status: "closed" };
+	if (!mine) return { status: "not_voted" };
+	return { status: "forbidden" };
+}
+
+/** POST poll/close { poll, rev } — whoever made it, or the president. */
+export async function closePoll(db, me, b, now) {
+	if (!Number.isInteger(b.poll) || !Number.isInteger(b.rev)) return { status: "bad_request" };
+	const p = await db.prepare("SELECT created_by, closes_at, closed_at, rev FROM staff_polls WHERE poll_id = ?1").bind(b.poll).first();
+	if (!p) return { status: "not_found" };
+	if (p.created_by !== me.memberId && !isH(me)) return { status: "forbidden" };
+	if (p.rev !== b.rev) return { status: "changed" };
+	if (!pollOpen(p, now)) return { status: "closed" };
+	const r = await db.prepare(`UPDATE staff_polls SET closed_at = ?4, closed_by = ?1, rev = rev + 1
+		WHERE poll_id = ?3 AND rev = ?5 AND closed_at IS NULL AND (closes_at IS NULL OR (closes_at > ?4 AND closes_at > ${DB_NOW}))
+		AND ((created_by = ?1 AND ${holds(ROLE_CODES)}) OR ${holds(["H"])})`).bind(me.memberId, me.season, b.poll, iso(now), b.rev).run();
+	if (changed(r)) return { status: "ok" };
+	const again = await db.prepare("SELECT rev FROM staff_polls WHERE poll_id = ?1").bind(b.poll).first();
+	if (!again) return { status: "not_found" };
+	if ((await stillOpen(db, b.poll, now)) === false) return { status: "closed" };
+	return again.rev === b.rev ? { status: "forbidden" } : { status: "changed" };
 }

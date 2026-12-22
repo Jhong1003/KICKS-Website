@@ -267,6 +267,72 @@ try {
 		ok("전체: the president's overview and numbers; others don't have it");
 	}
 
+	// 투표: a staff member makes a choice poll and a time poll; others vote with a reason;
+	// who picked what shows; the maker closes it; an ordinary member never reaches it.
+	{
+		const page = await signedIn("pr@example.test");
+		await page.locator("#st-main h1", { hasText: "PR 매니저" }).waitFor();
+		await page.locator("#st-side button", { hasText: "투표" }).click();
+		await page.locator(".poll-make .btn").click();
+		await page.locator(".pn-title").fill("개강 회식 어디로 갈까요?");
+		const rows = page.locator(".poll-new .opt-row input");
+		await rows.nth(0).fill("고기집");
+		await rows.nth(1).fill("치킨집");
+		assert.equal(await page.locator(".pn-check input").isChecked(), true);
+		await page.locator(".poll-new .btn", { hasText: "만들기" }).click();
+		await toastSays(page, "다음 회의 안건에도");
+		await page.locator(".poll-row", { hasText: "개강 회식" }).waitFor();
+		// A time poll, not on the agenda.
+		await page.locator(".poll-make .btn").click();
+		await page.locator(".pn-title").fill("인펄슨 미팅 시간");
+		await page.locator(".poll-new .chip", { hasText: "시간 잡기" }).click();
+		const t = page.locator(".poll-new .opt-row");
+		await t.nth(0).locator('input[type="date"]').fill("2099-01-16");
+		await t.nth(0).locator('input[type="time"]').fill("17:00");
+		await t.nth(1).locator('input[type="date"]').fill("2099-01-15");
+		await t.nth(1).locator('input[type="time"]').fill("19:00");
+		await page.locator(".pn-check input").uncheck();
+		await page.locator(".poll-new .btn", { hasText: "만들기" }).click();
+		await toastSays(page, "투표를 만들었어요");
+		await page.context().close();
+
+		const tr = await signedIn("tr@example.test", PHONE);
+		await tr.locator("#st-mnav .chip", { hasText: "투표" }).click();
+		await tr.locator(".poll-row", { hasText: "개강 회식" }).click();
+		await tr.locator(".opt", { hasText: "고기집" }).click();
+		await toastSays(tr, "'고기집'에 투표했어요");
+		await tr.locator(".poll-body .memo-add input").fill("자리 넉넉해요");
+		await tr.locator(".poll-body .memo-add button").click();
+		await toastSays(tr, "이유를 남겼어요");
+		await tr.locator(".reasons li", { hasText: "자리 넉넉해요" }).waitFor();
+		await tr.locator(".poll-row", { hasText: "인펄슨" }).click();
+		await tr.locator(".opt", { hasText: "19:00" }).click();
+		await tr.locator(".opt", { hasText: "17:00" }).click();
+		await tr.locator(".opt--mine").nth(1).waitFor();
+		assert.ok(await fits(tr));
+		await shot(tr, "7-phone-polls");
+		await tr.context().close();
+
+		const back = await signedIn("pr@example.test");
+		await back.locator("#st-side button", { hasText: "투표" }).click();
+		await back.locator(".poll-row", { hasText: "개강 회식" }).click();
+		await back.locator(".poll-who", { hasText: "Test TR" }).waitFor();
+		assert.match(await back.locator(".poll-foot").first().innerText(), /1\/\d+명 투표 · 아직:/);
+		await back.locator(".poll-foot .memo-act").click();
+		await back.locator(".poll-foot .memo-act.armed").click();
+		await toastSays(back, "투표를 마감했어요");
+		await back.locator(".poll-row", { hasText: "결정: 고기집" }).waitFor();
+		await shot(back, "8-desk-polls");
+		await back.context().close();
+
+		const md = await signedIn("md@example.test");
+		await md.locator("#st-side button", { hasText: "투표" }).click();
+		await md.locator(".poll-row", { hasText: "인펄슨" }).click();
+		assert.equal(await md.locator(".poll-foot .memo-act").count(), 0); // not theirs to close
+		await md.context().close();
+		ok("polls: make, vote with a reason, see who picked what, close");
+	}
+
 	assert.deepEqual(errors, [], "no page errors");
 	assert.deepEqual(outside, [], "nothing outside 127.0.0.1");
 	ok("no errors, nothing outside");

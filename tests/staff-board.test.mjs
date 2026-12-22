@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
 import worker from "../worker/index.js";
 import { handleStaff, isStaffPath } from "../functions/api/staff.js";
-import { nextDue, addDays, chicagoDate, cleanUrl, cleanLine, validDate, DEFAULT_DUE_DAYS, weekOf } from "../src/lib/staff/board.js";
+import { nextDue, addDays, chicagoDate, cleanUrl, cleanLine, validDate, DEFAULT_DUE_DAYS, weekOf, chicagoToUtc } from "../src/lib/staff/board.js";
 import { createMember, grantRole, revokeRole, purgeMember } from "../src/lib/members/writes.js";
 import { openSession, sha256hex, randomToken, SESSION_COOKIE } from "../src/lib/members/login.js";
 
@@ -19,8 +19,10 @@ const wid = () => `t${++n}`;
 const mid = (k) => `M_${k.toUpperCase().padEnd(16, "0")}`;
 const hex = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
+// The database's own clock ("now" in SQL) is the test's: db.clock, apart from the request's time.
+const DB_NOW = "strftime('%Y-%m-%dT%H:%M:%SZ', 'now')";
 function wrap(raw) {
-	const statement = (sql, args = []) => ({
+	const statement = (text, args = []) => { const sql = text.replaceAll(DB_NOW, `'${db.clock}'`); return {
 		bind: (...next) => statement(sql, next),
 		async first() { return raw.prepare(sql).get(...args) ?? null; },
 		async all() { return { results: raw.prepare(sql).all(...args) }; },
@@ -30,9 +32,9 @@ function wrap(raw) {
 			return { meta: { changes: Number(raw.prepare(sql).run(...args).changes) } };
 		},
 		now() { return /^\s*(SELECT|WITH)\b/i.test(sql) ? { results: raw.prepare(sql).all(...args), meta: { changes: 0 } } : { results: [], meta: { changes: Number(raw.prepare(sql).run(...args).changes) } }; },
-	});
+	}; };
 	const db = {
-		raw, before: null, prepare: (sql) => statement(sql),
+		raw, before: null, clock: new Date(NOW).toISOString().replace(/\.\d{3}Z$/, "Z"), prepare: (sql) => statement(sql),
 		async batch(list) {
 			const hook = db.before; db.before = null; // something that happens between the look and the batch
 			if (hook) await hook();
@@ -498,4 +500,121 @@ test("전체: a president who loses the role while the board is read gets no num
 	t.db.before = async () => { await t.db.run(revokeRole({ memberId: mid("h"), season: S, role: "H", by: "setup", at: AT, writeId: wid() })); };
 	const gone = await h.get();
 	assert.deepEqual([gone.status, gone.body.code], [403, "not_staff"]);
+});
+
+test("polls: anyone on the staff makes one and votes; who picked what and why; the maker or the president closes it", async () => {
+	const t = await setup();
+	const pr = client(t, "pr"), mm = client(t, "mm"), tr = client(t, "tr"), h = client(t, "h"), member = client(t, "x");
+	const body = { clientId: hex(), kind: "choice", title: "개강 회식 어디로 갈까요?", options: ["고기집", "치킨집", "고기집", "한식당"], closes: null, toAgenda: true };
+	const made = await pr.post("poll/add", body);
+	assert.equal(made.status, 200);
+	assert.equal((await pr.post("poll/add", body)).body.id, made.body.id); // resend: once
+	assert.equal((await pr.post("poll/add", { ...body, title: "다른 것" })).status, 409);
+	assert.equal((await member.post("poll/add", { ...body, clientId: hex() })).status, 403);
+	assert.equal((await pr.post("poll/add", { ...body, clientId: hex(), options: ["하나", "하나"] })).status, 400);
+	assert.equal((await pr.post("poll/add", { ...body, clientId: hex(), closes: "2027-01-12 11:00" })).status, 400); // in the past
+	const id = made.body.id;
+	// Choice: one pick each; a reason after voting.
+	assert.equal((await mm.post("poll/vote", { poll: id, picks: [0, 1] })).status, 400);
+	assert.equal((await mm.post("poll/reason", { poll: id, reason: "싸요" })).status, 409); // not voted yet
+	assert.equal((await mm.post("poll/vote", { poll: id, picks: [1] })).status, 200);
+	assert.equal((await mm.post("poll/reason", { poll: id, reason: "제일 싸요" })).status, 200);
+	assert.equal((await tr.post("poll/vote", { poll: id, picks: [0] })).status, 200);
+	assert.equal((await tr.post("poll/vote", { poll: id, picks: [9] })).status, 400);
+	assert.equal((await member.post("poll/vote", { poll: id, picks: [0] })).status, 403);
+	let p = (await tr.get()).body.polls.find((x) => x.id === id);
+	assert.deepEqual(p.options, ["고기집", "치킨집", "한식당"]);
+	assert.deepEqual(p.votes.map((v) => [v.by, v.picks, v.reason]), [[mid("mm"), [1], "제일 싸요"], [mid("tr"), [0], null]]);
+	assert.equal(p.toAgenda, true);
+	assert.equal(p.closed, false);
+	// Taking a vote back removes the reason with it.
+	assert.equal((await mm.post("poll/vote", { poll: id, picks: [] })).status, 200);
+	assert.equal(t.db.raw.prepare("SELECT count(*) n FROM staff_poll_votes WHERE poll_id = ?").get(id).n, 1);
+	// Only the maker or the president closes it, at the rev seen.
+	assert.equal((await tr.post("poll/close", { poll: id, rev: 0 })).status, 403);
+	assert.equal((await pr.post("poll/close", { poll: id, rev: 1 })).status, 409);
+	assert.equal((await pr.post("poll/close", { poll: id, rev: 0 })).status, 200);
+	assert.deepEqual([(await tr.post("poll/vote", { poll: id, picks: [2] })).status, (await tr.post("poll/vote", { poll: id, picks: [2] })).body.code], [409, "closed"]);
+	assert.equal((await tr.post("poll/reason", { poll: id, reason: "늦었어요" })).status, 409);
+	p = (await h.get()).body.polls.find((x) => x.id === id);
+	assert.equal(p.closed, true);
+	// Time: every time that works, kept in time order; the president closes someone else's.
+	const time = await mm.post("poll/add", { clientId: hex(), kind: "time", title: "인펄슨 미팅 시간", options: ["2027-01-16 17:00", "2027-01-15 19:00"], closes: "2027-01-13 23:59", toAgenda: false });
+	assert.equal(time.status, 200);
+	assert.equal((await mm.post("poll/add", { clientId: hex(), kind: "time", title: "x", options: ["2027-01-16 25:00", "2027-01-15 19:00"], closes: null, toAgenda: false })).status, 400);
+	assert.equal((await tr.post("poll/vote", { poll: time.body.id, picks: [0, 1] })).status, 200);
+	const q = (await tr.get()).body.polls.find((x) => x.id === time.body.id);
+	assert.deepEqual([q.options, q.closes, q.votes[0].picks], [["2027-01-15 19:00", "2027-01-16 17:00"], "2027-01-13 23:59", [0, 1]]);
+	assert.equal((await h.post("poll/close", { poll: time.body.id, rev: 0 })).status, 200);
+});
+
+test("polls: a closing time passes by itself; a role taken back on the way writes nothing", async () => {
+	const t = await setup();
+	const pr = client(t, "pr"), tr = client(t, "tr");
+	const soon = await pr.post("poll/add", { clientId: hex(), kind: "choice", title: "곧 마감", options: ["가", "나"], closes: "2027-01-12 12:01", toAgenda: false });
+	const later = (path, b) => handleStaff(new Request(`${HOST}/api/staff/${path}`, { method: "POST", body: JSON.stringify(b),
+		headers: { Cookie: `${SESSION_COOKIE}=${t.cookies.tr}`, Origin: HOST, "X-Kicks-Staff": "1", "Content-Type": "application/json" } }), t.env, { now: NOW + 2 * 60000 });
+	assert.equal((await later("poll/vote", { poll: soon.body.id, picks: [0] })).status, 409);
+	const open = await pr.post("poll/add", { clientId: hex(), kind: "choice", title: "열림", options: ["가", "나"], closes: null, toAgenda: false });
+	t.db.before = async () => { await t.db.run(revokeRole({ memberId: mid("tr"), season: S, role: "TR", by: "setup", at: AT, writeId: wid() })); };
+	assert.equal((await tr.post("poll/vote", { poll: open.body.id, picks: [0] })).status, 403);
+	assert.equal(t.db.raw.prepare("SELECT count(*) n FROM staff_poll_votes").get().n, 0);
+	t.db.before = async () => { await t.db.run(revokeRole({ memberId: mid("pr"), season: S, role: "PR", by: "setup", at: AT, writeId: wid() })); };
+	assert.equal((await pr.post("poll/close", { poll: open.body.id, rev: 0 })).status, 403);
+	assert.equal(t.db.raw.prepare("SELECT closed_at FROM staff_polls WHERE poll_id = ?").get(open.body.id).closed_at, null);
+});
+
+test("polls: a closing time is one exact moment; resends and odd ids", async () => {
+	assert.equal(chicagoToUtc("2027-01-13 23:59"), "2027-01-14T05:59:00Z");
+	assert.equal(chicagoToUtc("2027-07-01 12:00"), "2027-07-01T17:00:00Z");
+	assert.equal(chicagoToUtc("2027-03-14 02:30"), null); // skipped when clocks go forward
+	assert.equal(chicagoToUtc("2027-11-07 01:30"), "2027-11-07T06:30:00Z"); // twice in November: the first
+	const t = await setup();
+	const pr = client(t, "pr");
+	assert.equal((await pr.post("poll/add", { clientId: hex(), kind: "choice", title: "x", options: ["가", "나"], closes: "2027-03-14 02:30", toAgenda: false })).status, 400);
+	assert.equal((await pr.post("poll/add", { clientId: [hex()], kind: "choice", title: "x", options: ["가", "나"], closes: null, toAgenda: false })).status, 400);
+	assert.equal((await pr.post("task/add", { clientId: [hex()], role: "PR", area: null, title: "x", repeat: null })).status, 400);
+	const body = { clientId: hex(), kind: "choice", title: "곧 마감", options: ["가", "나"], closes: "2027-01-12 12:01", toAgenda: false };
+	const made = await pr.post("poll/add", body);
+	assert.equal(t.db.raw.prepare("SELECT closes_at FROM staff_polls WHERE poll_id = ?").get(made.body.id).closes_at, "2027-01-12T18:01:00Z");
+	// The answer was lost; the same request again after the closing time still gets the poll.
+	const later = (b) => handleStaff(new Request(`${HOST}/api/staff/poll/add`, { method: "POST", body: JSON.stringify(b),
+		headers: { Cookie: `${SESSION_COOKIE}=${t.cookies.pr}`, Origin: HOST, "X-Kicks-Staff": "1", "Content-Type": "application/json" } }), t.env, { now: NOW + 5 * 60000 });
+	const again = await later(body);
+	assert.deepEqual([again.status, (await again.json()).id], [200, made.body.id]);
+	assert.equal((await later({ ...body, title: "다른 것" })).status, 409);
+	assert.equal((await later({ ...body, clientId: hex() })).status, 400); // a new one must close ahead
+});
+
+test("board: someone whose last staff role goes while the board is read gets nothing", async () => {
+	const t = await setup();
+	const pr = client(t, "pr");
+	// The role goes while the board's reads run (right after the votes are read).
+	const orig = t.db.prepare;
+	let reads = 0;
+	t.db.prepare = (sql) => {
+		const st = orig(sql);
+		if (/FROM staff_poll_votes/.test(sql) && reads++ === 0) t.db.raw.exec(`UPDATE role_grants SET revoked_at = '${AT}', revoked_by = 'setup' WHERE member_id = '${mid("pr")}' AND role = 'PR'`);
+		return st;
+	};
+	const r = await pr.get();
+	t.db.prepare = orig;
+	assert.deepEqual([r.status, r.body.code], [403, "not_staff"]);
+});
+
+test("polls: the database's clock past the closing time refuses a late vote as closed; options must exist in Chicago", async () => {
+	const t = await setup();
+	const pr = client(t, "pr"), tr = client(t, "tr");
+	assert.equal((await pr.post("poll/add", { clientId: hex(), kind: "time", title: "x", options: ["2027-03-14 02:30", "2027-03-14 03:30"], closes: null, toAgenda: false })).status, 400);
+	const p = await pr.post("poll/add", { clientId: hex(), kind: "choice", title: "곧 마감", options: ["가", "나"], closes: "2027-01-12 12:01", toAgenda: false });
+	assert.equal((await tr.post("poll/vote", { poll: p.body.id, picks: [0] })).status, 200);
+	// The request was read at 12:00, but the statements run after 12:01.
+	t.db.clock = "2027-01-12T18:01:30Z";
+	const late = await tr.post("poll/vote", { poll: p.body.id, picks: [1] });
+	assert.deepEqual([late.status, late.body.code], [409, "closed"]);
+	assert.deepEqual((await tr.post("poll/reason", { poll: p.body.id, reason: "늦게" })).body.code, "closed");
+	assert.deepEqual((await pr.post("poll/vote", { poll: p.body.id, picks: [] })).body.code, "closed"); // nothing to take back, but closed
+	assert.deepEqual((await pr.post("poll/close", { poll: p.body.id, rev: 0 })).body.code, "closed");
+	assert.equal(t.db.raw.prepare("SELECT picks FROM staff_poll_votes WHERE poll_id = ?").get(p.body.id).picks, "[0]");
+	assert.equal((await pr.post("poll/add", { clientId: hex(), kind: "choice", title: "y", options: ["가", "나"], closes: "2027-01-12 12:01", toAgenda: false })).status, 400);
 });
