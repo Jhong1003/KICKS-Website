@@ -274,6 +274,23 @@ import { TOOLS } from "../../lib/staff/app";
 	.opt-x { flex: 0 0 36px; height: 36px; border: 0; background: none; color: var(--muted); font-size: 1.35rem; line-height: 1; }
 	.opt-add { justify-self: start; padding: 6px 0; border: 0; background: none; color: var(--olive); font-weight: 700; font-size: 0.9rem; }
 	.pn-actions { display: flex; gap: 8px; }
+	.side-more { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); display: grid; }
+	.dec-form { display: grid; gap: 8px; margin: 18px 0 8px; padding: 14px 16px; background: var(--cream); }
+	.dec-form .ho-h { margin: 0; }
+	.dec-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+	.dec-row .btn { margin: 0 0 0 auto; min-height: 42px; }
+	.dec-form input:not([type="date"]) { flex: 1 1 200px; min-width: 0; min-height: 42px; padding: 0 10px; border: 1px solid var(--line); background: #fff; font-size: 0.95rem; }
+	.dec-form input:focus { outline: none; border-color: var(--olive); }
+	.dec-form .rep-set { margin: 0; }
+	.role-pick { display: flex; flex-wrap: wrap; gap: 6px; }
+	.role-pick .chip { min-height: 34px; font-size: 0.84rem; }
+	details.fold.meet { margin-top: 18px; }
+	.decs { list-style: none; margin: 6px 0 0; padding: 0; }
+	.decs li { padding: 10px 0; border-bottom: 1px solid var(--line); }
+	.dec-line { margin: 0; }
+	.dec-meta { display: flex; gap: 12px; align-items: center; margin: 2px 0 0; color: var(--faint); font-size: 0.84rem; }
+	.dec-meta .memo-act { margin-left: auto; }
+	.copy-sum { margin-top: 10px; }
 	.chip { min-height: 38px; padding: 0 14px; border: 1px solid var(--line); border-radius: 999px; background: #fff; font-size: 0.88rem; font-weight: 600; white-space: nowrap; }
 	.chip[aria-pressed="true"] { background: var(--olive); border-color: var(--olive); color: #fff; }
 	.toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 20; margin: 0; background: #161616; color: #fff; padding: 10px 18px; font-size: 0.9rem; opacity: 0; transition: opacity .2s; pointer-events: none; white-space: nowrap; }

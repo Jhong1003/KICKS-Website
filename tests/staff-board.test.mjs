@@ -404,3 +404,48 @@ test("a note's task deleted meanwhile: the edit or removal writes nothing", asyn
 	const row = t.db.raw.prepare("SELECT body, rev, deleted_at FROM staff_task_notes WHERE note_id = ?").get(note);
 	assert.deepEqual([row.body, row.rev, row.deleted_at], ["메모", 0, null]);
 });
+
+test("meeting decisions: the president writes them; one with a role is that role's task", async () => {
+	const t = await setup();
+	const h = client(t, "h"), cl = client(t, "pr"), v = client(t, "v");
+	const d = { clientId: hex(), meetingOn: "2027-01-14", topic: "개강 회식", body: "고기집, 1/31 저녁 7시", role: "PR" };
+	const a = await h.post("decision/add", d);
+	assert.equal(a.status, 200);
+	assert.ok(a.body.task);
+	const again = await h.post("decision/add", d); // resend: once, with the same task
+	assert.deepEqual([again.body.id, again.body.task], [a.body.id, a.body.task]);
+	assert.equal((await h.post("decision/add", { ...d, role: "MM" })).status, 409);
+	const k = task(t, a.body.task);
+	assert.deepEqual([k.role, k.title, k.due, k.decision_id], ["PR", "고기집, 1/31 저녁 7시", addDays(chicagoDate(NOW), DEFAULT_DUE_DAYS), a.body.id]);
+	assert.deepEqual(t.db.raw.prepare("SELECT kind, for_other FROM staff_task_log WHERE task_id = ?").all(a.body.task).map((r) => [r.kind, r.for_other]), [["add", 1]]);
+	// Record only, and with a date.
+	const rec = await h.post("decision/add", { clientId: hex(), meetingOn: "2027-01-14", topic: "포스터 인쇄비", body: "$30까지 동아리 돈", role: null });
+	assert.equal(rec.body.task, null);
+	assert.equal((await h.post("decision/add", { clientId: hex(), meetingOn: "2027-01-14", topic: "x", body: "y", role: null, due: "2027-02-01" })).status, 400);
+	const dated = await h.post("decision/add", { clientId: hex(), meetingOn: "2027-01-14", topic: "CRCE 연락", body: "사무실 직접 방문", role: "V", due: "2027-01-20" });
+	assert.equal(task(t, dated.body.task).due, "2027-01-20");
+	// Others read them, never write them.
+	assert.equal((await v.post("decision/add", { ...d, clientId: hex() })).status, 403);
+	assert.equal((await cl.post("decision/delete", { decision: a.body.id, rev: 0 })).status, 403);
+	const board = (await cl.get()).body;
+	assert.deepEqual(board.decisions.map((x) => [x.topic, x.role, !!x.task]), [["개강 회식", "PR", true], ["포스터 인쇄비", null, false], ["CRCE 연락", "V", true]]);
+	assert.equal(board.tasks.find((x) => x.id === a.body.task).decision, a.body.id);
+	// Removing a decision keeps the work it made.
+	assert.equal((await h.post("decision/delete", { decision: a.body.id, rev: 1 })).status, 409);
+	assert.equal((await h.post("decision/delete", { decision: a.body.id, rev: 0 })).status, 200);
+	assert.equal(task(t, a.body.task).deleted_at, null);
+	assert.equal((await cl.get()).body.decisions.length, 2);
+});
+
+test("meeting decisions: the president's role taken back on the way writes no decision and no task", async () => {
+	const t = await setup();
+	const h = client(t, "h");
+	await t.db.run(grantRole({ memberId: mid("v"), season: S, role: "H", by: "setup", at: AT, writeId: wid() }));
+	await t.db.run(grantRole({ memberId: mid("h"), season: S, role: "PR", by: "setup", at: AT, writeId: wid() }));
+	t.db.before = async () => { await t.db.run(revokeRole({ memberId: mid("h"), season: S, role: "H", by: "setup", at: AT, writeId: wid() })); };
+	const r = await h.post("decision/add", { clientId: hex(), meetingOn: "2027-01-14", topic: "회식", body: "고기집", role: "PR" });
+	assert.equal(r.status, 403);
+	assert.equal(count(t, "staff_decisions"), 0);
+	assert.equal(count(t, "staff_tasks"), 0);
+	assert.equal(count(t, "staff_task_log"), 0);
+});

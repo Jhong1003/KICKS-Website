@@ -194,6 +194,50 @@ try {
 		ok("president: delete in two taps, rename an area");
 	}
 
+	// 회의: the president writes a decision for PR (a task appears there) and one record only;
+	// the summary copies in the agreed shape. Others read it, with no form.
+	{
+		const page = await signedIn("h@example.test");
+		await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE });
+		await page.locator("#st-side button", { hasText: "회의" }).click();
+		await page.locator("#st-main h1", { hasText: "회의" }).waitFor();
+		const form = page.locator(".dec-form");
+		await form.locator('input[aria-label="회의 날짜"]').fill("2027-01-14");
+		await form.locator('input[aria-label="안건"]').fill("개강 회식");
+		await form.locator('input[aria-label="정한 것"]').fill("고기집, 1/31 저녁 7시");
+		await form.locator(".role-pick .chip", { hasText: "Club 매니저" }).click();
+		await form.locator(".btn", { hasText: "남기기" }).click();
+		await toastSays(page, "Club 매니저 할 일로");
+		await page.locator(".decs li", { hasText: "고기집, 1/31 저녁 7시" }).waitFor();
+		const form2 = page.locator(".dec-form");
+		await form2.locator('input[aria-label="회의 날짜"]').fill("2027-01-14");
+		await form2.locator('input[aria-label="안건"]').fill("포스터 인쇄비");
+		await form2.locator('input[aria-label="정한 것"]').fill("$30까지 동아리 돈");
+		await form2.locator(".role-pick .chip", { hasText: "기록만" }).click();
+		await form2.locator(".btn", { hasText: "남기기" }).click();
+		await toastSays(page, "기록했어요");
+		await page.locator(".decs li", { hasText: "$30까지" }).waitFor();
+		await page.locator(".copy-sum").first().click();
+		await toastSays(page, "요약을 복사했어요");
+		const copied = await page.evaluate(() => navigator.clipboard.readText());
+		assert.equal(copied, "[KICKS 운영진 회의] 1/14 (목)\n\n• 개강 회식: 고기집, 1/31 저녁 7시 (Club 매니저)\n• 포스터 인쇄비: $30까지 동아리 돈");
+		await shot(page, "3-desk-meeting");
+		// From the decision to the task it made.
+		await page.locator(".decs .m-link", { hasText: "Club 매니저 할 일" }).click();
+		await page.locator("#st-main h1", { hasText: "Club 매니저" }).waitFor();
+		await page.locator(".task--open .task-title", { hasText: "고기집" }).locator(".rep-mark", { hasText: "회의" }).waitFor();
+		await page.context().close();
+		const other = await signedIn("tr@example.test", PHONE);
+		await other.locator("#st-mnav .chip", { hasText: "회의" }).click();
+		await other.locator(".decs li", { hasText: "고기집" }).waitFor();
+		assert.equal(await other.locator(".dec-form").count(), 0);
+		assert.equal(await other.locator(".decs .memo-act").count(), 0);
+		assert.ok(await fits(other));
+		await shot(other, "4-phone-meeting");
+		await other.context().close();
+		ok("meeting: decisions become tasks, summary copies, others read only");
+	}
+
 	assert.deepEqual(errors, [], "no page errors");
 	assert.deepEqual(outside, [], "nothing outside 127.0.0.1");
 	ok("no errors, nothing outside");

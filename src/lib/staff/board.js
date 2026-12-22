@@ -8,6 +8,8 @@
 //   task title and due date, delete a task, rename an area, the club's shared links
 //                            the president only
 //   edit or remove a note    whoever wrote it, or the president
+//   write or remove a meeting decision (migrations-members/0014_staff_decisions.sql)
+//                            the president only; a decision with a role makes that role's task
 //
 // A role's work belongs to the role, not to a person or a semester. Dates are Chicago dates.
 // Every function takes a D1 database (prepare/bind/first/all/run, batch) and returns
@@ -18,7 +20,7 @@ export const ROLE_NAMES = Object.freeze({ H: "회장", V: "부회장", MD: "경�
 export const REPEATS = Object.freeze(["week", "month", "semester"]);
 /** A task added without a due date is due this many days later (only the president sets dates). */
 export const DEFAULT_DUE_DAYS = 7;
-export const LIMITS = Object.freeze({ title: 80, note: 500, area: 30, what: 2000, links: 12, linkName: 40, url: 300, contacts: 12, contactPart: 60, clubLinks: 8 });
+export const LIMITS = Object.freeze({ topic: 40, decision: 80, title: 80, note: 500, area: 30, what: 2000, links: 12, linkName: 40, url: 300, contacts: 12, contactPart: 60, clubLinks: 8 });
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const CLIENT_ID = /^[0-9a-f]{32}$/;
@@ -116,19 +118,21 @@ export const canWork = (me, role) => isH(me) || me.roles.includes(role);
 /** Everything the page shows, for any staff member. */
 export async function readBoard(db, me, now) {
 	const s = me.season;
-	const [people, areas, tasks, notes, handover, links] = await Promise.all([
+	const [people, areas, tasks, notes, handover, links, decisions] = await Promise.all([
 		db.prepare(`SELECT g.role, m.member_id, m.display_name FROM role_grants g
 			JOIN members m ON m.member_id = g.member_id AND m.purged_at IS NULL
 			JOIN member_terms t ON t.member_id = m.member_id AND t.season = ?1 AND t.status = 'active'
 			WHERE g.season = ?1 AND g.revoked_at IS NULL ORDER BY m.display_name`).bind(s).all(),
 		db.prepare("SELECT area_id, role, name FROM staff_areas ORDER BY area_id").all(),
-		db.prepare(`SELECT task_id, role, area_id, title, due, repeat, status, done_at, done_by, created_at, created_by, spawned_from, rev
+		db.prepare(`SELECT task_id, role, area_id, title, due, repeat, status, done_at, done_by, created_at, created_by, spawned_from, rev, decision_id
 			FROM staff_tasks WHERE deleted_at IS NULL ORDER BY due, task_id`).all(),
 		db.prepare(`SELECT n.note_id, n.task_id, n.body, n.by_member, n.at, n.edited_at, n.rev FROM staff_task_notes n
 			JOIN staff_tasks k ON k.task_id = n.task_id AND k.deleted_at IS NULL
 			WHERE n.deleted_at IS NULL ORDER BY n.note_id DESC`).all(),
 		db.prepare("SELECT role, what, links, contacts, rev FROM staff_handover").all(),
 		db.prepare("SELECT links, rev FROM staff_club_links WHERE id = 1").first(),
+		db.prepare(`SELECT decision_id, meeting_on, topic, body, role, created_by, rev FROM staff_decisions
+			WHERE deleted_at IS NULL ORDER BY meeting_on DESC, decision_id`).all(),
 	]);
 	// Names of everyone named on the page (people now, and whoever wrote or ticked something).
 	const ids = new Set([...tasks.results.flatMap((t) => [t.done_by, t.created_by]), ...notes.results.map((n) => n.by_member)].filter((x) => x && x !== "setup"));
@@ -148,10 +152,12 @@ export async function readBoard(db, me, now) {
 		names,
 		areas: areas.results.map((a) => ({ id: a.area_id, role: a.role, name: a.name })),
 		tasks: tasks.results.map((t) => ({ id: t.task_id, role: t.role, area: t.area_id, title: t.title, due: t.due, repeat: t.repeat, status: t.status,
-			doneAt: t.done_at, doneBy: t.done_by, createdAt: t.created_at, createdBy: t.created_by, next: tasks.results.find((x) => x.spawned_from === t.task_id)?.task_id ?? null, rev: t.rev })),
+			doneAt: t.done_at, doneBy: t.done_by, createdAt: t.created_at, createdBy: t.created_by, next: tasks.results.find((x) => x.spawned_from === t.task_id)?.task_id ?? null, rev: t.rev, decision: t.decision_id ?? null })),
 		notes: notes.results.map((n) => ({ id: n.note_id, task: n.task_id, body: n.body, by: n.by_member, at: n.at, edited: !!n.edited_at, rev: n.rev })),
 		handover: Object.fromEntries(handover.results.map((h) => [h.role, { what: h.what, links: JSON.parse(h.links), contacts: JSON.parse(h.contacts), rev: h.rev }])),
 		clubLinks: links ? { links: JSON.parse(links.links), rev: links.rev } : { links: [], rev: 0 },
+		decisions: decisions.results.map((d) => ({ id: d.decision_id, meetingOn: d.meeting_on, topic: d.topic, body: d.body, role: d.role,
+			task: tasks.results.find((t) => t.decision_id === d.decision_id)?.task_id ?? null, rev: d.rev })),
 	};
 }
 
@@ -408,4 +414,55 @@ export async function saveClubLinks(db, me, b, now) {
 		: await db.prepare(`UPDATE staff_club_links SET links = ?3, updated_at = ?4, updated_by = ?1, rev = rev + 1 WHERE id = 1 AND rev = ?5 AND ${holds(["H"])}`)
 			.bind(me.memberId, me.season, JSON.stringify(links), at, b.rev).run();
 	return changed(r) ? { status: "ok" } : { status: "changed" };
+}
+
+/**
+ * POST decision/add { clientId, meetingOn, topic, body, role|null, due? } — the president, during
+ * a meeting. With a role, that role's task (title = the decision, due as given or 7 days on)
+ * goes in with it in one batch; without one it is kept as a record only.
+ */
+export async function addDecision(db, me, b, now) {
+	const topic = cleanLine(b.topic, LIMITS.topic), body = cleanLine(b.body, LIMITS.decision);
+	const role = b.role == null ? null : ROLE_CODES.includes(b.role) ? b.role : undefined;
+	if (!CLIENT_ID.test(b.clientId ?? "") || !validDate(b.meetingOn) || !topic || !body || role === undefined
+		|| (b.due != null && (!validDate(b.due) || role == null))) return { status: "bad_request" };
+	if (!isH(me)) return { status: "forbidden" };
+	const key = await addKey(["decision", me.memberId, b.meetingOn, topic, body, role, b.due ?? null]);
+	const resent = async () => {
+		const same = await db.prepare(`SELECT d.decision_id, d.add_key, t.task_id FROM staff_decisions d LEFT JOIN staff_tasks t ON t.decision_id = d.decision_id
+			WHERE d.client_id = ?1`).bind(b.clientId).first();
+		return same && (same.add_key === key ? { status: "ok", id: same.decision_id, task: same.task_id ?? null } : { status: "conflict" });
+	};
+	const earlier = await resent();
+	if (earlier) return earlier;
+	const at = iso(now), wid = writeId(), due = b.due ?? addDays(chicagoDate(now), DEFAULT_DUE_DAYS);
+	const steps = [db.prepare(`INSERT INTO staff_decisions (client_id, meeting_on, topic, body, role, created_at, created_by, write_id, add_key)
+		SELECT ?3, ?4, ?5, ?6, ?7, ?8, ?1, ?9, ?10 WHERE ${holds(["H"])}
+		ON CONFLICT (client_id) DO NOTHING`).bind(me.memberId, me.season, b.clientId, b.meetingOn, topic, body, role, at, wid, key)];
+	if (role) {
+		steps.push(db.prepare(`INSERT INTO staff_tasks (role, title, due, created_at, created_by, write_id, decision_id)
+			SELECT role, body, ?3, ?4, ?1, ?5, decision_id FROM staff_decisions WHERE client_id = ?6 AND write_id = ?5`).bind(me.memberId, me.season, due, at, wid, b.clientId));
+		steps.push(db.prepare(`INSERT INTO staff_task_log (task_id, kind, role, by_member, for_other, at, write_id)
+			SELECT task_id, 'add', role, ?1, ${forOtherSql}, ?3, ?4 FROM staff_tasks
+			WHERE write_id = ?4 AND decision_id = (SELECT decision_id FROM staff_decisions WHERE client_id = ?5 AND write_id = ?4)`).bind(me.memberId, me.season, at, wid, b.clientId));
+	}
+	const [ins] = await db.batch(steps);
+	if (!changed(ins)) return (await resent()) || { status: "forbidden" };
+	const row = await db.prepare(`SELECT d.decision_id, t.task_id FROM staff_decisions d LEFT JOIN staff_tasks t ON t.decision_id = d.decision_id
+		WHERE d.client_id = ?1`).bind(b.clientId).first();
+	return row ? { status: "ok", id: row.decision_id, task: row.task_id ?? null } : { status: "unavailable" };
+}
+
+/** POST decision/delete { decision, rev } — the president. The task it made stays (it is work now; it is removed on its own). */
+export async function deleteDecision(db, me, b, now) {
+	if (!Number.isInteger(b.decision) || !Number.isInteger(b.rev)) return { status: "bad_request" };
+	if (!isH(me)) return { status: "forbidden" };
+	const d = await db.prepare("SELECT rev FROM staff_decisions WHERE decision_id = ?1 AND deleted_at IS NULL").bind(b.decision).first();
+	if (!d) return { status: "not_found" };
+	if (d.rev !== b.rev) return { status: "changed" };
+	const r = await db.prepare(`UPDATE staff_decisions SET deleted_at = ?4, deleted_by = ?1, rev = rev + 1
+		WHERE decision_id = ?3 AND rev = ?5 AND deleted_at IS NULL AND ${holds(["H"])}`).bind(me.memberId, me.season, b.decision, iso(now), b.rev).run();
+	if (changed(r)) return { status: "ok" };
+	const again = await db.prepare("SELECT rev FROM staff_decisions WHERE decision_id = ?1 AND deleted_at IS NULL").bind(b.decision).first();
+	return again && again.rev === b.rev ? { status: "forbidden" } : { status: "changed" };
 }
