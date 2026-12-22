@@ -779,3 +779,66 @@ test("확정 사항: the president writes one in and takes it off; closed polls 
 	assert.equal((await pr.post("poll/close", { poll: p.body.id, rev: 0 })).status, 200);
 	assert.equal((await h.get()).body.polls.find((x) => x.id === p.body.id).closedOn, "2027-01-12");
 });
+
+test("행사: the president makes an event from a template, and every role's tasks appear with their due dates", async () => {
+	const t = await setup();
+	const h = client(t, "h"), pr = client(t, "pr");
+	const board = (await pr.get()).body;
+	assert.deepEqual(board.templates.map((x) => x.name), ["개강 행사", "리그 주간", "종강 시상식"]);
+	const tpl = board.templates[0];
+	const ev = { clientId: hex(), template: tpl.id, rev: tpl.rev, name: " 봄 개강 행사 ", on: "2027-01-25" };
+	assert.equal((await pr.post("event/add", { ...ev, clientId: hex() })).status, 403);
+	assert.equal((await h.post("event/add", { ...ev, on: "2027-01-11" })).status, 400); // a past day
+	const a = await h.post("event/add", ev);
+	assert.equal(a.status, 200);
+	assert.equal(a.body.tasks, 7);
+	const again = await h.post("event/add", ev); // resend: once
+	assert.deepEqual([again.body.id, again.body.tasks], [a.body.id, 7]);
+	assert.equal((await h.post("event/add", { ...ev, name: "다른 이름" })).status, 409);
+	const after = (await pr.get()).body;
+	assert.deepEqual(after.events, [{ id: a.body.id, template: tpl.id, name: "봄 개강 행사", on: "2027-01-25" }]);
+	const mine = after.tasks.filter((x) => x.event === a.body.id).map((x) => [x.role, x.title, x.due]);
+	assert.deepEqual(mine.sort(), [
+		["CL", "장소·음식 정하기", "2027-01-12"], // 14 days before is past: today
+		["H", "당일 역할 나누기", "2027-01-22"],
+		["MM", "장비 챙기기", "2027-01-24"],
+		["PR", "행사 사진 올리기", "2027-01-27"], // 2 days after
+		["PR", "행사 포스터 올리기", "2027-01-15"],
+		["TR", "행사 예산 확인", "2027-01-12"],
+		["V", "필드 예약하기", "2027-01-12"],
+	].sort());
+	// Each is logged as added, for another role where the president doesn't hold it.
+	const log = t.db.raw.prepare("SELECT role, for_other FROM staff_task_log WHERE kind = 'add' ORDER BY role").all().map((x) => [x.role, x.for_other]);
+	assert.equal(log.length, 7);
+	assert.deepEqual(log.find((x) => x[0] === "H"), ["H", 0]);
+	assert.deepEqual(log.find((x) => x[0] === "PR"), ["PR", 1]);
+	// Made from the template as it stood: a changed template refuses an old look.
+	const edit = await h.post("template/save", { template: tpl.id, rev: tpl.rev, name: "개강 행사", items: [["CL", "장소 정하기", 10]] });
+	assert.equal(edit.status, 200);
+	assert.equal((await h.post("event/add", { ...ev, clientId: hex() })).status, 409);
+	assert.equal((await h.post("template/save", { template: tpl.id, rev: tpl.rev, name: "x", items: [["CL", "y", 1]] })).status, 409);
+});
+
+test("행사: templates are the president's; bad rows are refused; a template taken off makes no event", async () => {
+	const t = await setup();
+	const h = client(t, "h"), pr = client(t, "pr");
+	const one = { template: null, clientId: hex(), name: "MT", items: [["CL", "숙소 예약", 30], ["TR", "회비 걷기", 14]] };
+	assert.equal((await pr.post("template/save", { ...one, clientId: hex() })).status, 403);
+	for (const items of [[], [["XX", "a", 1]], [["CL", " ", 1]], [["CL", "a", 1.5]], [["CL", "a", 181]], [["CL", "a"]], Array.from({ length: 21 }, () => ["CL", "a", 1])])
+		assert.equal((await h.post("template/save", { ...one, clientId: hex(), items })).status, 400, JSON.stringify(items).slice(0, 40));
+	const a = await h.post("template/save", one);
+	assert.equal(a.status, 200);
+	assert.equal((await h.post("template/save", one)).body.id, a.body.id);
+	assert.equal((await h.post("template/save", { ...one, name: "다른 것" })).status, 409);
+	assert.equal((await pr.post("template/delete", { template: a.body.id, rev: 0 })).status, 403);
+	// The president's role taken back between the look and the write: nothing is made.
+	t.db.before = async () => { t.db.raw.exec(`UPDATE role_grants SET revoked_at = '${AT}', revoked_by = 'setup' WHERE member_id = '${mid("h")}' AND role = 'H'`); };
+	assert.equal((await h.post("event/add", { clientId: hex(), template: a.body.id, rev: 0, name: "MT", on: "2027-02-20" })).status, 403);
+	t.db.before = null;
+	t.db.raw.exec(`UPDATE role_grants SET revoked_at = NULL, revoked_by = NULL WHERE member_id = '${mid("h")}' AND role = 'H'`);
+	assert.equal(t.db.raw.prepare("SELECT count(*) n FROM staff_events").get().n, 0);
+	assert.equal(t.db.raw.prepare("SELECT count(*) n FROM staff_tasks WHERE event_id IS NOT NULL").get().n, 0);
+	assert.equal((await h.post("template/delete", { template: a.body.id, rev: 0 })).status, 200);
+	assert.equal((await h.post("event/add", { clientId: hex(), template: a.body.id, rev: 1, name: "MT", on: "2027-02-20" })).status, 404);
+	assert.equal((await h.get()).body.templates.some((x) => x.id === a.body.id), false);
+});

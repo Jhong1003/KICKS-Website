@@ -435,6 +435,47 @@ try {
 		ok("확정 사항: decisions, closed polls, written in by the president, searchable");
 	}
 
+	// 행사: the president makes an event from a template (each role gets its tasks) and a new
+	// template; a role sees its tasks as a "행사" group; nobody else has the menu.
+	{
+		const day = new Date(Date.now() + 30 * 864e5);
+		const on = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(day);
+		const page = await signedIn("h@example.test");
+		await page.locator("#st-side button", { hasText: "행사" }).click();
+		await page.locator("#st-main h1", { hasText: "행사" }).waitFor();
+		await page.locator(".ev .m-row", { hasText: "개강 행사" }).click();
+		await page.locator(".tpl-items li").first().waitFor();
+		await page.locator('.ev-make input[aria-label="행사 이름"]').fill("봄 개강 행사");
+		await page.locator('.ev-make input[aria-label="행사 날짜"]').fill(on);
+		await page.locator(".ev-make .btn", { hasText: "할 일 만들기" }).click();
+		await toastSays(page, "할 일 7개를 만들었어요");
+		await page.locator(".ev--open .m-row", { hasText: "봄 개강 행사" }).locator(".m-side", { hasText: "할 일 0/7" }).waitFor();
+		assert.equal(await page.locator(".ev--open .ev-tasks li").count(), 7);
+		await shot(page, "11-desk-events");
+		// A new template.
+		await page.locator(".quiet-link", { hasText: "새 템플릿" }).click();
+		await page.locator('.tpl-edit input[aria-label="템플릿 이름"]').fill("MT");
+		await page.locator('.tpl-edit select[aria-label="역할"]').selectOption({ label: "Club 매니저" });
+		await page.locator('.tpl-edit input[aria-label="할 일"]').fill("숙소 예약");
+		await page.locator('.tpl-edit input[aria-label="며칠"]').fill("30");
+		await page.locator(".tpl-edit .btn", { hasText: "저장" }).click();
+		await toastSays(page, "템플릿을 저장했어요");
+		await page.locator(".ev--open .tpl-items li", { hasText: "숙소 예약" }).locator(".ev-d", { hasText: "30일 전" }).waitFor();
+		await page.context().close();
+
+		const pr = await signedIn("pr@example.test", PHONE);
+		await pr.locator("#st-main h1", { hasText: "PR 매니저" }).waitFor();
+		const group = pr.locator(".area", { has: pr.locator(".ev-tag") });
+		await group.locator("h3", { hasText: "봄 개강 행사" }).waitFor();
+		assert.equal(await group.locator(".task").count(), 2);
+		assert.equal(await group.locator(".head-add").count(), 0);
+		assert.equal(await pr.locator("#st-mnav .chip", { hasText: "행사" }).count(), 0);
+		assert.ok(await fits(pr));
+		await shot(pr, "12-phone-event-group");
+		await pr.context().close();
+		ok("행사: an event from a template makes each role's tasks; a new template; the group on a role tab");
+	}
+
 	assert.deepEqual(errors, [], "no page errors");
 	assert.deepEqual(outside, [], "nothing outside 127.0.0.1");
 	ok("no errors, nothing outside");

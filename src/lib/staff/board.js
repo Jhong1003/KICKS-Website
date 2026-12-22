@@ -131,13 +131,13 @@ export const canWork = (me, role) => isH(me) || me.roles.includes(role);
 /** Everything the page shows, for any staff member. */
 export async function readBoard(db, me, now) {
 	const s = me.season;
-	const [people, areas, tasks, notes, handover, links, decisions, polls, votes, meetings, agenda, answers, prep, settled] = await Promise.all([
+	const [people, areas, tasks, notes, handover, links, decisions, polls, votes, meetings, agenda, answers, prep, settled, templates, events] = await Promise.all([
 		db.prepare(`SELECT g.role, m.member_id, m.display_name FROM role_grants g
 			JOIN members m ON m.member_id = g.member_id AND m.purged_at IS NULL
 			JOIN member_terms t ON t.member_id = m.member_id AND t.season = ?1 AND t.status = 'active'
 			WHERE g.season = ?1 AND g.revoked_at IS NULL ORDER BY m.display_name`).bind(s).all(),
 		db.prepare("SELECT area_id, role, name FROM staff_areas ORDER BY area_id").all(),
-		db.prepare(`SELECT task_id, role, area_id, title, due, repeat, status, done_at, done_by, created_at, created_by, spawned_from, rev, decision_id
+		db.prepare(`SELECT task_id, role, area_id, title, due, repeat, status, done_at, done_by, created_at, created_by, spawned_from, rev, decision_id, event_id
 			FROM staff_tasks WHERE deleted_at IS NULL ORDER BY due, task_id`).all(),
 		db.prepare(`SELECT n.note_id, n.task_id, n.body, n.by_member, n.at, n.edited_at, n.rev FROM staff_task_notes n
 			JOIN staff_tasks k ON k.task_id = n.task_id AND k.deleted_at IS NULL
@@ -154,6 +154,8 @@ export async function readBoard(db, me, now) {
 			JOIN staff_agenda i ON i.item_id = a.item_id AND i.deleted_at IS NULL ORDER BY a.at`).all(),
 		db.prepare("SELECT prep_id, meeting_id, role, body, created_by, done_by, rev FROM staff_meeting_prep WHERE deleted_at IS NULL ORDER BY prep_id").all(),
 		db.prepare("SELECT settled_id, settled_on, body, rev FROM staff_settled WHERE deleted_at IS NULL ORDER BY settled_on DESC, settled_id DESC").all(),
+		db.prepare("SELECT template_id, name, items, rev FROM staff_event_templates WHERE deleted_at IS NULL ORDER BY template_id").all(),
+		db.prepare("SELECT event_id, template_id, name, held_on FROM staff_events ORDER BY held_on, event_id").all(),
 	]);
 	// Names of everyone named on the page (people now, and whoever wrote or ticked something).
 	const ids = new Set([...tasks.results.flatMap((t) => [t.done_by, t.created_by]), ...notes.results.map((n) => n.by_member), ...polls.results.map((p) => p.created_by), ...votes.results.map((v) => v.member_id),
@@ -183,7 +185,7 @@ export async function readBoard(db, me, now) {
 		names,
 		areas: areas.results.map((a) => ({ id: a.area_id, role: a.role, name: a.name })),
 		tasks: tasks.results.map((t) => ({ id: t.task_id, role: t.role, area: t.area_id, title: t.title, due: t.due, repeat: t.repeat, status: t.status,
-			doneAt: t.done_at, doneBy: t.done_by, createdAt: t.created_at, createdBy: t.created_by, next: tasks.results.find((x) => x.spawned_from === t.task_id)?.task_id ?? null, rev: t.rev, decision: t.decision_id ?? null })),
+			doneAt: t.done_at, doneBy: t.done_by, createdAt: t.created_at, createdBy: t.created_by, next: tasks.results.find((x) => x.spawned_from === t.task_id)?.task_id ?? null, rev: t.rev, decision: t.decision_id ?? null, event: t.event_id ?? null })),
 		notes: notes.results.map((n) => ({ id: n.note_id, task: n.task_id, body: n.body, by: n.by_member, at: n.at, edited: !!n.edited_at, rev: n.rev })),
 		handover: Object.fromEntries(handover.results.map((h) => [h.role, { what: h.what, links: JSON.parse(h.links), contacts: JSON.parse(h.contacts), rev: h.rev }])),
 		clubLinks: links ? { links: JSON.parse(links.links), rev: links.rev } : { links: [], rev: 0 },
@@ -198,6 +200,8 @@ export async function readBoard(db, me, now) {
 			const m = meetings.results.find((x) => !x.ended_at);
 			return m ? { id: m.meeting_id, date: m.meets_on, time: m.meets_at, heldOn: m.held_on, started: !!m.started_at, rev: m.rev } : null;
 		})(),
+		templates: templates.results.map((x) => ({ id: x.template_id, name: x.name, items: JSON.parse(x.items), rev: x.rev })),
+		events: events.results.map((x) => ({ id: x.event_id, template: x.template_id, name: x.name, on: x.held_on })),
 		settled: settled.results.map((x) => ({ id: x.settled_id, on: x.settled_on, body: x.body, rev: x.rev })),
 		meetings: meetings.results.filter((m) => m.ended_at).map((m) => ({ id: m.meeting_id, heldOn: m.held_on })),
 		agenda: agenda.results.map((a) => ({ id: a.item_id, meeting: a.meeting_id, poll: a.poll_id, title: a.title, ask: a.ask, talk: a.talk, by: a.created_by, rev: a.rev,
@@ -965,3 +969,95 @@ export async function deleteSettled(db, me, b, now) {
 	if (!row) return { status: "not_found" };
 	return row.rev === b.rev ? { status: "forbidden" } : { status: "changed" };
 }
+
+// ---- 행사: templates, and an event made from one (the president) ----
+export const EVENT_DAYS = Object.freeze({ min: -60, max: 180 });
+/** A template's tasks: 1–20 of [role, title, days before the event (negative = after)]. */
+function cleanItems(items) {
+	if (!Array.isArray(items) || items.length < 1 || items.length > 20) return null;
+	const out = [];
+	for (const it of items) {
+		if (!Array.isArray(it) || it.length !== 3 || !ROLE_CODES.includes(it[0])) return null;
+		const title = cleanLine(it[1], LIMITS.title);
+		if (!title || !Number.isInteger(it[2]) || it[2] < EVENT_DAYS.min || it[2] > EVENT_DAYS.max) return null;
+		out.push([it[0], title, it[2]]);
+	}
+	return out;
+}
+
+/** POST template/save { template: null, clientId, name, items } adds one; { template, rev, name, items } changes one. */
+export async function saveTemplate(db, me, b, now) {
+	const name = cleanLine(b.name, 30), items = cleanItems(b.items);
+	if (!name || !items) return { status: "bad_request" };
+	if (b.template == null ? !isClientId(b.clientId) : !Number.isInteger(b.template) || !Number.isInteger(b.rev)) return { status: "bad_request" };
+	if (!isH(me)) return { status: "forbidden" };
+	const json = JSON.stringify(items), at = iso(now), wid = writeId();
+	if (b.template == null) {
+		const key = await addKey(["template", me.memberId, name, json]);
+		const resent = async () => {
+			const same = await db.prepare("SELECT template_id, add_key FROM staff_event_templates WHERE client_id = ?1").bind(b.clientId).first();
+			return same && (same.add_key === key ? { status: "ok", id: same.template_id } : { status: "conflict" });
+		};
+		const earlier = await resent();
+		if (earlier) return earlier;
+		await db.prepare(`INSERT INTO staff_event_templates (client_id, add_key, name, items, created_at, created_by, write_id)
+			SELECT ?3, ?4, ?5, ?6, ?7, ?1, ?8 WHERE ${holds(["H"])} ON CONFLICT (client_id) DO NOTHING`).bind(me.memberId, me.season, b.clientId, key, name, json, at, wid).run();
+		return (await resent()) ?? { status: "forbidden" };
+	}
+	const r = await db.prepare(`UPDATE staff_event_templates SET name = ?4, items = ?5, rev = rev + 1, write_id = ?7
+		WHERE template_id = ?3 AND rev = ?6 AND deleted_at IS NULL AND ${holds(["H"])}`).bind(me.memberId, me.season, b.template, name, json, b.rev, wid).run();
+	if (changed(r)) return { status: "ok", id: b.template };
+	return templateMiss(db, b);
+}
+async function templateMiss(db, b) {
+	const row = await db.prepare("SELECT rev FROM staff_event_templates WHERE template_id = ?1 AND deleted_at IS NULL").bind(b.template).first();
+	if (!row) return { status: "not_found" };
+	return row.rev === b.rev ? { status: "forbidden" } : { status: "changed" };
+}
+
+/** POST template/delete { template, rev } — events already made from it stay as they are. */
+export async function deleteTemplate(db, me, b, now) {
+	if (!Number.isInteger(b.template) || !Number.isInteger(b.rev)) return { status: "bad_request" };
+	if (!isH(me)) return { status: "forbidden" };
+	const r = await db.prepare(`UPDATE staff_event_templates SET deleted_at = ?4, deleted_by = ?1, rev = rev + 1, write_id = ?6
+		WHERE template_id = ?3 AND rev = ?5 AND deleted_at IS NULL AND ${holds(["H"])}`).bind(me.memberId, me.season, b.template, iso(now), b.rev, writeId()).run();
+	return changed(r) ? { status: "ok" } : templateMiss(db, b);
+}
+
+/**
+ * POST event/add { clientId, template, rev, name, on } — an event on a day from today on, made
+ * from the template as the president saw it (`rev`). In one batch: the event, every task of the
+ * template (each due its days before the day, never before today) and their log rows.
+ */
+export async function addEvent(db, me, b, now) {
+	const name = cleanLine(b.name, 30), today = chicagoDate(now);
+	if (!isClientId(b.clientId) || !Number.isInteger(b.template) || !Number.isInteger(b.rev) || !name || !validDate(b.on) || b.on < today) return { status: "bad_request" };
+	if (!isH(me)) return { status: "forbidden" };
+	const key = await addKey(["event", me.memberId, b.template, b.rev, name, b.on]);
+	const resent = async () => {
+		const same = await db.prepare("SELECT e.event_id, e.add_key, (SELECT count(*) FROM staff_tasks t WHERE t.event_id = e.event_id AND t.deleted_at IS NULL) AS n FROM staff_events e WHERE e.client_id = ?1").bind(b.clientId).first();
+		return same && (same.add_key === key ? { status: "ok", id: same.event_id, tasks: same.n } : { status: "conflict" });
+	};
+	const earlier = await resent();
+	if (earlier) return earlier;
+	const at = iso(now), wid = writeId();
+	await db.batch([
+		db.prepare(`INSERT INTO staff_events (client_id, add_key, template_id, name, held_on, created_at, created_by, write_id)
+			SELECT ?3, ?4, ?5, ?6, ?7, ?8, ?1, ?9 WHERE ${holds(["H"])}
+			AND EXISTS (SELECT 1 FROM staff_event_templates WHERE template_id = ?5 AND rev = ?10 AND deleted_at IS NULL)
+			ON CONFLICT (client_id) DO NOTHING`).bind(me.memberId, me.season, b.clientId, key, b.template, name, b.on, at, wid, b.rev),
+		db.prepare(`INSERT INTO staff_tasks (role, title, due, created_at, created_by, write_id, event_id)
+			SELECT json_extract(j.value, '$[0]'), json_extract(j.value, '$[1]'),
+				max(?4, date(e.held_on, printf('%+d days', -json_extract(j.value, '$[2]')))), ?5, ?1, ?6, e.event_id
+			FROM staff_events e JOIN staff_event_templates t ON t.template_id = e.template_id, json_each(t.items) j
+			WHERE e.client_id = ?3 AND e.write_id = ?6 ORDER BY j.key`).bind(me.memberId, me.season, b.clientId, today, at, wid),
+		db.prepare(`INSERT INTO staff_task_log (task_id, kind, role, by_member, for_other, at, write_id)
+			SELECT task_id, 'add', role, ?1, ${forOtherSql}, ?3, ?4 FROM staff_tasks
+			WHERE write_id = ?4 AND event_id = (SELECT event_id FROM staff_events WHERE client_id = ?5 AND write_id = ?4)`).bind(me.memberId, me.season, at, wid, b.clientId),
+	]);
+	const done = await resent();
+	if (done) return done;
+	return (await db.prepare("SELECT 1 FROM staff_event_templates WHERE template_id = ?1 AND deleted_at IS NULL").bind(b.template).first())
+		? (await isTemplateRev(db, b) ? { status: "forbidden" } : { status: "changed" }) : { status: "not_found" };
+}
+const isTemplateRev = async (db, b) => !!(await db.prepare("SELECT 1 FROM staff_event_templates WHERE template_id = ?1 AND rev = ?2").bind(b.template, b.rev).first());

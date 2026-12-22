@@ -5,7 +5,9 @@
 
 type Role = "H" | "V" | "MD" | "TR" | "TD" | "PR" | "CL" | "MM";
 type Task = { id: number; role: Role; area: number | null; title: string; due: string; repeat: Repeat | null; status: "open" | "done";
-	doneAt: string | null; doneBy: string | null; createdAt: string; createdBy: string; next: number | null; rev: number; decision: number | null };
+	doneAt: string | null; doneBy: string | null; createdAt: string; createdBy: string; next: number | null; rev: number; decision: number | null; event: number | null };
+type Template = { id: number; name: string; items: [Role, string, number][]; rev: number };
+type Ev = { id: number; template: number; name: string; on: string };
 type Repeat = "week" | "month" | "semester";
 type Decision = { id: number; meetingOn: string; topic: string; body: string; role: Role | null; item: number | null; task: number | null; rev: number };
 type Item = { id: number; meeting: number | null; poll: number | null; title: string; ask: string | null; talk: string | null; by: string; rev: number; answers: { by: string; body: string }[] };
@@ -27,7 +29,7 @@ export type Board = {
 	clubLinks: { links: string[][]; rev: number };
 	decisions: Decision[];
 	polls: Poll[];
-	meeting: Meeting | null; meetings: { id: number; heldOn: string }[]; agenda: Item[]; prep: Prep[]; settled: Settled[];
+	meeting: Meeting | null; meetings: { id: number; heldOn: string }[]; agenda: Item[]; prep: Prep[]; settled: Settled[]; templates: Template[]; events: Ev[];
 	trial?: { weeks: { week: string; done: number; onTime: number; selfRoles: number; forOther: number }[]; lateNow: number };
 };
 export type Api = {
@@ -82,13 +84,14 @@ export type View = {
 	role: Role | null; openTask: number | null; adding: string | null; renaming: number | null;
 	editingNote: number | null; confirm: string | null; handEdit: Role | null; linksEdit: boolean;
 	justDone: Set<number>; handOpen: Set<Role>; pastOpen: boolean;
-	screen: "role" | "meeting" | "all" | "polls" | "settled" | ""; setQ: string; setAdding: boolean; setDraft: { id: string; body: string; on: string } | null; openPoll: number | null; makingPoll: boolean; picks: Map<number, number[]>; reasonDraft: Map<number, string>; meetOpen: Set<string>;
+	screen: "role" | "meeting" | "all" | "polls" | "settled" | "events" | ""; openEv: number | null; openTpl: number | null; evDraft: { tpl: number; id: string; name: string; on: string } | null;
+	tplEdit: { id: number | null; rev: number; clientId: string; name: string; rows: [Role, string, string, "before" | "after"][] } | null; setQ: string; setAdding: boolean; setDraft: { id: string; body: string; on: string } | null; openPoll: number | null; makingPoll: boolean; picks: Map<number, number[]>; reasonDraft: Map<number, string>; meetOpen: Set<string>;
 	openItem: number | null; addingItem: boolean; itemAsk: boolean; asking: number | null; dateEdit: boolean; prepAdding: Role | null; preOpen: string | null;
 	live: boolean; step: number; ended: number | null; talk: Map<number, string>; pending: { item: number; body: string; id: string; role?: Role | null } | null;
 };
 export const newView = (): View => ({ role: null, openTask: null, adding: null, renaming: null, editingNote: null, confirm: null, handEdit: null, linksEdit: false,
 	justDone: new Set(), handOpen: new Set(), pastOpen: false, screen: "", openPoll: null, makingPoll: false, picks: new Map(), reasonDraft: new Map(), meetOpen: new Set(),
-	openItem: null, addingItem: false, itemAsk: false, asking: null, dateEdit: false, prepAdding: null, preOpen: null, live: false, step: 1, ended: null, talk: new Map(), pending: null, setQ: "", setAdding: false, setDraft: null });
+	openItem: null, addingItem: false, itemAsk: false, asking: null, dateEdit: false, prepAdding: null, preOpen: null, live: false, step: 1, ended: null, talk: new Map(), pending: null, setQ: "", setAdding: false, setDraft: null, openEv: null, openTpl: null, evDraft: null, tplEdit: null });
 /** The 논의 내용 save under way, if any (see saveTalk). */
 let talkSaving: Promise<boolean> | null = null;
 
@@ -140,6 +143,7 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 			el("span", {}, r.name, lateDot(r.code)), el("span", { class: "cnt" }, String(open(r.code).length)))),
 		el("div", { class: "side-more" }, el("button", { type: "button", "aria-current": String(v.screen === "meeting"), onclick: goMeeting }, el("span", {}, "회의")),
 			el("button", { type: "button", "aria-current": String(v.screen === "polls"), onclick: goPolls }, el("span", {}, "투표", pollDot()), el("span", { class: "cnt" }, String(openPolls().length))),
+			isH ? el("button", { type: "button", "aria-current": String(v.screen === "events"), onclick: goEvents }, el("span", {}, "행사")) : null,
 			el("button", { type: "button", "aria-current": String(v.screen === "settled"), onclick: goSettled }, el("span", {}, "확정 사항"))),
 		tools.length ? el("div", { class: "side-tools" }, el("p", { class: "side-label" }, "관리"), ...tools.map((t) => el("a", { href: t.href }, t.name))) : null,
 	));
@@ -148,12 +152,14 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 			r.name, lateDot(r.code), " ", el("span", { class: "cnt" }, String(open(r.code).length)))),
 			el("button", { type: "button", class: "chip", "aria-pressed": String(v.screen === "meeting"), onclick: goMeeting }, "회의"),
 			el("button", { type: "button", class: "chip", "aria-pressed": String(v.screen === "polls"), onclick: goPolls }, "투표", pollDot(), " ", el("span", { class: "cnt" }, String(openPolls().length))),
+			isH ? el("button", { type: "button", class: "chip", "aria-pressed": String(v.screen === "events"), onclick: goEvents }, "행사") : null,
 			el("button", { type: "button", class: "chip", "aria-pressed": String(v.screen === "settled"), onclick: goSettled }, "확정 사항")),
 		tools.length ? el("div", { class: "mnav-more" }, el("span", { class: "mnav-label" }, "관리"), ...tools.map((t) => el("a", { href: t.href }, t.name))) : null,
 	));
 
-	if (v.screen === "meeting" || v.screen === "all" || v.screen === "polls" || v.screen === "settled") {
-		root.main.replaceChildren(...(v.screen === "all" ? overview() : v.screen === "polls" ? pollsScreen() : v.screen === "settled" ? settledScreen() : meeting()));
+	if (v.screen === "events" && !isH) v.screen = "role";
+	if (v.screen === "meeting" || v.screen === "all" || v.screen === "polls" || v.screen === "settled" || v.screen === "events") {
+		root.main.replaceChildren(...(v.screen === "all" ? overview() : v.screen === "polls" ? pollsScreen() : v.screen === "settled" ? settledScreen() : v.screen === "events" ? eventsScreen() : meeting()));
 		root.mnav.querySelector('[aria-pressed="true"]')?.scrollIntoView({ inline: "center", block: "nearest" });
 		return;
 	}
@@ -174,6 +180,106 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 	function pollDot() { return openPolls().some((p) => !p.votes.some((x) => x.by === b.me.memberId)) ? el("span", { class: "late-dot todo-dot", title: "아직 안 한 투표" }) : null; }
 	function goPolls() { v.screen = "polls"; v.confirm = null; redraw(); scrollTo({ top: 0 }); }
 	function goSettled() { v.screen = "settled"; v.confirm = null; redraw(); scrollTo({ top: 0 }); }
+	function goEvents() { v.screen = "events"; v.confirm = null; redraw(); scrollTo({ top: 0 }); }
+
+	// ---- 행사 (the president): events made from templates, and the templates ----
+	function whenLabel(n: number) { return n > 0 ? `${n}일 전` : n < 0 ? `${-n}일 후` : "당일"; }
+	function eventsScreen(): Node[] {
+		const evs = b.events, up = evs.filter((e) => e.on >= b.today), past = evs.filter((e) => e.on < b.today).reverse();
+		const evRow = (e: Ev) => {
+			const ts = b.tasks.filter((t) => t.event === e.id).sort((x, y) => x.due.localeCompare(y.due) || x.id - y.id);
+			const done = ts.filter((t) => t.status === "done").length, opened = v.openEv === e.id;
+			return el("li", { class: `ev${opened ? " ev--open" : ""}` },
+				el("button", { type: "button", class: "m-row", "aria-expanded": String(opened), onclick: () => { v.openEv = opened ? null : e.id; redraw(); } },
+					el("span", { class: "m-title" }, e.name, el("span", { class: "m-by" }, `${meetingLabel(e.on, null)} · ${b.templates.find((x) => x.id === e.template)?.name ?? "지운 템플릿"}`)),
+					el("span", { class: "m-side" }, `할 일 ${done}/${ts.length}`)),
+				opened ? el("ul", { class: "ev-tasks" }, ...ts.map((t) => el("li", { class: t.status === "done" ? "done" : t.due < b.today ? "late" : "" },
+					el("span", { class: "ev-d" }, md(t.due)),
+					el("button", { type: "button", class: "m-link ev-role", onclick: () => openTaskOf(t.id) }, roleName(t.role)),
+					el("span", { class: "ev-t" }, t.status === "done" ? "✓ " : "", t.title)))) : null);
+		};
+		const tplRow = (tp: Template) => {
+			const opened = v.openTpl === tp.id, roles = [...new Set(tp.items.map(([r]) => roleName(r)))];
+			let body: Node | null = null;
+			if (opened && v.tplEdit?.id === tp.id) body = tplForm();
+			else if (opened) {
+				const d = v.evDraft?.tpl === tp.id ? v.evDraft : (v.evDraft = { tpl: tp.id, id: clientId(), name: tp.name, on: "" });
+				const name = el("input", { value: d.name, maxlength: "30", autocomplete: "off", "aria-label": "행사 이름" }) as HTMLInputElement;
+				const on = el("input", { type: "date", value: d.on, min: b.today, class: "due-pick", "aria-label": "행사 날짜" }) as HTMLInputElement;
+				const keep = () => { if (name.value !== d.name || on.value !== d.on) { d.name = name.value; d.on = on.value; d.id = clientId(); } };
+				name.addEventListener("input", keep); on.addEventListener("input", keep);
+				const make = el("form", { class: "ev-make" }, el("p", { class: "label" }, "이 템플릿으로 행사 만들기"),
+					el("div", { class: "ev-make-row" }, name, on, el("button", { class: "btn" }, "할 일 만들기")),
+					el("p", { class: "hint" }, `할 일 ${tp.items.length}개가 ${roles.length}개 역할 탭에 바로 생겨요. 이미 지난 마감은 오늘로 잡아요.`));
+				make.addEventListener("submit", async (e) => {
+					e.preventDefault();
+					if (!d.name.trim()) { api.toast("행사 이름을 적어 주세요"); return; }
+					if (!d.on) { api.toast("날짜를 골라 주세요"); return; }
+					const r = await api.post("event/add", { clientId: d.id, template: tp.id, rev: tp.rev, name: d.name, on: d.on }, "");
+					if (r) { api.toast(`할 일 ${r.tasks}개를 만들었어요`); v.evDraft = null; v.openTpl = null; v.openEv = r.id as number; await api.load(); }
+				});
+				const armed = v.confirm === `tpl:${tp.id}`;
+				body = el("div", { class: "tpl-body" },
+					el("ul", { class: "tpl-items" }, ...[...tp.items].sort((x, y) => y[2] - x[2]).map(([r, t, n]) => el("li", {}, el("span", { class: "ev-d" }, whenLabel(n)), el("span", { class: "ev-role-s" }, roleName(r)), el("span", { class: "ev-t" }, t)))),
+					make,
+					el("p", { class: "m-links" },
+						el("button", { type: "button", class: "m-link", onclick: () => { v.tplEdit = { id: tp.id, rev: tp.rev, clientId: "", name: tp.name, rows: tp.items.map(([r, t, n]) => [r, t, String(Math.abs(n)), n < 0 ? "after" : "before"]) }; redraw(); } }, "템플릿 고치기"),
+						el("button", { type: "button", class: `memo-act${armed ? " armed" : ""}`, onclick: async () => {
+							if (!armed) { v.confirm = `tpl:${tp.id}`; redraw(); return; }
+							v.confirm = null;
+							if (await api.post("template/delete", { template: tp.id, rev: tp.rev }, "템플릿을 지웠어요")) { v.openTpl = null; await api.load(); }
+						} }, armed ? "한 번 더 누르면 삭제 (만든 행사는 남아요)" : "템플릿 지우기")));
+			}
+			return el("li", { class: `ev${opened ? " ev--open" : ""}` },
+				el("button", { type: "button", class: "m-row", "aria-expanded": String(opened), onclick: () => { v.openTpl = opened ? null : tp.id; v.tplEdit = null; v.confirm = null; redraw(); } },
+					el("span", { class: "m-title" }, tp.name, el("span", { class: "m-by" }, `할 일 ${tp.items.length}개 · ${roles.join(", ")}`))),
+				body);
+		};
+		const past$ = past.length ? (() => {
+			const f = el("details", { class: "fold past-done" }, el("summary", {}, `지난 행사 ${past.length}`), el("ul", { class: "m-list" }, ...past.map(evRow)));
+			return f;
+		})() : null;
+		return [...kids(el("h1", {}, "행사"), el("p", { class: "sub" }, "템플릿을 고르고 날짜만 정하면 역할마다 할 일이 생겨요"),
+			el("h2", { class: "all-h" }, `다가오는 행사 ${up.length}`),
+			up.length ? el("ul", { class: "m-list" }, ...up.map(evRow)) : el("p", { class: "quiet-empty" }, "아직 만든 행사가 없어요"),
+			past$,
+			el("h2", { class: "all-h" }, `템플릿 ${b.templates.length}`),
+			el("ul", { class: "m-list" }, ...b.templates.map(tplRow), ...(v.tplEdit && v.tplEdit.id === null ? [el("li", { class: "ev ev--open" }, tplForm())] : [])),
+			!v.tplEdit ? el("p", {}, el("button", { type: "button", class: "quiet-link", onclick: () => { v.tplEdit = { id: null, rev: 0, clientId: clientId(), name: "", rows: [["H", "", "7", "before"]] }; v.openTpl = null; redraw(); } }, "+ 새 템플릿")) : null) as Node[]];
+	}
+
+	/** The template editor: name, then rows of role · task · days · before/after. Kept in the view while open. */
+	function tplForm() {
+		const e = v.tplEdit!;
+		const touched = () => { if (e.id === null) e.clientId = clientId(); };
+		const name = el("input", { class: "pn-title", value: e.name, placeholder: "템플릿 이름 (예: 개강 행사)", maxlength: "30", autocomplete: "off", "aria-label": "템플릿 이름" }) as HTMLInputElement;
+		name.addEventListener("input", () => { e.name = name.value; touched(); });
+		const rows = e.rows.map((row, i) => {
+			const role = el("select", { "aria-label": "역할" }, ...b.roles.map((r) => el("option", { value: r.code, ...(r.code === row[0] ? { selected: "" } : {}) }, r.name))) as HTMLSelectElement;
+			const title = el("input", { value: row[1], placeholder: "할 일", maxlength: "80", autocomplete: "off", "aria-label": "할 일" }) as HTMLInputElement;
+			const days = el("input", { type: "number", min: "0", max: row[3] === "after" ? "60" : "180", value: row[2], class: "tpl-n", "aria-label": "며칠" }) as HTMLInputElement;
+			const side = el("select", { "aria-label": "전 또는 후" }, el("option", { value: "before", ...(row[3] === "before" ? { selected: "" } : {}) }, "일 전"), el("option", { value: "after", ...(row[3] === "after" ? { selected: "" } : {}) }, "일 후")) as HTMLSelectElement;
+			role.addEventListener("change", () => { row[0] = role.value as Role; touched(); });
+			title.addEventListener("input", () => { row[1] = title.value; touched(); });
+			days.addEventListener("input", () => { row[2] = days.value; touched(); });
+			side.addEventListener("change", () => { row[3] = side.value as "before" | "after"; days.max = row[3] === "after" ? "60" : "180"; touched(); });
+			return el("div", { class: "opt-row tpl-row" }, role, title, el("span", { class: "tpl-when" }, days, side),
+				el("button", { type: "button", class: "opt-x", "aria-label": "이 줄 지우기", onclick: () => { e.rows.splice(i, 1); touched(); redraw(); } }, "×"));
+		});
+		const f = el("form", { class: "ho-edit tpl-edit" }, name, el("p", { class: "label" }, "할 일 · 마감은 행사 날짜 기준 (전 180일, 후 60일까지)"),
+			el("div", { class: "opt-rows" }, ...rows, e.rows.length < 20 ? el("button", { type: "button", class: "opt-add", onclick: () => { e.rows.push(["H", "", "7", "before"]); touched(); redraw(); } }, "+ 할 일 추가") : null),
+			el("div", { class: "pn-actions" }, el("button", { class: "btn" }, "저장"), el("button", { type: "button", class: "btn btn--ghost", onclick: () => { v.tplEdit = null; redraw(); } }, "취소")));
+		f.addEventListener("submit", async (ev) => {
+			ev.preventDefault();
+			const items = e.rows.filter((r) => r[1].trim()).map(([r, t, n, w]) => [r, t.trim(), (w === "after" ? -1 : 1) * Math.max(0, Math.min(w === "after" ? 60 : 180, parseInt(n, 10) || 0))]);
+			if (!e.name.trim()) { api.toast("템플릿 이름을 적어 주세요"); return; }
+			if (!items.length) { api.toast("할 일을 하나 이상 적어 주세요"); return; }
+			const body = e.id === null ? { template: null, clientId: e.clientId, name: e.name, items } : { template: e.id, rev: e.rev, name: e.name, items };
+			const r = await api.post("template/save", body, "템플릿을 저장했어요");
+			if (r) { v.tplEdit = null; v.openTpl = r.id as number; await api.load(); }
+		});
+		return f;
+	}
 
 	// ---- 확정 사항: meeting decisions, closed polls and what the president wrote in, newest first ----
 	type Row = { date: string; src: string; text: string; role: Role | null; votes?: number; poll?: number; settled?: Settled };
@@ -942,11 +1048,15 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 		const shown = (t: Task) => t.status === "open" || v.justDone.has(t.id) || doneDay(t) >= mon;
 		const mine = b.tasks.filter((t) => t.role === r);
 		const known = b.areas.filter((a) => a.role === r);
-		const groups: { id: number | null; name: string }[] = known.map((a) => ({ id: a.id, name: a.name }));
-		if (mine.some((t) => t.area == null || !known.some((a) => a.id === t.area))) groups.push({ id: null, name: "기타" });
-		const inGroup = (g: { id: number | null }) => (t: Task) => (g.id == null ? t.area == null || !known.some((a) => a.id === t.area) : t.area === g.id);
+		type G = { id: number | null; name: string; ev?: number };
+		const groups: G[] = known.map((a) => ({ id: a.id, name: a.name }));
+		const loose = (t: Task) => t.event == null && (t.area == null || !known.some((a) => a.id === t.area));
+		if (mine.some(loose)) groups.push({ id: null, name: "기타" });
+		// An event's tasks are their own group, "행사 · name (date)".
+		for (const e of b.events) if (mine.some((t) => t.event === e.id)) groups.push({ id: null, name: `${e.name} (${md(e.on)})`, ev: e.id });
+		const inGroup = (g: G) => (t: Task) => (g.ev != null ? t.event === g.ev : g.id == null ? loose(t) : t.event == null && t.area === g.id);
 		// Most urgent first: a late task, then the nearest due date, then nothing open.
-		const rank = (g: { id: number | null }) => {
+		const rank = (g: G) => {
 			const o = mine.filter(inGroup(g)).filter((t) => t.status === "open").sort((a, z) => a.due.localeCompare(z.due));
 			return [o.length && o[0].due < b.today ? 0 : o.length ? 1 : 2, o[0]?.due ?? "9999"] as const;
 		};
@@ -956,7 +1066,7 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 		for (const g of groups) {
 			const list = mine.filter(inGroup(g));
 			const visible = list.filter(shown).sort((a, z) => (a.status === z.status ? a.due.localeCompare(z.due) : a.status === "open" ? -1 : 1));
-			const key = `${r}|${g.id ?? "x"}`;
+			const key = `${r}|${g.ev != null ? `e${g.ev}` : g.id ?? "x"}`;
 			const head = el("div", { class: "area-head" });
 			if (isH && g.id != null && v.renaming === g.id) {
 				const input = el("input", { value: g.name, maxlength: "30", "aria-label": "구분 이름", autocomplete: "off" }) as HTMLInputElement;
@@ -965,8 +1075,9 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 				setTimeout(() => input.focus());
 				head.append(f);
 			} else {
-				head.append(isH && g.id != null ? el("h3", {}, el("button", { type: "button", class: "h3-edit", title: "이름 바꾸기", onclick: () => { v.renaming = g.id; redraw(); } }, g.name)) : el("h3", {}, g.name));
-				if (can && v.adding !== key) head.append(el("button", { type: "button", class: "head-add", onclick: () => { v.adding = key; redraw(); } }, "+ 할 일"));
+				head.append(g.ev != null ? el("h3", {}, el("span", { class: "ev-tag" }, "행사"), g.name)
+					: isH && g.id != null ? el("h3", {}, el("button", { type: "button", class: "h3-edit", title: "이름 바꾸기", onclick: () => { v.renaming = g.id; redraw(); } }, g.name)) : el("h3", {}, g.name));
+				if (can && g.ev == null && v.adding !== key) head.append(el("button", { type: "button", class: "head-add", onclick: () => { v.adding = key; redraw(); } }, "+ 할 일"));
 			}
 			const sec = el("section", { class: "area" }, head);
 			if (visible.length) sec.append(el("ul", { class: "rows" }, ...visible.map(taskItem)));
