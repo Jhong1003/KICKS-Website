@@ -3,6 +3,8 @@
 // text with DOM calls, nothing is parsed as HTML. What a person may change is decided by the
 // server on every request; the page only leaves out buttons that would be refused.
 
+import { settleScreen, newSettleView, type Settlement, type SettleView } from "./settle-screen";
+
 type Role = "H" | "V" | "MD" | "TR" | "TD" | "PR" | "CL" | "MM";
 type Task = { id: number; role: Role; area: number | null; title: string; due: string; repeat: Repeat | null; status: "open" | "done";
 	doneAt: string | null; doneBy: string | null; createdAt: string; createdBy: string; next: number | null; rev: number; decision: number | null; event: number | null };
@@ -31,11 +33,15 @@ export type Board = {
 	polls: Poll[];
 	meeting: Meeting | null; meetings: { id: number; heldOn: string }[]; agenda: Item[]; prep: Prep[]; settled: Settled[]; templates?: Template[]; events: Ev[];
 	trial?: { weeks: { week: string; done: number; onTime: number; selfRoles: number; forOther: number }[]; lateNow: number };
+	/** My own 정산 (and, for the president, those of someone who left the staff). */
+	settlements?: Settlement[];
 };
 export type Api = {
 	load: () => Promise<void>;
 	/** The answer's body when saved (ok "" = no toast), false otherwise. */
 	post: (path: string, body: unknown, ok?: string) => Promise<false | Record<string, unknown>>;
+	/** A GET under /api/staff/ (the answer's body, or false after saying why). */
+	get: (path: string) => Promise<false | Record<string, unknown>>;
 	toast: (text: string) => void;
 };
 
@@ -85,7 +91,7 @@ export type View = {
 	role: Role | null; openTask: number | null; adding: string | null; renaming: number | null;
 	editingNote: number | null; confirm: string | null; handEdit: Role | null; linksEdit: boolean;
 	justDone: Set<number>; handOpen: Set<Role>; pastOpen: boolean;
-	screen: "role" | "meeting" | "all" | "polls" | "settled" | "events" | "tool" | ""; tool: string | null;
+	screen: "role" | "meeting" | "all" | "polls" | "settled" | "events" | "settle" | "tool" | ""; tool: string | null; settle: SettleView;
 	/** An admin screen is shown only once a board read after it was asked for says the same person may still open it. */
 	toolOk: "yes" | "checking" | "failed"; openEv: number | null; openTpl: number | null; evDraft: { tpl: number; id: string; name: string; on: string } | null;
 	tplEdit: { id: number | null; rev: number; clientId: string; name: string; rows: [Role, string, string, "before" | "after"][] } | null; setQ: string; setAdding: boolean; setDraft: { id: string; body: string; on: string } | null; openPoll: number | null; makingPoll: boolean; picks: Map<number, number[]>; reasonDraft: Map<number, string>; meetOpen: Set<string>;
@@ -94,7 +100,7 @@ export type View = {
 };
 export const newView = (): View => ({ role: null, openTask: null, adding: null, renaming: null, editingNote: null, confirm: null, handEdit: null, linksEdit: false,
 	justDone: new Set(), handOpen: new Set(), pastOpen: false, screen: "", openPoll: null, makingPoll: false, picks: new Map(), reasonDraft: new Map(), meetOpen: new Set(),
-	openItem: null, addingItem: false, itemAsk: false, asking: null, dateEdit: false, prepAdding: null, preOpen: null, live: false, step: 1, ended: null, talk: new Map(), pending: null, setQ: "", setAdding: false, setDraft: null, tool: null, toolOk: "checking", openEv: null, openTpl: null, evDraft: null, tplEdit: null });
+	openItem: null, addingItem: false, itemAsk: false, asking: null, dateEdit: false, prepAdding: null, preOpen: null, live: false, step: 1, ended: null, talk: new Map(), pending: null, setQ: "", setAdding: false, setDraft: null, tool: null, toolOk: "checking", openEv: null, openTpl: null, evDraft: null, tplEdit: null, settle: newSettleView() });
 /** The 논의 내용 save under way, if any (see saveTalk). */
 let talkSaving: Promise<boolean> | null = null;
 
@@ -147,7 +153,8 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 		el("div", { class: "side-more" }, el("button", { type: "button", "aria-current": String(v.screen === "meeting"), onclick: goMeeting }, el("span", {}, "회의")),
 			el("button", { type: "button", "aria-current": String(v.screen === "polls"), onclick: goPolls }, el("span", {}, "투표", pollDot()), el("span", { class: "cnt" }, String(openPolls().length))),
 			isH ? el("button", { type: "button", "aria-current": String(v.screen === "events"), onclick: goEvents }, el("span", {}, "행사")) : null,
-			el("button", { type: "button", "aria-current": String(v.screen === "settled"), onclick: goSettled }, el("span", {}, "확정 사항"))),
+			el("button", { type: "button", "aria-current": String(v.screen === "settled"), onclick: goSettled }, el("span", {}, "확정 사항")),
+			el("button", { type: "button", "aria-current": String(v.screen === "settle"), onclick: goSettle }, el("span", {}, "정산", settleDot()))),
 		tools.length ? el("div", { class: "side-tools" }, el("p", { class: "side-label" }, "관리"), ...tools.map(toolLink)) : null,
 	));
 	root.mnav.replaceChildren(...kids(
@@ -156,7 +163,8 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 			el("button", { type: "button", class: "chip", "aria-pressed": String(v.screen === "meeting"), onclick: goMeeting }, "회의"),
 			el("button", { type: "button", class: "chip", "aria-pressed": String(v.screen === "polls"), onclick: goPolls }, "투표", pollDot(), " ", el("span", { class: "cnt" }, String(openPolls().length))),
 			isH ? el("button", { type: "button", class: "chip", "aria-pressed": String(v.screen === "events"), onclick: goEvents }, "행사") : null,
-			el("button", { type: "button", class: "chip", "aria-pressed": String(v.screen === "settled"), onclick: goSettled }, "확정 사항")),
+			el("button", { type: "button", class: "chip", "aria-pressed": String(v.screen === "settled"), onclick: goSettled }, "확정 사항"),
+			el("button", { type: "button", class: "chip", "aria-pressed": String(v.screen === "settle"), onclick: goSettle }, "정산", settleDot())),
 		tools.length ? el("div", { class: "mnav-more" }, el("span", { class: "mnav-label" }, "관리"), ...tools.map(toolLink)) : null,
 	));
 
@@ -191,6 +199,12 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 	if (!v.screen) v.screen = isH && b.trial ? "all" : "role";
 
 	if (v.screen === "events" && !isH) v.screen = "role";
+	if (v.screen === "settle") {
+		root.main.replaceChildren(...settleScreen({ el, api, list: b.settlements ?? [], today: b.today, me: b.me.memberId, v: v.settle, clientId, redraw, who,
+			confirm: () => v.confirm, arm: (k) => { v.confirm = k; redraw(); } }));
+		root.mnav.querySelector('[aria-pressed="true"]')?.scrollIntoView({ inline: "center", block: "nearest" });
+		return;
+	}
 	if (v.screen === "meeting" || v.screen === "all" || v.screen === "polls" || v.screen === "settled" || v.screen === "events") {
 		root.main.replaceChildren(...(v.screen === "all" ? overview() : v.screen === "polls" ? pollsScreen() : v.screen === "settled" ? settledScreen() : v.screen === "events" ? eventsScreen() : meeting()));
 		root.mnav.querySelector('[aria-pressed="true"]')?.scrollIntoView({ inline: "center", block: "nearest" });
@@ -213,6 +227,9 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 	function pollDot() { return openPolls().some((p) => !p.votes.some((x) => x.by === b.me.memberId)) ? el("span", { class: "late-dot todo-dot", title: "아직 안 한 투표" }) : null; }
 	function goPolls() { v.screen = "polls"; v.confirm = null; redraw(); scrollTo({ top: 0 }); }
 	function goSettled() { v.screen = "settled"; v.confirm = null; redraw(); scrollTo({ top: 0 }); }
+	function goSettle() { v.screen = "settle"; v.confirm = null; redraw(); scrollTo({ top: 0 }); }
+	/** A dot on 정산 while someone's 송금했어요 waits for my answer. */
+	function settleDot() { return (b.settlements ?? []).some((x) => x.shares.some((h) => h.report)) ? el("span", { class: "late-dot todo-dot", title: "송금 신고" }) : null; }
 	function goEvents() { v.screen = "events"; v.confirm = null; redraw(); scrollTo({ top: 0 }); }
 	/** A 관리 entry: the inside ones open here (a new tab still opens the page itself). */
 	function toolLink(t: (typeof TOOLS)[number]) {

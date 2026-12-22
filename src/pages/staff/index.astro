@@ -93,6 +93,9 @@ import { TOOLS } from "../../lib/staff/app";
 		not_voted: "먼저 투표해 주세요.",
 		decided: "이 안건에 적은 결정이 있어서 뺄 수 없어요. 결정을 먼저 지워 주세요.",
 		not_started: "논의 내용은 회의를 시작한 뒤에 적을 수 있어요.",
+		has_report: "송금했다는 신고가 기다리고 있어요. 먼저 '받았어요' 또는 반려로 답해 주세요.",
+		has_refund: "환불을 적은 납부는 확인을 취소할 수 없어요. 환불을 먼저 0으로 바꿔 주세요.",
+		too_much: "낸 돈보다 많이 돌려줄 수는 없어요.",
 	};
 	let loads = 0; // each board read numbered: an answer overtaken by a newer read is dropped
 	const api = {
@@ -124,6 +127,19 @@ import { TOOLS } from "../../lib/staff/app";
 			$("st-out").hidden = false;
 			redraw();
 		},
+		async get(path: string) {
+			try {
+				const res = await fetch(`/api/staff/${path}`, { credentials: "same-origin", headers: { Accept: "application/json" } });
+				const body = await res.json().catch(() => null);
+				if (res.ok && body?.ok) return body as Record<string, unknown>;
+				if (res.status === 401 || res.status === 403) { await api.load(); return false; }
+				toast("잠시 후 다시 해 주세요.");
+				return false;
+			} catch {
+				toast("연결이 불안정해요. 다시 해 주세요.");
+				return false;
+			}
+		},
 		async post(path: string, payload: unknown, ok = "저장했어요") {
 			if (busy) return false;
 			busy = true;
@@ -135,7 +151,7 @@ import { TOOLS } from "../../lib/staff/app";
 				const code = body?.code ?? "";
 				if (res.status === 401 || res.status === 403 && code === "not_staff") { await api.load(); return false; }
 				toast(MESSAGES[code] ?? "저장하지 못했어요. 잠시 후 다시 눌러 주세요.");
-				if (["changed", "conflict", "not_found", "closed", "not_voted", "decided"].includes(code)) await api.load();
+				if (["changed", "conflict", "not_found", "closed", "not_voted", "decided", "has_report"].includes(code)) await api.load();
 				return false;
 			} catch {
 				toast("연결이 불안정해요. 다시 눌러 주세요.");
@@ -406,6 +422,40 @@ import { TOOLS } from "../../lib/staff/app";
 	.tpl-when { display: flex; gap: 4px; flex: 0 0 auto; }
 	.st-shell .tpl-row input.tpl-n { flex: 0 0 60px; width: 60px; }
 	@media (max-width: 640px) { .tpl-row { flex-wrap: wrap; } .tpl-row > input { flex-basis: 100%; order: 3; } .ev-tasks li, .tpl-items li { grid-template-columns: 48px 80px 1fr; } }
+	/* 정산 */
+	.settle-wait { margin: 0 0 10px; color: var(--red); font-size: 0.9rem; font-weight: 600; }
+	.settle-new { margin: 4px 0 14px; }
+	.settle-form { display: grid; gap: 8px; margin: 4px 0 16px; padding: 12px 14px; background: var(--cream); }
+	.settle-form .label { margin: 0; }
+	.settle-form input:not([type="checkbox"]):not([type="radio"]):not([type="date"]) { min-height: 42px; padding: 0 10px; border: 1px solid var(--line); background: #fff; font: inherit; }
+	.settle-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+	.settle-row > input:not([type="date"]) { flex: 1 1 160px; }
+	.settle-row .btn { margin-top: 0; }
+	.settle-mode { display: inline-flex; align-items: center; gap: 4px; margin-right: 12px; }
+	.settle-pick input[type="search"] { width: 100%; }
+	.settle-people { max-height: 260px; overflow-y: auto; margin: 6px 0 0; padding: 0; list-style: none; border: 1px solid var(--line); background: #fff; }
+	.settle-people li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+	.settle-people li:last-child { border-bottom: 0; }
+	.st-shell input.settle-amt { width: 96px; flex: 0 0 96px; min-height: 36px; text-align: right; }
+	.settle-sum { margin: 2px 0 0; }
+	.settle-list { margin: 0; padding: 0; list-style: none; }
+	.settle { border-bottom: 1px solid var(--line); }
+	.settle .m-row { padding: 12px 0; }
+	.settle--open > .m-row .m-title { color: var(--olive); }
+	.settle--off .m-title { color: var(--muted); }
+	.settle-body { padding: 0 0 14px; }
+	.settle-shares { margin: 0; padding: 0; list-style: none; }
+	.settle-share { padding: 8px 0; border-top: 1px dashed var(--line); }
+	.settle-line { display: grid; grid-template-columns: 1fr auto auto; gap: 4px 12px; align-items: center; }
+	.settle-line .memo-acts { grid-column: 1 / -1; margin-left: 0; }
+	.settle-c { font-variant-numeric: tabular-nums; }
+	.settle-st { color: var(--muted); font-size: 0.84rem; }
+	.settle-share--paid .settle-st { color: var(--olive); font-weight: 600; }
+	.settle-share--cancelled .settle-name, .settle-share--cancelled .settle-c { color: var(--faint); text-decoration: line-through; }
+	.settle-report { margin: 6px 0 0; padding: 6px 10px; background: var(--olive-soft); font-size: 0.86rem; }
+	.settle-form button.x { border: 0; background: none; color: var(--faint); font: inherit; font-weight: 500; min-height: 40px; padding: 0 6px; }
+	.settle-share .inline-add { margin-left: 0; }
+	.settle-foot { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
 	/* 확정 사항 */
 	.set-tools { display: flex; gap: 14px; align-items: center; margin: 18px 0 0; }
 	.set-tools input { flex: 1 1 auto; min-width: 0; max-width: 420px; min-height: 42px; padding: 0 12px; border: 1px solid var(--line); font: inherit; font-size: 0.94rem; }

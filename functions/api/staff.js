@@ -38,6 +38,18 @@
 //   POST /api/staff/area/rename    { area, from, name }                president
 //   POST /api/staff/handover       { role, rev, what, links, contacts }
 //   POST /api/staff/links          { rev, links }                      president
+//   GET  /api/staff/settle/people  members who can be put in a settlement (정산; src/lib/staff/settle.js)
+//   POST /api/staff/settle/add     { clientId, title, spentOn, payNote|null, shares: [{ member, cents }] }
+//   POST /api/staff/settle/edit    { settle, rev, title, spentOn, payNote|null }
+//   POST /api/staff/settle/share-add { settle, shares: [{ member, cents }] }
+//   POST /api/staff/settle/amount  { share, rev, cents }
+//   POST /api/staff/settle/pay     { share, rev }
+//   POST /api/staff/settle/unpay   { share, rev }
+//   POST /api/staff/settle/refund  { share, rev, cents }
+//   POST /api/staff/settle/remove  { share, rev }
+//   POST /api/staff/settle/cancel  { settle, rev }
+//   POST /api/staff/settle/reject  { report, reason }
+//   (each settlement: its registrant while staff, then the president; nobody else sees it)
 //
 // Off (404) unless the Google sign-in is on, and only on kicksuiuc.com / www over https.
 // POSTs: same origin, X-Kicks-Staff: 1, Sec-Fetch-Site same-origin when sent, JSON, at most
@@ -48,6 +60,7 @@ import { LOGIN_HOSTS } from "./auth.js";
 import { readLimited } from "./recruit.js";
 import { loadStaff, readBoard, addTask, checkTask, editTask, setRepeat, deleteTask, addNote, editNote, addArea, renameArea, saveHandover, saveClubLinks, addDecision, deleteDecision, addPoll, votePoll, pollReason, closePoll,
 	setMeeting, startMeeting, endMeeting, addAgenda, askAgenda, answerAgenda, removeAgenda, talkAgenda, addPrep, donePrep, removePrep, addSettled, deleteSettled, saveTemplate, deleteTemplate, addEvent } from "../../src/lib/staff/board.js";
+import { settlePeople, readSettlements, addSettlement, editSettlement, addShares, shareAmount, payShare, unpayShare, refundShare, removeShare, cancelSettlement, rejectReport } from "../../src/lib/staff/settle.js";
 
 const HEADERS = {
 	"Cache-Control": "private, no-store",
@@ -72,14 +85,17 @@ const WRITES = {
 	"meeting/next": setMeeting, "meeting/start": startMeeting, "meeting/end": endMeeting,
 	"agenda/add": addAgenda, "agenda/ask": askAgenda, "agenda/answer": answerAgenda, "agenda/remove": removeAgenda, "agenda/talk": talkAgenda,
 	"prep/add": addPrep, "prep/done": donePrep, "prep/remove": removePrep, "settled/add": addSettled, "settled/delete": deleteSettled, "template/save": saveTemplate, "template/delete": deleteTemplate, "event/add": addEvent,
+	"settle/add": addSettlement, "settle/edit": editSettlement, "settle/share-add": addShares, "settle/amount": shareAmount, "settle/pay": payShare,
+	"settle/unpay": unpayShare, "settle/refund": refundShare, "settle/remove": removeShare, "settle/cancel": cancelSettlement, "settle/reject": rejectReport,
 };
-const STATUS = { closed: 409, decided: 409, not_started: 409, not_voted: 409, forbidden: 403, not_found: 404, changed: 409, conflict: 409, taken: 409, bad_request: 400, unavailable: 503 };
+const READS = new Set(["board", "settle/people"]);
+const STATUS = { has_report: 409, has_refund: 409, too_much: 409, closed: 409, decided: 409, not_started: 409, not_voted: 409, forbidden: 403, not_found: 404, changed: 409, conflict: 409, taken: 409, bad_request: 400, unavailable: 503 };
 
 /** deps: { hosts?, allowHttp?, now? } — stand-ins for tests and the local Worker. */
 export async function handleStaff(request, env, deps = {}) {
 	const url = new URL(request.url);
 	const path = url.pathname.slice("/api/staff/".length);
-	const isRead = path === "board";
+	const isRead = READS.has(path);
 	if (!loginEnabled(env) || !(deps.hosts ?? LOGIN_HOSTS).includes(url.hostname) || (url.protocol !== "https:" && !deps.allowHttp)
 		|| !(isRead || Object.hasOwn(WRITES, path))) return refuse(404, "not_found");
 	if (request.method !== (isRead ? "GET" : "POST")) return refuse(405, "method");
@@ -103,9 +119,12 @@ export async function handleStaff(request, env, deps = {}) {
 		if (!who) return refuse(401, "signed_out");
 		const me = await loadStaff(db, who.memberId, season);
 		if (!me) return refuse(403, "not_staff");
+		if (path === "settle/people") return json({ ok: true, people: (await settlePeople(db, me)).people });
 		if (isRead) {
+			// My own settlements (정산) first: readBoard checks last that I am still staff.
+			const settlements = await readSettlements(db, me);
 			const board = await readBoard(db, me, clock());
-			return board.status === "ok" ? json({ ok: true, ...board }) : refuse(403, "not_staff");
+			return board.status === "ok" ? json({ ok: true, ...board, settlements }) : refuse(403, "not_staff");
 		}
 		const r = await WRITES[path](db, me, body, clock());
 		if (r.status === "ok") { const { status, ...rest } = r; return json({ ok: true, ...rest }); }
