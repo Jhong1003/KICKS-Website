@@ -1,5 +1,5 @@
-// The member's screens on /my/ (홈 · 경기 날 · 내 시즌), drawn from what /api/my/record and
-// /api/my/match answered (functions/api/my.js). Everything is set as text, nothing is parsed as
+// The member's screens on /my/ (홈 · 경기 날 · 내 시즌 · 정산), drawn from what /api/my/record,
+// /api/my/match and /api/my/settle answered (functions/api/my.js). Everything is set as text, nothing is parsed as
 // HTML, and every sentence is in both languages, like the rest of the site.
 type Lang = "en" | "ko";
 type Team = { name: string; color: string } | null;
@@ -13,12 +13,20 @@ type League = {
 	totals: { goals: number; assists: number; weeksAttended: number; weeksPlayed: number };
 	weeks: { week: number; team: string | null; games: number; goals: number; assists: number }[];
 };
+/** One thing to pay on 정산: a dues or club charge line, or a share of a staff member's settlement. */
+export type PayItem = {
+	kind: "dues" | "charge" | "share"; id: number; title: string | null; due?: string | null; date?: string; to?: string | null; payNote: string | null;
+	cents: number; status: "unpaid" | "paid" | "waived" | "cancelled" | "checking"; paidOn: string | null; refunded: number;
+	report: { id: number; at: string } | null; rejected: string | null;
+};
+export type Settle = { club: PayItem[] | null; personal: PayItem[] };
 export type AppData = {
 	record: { season: string; name: string; player: { id: string | null; name: string | null } | null; leagues: League[] };
 	match: Match | null; why: string | null;
 	calendar: { league: string; week: number; date: string }[];
 	upcoming: { date: string; type: string; league: string | null; week: number | null; title: string; titleKo: string | null }[];
 	perks: { active: boolean; valid_until?: string }[];
+	settle: Settle | null; // null: couldn't be read
 	today: Date;
 };
 type Tools = {
@@ -28,7 +36,12 @@ type Tools = {
 	weekLabel: (week: number, lang: Lang) => string;
 	go: (tab: string) => void;
 	rsvp: (answer: "yes" | "no") => void;
+	/** 송금했어요 (a second tap while `armed` is the item's key) and taking it back. */
+	pay: (item: PayItem) => void;
+	unpay: (item: PayItem) => void;
+	armed: string | null;
 };
+export const payKey = (x: PayItem) => `${x.kind}:${x.id}`;
 
 type Kid = Node | string | null | undefined | false;
 /** `html` is the element's first content: a node (two languages from t.both) or plain text. */
@@ -93,6 +106,13 @@ export function drawApp(root: HTMLElement, a: AppData, t: Tools) {
 	const upcoming = a.upcoming;
 	const openPerks = a.perks.filter((p) => p.active && (!p.valid_until || p.valid_until >= today)).length;
 	const todos: Node[] = [];
+	const owed = a.settle ? [...(a.settle.club ?? []), ...a.settle.personal].filter((x) => x.status === "unpaid" && !x.report) : [];
+	if (owed.length) {
+		todos.push(el("button", { type: "button", class: "my-todo", onclick: () => t.go("pay") },
+			el("span", { class: "my-todo-mark" }),
+			el("span", {}, el("b", { html: t.both(`${owed.length} payment${owed.length === 1 ? "" : "s"} to make`, `낼 돈 ${owed.length}건`) }),
+				el("small", { html: t.both("Tap “I've sent it” once you have", "보낸 뒤 '송금했어요'를 눌러 주세요") }))));
+	}
 	if (m?.team && m.open && !m.answer) {
 		todos.push(el("button", { type: "button", class: "my-todo", onclick: () => t.go("match") },
 			el("span", { class: "my-todo-mark" }),
@@ -189,6 +209,48 @@ export function drawApp(root: HTMLElement, a: AppData, t: Tools) {
 						el("span", { html: t.both(`${w.goals} G ${w.assists} A`, `${w.goals}골 ${w.assists}도움`) }))),
 					T("A week shows here once the match staff confirm its results.", "경기운영팀이 그 주 결과를 확정한 뒤에 반영돼요.", "p", "my-note")),
 				a.record.player.id ? el("a", { class: "k-link", href: `/players/${a.record.player.id}/?league=${cur.league}` }, T("My public player page →", "내 선수 페이지 →")) : null),
+	);
+	// ----- 정산 -----
+	const pay = root.querySelector<HTMLElement>('[data-pane="pay"]')!;
+	const money = (c: number) => `$${(c / 100).toFixed(2)}`;
+	const item = (x: PayItem) => {
+		const title = x.kind === "dues" ? T(`Dues · ${a.record.season}`, `회비 · ${a.record.season}`) : el("span", {}, x.title ?? "");
+		const facts = [
+			x.kind === "share" && x.to ? t.both(`To ${x.to}`, `보낼 사람 ${x.to}`) : null,
+			x.kind === "share" && x.date ? t.both(md(x.date), md(x.date)) : null,
+			x.due ? t.both(`Due ${md(x.due)}`, `마감 ${md(x.due)}`) : null,
+		].filter(Boolean) as Node[];
+		const armed = t.armed === payKey(x);
+		const state = x.status === "paid" ? T(`Paid${x.paidOn ? ` · ${md(x.paidOn)}` : ""}`, `납부 완료${x.paidOn ? ` · ${md(x.paidOn)}` : ""}`, "span", "my-pill is-yes")
+			: x.status === "waived" ? T("Waived", "면제", "span", "my-pill")
+			: x.status === "cancelled" ? T("Cancelled", "취소됨", "span", "my-pill")
+			: x.status === "checking" ? T("Being checked", "확인 중", "span", "my-pill")
+			: x.report ? T("Waiting for a check", "확인 기다리는 중", "span", "my-pill is-todo")
+			: T("Not paid", "미납", "span", "my-pill is-todo");
+		return el("div", { class: `my-pay${x.status === "unpaid" ? " is-owed" : ""}` },
+			el("div", { class: "my-pay-top" }, el("b", {}, title), el("span", { class: "my-pay-amt" }, money(x.cents))),
+			facts.length ? el("p", { class: "my-muted" }, ...facts.flatMap((f, i) => (i ? [" · ", f] : [f]))) : null,
+			x.payNote && x.status === "unpaid" ? el("p", { class: "my-pay-note" }, T("Send to ", "보낼 곳 "), x.payNote) : null,
+			x.rejected ? el("p", { class: "my-pay-no" }, T("Not confirmed: ", "반려됨: "), x.rejected) : null,
+			x.refunded ? el("p", { class: "my-muted", html: t.both(`${money(x.refunded)} refunded`, `${money(x.refunded)} 환불됨`) }) : null,
+			x.status === "checking" ? T("You have two dues lines this semester: the treasurer will sort it out.", "이번 학기 회비 줄이 두 개라 회계가 확인하고 있어요.", "p", "my-note") : null,
+			el("div", { class: "my-pay-foot" }, state,
+				x.status === "unpaid" && !x.report ? el("button", { type: "button", class: `my-pay-btn${armed ? " is-armed" : ""}`, onclick: () => t.pay(x) },
+					armed ? T(`Sent ${money(x.cents)}? Tap again`, `${money(x.cents)} 보냈으면 한 번 더`) : T("I've sent it", "송금했어요")) : null,
+				x.status === "unpaid" && x.report ? el("button", { type: "button", class: "my-pay-undo", onclick: () => t.unpay(x) }, T("Take back", "취소")) : null));
+	};
+	const list = (items: PayItem[] | null, emptyEn: string, emptyKo: string, failEn: string, failKo: string) =>
+		items === null ? T(failEn, failKo, "p", "my-muted") : items.length ? el("div", { class: "my-pays" }, ...items.map(item)) : T(emptyEn, emptyKo, "p", "my-muted");
+	pay.replaceChildren(
+		el("div", { class: "my-hello" }, el("p", { class: "my-kicker" }, a.record.season), T("Payments", "정산", "h1", "my-h1")),
+		!a.settle ? el("div", { class: "my-box" }, T("Couldn't load your payments. Please refresh.", "정산을 불러오지 못했어요. 새로고침해 주세요.", "p", "my-muted"))
+			: cat(
+				el("div", { class: "my-box" }, T("To the club", "동아리에 낼 돈", "h2"),
+					list(a.settle.club, "Nothing to pay the club right now.", "지금 동아리에 낼 돈은 없어요.", "The club's books can't be read right now.", "동아리 장부를 지금 불러올 수 없어요.")),
+				el("div", { class: "my-box" }, T("Paying back the staff", "운영진에게 갚을 돈", "h2"),
+					list(a.settle.personal, "Nobody is waiting for money from you.", "갚을 돈이 없어요.", "", "")),
+				T("“I've sent it” only lets them know: it shows as paid once they see the money arrive. Until then you can take it back.",
+					"'송금했어요'는 알림이에요. 받는 사람이 입금을 확인하면 '납부 완료'로 바뀌고, 그 전에는 취소할 수 있어요.", "p", "my-note")),
 	);
 	void t.tab;
 }
