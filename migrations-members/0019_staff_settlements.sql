@@ -44,7 +44,8 @@ CREATE TABLE IF NOT EXISTS settlement_shares (
 	write_id    TEXT NOT NULL,
 	CHECK ((state = 'paid') = (paid_at IS NOT NULL) AND (paid_at IS NULL) = (paid_by IS NULL)),
 	CHECK (state = 'paid' OR refund_cents = 0),
-	UNIQUE (settle_id, member_id)
+	UNIQUE (settle_id, member_id),
+	UNIQUE (share_id, member_id)                -- for settlement_reports' key below
 );
 CREATE INDEX IF NOT EXISTS settlement_shares_by_member ON settlement_shares (member_id);
 
@@ -63,7 +64,9 @@ CREATE TABLE IF NOT EXISTS settlement_reports (
 	reason      TEXT CHECK (reason IS NULL OR (length(trim(reason)) BETWEEN 1 AND 80 AND reason = trim(reason))),
 	write_id    TEXT NOT NULL,
 	CHECK ((state = 'open') = (closed_at IS NULL) AND (closed_at IS NULL) = (closed_by IS NULL)),
-	CHECK ((state = 'rejected') = (reason IS NOT NULL))
+	CHECK ((state = 'rejected') = (reason IS NOT NULL)),
+	-- a report is only ever about the reporter's own share
+	FOREIGN KEY (share_id, member_id) REFERENCES settlement_shares (share_id, member_id)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_open_settle_report ON settlement_reports (share_id) WHERE state = 'open';
 

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
 import { handleStaff } from "../functions/api/staff.js";
-import { splitEven } from "../src/lib/staff/settle.js";
+import { splitEven, settlePeople } from "../src/lib/staff/settle.js";
 import { createMember, grantRole, revokeRole, purgeMember } from "../src/lib/members/writes.js";
 import { openSession, sha256hex, randomToken, SESSION_COOKIE } from "../src/lib/members/login.js";
 
@@ -86,6 +86,7 @@ function client(t, who) {
 const count = (t, table, where = "1", ...p) => Number(t.db.raw.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${where}`).get(...p).n);
 
 const share = (t, id) => t.db.raw.prepare("SELECT * FROM settlement_shares WHERE share_id = ?").get(id);
+const srev = (t, id) => t.db.raw.prepare("SELECT rev FROM settlements WHERE settle_id = ?").get(id).rev;
 const logs = (t, action) => t.db.raw.prepare("SELECT * FROM settlement_log WHERE action = ? ORDER BY log_id").all(action);
 /** A 송금했어요 report as My KICKS will write it (a later step): put in directly here. */
 const report = (t, shareId, member) => Number(t.db.raw.prepare(`INSERT INTO settlement_reports (share_id, member_id, client_id, reported_at, write_id) VALUES (?, ?, ?, ?, ?)`)
@@ -128,7 +129,11 @@ test("registering: staff only, members of this semester only, never yourself; a 
 	assert.equal((await pr.post("settle/add", { ...body, clientId: hex(), shares: [{ member: mid("nobody"), cents: 100 }] })).body.code, "changed");
 	assert.equal((await client(t, "x").post("settle/add", { ...body, clientId: hex() })).body.code, "not_staff");
 	const people = (await pr.get("settle/people")).body.people;
-	assert.ok(people.some((p) => p.id === mid("x")) && !people.some((p) => p.id === mid("pr")), "every active member but me");
+	assert.ok(people.some((p) => p.id === mid("x")) && people.some((p) => p.id === mid("pr")), "every active member, me too (the screen leaves me out of my own)");
+	assert.equal((await client(t, "x").get("settle/people")).status, 403);
+	// The list is read only while I still hold a role, in the same statement.
+	await t.db.run(revokeRole({ memberId: mid("pr"), season: S, role: "PR", by: mid("h"), at: AT, writeId: wid() }));
+	assert.deepEqual(await settlePeople(t.db, { memberId: mid("pr"), season: S }), { status: "forbidden" });
 });
 
 test("only the registrant sees and handles it; other staff, the president included, get nothing", async () => {
@@ -138,9 +143,12 @@ test("only the registrant sees and handles it; other staff, the president includ
 	const x = by("x");
 	for (const k of ["h", "v"]) {
 		const c = client(t, k);
-		assert.equal((await c.post("settle/pay", { share: x.id, rev: x.rev })).body.code, "forbidden", k);
-		assert.equal((await c.post("settle/cancel", { settle: id, rev: 0 })).body.code, "forbidden", k);
-		assert.equal((await c.post("settle/amount", { share: x.id, rev: x.rev, cents: 1 })).body.code, "forbidden", k);
+		// The same answer as for a settlement that doesn't exist: nothing tells them it does.
+		assert.equal((await c.post("settle/pay", { share: x.id, rev: x.rev })).body.code, "not_found", k);
+		assert.equal((await c.post("settle/pay", { share: 99999, rev: 0 })).body.code, "not_found", k);
+		assert.equal((await c.post("settle/cancel", { settle: id, rev: 0 })).body.code, "not_found", k);
+		assert.equal((await c.post("settle/amount", { share: x.id, rev: x.rev, cents: 1 })).body.code, "not_found", k);
+		assert.equal((await c.post("settle/share-add", { settle: id, rev: 0, shares: [{ member: mid("tr"), cents: 1 }] })).body.code, "not_found", k);
 	}
 	assert.equal(share(t, x.id).state, "open");
 	assert.equal(count(t, "settlement_log", "action <> 'add'"), 0, "refused writes leave no trace");
@@ -173,10 +181,13 @@ test("payments: as the screen saw them; a report is accepted by the payment; amo
 	assert.deepEqual([shown.report, shown.rejected], [null, "아직 안 들어왔어요"]);
 	// Taken off before any money, then back with a new amount.
 	assert.equal((await pr.post("settle/remove", { share: v.id, rev: v.rev })).status, 200);
-	const back = await pr.post("settle/share-add", { settle: shown && (await pr.get()).body.settlements[0].id, shares: [{ member: mid("v"), cents: 1200 }, { member: mid("tr"), cents: 800 }] });
+	assert.equal((await pr.get()).body.settlements[0].shares.find((s) => s.member === mid("v")).rejected, null, "taken off: no reason shown");
+	const sid = share(t, v.id).settle_id;
+	const back = await pr.post("settle/share-add", { settle: sid, rev: srev(t, sid), shares: [{ member: mid("v"), cents: 1200 }, { member: mid("tr"), cents: 800 }] });
 	assert.deepEqual([back.status, back.body.added], [200, 2]);
 	assert.deepEqual([share(t, v.id).state, share(t, v.id).cents], ["open", 1200]);
-	const again = await pr.post("settle/share-add", { settle: share(t, v.id).settle_id, shares: [{ member: mid("v"), cents: 1 }] });
+	assert.equal((await pr.get()).body.settlements[0].shares.find((s) => s.member === mid("v")).rejected, null, "back again: the old reason isn't");
+	const again = await pr.post("settle/share-add", { settle: sid, rev: srev(t, sid), shares: [{ member: mid("v"), cents: 1 }] });
 	assert.deepEqual([again.status, again.body.added, share(t, v.id).cents], [200, 0, 1200], "someone already in it stays as they are");
 });
 
@@ -208,13 +219,13 @@ test("cancelling keeps what was paid and cancels the rest; not while a report wa
 	const x = by("x"), h = by("h"), v = by("v");
 	await pr.post("settle/pay", { share: x.id, rev: x.rev });
 	const rv = report(t, v.id, mid("v"));
-	assert.equal((await pr.post("settle/cancel", { settle: id, rev: 0 })).body.code, "has_report");
+	assert.equal((await pr.post("settle/cancel", { settle: id, rev: srev(t, id) })).body.code, "has_report");
 	await pr.post("settle/reject", { report: rv, reason: "확인 필요" });
-	assert.equal((await pr.post("settle/cancel", { settle: id, rev: 1 })).body.code, "changed", "rev as the screen saw it");
-	assert.equal((await pr.post("settle/cancel", { settle: id, rev: 0 })).status, 200);
+	assert.equal((await pr.post("settle/cancel", { settle: id, rev: srev(t, id) + 1 })).body.code, "changed", "rev as the screen saw it");
+	assert.equal((await pr.post("settle/cancel", { settle: id, rev: srev(t, id) })).status, 200);
 	assert.deepEqual([x, h, v].map((s) => share(t, s.id).state), ["paid", "cancelled", "cancelled"]);
 	assert.equal((await pr.post("settle/pay", { share: h.id, rev: share(t, h.id).rev })).body.code, "changed");
-	assert.equal((await pr.post("settle/share-add", { settle: id, shares: [{ member: mid("tr"), cents: 1 }] })).body.code, "changed");
+	assert.equal((await pr.post("settle/share-add", { settle: id, rev: srev(t, id), shares: [{ member: mid("tr"), cents: 1 }] })).body.code, "changed");
 	assert.equal((await pr.post("settle/edit", { settle: id, rev: 1, ...DINNER })).body.code, "changed");
 	// A paid share taken back after the cancel is cancelled, not owed again.
 	assert.equal((await pr.post("settle/unpay", { share: x.id, rev: share(t, x.id).rev })).status, 200);
@@ -223,16 +234,21 @@ test("cancelling keeps what was paid and cancels the rest; not while a report wa
 
 test("a registrant who leaves the staff hands their settlements to the president, and gets them back with a role", async () => {
 	const t = await setup();
-	const { id, by } = await made(t);
+	const { id, by } = await made(t, "pr", [["x", 2500]]);
 	const x = by("x");
 	await t.db.run(revokeRole({ memberId: mid("pr"), season: S, role: "PR", by: mid("h"), at: AT, writeId: wid() }));
 	assert.equal((await client(t, "pr").get()).status, 403);
 	const seen = (await client(t, "h").get()).body.settlements;
 	assert.deepEqual(seen.map((s) => [s.id, s.handedOn, s.by]), [[id, true, mid("pr")]]);
 	assert.deepEqual((await client(t, "v").get()).body.settlements, [], "the president only");
-	assert.equal((await client(t, "v").post("settle/pay", { share: x.id, rev: x.rev })).body.code, "forbidden");
+	assert.equal((await client(t, "v").post("settle/pay", { share: x.id, rev: x.rev })).body.code, "not_found");
 	assert.equal((await client(t, "h").post("settle/pay", { share: x.id, rev: x.rev })).status, 200);
 	assert.deepEqual(logs(t, "pay").map((l) => [l.by_member, l.for_other]), [[mid("h"), 1]]);
+	// The president handling it never puts the registrant in their own settlement, but may join it.
+	const h = client(t, "h");
+	assert.equal((await h.post("settle/share-add", { settle: id, rev: srev(t, id), shares: [{ member: mid("pr"), cents: 500 }] })).body.code, "bad_request");
+	assert.equal(count(t, "settlement_shares", "member_id = ?", mid("pr")), 0);
+	assert.deepEqual((await h.post("settle/share-add", { settle: id, rev: srev(t, id), shares: [{ member: mid("h"), cents: 500 }] })).body.added, 1);
 	await t.db.run(grantRole({ memberId: mid("pr"), season: S, role: "PR", by: mid("h"), at: AT, writeId: wid() }));
 	assert.deepEqual((await client(t, "h").get()).body.settlements, []);
 	assert.equal((await client(t, "pr").get()).body.settlements[0].id, id);
@@ -258,4 +274,55 @@ test("a purged person's share stays, without a name", async () => {
 	await t.db.run(purgeMember({ memberId: mid("x"), reasonCode: "request", season: S, by: mid("h"), at: AT, writeId: wid() }));
 	const shown = (await client(t, "pr").get()).body.settlements[0].shares.find((s) => s.id === x.id);
 	assert.deepEqual([shown.name, shown.cents, shown.state], [null, 2500, "open"]);
+});
+
+test("adding people goes by the settlement's rev: a late resend never brings back someone taken off", async () => {
+	const t = await setup();
+	const pr = client(t, "pr");
+	const { id } = await made(t);
+	const add = { settle: id, rev: srev(t, id), shares: [{ member: mid("tr"), cents: 2000 }] };
+	assert.equal((await pr.post("settle/share-add", add)).body.added, 1);
+	const tr = t.db.raw.prepare("SELECT * FROM settlement_shares WHERE member_id = ?").get(mid("tr"));
+	assert.equal((await pr.post("settle/remove", { share: tr.share_id, rev: tr.rev })).status, 200);
+	// The first request again, its answer lost on the way: refused, tr stays off.
+	assert.equal((await pr.post("settle/share-add", add)).body.code, "changed");
+	assert.equal(share(t, tr.share_id).state, "removed");
+	assert.equal((await pr.post("settle/share-add", { ...add, rev: undefined })).status, 400, "rev is required");
+});
+
+test("a cancel from a screen that hasn't seen the latest shares is refused", async () => {
+	const t = await setup();
+	const pr = client(t, "pr");
+	const { id, by } = await made(t);
+	const seen = srev(t, id), x = by("x");
+	// Elsewhere: someone added, an amount changed, a payment taken back — each moves the settlement on.
+	for (const step of [
+		() => pr.post("settle/share-add", { settle: id, rev: srev(t, id), shares: [{ member: mid("tr"), cents: 10000 }] }),
+		() => pr.post("settle/amount", { share: x.id, rev: share(t, x.id).rev, cents: 4000 }),
+		() => pr.post("settle/pay", { share: x.id, rev: share(t, x.id).rev }),
+		() => pr.post("settle/unpay", { share: x.id, rev: share(t, x.id).rev }),
+	]) {
+		const before = srev(t, id);
+		assert.equal((await step()).status, 200);
+		assert.equal(srev(t, id), before + 1);
+	}
+	assert.equal((await pr.post("settle/cancel", { settle: id, rev: seen })).body.code, "changed");
+	assert.equal(count(t, "settlement_shares", "settle_id = ? AND state = 'cancelled'", id), 0);
+});
+
+test("reports: only on the reporter's own share; after a turned-down one, an accepted one clears the reason", async () => {
+	const t = await setup();
+	const pr = client(t, "pr");
+	const { by } = await made(t);
+	const x = by("x");
+	assert.throws(() => report(t, x.id, mid("h")), /FOREIGN KEY/, "someone else's share");
+	const first = report(t, x.id, mid("x"));
+	await pr.post("settle/reject", { report: first, reason: "아직이에요" });
+	assert.equal((await pr.get()).body.settlements[0].shares.find((s) => s.id === x.id).rejected, "아직이에요");
+	const second = report(t, x.id, mid("x"));
+	assert.equal((await pr.post("settle/pay", { share: x.id, rev: share(t, x.id).rev })).status, 200);
+	const shown = (await pr.get()).body.settlements[0].shares.find((s) => s.id === x.id);
+	assert.deepEqual([shown.state, shown.report, shown.rejected], ["paid", null, null]);
+	const row = t.db.raw.prepare("SELECT state, write_id FROM settlement_reports WHERE report_id = ?").get(second);
+	assert.deepEqual([row.state, row.write_id], ["accepted", share(t, x.id).write_id], "stamped by the payment's batch");
 });

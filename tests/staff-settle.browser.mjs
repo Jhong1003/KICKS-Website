@@ -114,6 +114,18 @@ try {
 		await shot(page, "settle-desk");
 		ok("payment, amount, a 송금했어요 turned down with its reason");
 
+		// An editor opened before someone else's change closes instead of sending what it read.
+		await row(page, "시험 회식").getByRole("button", { name: "정보 고치기" }).click();
+		await page.getByRole("textbox", { name: "보낼 곳" }).waitFor();
+		sql("UPDATE settlements SET pay_note = 'Zelle (다른 화면)', rev = rev + 1");
+		await page.getByRole("textbox", { name: "보낼 곳" }).fill("Venmo @old");
+		await row(page, "시험 회식").getByRole("button", { name: "저장" }).click();
+		await toastSays(page, "다른 곳에서 먼저 바뀌었어요");
+		await row(page, "시험 회식").locator(".hint", { hasText: "보낼 곳: Zelle (다른 화면)" }).waitFor();
+		assert.equal(await page.getByRole("textbox", { name: "보낼 곳" }).count(), 0, "the stale editor is closed");
+		assert.equal(sql("SELECT pay_note FROM settlements")[0].pay_note, "Zelle (다른 화면)");
+		ok("a stale editor closes after the conflict; nothing old is sent again");
+
 		// Cancelled with two taps: what was paid stays.
 		await row(page, "시험 회식").getByRole("button", { name: "정산 취소" }).click();
 		await row(page, "시험 회식").getByRole("button", { name: /한 번 더 누르면 취소/ }).click();

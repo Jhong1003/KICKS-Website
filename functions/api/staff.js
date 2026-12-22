@@ -41,7 +41,7 @@
 //   GET  /api/staff/settle/people  members who can be put in a settlement (정산; src/lib/staff/settle.js)
 //   POST /api/staff/settle/add     { clientId, title, spentOn, payNote|null, shares: [{ member, cents }] }
 //   POST /api/staff/settle/edit    { settle, rev, title, spentOn, payNote|null }
-//   POST /api/staff/settle/share-add { settle, shares: [{ member, cents }] }
+//   POST /api/staff/settle/share-add { settle, rev, shares: [{ member, cents }] }
 //   POST /api/staff/settle/amount  { share, rev, cents }
 //   POST /api/staff/settle/pay     { share, rev }
 //   POST /api/staff/settle/unpay   { share, rev }
@@ -119,7 +119,10 @@ export async function handleStaff(request, env, deps = {}) {
 		if (!who) return refuse(401, "signed_out");
 		const me = await loadStaff(db, who.memberId, season);
 		if (!me) return refuse(403, "not_staff");
-		if (path === "settle/people") return json({ ok: true, people: (await settlePeople(db, me)).people });
+		if (path === "settle/people") {
+			const p = await settlePeople(db, me);
+			return p.status === "ok" ? json({ ok: true, people: p.people }) : refuse(STATUS[p.status] ?? 500, p.status);
+		}
 		if (isRead) {
 			// My own settlements (정산) first: readBoard checks last that I am still staff.
 			const settlements = await readSettlements(db, me);

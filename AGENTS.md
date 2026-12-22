@@ -1890,8 +1890,11 @@ cards whose HTML changed. Locally: `NODE_PATH=<dir with playwright> CHROME_PATH=
   accepted in the same batch), amount (before any money, not while a report waits), 빼기, 확인 취소 (not with a refund), 환불 (the amount
   that went back, never more than paid); add people (someone taken off comes back); 정산 취소 keeps paid shares and cancels the rest (not
   while a report waits). `settlement_reports` (one open per share, partial unique index) are written by My KICKS (next step) and turned down
-  here with a reason the person sees. Every write carries the share's or settlement's `rev` and checks inside its SQL that the person still
-  handles it; `settlement_log` keeps ids and amounts (before / after). A purged person's share stays, without a name. Routes `settle/*`
+  here with a reason the person sees; a report can only be on the reporter's own share (a composite key). Every write carries the share's
+  or settlement's `rev` (adding people: the settlement's) and checks inside its SQL that the person still handles it; every change to a
+  share moves the settlement's `rev` on too, so a cancel or an add from a screen that hasn't seen it is refused, and an open editor closes
+  once its row moves on. The registrant is never a participant (the president handling it may join). Someone else's settlement answers
+  like a missing one. `settlement_log` keeps ids and amounts (before / after). A purged person's share stays, without a name. Routes `settle/*`
   and `GET settle/people` in functions/api/staff.js; the board answer carries `settlements`. Tests: `node --test tests/staff-settle.test.mjs`;
   `PLAYWRIGHT_MODULE=<playwright index.mjs> node tests/staff-settle.browser.mjs` (wipes its state).
 - Try it: `node d1/recruit_dev.mjs`, then `http://127.0.0.1:8798/staff/` as h@, v@, md@, tr@, pr@, ev@ (a match manager) or member@ example.test (made-up Workspace accounts on the local sign-in page). Tests: `node --test tests/staff-board.test.mjs`; `PLAYWRIGHT_MODULE=<playwright index.mjs> node tests/staff-board.browser.mjs` (wipes its state).

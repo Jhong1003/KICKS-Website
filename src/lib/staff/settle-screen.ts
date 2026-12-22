@@ -16,9 +16,11 @@ type Api = { post: (path: string, body: unknown, ok?: string) => Promise<false |
 export type SettleView = {
 	open: number | null; adding: boolean; people: Person[] | null; peopleQ: string;
 	draft: { id: string; title: string; on: string; note: string; mode: "even" | "each"; total: string; withMe: boolean; picked: string[]; each: Record<string, string> } | null;
-	edit: { settle: number; title: string; on: string; note: string } | null;
-	amount: { share: number; value: string } | null; refund: { share: number; value: string } | null;
-	reject: { report: number; reason: string } | null; more: { settle: number; picked: string[]; each: Record<string, string> } | null;
+	// Each editor keeps the rev it was opened at: once the row has moved on, it is closed, so a
+	// value read before someone else's change is never sent again under the new rev.
+	edit: { settle: number; rev: number; title: string; on: string; note: string } | null;
+	amount: { share: number; rev: number; value: string } | null; refund: { share: number; rev: number; value: string } | null;
+	reject: { report: number; reason: string } | null; more: { settle: number; rev: number; picked: string[]; each: Record<string, string> } | null;
 };
 export const newSettleView = (): SettleView => ({ open: null, adding: false, people: null, peopleQ: "", draft: null, edit: null, amount: null, refund: null, reject: null, more: null });
 
@@ -95,7 +97,7 @@ export function settleScreen(ctx: { el: El; api: Api; list: Settlement[]; today:
 		const filter = () => { const t = v.peopleQ.trim().toLowerCase(); for (const li of ul.querySelectorAll<HTMLElement>("li")) li.hidden = !!t && !(li.dataset.q ?? "").includes(t) && !(li.querySelector("input") as HTMLInputElement).checked; };
 		filter();
 		const total = el("p", { class: "hint settle-sum" });
-		const sum = () => { if (!each) return; const c = picked.map((m) => toCents(each[m] ?? "")); total.textContent = c.every((x) => x) ? `합계 ${money(c.reduce((a, x) => a + (x as number), 0))} · ${picked.length}명` : `${picked.length}명 · 금액을 모두 적어 주세요`; };
+		const sum = () => { if (!each) return; const c = picked.map((m) => toCents(each[m] ?? "")); total.textContent = c.every((x) => x) ? `합계 ${money(c.reduce((a: number, x) => a + (x ?? 0), 0))} · ${picked.length}명` : `${picked.length}명 · 금액을 모두 적어 주세요`; };
 		sum();
 		return v.people ? el("div", { class: "settle-pick" }, q, ul, each ? total : null) : el("p", { class: "hint" }, "명단을 불러오는 중…");
 	}
@@ -129,7 +131,7 @@ export function settleScreen(ctx: { el: El; api: Api; list: Settlement[]; today:
 			d.mode === "even" ? el("div", { class: "settle-row" },
 				input({ inputmode: "decimal", placeholder: "총액 (예: 120.00)", "aria-label": "총액" }, d.total, (x) => { d.total = x; touch(); show(); }),
 				el("label", {}, withMe, " 나도 같이 (내 몫은 빼고 받기)")) : null,
-			picker(d.picked, d.mode === "each" ? d.each : null, new Set(), touch, d.mode === "each" ? redraw : show),
+			picker(d.picked, d.mode === "each" ? d.each : null, new Set([ctx.me]), touch, d.mode === "each" ? redraw : show),
 			preview,
 			el("div", { class: "settle-row" }, el("button", { class: "btn" }, "만들기"),
 				el("button", { type: "button", class: "x", onclick: () => { v.adding = false; v.draft = null; redraw(); } }, "닫기")));
@@ -164,6 +166,8 @@ export function settleScreen(ctx: { el: El; api: Api; list: Settlement[]; today:
 
 	function body(s: Settlement) {
 		const k = (x: string) => `settle:${x}`;
+		if (v.edit?.settle === s.id && v.edit.rev !== s.rev) v.edit = null;
+		if (v.more?.settle === s.id && v.more.rev !== s.rev) v.more = null;
 		const twice = (key: string, label: string, armedLabel: string, run: () => Promise<unknown>) => {
 			const armed = ctx.confirm() === k(key);
 			return el("button", { type: "button", class: `memo-act${armed ? " armed" : ""}`, onclick: async () => {
@@ -174,16 +178,18 @@ export function settleScreen(ctx: { el: El; api: Api; list: Settlement[]; today:
 		const after = async (r: false | Record<string, unknown>) => { if (r) { v.amount = v.refund = v.reject = null; await api.load(); } };
 		const share = (h: Share) => {
 			const name = h.name ?? "지난 회원";
+			if (v.amount?.share === h.id && v.amount.rev !== h.rev) v.amount = null;
+			if (v.refund?.share === h.id && v.refund.rev !== h.rev) v.refund = null;
 			const acts: Kid[] = [];
 			if (!s.cancelled && h.state === "open") {
 				acts.push(el("button", { type: "button", class: "memo-act", onclick: async () => after(await api.post("settle/pay", { share: h.id, rev: h.rev }, `${name} 받음`)) }, "받았어요"));
 				if (!h.report) {
-					acts.push(el("button", { type: "button", class: "memo-act", onclick: () => { v.amount = { share: h.id, value: (h.cents / 100).toFixed(2) }; redraw(); } }, "금액"));
+					acts.push(el("button", { type: "button", class: "memo-act", onclick: () => { v.amount = { share: h.id, rev: h.rev, value: (h.cents / 100).toFixed(2) }; redraw(); } }, "금액"));
 					acts.push(twice(`rm:${h.id}`, "빼기", "한 번 더 누르면 빼기", async () => after(await api.post("settle/remove", { share: h.id, rev: h.rev }, `${name} 뺐어요`))));
 				}
 			}
 			if (h.state === "paid") {
-				acts.push(el("button", { type: "button", class: "memo-act", onclick: () => { v.refund = { share: h.id, value: (h.refund / 100).toFixed(2) }; redraw(); } }, "환불"));
+				acts.push(el("button", { type: "button", class: "memo-act", onclick: () => { v.refund = { share: h.id, rev: h.rev, value: (h.refund / 100).toFixed(2) }; redraw(); } }, "환불"));
 				if (!h.refund) acts.push(twice(`un:${h.id}`, "확인 취소", "한 번 더 누르면 취소", async () => after(await api.post("settle/unpay", { share: h.id, rev: h.rev }, "확인을 취소했어요"))));
 			}
 			const lines: Kid[] = [];
@@ -214,8 +220,8 @@ export function settleScreen(ctx: { el: El; api: Api; list: Settlement[]; today:
 			if (v.more?.settle === s.id) parts.push(moreForm(s));
 			else if (v.edit?.settle === s.id) parts.push(editForm(s));
 			else parts.push(el("div", { class: "settle-foot" },
-				el("button", { type: "button", class: "m-link", onclick: () => { v.more = { settle: s.id, picked: [], each: {} }; loadPeople(); redraw(); } }, "+ 사람 추가"),
-				el("button", { type: "button", class: "m-link", onclick: () => { v.edit = { settle: s.id, title: s.title, on: s.spentOn, note: s.payNote ?? "" }; redraw(); } }, "정보 고치기"),
+				el("button", { type: "button", class: "m-link", onclick: () => { v.more = { settle: s.id, rev: s.rev, picked: [], each: {} }; loadPeople(); redraw(); } }, "+ 사람 추가"),
+				el("button", { type: "button", class: "m-link", onclick: () => { v.edit = { settle: s.id, rev: s.rev, title: s.title, on: s.spentOn, note: s.payNote ?? "" }; redraw(); } }, "정보 고치기"),
 				twice(`cancel:${s.id}`, "정산 취소", "한 번 더 누르면 취소 (받은 돈은 그대로)", async () => { if (await api.post("settle/cancel", { settle: s.id, rev: s.rev }, "정산을 취소했어요")) await api.load(); })));
 		}
 		return el("div", { class: "settle-body" }, ...parts);
@@ -248,13 +254,13 @@ export function settleScreen(ctx: { el: El; api: Api; list: Settlement[]; today:
 	function moreForm(s: Settlement) {
 		const d = v.more!;
 		const f = el("form", { class: "settle-form" }, el("p", { class: "label" }, "사람 추가 (사람마다 금액)"),
-			picker(d.picked, d.each, new Set(s.shares.filter((h) => h.state !== "removed").map((h) => h.member)), () => {}, () => redraw()),
+			picker(d.picked, d.each, new Set([s.by, ...s.shares.filter((h) => h.state !== "removed").map((h) => h.member)]), () => {}, () => redraw()),
 			el("div", { class: "settle-row" }, el("button", { class: "btn" }, "추가"), el("button", { type: "button", class: "x", onclick: () => { v.more = null; redraw(); } }, "닫기")));
 		f.addEventListener("submit", async (e) => {
 			e.preventDefault();
 			const shares = d.picked.map((m) => ({ member: m, cents: toCents(d.each[m] ?? "") }));
 			if (!shares.length || shares.some((x) => !x.cents)) { api.toast("사람을 고르고 금액을 모두 적어 주세요"); return; }
-			const r = await api.post("settle/share-add", { settle: s.id, shares }, "");
+			const r = await api.post("settle/share-add", { settle: s.id, rev: d.rev, shares }, "");
 			if (r) { api.toast(r.added ? `${r.added}명 추가했어요` : "이미 모두 들어 있어요"); v.more = null; await api.load(); }
 		});
 		return f;
