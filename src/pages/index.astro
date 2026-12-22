@@ -1,4 +1,5 @@
 ---
+import ArcadeBanner from "../components/ArcadeBanner.astro";
 import { Image } from "astro:assets";
 import BaseLayout from "../layouts/BaseLayout.astro";
 import StandingsTable from "../components/StandingsTable.astro";
@@ -22,10 +23,7 @@ import { getLeagueFinale } from "../lib/finale";
 import { buildGoalCountdown, isCelebratingMilestone, type MatchScore } from "../lib/goals";
 import { nextUpChipText, monthYear, shortTitle } from "../lib/home-chips";
 
-// KICKS 2.0 homepage, top to bottom: the three newest albums, a row of chips
-// (up to three that follow the season + three that are always there), the
-// standings, the two mini games. Nothing on it says the same thing twice.
-
+// Feature the arcade above the standings between leagues.
 const latestAlbums = albums.slice(0, 3);
 
 // Transfers only make sense within one league (teams are reshuffled between
@@ -109,12 +107,11 @@ if (newestAlbum?.date) {
 	}
 }
 
-const alwaysChips: Chip[] = [
-	{ href: "/keeper/", en: "Keeper Challenge", ko: "Keeper Challenge" },
-	{ href: "/freekick/", en: "Free Kick", ko: "Free Kick" },
-	{ href: "/benefits/", en: "Member benefits", ko: "멤버 혜택" },
-];
-const chips = [...seasonChips.slice(0, 3), ...alwaysChips];
+const chips = seasonChips.slice(0, 3);
+// Keep the first seasonal link (especially recruitment) visible on phones.
+chips.splice(1, 0, { href: "/games/", en: "Mini games", ko: "미니게임" });
+chips.push({ href: "/benefits/", en: "Member benefits", ko: "멤버 혜택" });
+
 ---
 
 <BaseLayout
@@ -233,13 +230,16 @@ const chips = [...seasonChips.slice(0, 3), ...alwaysChips];
 			{
 				chips.map((chip) => (
 					<a class="k-chip" href={chip.href} id={chip.id}>
+						{chip.href === "/games/" && <span aria-hidden="true">⚽</span>}
 						<T en={chip.en} ko={chip.ko} />
+						{chip.href === "/games/" && <span class="arcade-new" hidden>NEW</span>}
 					</a>
 				))
 			}
 		</nav>
 		<script type="application/json" id="chip-schedule" set:html={JSON.stringify(scheduleData)} />
 
+		{finale && <ArcadeBanner />}
 		{
 			standings.length > 0 && (
 				<section class="home-standings" aria-labelledby="home-standings-title">
@@ -266,42 +266,7 @@ const chips = [...seasonChips.slice(0, 3), ...alwaysChips];
 			)
 		}
 
-		<section class="k-section home-games" id="mini-games" aria-labelledby="mini-games-title">
-			<div class="k-section-head">
-				<h2 class="k-h2" id="mini-games-title"><T en="Mini games" ko="미니게임" /></h2>
-				<a class="k-link" href="/games/"><T en="All games →" ko="전체 게임 →" /></a>
-			</div>
-			<div class="home-games-grid">
-				<a class="home-game k-card" href="/keeper/">
-					<img class="home-game-image" src="/keeper/card.webp" alt="" width="800" height="600" loading="lazy" />
-					<span class="home-game-body">
-						<span class="k-h3">Keeper Challenge</span>
-						<T
-							as="span"
-							class="home-game-text"
-							en="Read the shot, dive at the right moment. Three goals and you're out."
-							ko="슈팅 방향을 읽고 타이밍에 맞춰 몸을 날리세요. 세 골을 먹으면 게임이 끝납니다."
-						/>
-						<span class="home-game-leader k-meta" data-game-leader="/api/keeper" hidden></span>
-						<span class="k-btn home-game-button"><T en="Play" ko="플레이" /></span>
-					</span>
-				</a>
-				<a class="home-game k-card" href="/freekick/">
-					<img class="home-game-image home-game-image--top" src="/freekick/card.webp" alt="" width="800" height="600" loading="lazy" />
-					<span class="home-game-body">
-						<span class="k-h3">Free Kick</span>
-						<T
-							as="span"
-							class="home-game-text"
-							en="Ten free kicks. Bend them over the wall and past the keeper."
-							ko="프리킥 기회는 10번. 수비벽을 넘기고 골키퍼를 피해 감아 차세요."
-						/>
-						<span class="home-game-leader k-meta" data-game-leader="/api/freekick" hidden></span>
-						<span class="k-btn home-game-button"><T en="Play" ko="플레이" /></span>
-					</span>
-				</a>
-			</div>
-		</section>
+		{!finale && <ArcadeBanner />}
 	</main>
 </BaseLayout>
 
@@ -316,20 +281,9 @@ const chips = [...seasonChips.slice(0, 3), ...alwaysChips];
 	const albumStrip = document.querySelector<HTMLElement>(".home-albums");
 	if (albumStrip) lockSwipes(albumStrip, ".home-album");
 
-	// Mini game cards: each game's current #1 from its leaderboard.
-	// Silent on any failure (no DB locally, offline): the cards work without it.
-	for (const leader of document.querySelectorAll<HTMLElement>("[data-game-leader]")) {
-		fetch(leader.dataset.gameLeader!, { headers: { Accept: "application/json" } })
-			.then((response) => (response.ok ? response.json() : null))
-			.then((data: { entries?: { name: string; score: number }[] } | null) => {
-				const top = data?.entries?.[0];
-				if (!top) return;
-				const score = top.score.toLocaleString("en-US");
-				leader.innerHTML = bilingualHtml(`#1 ${top.name} · ${score}`, `1위 ${top.name} · ${score}점`);
-				leader.hidden = false;
-			})
-			.catch(() => {});
-	}
+	// Retire the launch badge even if no new build runs.
+	const badge = document.querySelector<HTMLElement>(".arcade-new");
+	if (badge && Date.now() < Date.parse("2027-01-05T00:00:00-06:00")) badge.hidden = false;
 
 	// The next-up chip was picked on the build date; pick it again for today.
 	const chip = document.getElementById("chip-next-up");
@@ -401,42 +355,11 @@ const chips = [...seasonChips.slice(0, 3), ...alwaysChips];
 		gap: 16px;
 	}
 
-	.home-games-grid {
-		display: grid;
-		grid-template-columns: repeat(2, 1fr);
-		gap: 20px;
-	}
-	.home-game {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-		min-height: 220px;
-	}
-	.home-game:hover {
-		border-color: #cfcfcf;
-	}
-	.home-game-image {
-		display: block;
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-	}
-	.home-game-image--top {
-		object-position: top;
-	}
-	.home-game-body {
-		display: flex;
-		flex-direction: column;
-		align-items: flex-start;
-		gap: 10px;
-		padding: 22px;
-	}
-	:global(.home-game-text) {
-		color: #444;
-		font-size: 0.92rem;
-		line-height: 1.5;
-	}
-	.home-game-button {
-		margin-top: auto;
+	.arcade-new {
+		background: var(--k-olive);
+		color: white;
+		font: 700 .63rem/1.5 var(--k-font-display);
+		padding: 1px 5px;
 	}
 
 	@media (max-width: 860px) {
@@ -472,18 +395,6 @@ const chips = [...seasonChips.slice(0, 3), ...alwaysChips];
 		}
 		.home-standings-side .k-meta {
 			display: none;
-		}
-		.home-games-grid {
-			grid-template-columns: 1fr;
-		}
-	}
-	@media (max-width: 520px) {
-		.home-game {
-			grid-template-columns: 1fr;
-		}
-		.home-game-image {
-			aspect-ratio: 16 / 9;
-			height: auto;
 		}
 	}
 </style>
