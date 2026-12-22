@@ -78,19 +78,26 @@ import { TOOLS } from "../../lib/staff/app";
 		bad_request: "입력한 내용을 다시 확인해 주세요.",
 		signed_out: "로그인이 끝났어요. 다시 로그인해 주세요.",
 		not_staff: "이번 학기 운영진 역할이 없어요.",
+		closed: "이미 마감된 투표예요. 새로 불러왔어요.",
+		not_voted: "먼저 투표해 주세요.",
 	};
+	let loads = 0; // each board read numbered: an answer overtaken by a newer read is dropped
 	const api = {
 		async load() {
+			const seq = ++loads;
 			let res: Response;
 			try {
 				res = await fetch("/api/staff/board", { credentials: "same-origin", headers: { Accept: "application/json" } });
+				if (seq !== loads) return;
 			} catch {
+				if (seq !== loads) return;
 				if (board) { toast("연결이 불안정해요. 잠시 후 다시 해 주세요."); return; }
 				return gateOnly("연결이 불안정해요. 잠시 후 다시 불러와 주세요.", { retry: true });
 			}
 			const type = res.headers.get("Content-Type") ?? "";
 			if (res.status === 404 || !type.includes("application/json")) return gateOnly("운영진 도구", { tools: true });
 			const body = await res.json().catch(() => null);
+			if (seq !== loads) return;
 			if (res.status === 401) return gateOnly("운영진 페이지는 동아리에 등록된 구글 계정으로 로그인해요.", { signIn: true });
 			if (res.status === 403) return gateOnly("이번 학기 운영진 역할이 있는 사람만 볼 수 있어요.", { out: true });
 			if (!res.ok || !body?.ok) {
@@ -113,7 +120,7 @@ import { TOOLS } from "../../lib/staff/app";
 				const code = body?.code ?? "";
 				if (res.status === 401 || res.status === 403 && code === "not_staff") { await api.load(); return false; }
 				toast(MESSAGES[code] ?? "저장하지 못했어요. 잠시 후 다시 눌러 주세요.");
-				if (["changed", "conflict", "not_found"].includes(code)) await api.load();
+				if (["changed", "conflict", "not_found", "closed", "not_voted"].includes(code)) await api.load();
 				return false;
 			} catch {
 				toast("연결이 불안정해요. 다시 눌러 주세요.");
@@ -289,6 +296,38 @@ import { TOOLS } from "../../lib/staff/app";
 	.trial th, .trial td { padding: 8px 6px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
 	.trial th { color: var(--faint); font-weight: 500; font-size: 0.82rem; }
 	@media (max-width: 640px) { .all-row { grid-template-columns: 1fr auto; } .all-role { grid-column: 1 / -1; } }
+	.side-more button + button { margin-top: 2px; }
+	.late-dot.todo-dot { background: var(--olive); }
+	.poll-make { margin: 18px 0 6px; }
+	.poll-make .btn { margin: 0; min-height: 42px; }
+	.poll-new { display: grid; gap: 10px; margin: 18px 0 6px; padding: 16px; background: var(--cream); }
+	.poll-new .pn-title { min-height: 44px; padding: 0 10px; border: 1px solid var(--line); background: #fff; font-size: 1rem; }
+	.poll-new .pn-title:focus { outline: none; border-color: var(--olive); }
+	.poll-new .hint { margin: 0; }
+	.pn-close { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: var(--muted); font-size: 0.88rem; }
+	.pn-close input { min-height: 38px; padding: 0 8px; border: 1px solid var(--line); background: #fff; }
+	.pn-check { display: flex; gap: 8px; align-items: center; font-size: 0.92rem; }
+	.pn-check input { width: 18px; height: 18px; accent-color: var(--olive); }
+	.polls { list-style: none; margin: 0; padding: 0; }
+	.polls > li { border-bottom: 1px solid var(--line); }
+	.poll-row { display: flex; gap: 12px; align-items: center; width: 100%; padding: 12px 0; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; color: inherit; }
+	.poll-row .all-t { flex: 1; }
+	.poll-t { font-weight: 600; }
+	.poll-side { flex: 0 0 auto; color: var(--faint); font-size: 0.84rem; }
+	.poll-side--todo { color: var(--olive); font-weight: 700; }
+	.poll-body { padding: 0 0 16px; }
+	.poll-body .hint { margin: 0 0 8px; }
+	.decided { margin: 0 0 8px; }
+	.poll { display: grid; gap: 6px; }
+	.opt { position: relative; display: flex; justify-content: space-between; gap: 10px; width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid var(--line); background: linear-gradient(90deg, color-mix(in srgb, var(--olive) 12%, #fff) var(--pct), #fff var(--pct)); font: inherit; text-align: left; cursor: pointer; align-items: center; color: inherit; }
+	.opt:disabled { cursor: default; }
+	.opt--mine { border-color: var(--olive); }
+	.opt--best b { color: var(--olive); }
+	.opt b { font-weight: 600; font-size: 0.88rem; }
+	.poll-who { margin: 2px 0 2px 12px; color: var(--muted); font-size: 0.82rem; }
+	.reasons { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 4px; font-size: 0.88rem; }
+	.reasons b { margin-right: 8px; font-weight: 600; }
+	.poll-foot { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; justify-content: space-between; margin-top: 10px; color: var(--muted); font-size: 0.84rem; }
 	.side-more { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); display: grid; }
 	.dec-form { display: grid; gap: 8px; margin: 18px 0 8px; padding: 14px 16px; background: var(--cream); }
 	.dec-form .ho-h { margin: 0; }
