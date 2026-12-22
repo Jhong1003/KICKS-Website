@@ -262,6 +262,23 @@ try {
 		await h.locator(".decision .chip", { hasText: "Club 매니저" }).click();
 		await toastSays(h, "Club 매니저 할 일로");
 		await h.locator(".decs li", { hasText: "고기집, 1/31 저녁 7시" }).waitFor();
+		// Changed on another device meanwhile: both are shown and nothing is overwritten unasked.
+		const h2 = await signedIn("h@example.test");
+		const otherSaved = await h2.evaluate(async () => {
+			const item = (await (await fetch("/api/staff/board")).json()).agenda.find((x) => x.title === "개강 회식");
+			const res = await fetch("/api/staff/agenda/talk", { method: "POST", headers: { "Content-Type": "application/json", "X-Kicks-Staff": "1" }, body: JSON.stringify({ item: item.id, rev: item.rev, talk: "다른 기기에서 적은 것" }) });
+			return res.status;
+		});
+		assert.equal(otherSaved, 200);
+		await h2.context().close();
+		await h.locator(".talk").fill("인원부터 알아야 해요. 30명쯤");
+		await h.locator("h1.live-title").click(); // leaves the box: saved on top of the old version
+		await h.locator(".talk-clash .talk-mine", { hasText: "30명쯤" }).waitFor();
+		assert.equal(await h.locator(".talk").inputValue(), "다른 기기에서 적은 것");
+		await h.locator(".talk-clash .m-link", { hasText: "여기서 적던 내용으로 바꾸기" }).click();
+		await toastSays(h, "논의 내용을 저장했어요");
+		await h.locator(".talk-clash").waitFor({ state: "detached" });
+		assert.equal(await h.locator(".talk").inputValue(), "인원부터 알아야 해요. 30명쯤");
 		await shot(h, "3-desk-live");
 		await h.locator(".live-nav .btn", { hasText: "회의 끝내기" }).click();
 		await h.locator(".live-nav .btn", { hasText: "한 번 더 누르면 끝나요" }).click();

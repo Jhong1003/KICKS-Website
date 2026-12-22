@@ -29,7 +29,7 @@ export type Board = {
 	clubLinks: { links: string[][]; rev: number };
 	decisions: Decision[];
 	polls: Poll[];
-	meeting: Meeting | null; meetings: { id: number; heldOn: string }[]; agenda: Item[]; prep: Prep[]; settled: Settled[]; templates: Template[]; events: Ev[];
+	meeting: Meeting | null; meetings: { id: number; heldOn: string }[]; agenda: Item[]; prep: Prep[]; settled: Settled[]; templates?: Template[]; events: Ev[];
 	trial?: { weeks: { week: string; done: number; onTime: number; selfRoles: number; forOther: number }[]; lateNow: number };
 };
 export type Api = {
@@ -87,7 +87,7 @@ export type View = {
 	screen: "role" | "meeting" | "all" | "polls" | "settled" | "events" | ""; openEv: number | null; openTpl: number | null; evDraft: { tpl: number; id: string; name: string; on: string } | null;
 	tplEdit: { id: number | null; rev: number; clientId: string; name: string; rows: [Role, string, string, "before" | "after"][] } | null; setQ: string; setAdding: boolean; setDraft: { id: string; body: string; on: string } | null; openPoll: number | null; makingPoll: boolean; picks: Map<number, number[]>; reasonDraft: Map<number, string>; meetOpen: Set<string>;
 	openItem: number | null; addingItem: boolean; itemAsk: boolean; asking: number | null; dateEdit: boolean; prepAdding: Role | null; preOpen: string | null;
-	live: boolean; step: number; ended: number | null; talk: Map<number, string>; pending: { item: number; body: string; id: string; role?: Role | null } | null;
+	live: boolean; step: number; ended: number | null; talk: Map<number, { text: string; rev: number }>; pending: { item: number; body: string; id: string; role?: Role | null } | null;
 };
 export const newView = (): View => ({ role: null, openTask: null, adding: null, renaming: null, editingNote: null, confirm: null, handEdit: null, linksEdit: false,
 	justDone: new Set(), handOpen: new Set(), pastOpen: false, screen: "", openPoll: null, makingPoll: false, picks: new Map(), reasonDraft: new Map(), meetOpen: new Set(),
@@ -191,7 +191,7 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 			const done = ts.filter((t) => t.status === "done").length, opened = v.openEv === e.id;
 			return el("li", { class: `ev${opened ? " ev--open" : ""}` },
 				el("button", { type: "button", class: "m-row", "aria-expanded": String(opened), onclick: () => { v.openEv = opened ? null : e.id; redraw(); } },
-					el("span", { class: "m-title" }, e.name, el("span", { class: "m-by" }, `${meetingLabel(e.on, null)} · ${b.templates.find((x) => x.id === e.template)?.name ?? "지운 템플릿"}`)),
+					el("span", { class: "m-title" }, e.name, el("span", { class: "m-by" }, `${meetingLabel(e.on, null)} · ${(b.templates ?? []).find((x) => x.id === e.template)?.name ?? "지운 템플릿"}`)),
 					el("span", { class: "m-side" }, `할 일 ${done}/${ts.length}`)),
 				opened ? el("ul", { class: "ev-tasks" }, ...ts.map((t) => el("li", { class: t.status === "done" ? "done" : t.due < b.today ? "late" : "" },
 					el("span", { class: "ev-d" }, md(t.due)),
@@ -215,8 +215,13 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 					e.preventDefault();
 					if (!d.name.trim()) { api.toast("행사 이름을 적어 주세요"); return; }
 					if (!d.on) { api.toast("날짜를 골라 주세요"); return; }
+					const sent = d.id;
 					const r = await api.post("event/add", { clientId: d.id, template: tp.id, rev: tp.rev, name: d.name, on: d.on }, "");
-					if (r) { api.toast(`할 일 ${r.tasks}개를 만들었어요`); v.evDraft = null; v.openTpl = null; v.openEv = r.id as number; await api.load(); }
+					if (r) {
+						api.toast(`할 일 ${r.tasks}개를 만들었어요`);
+						if (v.evDraft?.id === sent) { v.evDraft = null; v.openTpl = null; v.openEv = r.id as number; }
+						await api.load();
+					}
 				});
 				const armed = v.confirm === `tpl:${tp.id}`;
 				body = el("div", { class: "tpl-body" },
@@ -243,8 +248,8 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 			el("h2", { class: "all-h" }, `다가오는 행사 ${up.length}`),
 			up.length ? el("ul", { class: "m-list" }, ...up.map(evRow)) : el("p", { class: "quiet-empty" }, "아직 만든 행사가 없어요"),
 			past$,
-			el("h2", { class: "all-h" }, `템플릿 ${b.templates.length}`),
-			el("ul", { class: "m-list" }, ...b.templates.map(tplRow), ...(v.tplEdit && v.tplEdit.id === null ? [el("li", { class: "ev ev--open" }, tplForm())] : [])),
+			el("h2", { class: "all-h" }, `템플릿 ${(b.templates ?? []).length}`),
+			el("ul", { class: "m-list" }, ...(b.templates ?? []).map(tplRow), ...(v.tplEdit && v.tplEdit.id === null ? [el("li", { class: "ev ev--open" }, tplForm())] : [])),
 			!v.tplEdit ? el("p", {}, el("button", { type: "button", class: "quiet-link", onclick: () => { v.tplEdit = { id: null, rev: 0, clientId: clientId(), name: "", rows: [["H", "", "7", "before"]] }; v.openTpl = null; redraw(); } }, "+ 새 템플릿")) : null) as Node[]];
 	}
 
@@ -334,7 +339,12 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 			form.addEventListener("submit", async (e) => {
 				e.preventDefault();
 				if (!body.value.trim() || !on.value) return;
-				if (await api.post("settled/add", { clientId: d.id, on: d.on, body: d.body }, "확정 사항에 넣었어요")) { v.setDraft = null; v.setAdding = false; await api.load(); }
+				const sent = d.id;
+				if (await api.post("settled/add", { clientId: d.id, on: d.on, body: d.body }, "확정 사항에 넣었어요")) {
+					// Changed while it was saving: keep the newer text open.
+					if (v.setDraft?.id === sent) { v.setDraft = null; v.setAdding = false; }
+					await api.load();
+				}
 			});
 		}
 		filter();
@@ -799,12 +809,19 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 	}
 	async function saveTalkNow(i: Item) {
 		const draft = v.talk.get(i.id);
-		if (draft === undefined || draft.trim() === (i.talk ?? "").trim()) { v.talk.delete(i.id); return true; }
-		const ok = await api.post("agenda/talk", { item: i.id, rev: i.rev, talk: draft.trim() }, "논의 내용을 저장했어요");
+		if (draft === undefined || draft.text.trim() === (i.talk ?? "").trim()) { v.talk.delete(i.id); return true; }
+		// Typed on top of an older version (changed on another device meanwhile): never sent as it
+		// is; the screen shows both until the president picks one.
+		if (draft.rev !== i.rev) return true;
+		const ok = await api.post("agenda/talk", { item: i.id, rev: draft.rev, talk: draft.text.trim() }, "논의 내용을 저장했어요");
+		if (!ok) return false;
 		// Saved: the server's row moved on by one; keep this copy in step without redrawing the
-		// screen under the person's next tap.
-		if (ok) { v.talk.delete(i.id); i.talk = draft.trim() || null; i.rev += 1; }
-		return !!ok;
+		// screen under the person's next tap. Typed more while it was saving: save that too.
+		i.talk = draft.text.trim() || null; i.rev += 1;
+		const cur = v.talk.get(i.id);
+		if (!cur || cur.text === draft.text) { v.talk.delete(i.id); return true; }
+		cur.rev = i.rev;
+		return saveTalkNow(i);
 	}
 	function liveScreen(m: Meeting): Node[] {
 		const items = openItems(), n = items.length;
@@ -826,15 +843,24 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 		} else {
 			const p = pollOf(i), decs = b.decisions.filter((d) => d.item === i.id);
 			const talk = el("textarea", { class: "talk", placeholder: "나온 얘기를 짧게", maxlength: "2000", "aria-label": "논의 내용" }) as HTMLTextAreaElement;
-			talk.value = v.talk.get(i.id) ?? i.talk ?? "";
-			talk.addEventListener("input", () => v.talk.set(i.id, talk.value));
+			const mine = v.talk.get(i.id), clash = !!mine && mine.rev !== i.rev;
+			talk.value = clash ? i.talk ?? "" : mine?.text ?? i.talk ?? "";
+			talk.readOnly = clash;
+			talk.addEventListener("input", () => v.talk.set(i.id, { text: talk.value, rev: v.talk.get(i.id)?.rev ?? i.rev }));
 			talk.addEventListener("change", () => { void saveTalk(i); });
+			// Changed on another device while this one was typing: show both, nothing overwritten unasked.
+			const clashBox = clash ? el("div", { class: "talk-clash" },
+				el("p", { class: "label" }, "다른 기기에서 먼저 고쳤어요. 위가 지금 저장된 내용이고, 아래는 여기서 적던 내용이에요."),
+				el("p", { class: "talk-mine" }, mine!.text),
+				el("p", { class: "m-links" },
+					el("button", { type: "button", class: "m-link", onclick: async () => { mine!.rev = i.rev; redraw(); await saveTalk(i); } }, "여기서 적던 내용으로 바꾸기"),
+					el("button", { type: "button", class: "memo-act", onclick: () => { v.talk.delete(i.id); redraw(); } }, "적던 내용 버리기"))) : null;
 			out.push(...(kids(el("h1", { class: "live-title" }, i.title), el("p", { class: "sub" }, `${who(i.by)} 올림`),
 				p ? el("p", { class: "label" }, "투표 결과") : null, p ? pollBody(p) : null,
 				i.ask ? el("p", { class: "label" }, `의견 ${i.answers.length}`) : null,
 				i.ask && i.ask !== i.title ? el("p", { class: "m-q" }, i.ask) : null,
 				i.ask ? el("ul", { class: "m-answers" }, ...i.answers.map((x) => el("li", {}, el("span", { class: "m-who" }, who(x.by)), el("span", {}, x.body)))) : null,
-				el("p", { class: "label" }, "논의 내용"), talk,
+				el("p", { class: "label" }, "논의 내용"), talk, clashBox,
 				el("p", { class: "label" }, "결정"),
 				decs.length ? el("ul", { class: "decs" }, ...decs.map(decRow)) : null,
 				decisionAdder(i, m)) as Node[]));

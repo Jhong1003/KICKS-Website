@@ -73,7 +73,7 @@ const WRITES = {
 	"agenda/add": addAgenda, "agenda/ask": askAgenda, "agenda/answer": answerAgenda, "agenda/remove": removeAgenda, "agenda/talk": talkAgenda,
 	"prep/add": addPrep, "prep/done": donePrep, "prep/remove": removePrep, "settled/add": addSettled, "settled/delete": deleteSettled, "template/save": saveTemplate, "template/delete": deleteTemplate, "event/add": addEvent,
 };
-const STATUS = { closed: 409, decided: 409, not_voted: 409, forbidden: 403, not_found: 404, changed: 409, conflict: 409, taken: 409, bad_request: 400, unavailable: 503 };
+const STATUS = { closed: 409, decided: 409, not_started: 409, not_voted: 409, forbidden: 403, not_found: 404, changed: 409, conflict: 409, taken: 409, bad_request: 400, unavailable: 503 };
 
 /** deps: { hosts?, allowHttp?, now? } — stand-ins for tests and the local Worker. */
 export async function handleStaff(request, env, deps = {}) {
