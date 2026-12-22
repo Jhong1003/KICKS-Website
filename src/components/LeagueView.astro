@@ -144,6 +144,8 @@ const defaultWeek = weeks.find((week) => week.hasResults)?.week ?? weeks[0]?.wee
 // ---- KICKS 2.0 head and Overview ----
 const { season, name: leagueName } = leagueParts(league.id);
 const seasonLeagues = leagues.filter((entry) => entry.id.startsWith(`${season}-`));
+// Each season in the picker opens its newest league (leagues are listed oldest first).
+const seasonHrefs: Record<string, string> = Object.fromEntries(leagues.map((entry) => [leagueParts(entry.id).season, `/league/${entry.id}/`]));
 const weeksPlayed = weeks.filter((week) => week.hasResults).length;
 const latestWeek = weeks.find((week) => week.hasResults) ?? null;
 const topScorers = (() => {
@@ -203,7 +205,7 @@ const tabs = [
 			</p>
 		</div>
 		<div class="lg-picker">
-			<SeasonSelect current={season} />
+			<SeasonSelect current={season} hrefs={seasonHrefs} />
 			{
 				seasonLeagues.length > 1 && (
 					<nav class="lg-leagues" aria-label="Leagues">
