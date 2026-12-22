@@ -405,8 +405,12 @@ category, optional event) → `charge_lines` (one per person: name, `player_id` 
 (a kicks-members `M_…` id, checked against MEMBERS_DB when given), cents, waived). An even split
 is `splitEven` ([src/lib/settle/split.js](src/lib/settle/split.js): extra cents 1 each to the
 first lines, nobody 0). A line is paid by one live `direct` entry with `charge_line_id` (partial
-unique index), booked by `charge/pay` / `pay-many` only at the amount the screen read, never on a
-cancelled charge; refunds are negative entries on the same line (`charge/refund`, never more than
+unique index), booked by `charge/pay` / `pay-many` only at the amount the screen read (`seenCents`), never on a
+cancelled charge; a group (`pay-many`, dues too) goes in whole or not at all: every INSERT checks the
+whole list and that no other entry holds any of its client ids, voided ones included, and a resend is
+taken as such only when the stored entry is the same booking; unpay and refunds name the payment
+(`entryId` / `paymentId`); a member and their linked player are one person (`resolvePeople`), one line
+each per charge or dues book; lists go to SQL as one JSON value (D1 binds at most 100 values); refunds are negative entries on the same line (`charge/refund`, never more than
 paid); `charge/unpay` is the president's, refused while a refund stands; `entry/edit` and
 `entry/void` never touch a charge's payment (a refund may be voided). Amounts change and lines
 go only before any money (`line-amount`, `line-remove`). Cancelling a charge keeps what was paid;
