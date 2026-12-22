@@ -31,6 +31,9 @@
 //   POST /api/staff/prep/remove    { prep, rev }          (president)
 //   POST /api/staff/settled/add    { clientId, on, body } (president: 확정 사항 직접 적기)
 //   POST /api/staff/settled/delete { settled, rev }       (president)
+//   POST /api/staff/template/save  { template|null, rev|clientId, name, items } (president)
+//   POST /api/staff/template/delete { template, rev }     (president)
+//   POST /api/staff/event/add      { clientId, template, rev, name, on } (president)
 //   POST /api/staff/area/add       { role, name }
 //   POST /api/staff/area/rename    { area, from, name }                president
 //   POST /api/staff/handover       { role, rev, what, links, contacts }
@@ -44,7 +47,7 @@ import { loginEnabled, signedInMember } from "../../src/lib/members/login.js";
 import { LOGIN_HOSTS } from "./auth.js";
 import { readLimited } from "./recruit.js";
 import { loadStaff, readBoard, addTask, checkTask, editTask, setRepeat, deleteTask, addNote, editNote, addArea, renameArea, saveHandover, saveClubLinks, addDecision, deleteDecision, addPoll, votePoll, pollReason, closePoll,
-	setMeeting, startMeeting, endMeeting, addAgenda, askAgenda, answerAgenda, removeAgenda, talkAgenda, addPrep, donePrep, removePrep, addSettled, deleteSettled } from "../../src/lib/staff/board.js";
+	setMeeting, startMeeting, endMeeting, addAgenda, askAgenda, answerAgenda, removeAgenda, talkAgenda, addPrep, donePrep, removePrep, addSettled, deleteSettled, saveTemplate, deleteTemplate, addEvent } from "../../src/lib/staff/board.js";
 
 const HEADERS = {
 	"Cache-Control": "private, no-store",
@@ -68,7 +71,7 @@ const WRITES = {
 	"poll/add": addPoll, "poll/vote": votePoll, "poll/reason": pollReason, "poll/close": closePoll,
 	"meeting/next": setMeeting, "meeting/start": startMeeting, "meeting/end": endMeeting,
 	"agenda/add": addAgenda, "agenda/ask": askAgenda, "agenda/answer": answerAgenda, "agenda/remove": removeAgenda, "agenda/talk": talkAgenda,
-	"prep/add": addPrep, "prep/done": donePrep, "prep/remove": removePrep, "settled/add": addSettled, "settled/delete": deleteSettled,
+	"prep/add": addPrep, "prep/done": donePrep, "prep/remove": removePrep, "settled/add": addSettled, "settled/delete": deleteSettled, "template/save": saveTemplate, "template/delete": deleteTemplate, "event/add": addEvent,
 };
 const STATUS = { closed: 409, decided: 409, not_voted: 409, forbidden: 403, not_found: 404, changed: 409, conflict: 409, taken: 409, bad_request: 400, unavailable: 503 };
 

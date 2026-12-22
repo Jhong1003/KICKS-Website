@@ -346,6 +346,29 @@ import { TOOLS } from "../../lib/staff/app";
 	.dec-meta { display: flex; gap: 12px; align-items: center; margin: 2px 0 0; color: var(--faint); font-size: 0.84rem; }
 	.dec-meta .memo-act { margin-left: auto; }
 	.copy-sum { margin-top: 10px; }
+	/* 행사 */
+	.ev .m-row { padding: 12px 0; }
+	.ev { border-bottom: 1px solid var(--line); }
+	.ev--open > .m-row .m-title { color: var(--olive); }
+	.ev-tasks, .tpl-items { list-style: none; margin: 0 0 14px; padding: 0; font-size: 0.92rem; }
+	.ev-tasks li, .tpl-items li { display: grid; grid-template-columns: 56px 92px 1fr; gap: 10px; align-items: baseline; padding: 6px 0; }
+	.ev-tasks li.done .ev-t { color: var(--muted); }
+	.ev-tasks li.late .ev-d { color: var(--red); font-weight: 600; }
+	.ev-d { color: var(--faint); font-size: 0.84rem; }
+	.ev-role, .ev-role-s { justify-self: start; font-size: 0.84rem; }
+	.ev-role-s { color: var(--muted); }
+	.ev-tag { display: inline-block; margin-right: 8px; padding: 1px 7px; background: var(--olive-soft); color: var(--olive); font-size: 0.74rem; font-weight: 700; vertical-align: 2px; }
+	.tpl-body { padding: 0 0 16px; }
+	.ev-make { margin-top: 8px; padding: 12px 14px; background: var(--cream); }
+	.ev-make .label { margin-top: 0; }
+	.ev-make-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+	.ev-make-row input:not([type="date"]) { flex: 1 1 160px; min-height: 42px; padding: 0 10px; border: 1px solid var(--line); background: #fff; font: inherit; }
+	.ev-make-row .btn { margin-top: 0; }
+	.tpl-edit { margin: 6px 0 16px; }
+	.tpl-row select { min-height: 42px; border: 1px solid var(--line); background: #fff; font: inherit; font-size: 0.9rem; }
+	.tpl-when { display: flex; gap: 4px; flex: 0 0 auto; }
+	.st-shell .tpl-row input.tpl-n { flex: 0 0 60px; width: 60px; }
+	@media (max-width: 640px) { .tpl-row { flex-wrap: wrap; } .tpl-row > input { flex-basis: 100%; order: 3; } .ev-tasks li, .tpl-items li { grid-template-columns: 48px 80px 1fr; } }
 	/* 확정 사항 */
 	.set-tools { display: flex; gap: 14px; align-items: center; margin: 18px 0 0; }
 	.set-tools input { flex: 1 1 auto; min-width: 0; max-width: 420px; min-height: 42px; padding: 0 12px; border: 1px solid var(--line); font: inherit; font-size: 0.94rem; }

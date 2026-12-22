@@ -215,6 +215,7 @@ const STAFF_BOARD_FILES = [
 	"migrations-members/0015_staff_polls.sql",
 	"migrations-members/0016_staff_meetings.sql",
 	"migrations-members/0017_staff_settled.sql",
+	"migrations-members/0018_staff_events.sql",
 	"src/lib/staff/board.js",
 	"src/lib/staff/app.ts",
 	"functions/api/staff.js",
