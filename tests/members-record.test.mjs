@@ -544,3 +544,110 @@ test("coupon opens: only from the page itself; two at once log one row; the answ
 	assert.deepEqual([r1.name, r1.team], ["김시험", { name: "레드", color: "#d33" }]);
 	assert.equal(visits.raw.prepare("SELECT COUNT(*) AS n FROM perk_redemptions").get().n, 1);
 });
+
+test("preview: /my/ answers only this semester's president and vice president; nobody can ask to join", async () => {
+	const all = await setup(), { db, env } = all;
+	const V = "M_V000000000000000", MD = "M_D000000000000000", OLD = "M_O000000000000000";
+	for (const [id, k, role, season] of [[V, "v", "V", S], [MD, "md", "MD", S], [OLD, "old", "V", "FA26"]]) {
+		await db.run(createMember({ memberId: id, displayName: `Test ${k}`, email: `${k}@example.test`, season: S, by: "setup", at: AT, writeId: wid() }));
+		await db.run(grantRole({ memberId: id, season, role, by: "setup", at: AT, writeId: wid() }));
+	}
+	const a = await member(all, "a", "김시험", "P901"); // an ordinary member, signed in while it was open
+	const pv = { ...env, MEMBER_JOIN: "preview" };
+	const staff = async (k) => {
+		const b = browser(pv);
+		await b.signIn(k, `${k}@example.test`, "example.test"); // the staff sign-in: next=/my/ isn't a member sign-in now
+		return b;
+	};
+	const [h, v, md, old, out] = [await staff("h"), await staff("v"), await staff("md"), await staff("old"), browser(pv)];
+	const join = async (b, init) => {
+		const res = await handleAuth(new Request(`${HOST}/api/auth/join`, { ...init, headers: { Cookie: b.cookies(), ...init?.headers } }), pv);
+		return [res.status, await res.json()];
+	};
+	const routes = [["/api/my/record"], ["/api/my/match"], ["/api/my/perks"], ["/api/my/rsvp", "POST"], ["/api/my/perk", "POST"]];
+	const post = { Origin: HOST, "X-Kicks-My": "1", "Content-Type": "application/json" };
+	for (const [who, b] of [["signed out", out], ["member", a], ["MD", md], ["last semester's VP", old]]) {
+		for (const [path, method = "GET"] of routes) {
+			const [status, body] = await b.record({ path, method, e: pv, ...(method === "POST" ? { headers: post, body: "{}" } : {}) });
+			assert.deepEqual([status, body], [404, { ok: false, code: "not_found" }], `${who} ${path}`);
+		}
+		assert.deepEqual(await join(b), [404, { ok: false, code: "not_found" }], `${who}: /api/auth/join as when switched off`);
+	}
+	for (const [b, name] of [[h, "Test h"], [v, "Test v"]]) {
+		assert.deepEqual(await join(b), [200, { ok: true, state: "member", season: S, name }]);
+		const [status, mine] = await b.record({ e: pv });
+		assert.equal(status, 200);
+		assert.deepEqual([mine.name, mine.player, mine.dues], [name, null, null]);
+		assert.equal((await b.record({ path: "/api/my/match", e: pv }))[0], 200);
+		// Nobody asks to join, the president included.
+		assert.equal((await join(b, { method: "POST", body: JSON.stringify({ name: "x", form: "y" }), headers: { Origin: HOST, "X-Kicks-Auth": "1", "Content-Type": "application/json" } }))[0], 404);
+	}
+	// Only the exact word opens it.
+	for (const value of ["Preview", "PREVIEW", " preview", "", undefined, "off"]) {
+		assert.equal((await h.record({ e: { ...pv, MEMBER_JOIN: value } }))[0], 404, String(value));
+	}
+	// The members' sign-in stays shut: a sign-in from /my/ is a staff sign-in, and someone unknown gets no session and no ticket.
+	const tried = browser(pv);
+	const start = await handleAuth(new Request(`${HOST}/auth/login?next=/my/`), pv);
+	assert.doesNotMatch(new URL(start.headers.get("Location")).searchParams.get("state"), /\.my$/);
+	await tried.signIn("stranger", "stranger@gmail.com");
+	assert.equal(tried.cookies(), "");
+	assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM join_requests").get().n, 0);
+	assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM join_tickets").get().n, 0);
+	// The vice president's role taken back: the switched-off answer at once.
+	await db.run([["UPDATE role_grants SET revoked_at = ?, revoked_by = ? WHERE member_id = ? AND role = 'V'", [AT, H, V]]]);
+	assert.equal((await v.record({ e: pv }))[0], 404);
+	assert.equal((await join(v))[0], 404);
+});
+
+test("preview: inactive, purged or address-removed presidents and vice presidents, wrong requests, cross-site posts, a role taken back mid-request", async () => {
+	const all = await setup(), { db, env } = all;
+	const visits = database("migrations");
+	const pv = { ...env, MEMBER_JOIN: "preview" };
+	const ids = { v: "M_V000000000000000", h2: "M_I000000000000000", v2: "M_P000000000000000", v3: "M_E000000000000000" };
+	for (const [k, id] of Object.entries(ids)) {
+		await db.run(createMember({ memberId: id, displayName: `Test ${k}`, email: `${k}@example.test`, season: S, by: "setup", at: AT, writeId: wid() }));
+		await db.run(grantRole({ memberId: id, season: S, role: k.startsWith("h") ? "H" : "V", by: "setup", at: AT, writeId: wid() }));
+	}
+	db.raw.prepare("INSERT INTO member_players (member_id, player_id, linked_at, linked_by, write_id) VALUES (?, 'P901', ?, 'setup', 'w-link')").run(ids.v, AT);
+	const staff = async (k) => { const b = browser(pv); await b.signIn(k, `${k}@example.test`, "example.test"); return b; };
+	const [h, v, h2, v2, v3, out] = [await staff("h"), await staff("v"), await staff("h2"), await staff("v2"), await staff("v3"), browser(pv)];
+	inJanuary(db);
+	const opts = { deps: { visits } };
+	// Each signed in as president or vice president, then: inactive, purged, address removed.
+	db.raw.prepare("UPDATE member_terms SET status = 'inactive', changed_at = ?, changed_by = ? WHERE member_id = ? AND season = ?").run(AT, H, ids.h2, S);
+	await db.run(purgeMember({ memberId: ids.v2, reasonCode: "request", season: S, by: H, at: AT, writeId: wid() }));
+	const { removeEmail } = await import("../src/lib/members/writes.js");
+	await db.run(removeEmail({ memberId: ids.v3, email: "v3@example.test", season: S, by: H, at: AT, writeId: wid() }));
+	for (const [who, b] of [["inactive", h2], ["purged", v2], ["address removed", v3]]) {
+		assert.deepEqual(await myGet(b, "/api/my/record", opts), [404, { ok: false, code: "not_found" }], who);
+		assert.equal((await answer(b, "yes", opts))[0], 404, who);
+	}
+	// Anyone else: the switched-off answer whatever the request, before method, query or origin are looked at.
+	for (const req of [{ path: "/api/my/rsvp" }, { path: "/api/my/record?x=1" }, { path: "/api/my/record", method: "DELETE" },
+		{ path: "/api/my/perk", method: "POST", body: "{}", headers: { Origin: "https://evil.example", "Sec-Fetch-Site": "cross-site" } }]) {
+		assert.deepEqual(await out.record({ ...req, e: pv, deps: { ...SP, now: NOW, visits } }), [404, { ok: false, code: "not_found" }], JSON.stringify(req));
+	}
+	// The president from another site: refused, nothing written.
+	for (const headers of [{ Origin: "https://evil.example" }, { "Sec-Fetch-Site": "cross-site" }, { "X-Kicks-My": "0" }]) {
+		assert.equal((await myPost(h, "/api/my/perk", { perkId: "open" }, { headers, deps: { visits } }))[0], 403);
+		assert.equal((await answer(v, "yes", { headers, deps: { visits } }))[0], 403);
+	}
+	assert.equal(visits.raw.prepare("SELECT COUNT(*) AS n FROM perk_redemptions").get().n, 0);
+	assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM rsvp").get().n, 0);
+	// The vice president answers as a member would.
+	assert.deepEqual(await answer(v, "yes", opts), [200, { ok: true, answer: "yes" }]);
+	// Their role taken back while a request is still arriving: nothing written.
+	const late = (path, body) => handleMy(new Request(`${HOST}${path}`, { method: "POST", duplex: "half",
+		headers: { Cookie: v.cookies(), Origin: HOST, "X-Kicks-My": "1", "Content-Type": "application/json" },
+		body: new ReadableStream({ async pull(c) {
+			db.raw.prepare("UPDATE role_grants SET revoked_at = ?, revoked_by = ? WHERE member_id = ? AND role = 'V' AND revoked_at IS NULL").run(AT, H, ids.v);
+			c.enqueue(new TextEncoder().encode(JSON.stringify(body)));
+			c.close();
+		} }, { highWaterMark: 0 }) }), pv, { ...SP, now: NOW, visits }); // pulled only once the body is read, after the first check
+	assert.equal((await late("/api/my/rsvp", { league: L, week: 1, answer: "no" })).status, 404);
+	assert.equal(db.raw.prepare("SELECT answer FROM rsvp WHERE member_id = ?").get(ids.v).answer, "yes", "the earlier answer stands");
+	db.raw.prepare("UPDATE role_grants SET revoked_at = NULL, revoked_by = NULL WHERE member_id = ? AND role = 'V'").run(ids.v);
+	assert.equal((await late("/api/my/perk", { perkId: "open" })).status, 404);
+	assert.equal(visits.raw.prepare("SELECT COUNT(*) AS n FROM perk_redemptions").get().n, 0);
+});
