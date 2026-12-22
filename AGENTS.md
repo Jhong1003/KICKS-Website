@@ -353,7 +353,7 @@ Access app "KICKS finance" over /admin/finance and /api/finance on kicksuiuc.com
 letting in an approved list of emails kept apart from the league app's list, checked with `accessEmail` from league.js against `FINANCE_ACCESS_AUD`; roles
 only from the finance `people` table: president = treasurer rights, staff = own requests and
 uploads only). Integer cents; every total comes from live `entries`; entries
-are voided, never deleted (cancelling anything booked — `entry/void`, `dues/unpay`, `reimb/unpay` — is the president's alone); amount fixes logged with before/after and reason;
+are voided, never deleted (cancelling anything booked — `entry/void`, `dues/unpay`, `reimb/unpay`, `charge/unpay` — is the president's alone); amount fixes logged with before/after and reason;
 one live entry per dues payment and per reimbursement payout (partial unique
 indexes); SORF is a checklist per application (`grants` → `grant_items`): each
 item requested → approved/denied → bought with club money (`item/buy`, a direct
@@ -399,7 +399,27 @@ taken from the last pick, and the page keeps unsaved edits across reloads), at m
 On localhost (`wrangler dev`) the binding would still reach the real Workers AI, so `workersAi` treats it as missing
 there unless `FINANCE_AI_LOCAL` is `"1"` (the tests set it, with a stand-in AI). Never pass
 `FINANCE_AI_LOCAL` to `wrangler dev` with wrangler.jsonc: that run would reach the real Workers AI.
-Tests: `node --test tests/finance-api.test.mjs`.
+**Club charges** (agenda 8-1, migration 0003): money the club itself collects (official
+dinners and the like) — `charges` (title, due, `pay_note` shown to the people charged, an INCOME
+category, optional event) → `charge_lines` (one per person: name, `player_id` and/or `member_ref`
+(a kicks-members `M_…` id, checked against MEMBERS_DB when given), cents, waived). An even split
+is `splitEven` ([src/lib/settle/split.js](src/lib/settle/split.js): extra cents 1 each to the
+first lines, nobody 0). A line is paid by one live `direct` entry with `charge_line_id` (partial
+unique index), booked by `charge/pay` / `pay-many` only at the amount the screen read, never on a
+cancelled charge; refunds are negative entries on the same line (`charge/refund`, never more than
+paid); `charge/unpay` is the president's, refused while a refund stands; `entry/edit` and
+`entry/void` never touch a charge's payment (a refund may be voided). Amounts change and lines
+go only before any money (`line-amount`, `line-remove`). Cancelling a charge keeps what was paid;
+the rest is no longer owed. `dues_members.member_ref` links a dues line to a member who isn't a
+player (`dues/link`, one line per member per book). `pay_reports` are members' "송금했어요"
+(written by My KICKS, next step): at most one open report per line, never money; the payment
+that books the line closes it in the same batch (`closeReport`), `report/reject` turns it down
+with a reason, and while one is open the line can't be waived, unlinked or its charge cancelled.
+`GET members` (president/treasurer) lists this semester's active members for the pickers. Charges
+stay in their book (no carry-over). Member-to-member settlements (staff paying for a meal) are
+not here: they stay apart from the club ledger.
+Tests: `node --test tests/finance-api.test.mjs tests/finance-charges.test.mjs`; screens:
+`PLAYWRIGHT_MODULE=<playwright index.mjs> node tests/finance-charges.browser.mjs` (after `npm run build`).
 
 ### Members on the live site (launch step E)
 
