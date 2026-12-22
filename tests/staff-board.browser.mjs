@@ -493,6 +493,80 @@ try {
 		ok("행사: an event from a template makes each role's tasks; a new template; the group on a role tab");
 	}
 
+	// 관리 inside the staff page: the screen opens on the right with the menu kept, without the
+	// site's header; it stays as it was while another screen is looked at; 리그 기록 fills a
+	// phone's window with a way back.
+	{
+		const page = await signedIn("h@example.test");
+		await page.locator("#st-side .side-tools a", { hasText: "회계" }).click();
+		const frame = page.locator('#st-tool iframe[data-href="/admin/finance/"]');
+		await frame.waitFor();
+		assert.equal(await page.locator("#st-main").isVisible(), false);
+		assert.equal(await page.locator("#st-side").isVisible(), true);
+		const inner = page.frameLocator('#st-tool iframe[data-href="/admin/finance/"]');
+		await inner.locator("html[data-embed='staff']").waitFor({ state: "attached" });
+		assert.equal(await inner.locator(".k-header").isVisible(), false);
+		assert.equal(await inner.locator(".k-footer").isVisible(), false);
+		const f = page.frame({ url: /\/admin\/finance\/$/ });
+		await f.evaluate(() => { window.__kept = 1; });
+		await page.locator("#st-side button", { hasText: "회의" }).click();
+		await page.locator("#st-main h1", { hasText: "다음 회의" }).waitFor();
+		assert.equal(await frame.isVisible(), false);
+		await page.locator("#st-side .side-tools a", { hasText: "회계" }).click();
+		assert.equal(await f.evaluate(() => window.__kept), 1); // the same screen, not loaded again
+		// The board can't be read again: the kept screen stays hidden, a redraw meanwhile included.
+		await page.locator("#st-side button", { hasText: "회의" }).click();
+		await page.route("**/api/staff/board", (r) => r.abort());
+		await page.locator("#st-side .side-tools a", { hasText: "회계" }).click();
+		await page.locator(".tool-wait", { hasText: "열지 못했어요" }).waitFor();
+		assert.equal(await frame.isVisible(), false);
+		await page.unroute("**/api/staff/board");
+		await page.locator("#st-side .side-tools a", { hasText: "회계" }).click();
+		await frame.waitFor({ state: "visible" });
+		assert.equal(await page.locator(".tool-wait").isVisible(), false);
+		await page.locator("#st-side .side-tools a", { hasText: "모집 관리" }).click();
+		await page.locator('#st-tool iframe[data-href="/admin/recruitment/"]').waitFor();
+		await page.frameLocator('#st-tool iframe[data-href="/admin/recruitment/"]').locator("h1").first().waitFor();
+		assert.equal(await frame.isVisible(), false);
+		await shot(page, "13-desk-tool");
+		// Someone else signed in from another tab: this tab starts over.
+		await page.evaluate(() => { window.__before = 1; new BroadcastChannel("kicks-staff").postMessage({ member: "someone-else" }); });
+		await page.waitForFunction(() => window.__before === undefined);
+		await page.locator("#st-main h1").first().waitFor();
+		assert.equal(await page.locator("#st-tool iframe").count(), 0);
+		await page.locator("#st-side .side-tools a", { hasText: "회계" }).click();
+		await frame.waitFor({ state: "visible" });
+		// Signed out in another tab: this tab starts over and no admin screen stays.
+		const other = await page.context().newPage();
+		await other.goto(STAFF);
+		await other.locator("#st-out").click();
+		await page.locator("#st-in").waitFor({ state: "visible" });
+		assert.equal(await page.locator("#st-tool iframe").count(), 0);
+		await page.context().close();
+
+		const tr = await signedIn("tr@example.test");
+		await tr.locator("#st-main h1", { hasText: "재무장" }).waitFor();
+		assert.deepEqual(await tr.locator("#st-side .side-tools a").allInnerTexts(), ["회계"]);
+		await tr.context().close();
+
+		const mm = await signedIn("ev@example.test", PHONE);
+		await mm.locator("#st-main h1", { hasText: "Match 매니저" }).waitFor();
+		await mm.locator("#st-mnav .mnav-more a", { hasText: "리그 기록" }).click();
+		await mm.locator('#st-tool iframe[data-href="/admin/"]').waitFor();
+		assert.equal(await mm.locator(".st-top").isVisible(), false);
+		assert.equal(await mm.locator("#st-mnav").isVisible(), false);
+		await mm.locator(".tool-back b", { hasText: "리그 기록" }).waitFor();
+		await mm.frameLocator('#st-tool iframe[data-href="/admin/"]').locator("h1").first().waitFor();
+		assert.equal(await mm.locator(".k-footer").isVisible(), false);
+		assert.ok(await fits(mm));
+		await shot(mm, "14-phone-league-full");
+		await mm.locator("#st-tool-back").click();
+		await mm.locator("#st-main h1", { hasText: "Match 매니저" }).waitFor();
+		assert.equal(await mm.locator(".st-top").isVisible(), true);
+		await mm.context().close();
+		ok("관리: admin screens open inside the page, kept while away; league full-screen on a phone");
+	}
+
 	assert.deepEqual(errors, [], "no page errors");
 	assert.deepEqual(outside, [], "nothing outside 127.0.0.1");
 	ok("no errors, nothing outside");
