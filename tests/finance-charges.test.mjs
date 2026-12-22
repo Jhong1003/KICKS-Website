@@ -1,0 +1,245 @@
+// Club charges (agenda 8-1) and members' "송금했어요" reports in /api/finance, through the real
+// Worker entry, against SQLite with migrations-finance applied (one transaction per batch, as D1)
+// and a members database with migrations-members applied, holding made-up people only.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import worker from "../worker/index.js";
+import { splitEven } from "../src/lib/settle/split.js";
+
+const schema = (dir) => readdirSync(new URL(dir, import.meta.url)).filter((f) => f.endsWith(".sql")).sort()
+	.map((f) => readFileSync(new URL(`${dir}${f}`, import.meta.url), "utf8")).join("\n");
+const B = "SP27", OPENED = "2026-12-01";
+const M1 = "M_AAAAAAAAAAAAAAA1", M2 = "M_AAAAAAAAAAAAAAA2", GONE = "M_AAAAAAAAAAAAAAA9";
+
+function d1(sql) {
+	const db = new DatabaseSync(":memory:");
+	db.exec("PRAGMA foreign_keys = ON");
+	db.exec(sql);
+	const statement = (q, args = []) => ({
+		bind: (...next) => statement(q, next),
+		async first() { return db.prepare(q).get(...args) ?? null; },
+		async all() { return { results: db.prepare(q).all(...args) }; },
+		async run() { const { changes } = db.prepare(q).run(...args); return { meta: { changes: Number(changes) } }; },
+		runSync() { return db.prepare(q).run(...args); },
+	});
+	return {
+		raw: db,
+		prepare: (q) => statement(q),
+		async batch(list) {
+			db.exec("BEGIN");
+			try { const out = list.map((s) => s.runSync()); db.exec("COMMIT"); return out; }
+			catch (e) { db.exec("ROLLBACK"); throw e; }
+		},
+	};
+}
+
+const LOCAL = "http://localhost:8787";
+const as = (env, email) => async (path, body) => {
+	const init = body ? { method: "POST", body: JSON.stringify(body), headers: { Origin: LOCAL, "X-Kicks-Finance": "1", "Content-Type": "application/json" } } : {};
+	const res = await worker.fetch(new Request(`${LOCAL}/api/finance/${path}`, init), { ...env, FINANCE_DEV_EMAIL: email });
+	return { status: res.status, data: await res.json() };
+};
+let n = 0;
+const cid = () => `charge-${String(++n).padStart(6, "0")}`;
+
+async function setup() {
+	const fin = d1(schema("../migrations-finance/"));
+	fin.raw.exec(`INSERT INTO people (email, name, role, added_at) VALUES ('pres@x.com', '회장', 'president', 'x'), ('treas@x.com', '회계', 'treasurer', 'x'), ('staff@x.com', '임원', 'staff', 'x')`);
+	const mem = d1(schema("../migrations-members/"));
+	mem.raw.exec(`INSERT INTO members (member_id, display_name, created_at, created_by) VALUES
+		('${M1}', '다', 'x', 'setup'), ('${M2}', '라', 'x', 'setup');
+		INSERT INTO member_terms (member_id, season, status, changed_at, changed_by) VALUES ('${M1}', 'SP27', 'active', 'x', 'setup'), ('${M2}', 'FA26', 'active', 'x', 'setup');
+		INSERT INTO member_players (member_id, player_id, linked_at, linked_by, write_id) VALUES ('${M1}', 'P007', 'x', 'setup', 'w1');`);
+	const env = { FINANCE_DB: fin, MEMBERS_DB: mem, KICKS_CURRENT_SEASON: "SP27", ASSETS: { fetch() { throw Error("no assets"); } } };
+	const treas = as(env, "treas@x.com"), pres = as(env, "pres@x.com"), staff = as(env, "staff@x.com");
+	assert.equal((await treas("book/create", { book: B, defaultDues: 3000, accounts: [{ name: "개인 계좌", opening: 100000, openingOn: OPENED }] })).data.status, "saved");
+	const book = async () => (await pres(`book?book=${B}`)).data;
+	const account = (await book()).accounts[0].account_id;
+	const pay = { book: B, accountId: account, occurredOn: "2027-02-10", payMethod: "Zelle" };
+	/** A member's "송금했어요", as My KICKS will write it (that side comes with the My KICKS tab). */
+	const report = (col, lineId, member = M1, cents = 1000) => fin.raw.prepare(`INSERT INTO pay_reports (book_id, client_id, ${col}, member_ref, cents, reported_at)
+		VALUES (?, ?, ?, ?, ?, '2027-02-09T00:00:00Z')`).run(B, cid(), lineId, member, cents);
+	return { env, fin, treas, pres, staff, book, account, pay, report };
+}
+
+test("an even split adds up to the total; the extra cents go to the first people", () => {
+	assert.deepEqual(splitEven(1000, 3), [334, 333, 333]);
+	assert.deepEqual(splitEven(1001, 3), [334, 334, 333]);
+	assert.deepEqual(splitEven(900, 3), [300, 300, 300]);
+	for (const [t, k] of [[1, 1], [7, 7], [12345, 17], [99999, 120]]) assert.equal(splitEven(t, k).reduce((s, c) => s + c, 0), t);
+	assert.equal(splitEven(2, 3), null, "nobody is charged 0");
+	assert.equal(splitEven(0, 1), null);
+	assert.equal(splitEven(10.5, 2), null);
+});
+
+test("a charge: split evenly, made once, each line paid once at its own amount into the ledger", async () => {
+	const { treas, book, pay, staff } = await setup();
+	const ev = await treas("event/create", { book: B, clientId: cid(), name: "개강 회식", eventDate: "2027-02-08" });
+	assert.equal(ev.data.status, "saved");
+	const eventId = (await book()).events[0].event_id;
+	const make = { book: B, clientId: cid(), title: "개강 회식", dueOn: "2027-02-15", payNote: "Zelle로 보내 주세요", eventId, splitCents: 10000,
+		lines: [{ name: "가", playerId: "P001" }, { name: "나", playerId: "P002" }, { name: "다", memberRef: M1, playerId: "P007" }] };
+	assert.equal((await treas("charge/create", make)).data.status, "saved");
+	assert.equal((await treas("charge/create", make)).data.status, "saved", "the same request again");
+	let b = await book();
+	assert.equal(b.charges.length, 1, "made once");
+	const c = b.charges[0];
+	assert.deepEqual(c.lines.map((l) => l.cents), [3334, 3333, 3333]);
+	assert.equal(c.total_cents, 10000);
+	assert.equal(b.todo.charges_unpaid, 3);
+	assert.equal(b.totals.income_cents, 0, "nothing is money until it is confirmed");
+	// Checks on what goes in.
+	assert.equal((await treas("charge/create", { ...make, clientId: cid(), lines: [{ name: "가", memberRef: "M_NOBODYNOBODYNOBO" }] })).status, 404, "an unknown member");
+	assert.equal((await treas("charge/create", { ...make, clientId: cid(), splitCents: 2 })).data.error, "bad_charge", "nobody is charged 0");
+	assert.equal((await treas("charge/create", { ...make, clientId: cid(), lines: [{ name: "가", cents: 100 }, { name: "가", cents: 100 }], splitCents: null })).data.error, "bad_charge");
+	assert.equal((await staff("charge/create", { ...make, clientId: cid() })).status, 403, "staff can't");
+
+	const [ga, na] = c.lines;
+	const first = { ...pay, lineId: ga.line_id, clientId: cid() };
+	assert.equal((await treas("charge/pay", first)).data.status, "saved");
+	assert.equal((await treas("charge/pay", first)).data.status, "already_saved");
+	const again = await treas("charge/pay", { ...first, clientId: cid() });
+	assert.equal(again.status, 409);
+	assert.equal(again.data.status, "already_paid");
+	b = await book();
+	const e = b.entries.find((x) => x.charge_line_id === ga.line_id);
+	assert.equal(e.cents, 3334);
+	assert.equal(e.category, "행사 수입");
+	assert.equal(e.event_id, eventId);
+	assert.equal(b.totals.income_cents, 3334);
+	assert.equal(b.events[0].income_cents, 3334, "counted for the event");
+	assert.equal(b.charges[0].lines[0].status, "paid");
+	// An amount changes only before any money; then the line is paid at the new amount.
+	assert.equal((await treas("charge/line-amount", { book: B, lineId: ga.line_id, cents: 100 })).data.status, "already_paid");
+	assert.equal((await treas("charge/line-amount", { book: B, lineId: na.line_id, cents: 4000 })).data.status, "saved");
+	assert.equal((await treas("charge/pay-many", { ...pay, lines: [{ lineId: na.line_id, clientId: cid() }, { lineId: ga.line_id, clientId: cid() }] })).data.count, 1, "someone already paid is skipped");
+	b = await book();
+	assert.equal(b.entries.find((x) => x.charge_line_id === na.line_id).cents, 4000);
+	assert.equal(b.totals.income_cents, 7334);
+	// The ledger's own fix and cancel never touch a charge's payment.
+	const fields = ["occurred_on", "account_id", "cents", "category", "merchant", "purpose", "linked_grant_id", "event_id", "receipt_key", "pay_method", "note", "proof"];
+	const seen = Object.fromEntries(fields.map((f) => [f, e[f] ?? null]));
+	assert.equal((await treas("entry/edit", { book: B, entryId: e.entry_id, seen, next: { ...seen, cents: 1 }, reason: "x" })).data.status, "changed_elsewhere");
+});
+
+test("refunds: never more than was paid; the payment can't be taken back while a refund stands; the president only", async () => {
+	const { treas, pres, book, pay } = await setup();
+	await treas("charge/create", { book: B, clientId: cid(), title: "종강 회식", lines: [{ name: "가", cents: 2500 }] });
+	const line = (await book()).charges[0].lines[0];
+	await treas("charge/pay", { ...pay, lineId: line.line_id, clientId: cid() });
+	const refund = { ...pay, lineId: line.line_id, cents: 1000, occurredOn: "2027-02-12" };
+	assert.equal((await treas("charge/refund", { ...refund, clientId: cid() })).data.status, "saved");
+	const tooMuch = await treas("charge/refund", { ...refund, cents: 1501, clientId: cid() });
+	assert.equal(tooMuch.status, 409);
+	assert.equal(tooMuch.data.status, "too_much");
+	let b = await book();
+	const back = b.entries.find((x) => x.charge_line_id === line.line_id && x.cents < 0);
+	assert.equal(back.cents, -1000);
+	assert.equal(back.category, "행사·모임");
+	assert.equal(b.totals.balance_cents, 100000 + 2500 - 1000);
+	assert.equal(b.charges[0].lines[0].refunded_cents, 1000);
+	assert.equal(b.charges[0].received_cents, 1500);
+	assert.equal((await treas("charge/unpay", { book: B, lineId: line.line_id, reason: "x" })).status, 403, "the president only");
+	assert.equal((await pres("charge/unpay", { book: B, lineId: line.line_id, reason: "잘못 누름" })).data.status, "has_refund");
+	assert.equal((await pres("entry/void", { book: B, entryId: b.entries.find((x) => x.cents > 0 && x.charge_line_id).entry_id, reason: "x" })).data.status, "unchanged",
+		"a charge's payment isn't cancelled from the ledger");
+	assert.equal((await pres("entry/void", { book: B, entryId: back.entry_id, reason: "잘못 적음" })).data.status, "voided", "a refund is");
+	assert.equal((await pres("charge/unpay", { book: B, lineId: line.line_id, reason: "잘못 누름" })).data.status, "voided");
+	b = await book();
+	assert.equal(b.charges[0].lines[0].status, "unpaid");
+	assert.equal(b.totals.balance_cents, 100000);
+	// Paid in full and refunded in full.
+	await treas("charge/pay", { ...pay, lineId: line.line_id, clientId: cid() });
+	await treas("charge/refund", { ...refund, cents: 2500, clientId: cid() });
+	assert.equal((await book()).charges[0].lines[0].status, "refunded");
+});
+
+test("송금했어요: shown on its line, settled by the payment in the same batch or turned down; it blocks waiving and cancelling", async () => {
+	const { treas, book, pay, report, fin } = await setup();
+	await treas("charge/create", { book: B, clientId: cid(), title: "MT", lines: [{ name: "가", cents: 1000 }, { name: "나", cents: 1000 }, { name: "다", cents: 1000, memberRef: M1 }] });
+	let b = await book();
+	const [ga, na, da] = b.charges[0].lines;
+	report("charge_line_id", ga.line_id);
+	report("charge_line_id", na.line_id, M2, 900);
+	assert.throws(() => report("charge_line_id", ga.line_id), "one open report per line");
+	b = await book();
+	assert.equal(b.todo.reports_open, 2);
+	assert.equal(b.charges[0].lines[0].report.cents, 1000);
+	assert.equal(b.reports.find((r) => r.charge_line_id === na.line_id).line_cents, 1000, "the amount asked is shown next to the one reported");
+	assert.equal(b.totals.income_cents, 0, "a report is never money");
+	// Waiving or cancelling waits for the reports.
+	assert.equal((await treas("charge/line-waive", { book: B, lineId: ga.line_id, waived: true })).data.status, "report_open");
+	assert.equal((await treas("charge/cancel", { book: B, chargeId: b.charges[0].charge_id, reason: "취소" })).data.status, "report_open");
+	assert.equal((await treas("charge/line-remove", { book: B, lineId: ga.line_id })).data.status, "has_history");
+	// Confirmed by the payment.
+	assert.equal((await treas("charge/pay", { ...pay, lineId: ga.line_id, clientId: cid() })).data.status, "saved");
+	assert.equal(fin.raw.prepare("SELECT state, closed_by FROM pay_reports WHERE charge_line_id = ?").get(ga.line_id).state, "confirmed");
+	// Turned down with a reason.
+	const rid = (await book()).reports.find((r) => r.charge_line_id === na.line_id).report_id;
+	assert.equal((await treas("report/reject", { book: B, reportId: rid, reason: "입금이 보이지 않아요" })).data.status, "saved");
+	assert.equal((await treas("report/reject", { book: B, reportId: rid, reason: "다시" })).data.status, "changed_elsewhere");
+	b = await book();
+	assert.equal(b.todo.reports_open, 0);
+	assert.equal(b.reports.find((r) => r.report_id === rid).reason, "입금이 보이지 않아요");
+	// Now the charge can be cancelled: what was paid stays, the rest is no longer owed and can't be paid.
+	assert.equal((await treas("charge/cancel", { book: B, chargeId: b.charges[0].charge_id, reason: "행사 취소" })).data.status, "cancelled");
+	b = await book();
+	assert.deepEqual(b.charges[0].lines.map((l) => l.status), ["paid", "cancelled", "cancelled"]);
+	assert.equal(b.todo.charges_unpaid, 0);
+	const late = await treas("charge/pay", { ...pay, lineId: da.line_id, clientId: cid() });
+	assert.equal(late.status, 409);
+	assert.equal(late.data.status, "charge_cancelled");
+	assert.equal(b.totals.income_cents, 1000);
+});
+
+test("charges: adding people later, a line removed only without history, events in use stay", async () => {
+	const { treas, book, pay } = await setup();
+	await treas("event/create", { book: B, clientId: cid(), name: "MT", eventDate: "2027-03-01" });
+	const eventId = (await book()).events[0].event_id;
+	await treas("charge/create", { book: B, clientId: cid(), title: "MT", eventId, lines: [{ name: "가", cents: 1500 }] });
+	const charge = (await book()).charges[0];
+	assert.equal((await treas("charge/line-add", { book: B, chargeId: charge.charge_id, lines: [{ name: "나", cents: 1500 }, { name: "다", cents: 1200, memberRef: M1 }] })).data.status, "saved");
+	assert.equal((await treas("charge/line-add", { book: B, chargeId: charge.charge_id, lines: [{ name: "가", cents: 1500 }] })).data.status, "unchanged", "already on it");
+	let lines = (await book()).charges[0].lines;
+	assert.deepEqual(lines.map((l) => l.name), ["가", "나", "다"]);
+	assert.equal(lines[2].member_ref, M1);
+	assert.equal((await treas("charge/line-remove", { book: B, lineId: lines[1].line_id })).data.status, "removed");
+	await treas("charge/pay", { ...pay, lineId: lines[0].line_id, clientId: cid() });
+	assert.equal((await treas("charge/line-remove", { book: B, lineId: lines[0].line_id })).data.status, "has_history");
+	assert.equal((await treas("charge/edit", { book: B, chargeId: charge.charge_id, title: "봄 MT", dueOn: "2027-03-05", payNote: null })).data.status, "saved");
+	assert.equal((await book()).charges[0].title, "봄 MT");
+	assert.equal((await treas("event/cancel", { book: B, eventId })).data.status, "has_history", "a charge uses it");
+	lines = (await book()).charges[0].lines;
+	assert.equal(lines.length, 2);
+});
+
+test("dues: a line for a member who isn't a player; their 송금했어요 settled by the payment", async () => {
+	const { treas, book, pay, report, fin } = await setup();
+	assert.equal((await treas("dues/add", { book: B, members: [{ name: "가", playerId: "P001" }, { name: "다", memberRef: M1 }] })).data.status, "saved");
+	assert.equal((await treas("dues/add", { book: B, members: [{ name: "라", memberRef: GONE }] })).status, 404, "an unknown member");
+	let b = await book();
+	const [ga, da] = b.dues;
+	assert.equal(da.member_ref, M1);
+	assert.equal((await treas("dues/link", { book: B, memberId: ga.member_id, memberRef: M2 })).data.status, "saved");
+	assert.equal((await treas("dues/link", { book: B, memberId: ga.member_id, memberRef: M1 })).data.status, "member_taken", "one line per member");
+	report("dues_member_id", da.member_id, M1, 3000);
+	assert.equal((await treas("dues/link", { book: B, memberId: da.member_id, memberRef: null })).data.status, "report_open");
+	assert.equal((await treas("dues/waive", { book: B, memberId: da.member_id, waived: true })).data.status, "report_open");
+	b = await book();
+	assert.equal(b.dues[1].report.cents, 3000);
+	assert.equal((await treas("dues/pay", { ...pay, memberId: da.member_id, clientId: cid() })).data.status, "saved");
+	assert.equal(fin.raw.prepare("SELECT state FROM pay_reports WHERE dues_member_id = ?").get(da.member_id).state, "confirmed");
+	assert.equal((await book()).dues[1].report, null);
+	assert.equal((await treas("dues/remove", { book: B, memberId: da.member_id })).data.status, "has_history");
+});
+
+test("members list: this semester's active members with their player, for president and treasurer only", async () => {
+	const { treas, staff, env } = await setup();
+	const r = await treas("members");
+	assert.deepEqual(r.data.members, [{ member_id: M1, name: "다", player_id: "P007" }], "M2 isn't active this semester");
+	assert.equal((await staff("members")).status, 403);
+	const none = await as({ ...env, MEMBERS_DB: undefined }, "treas@x.com")("members");
+	assert.deepEqual(none.data.members, []);
+});
