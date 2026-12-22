@@ -48,7 +48,6 @@ const PEOPLE = {
 	ct: ["CL"], ctapp: ["PR"], member: [], old: ["V"],
 };
 const STAFF_CODES = ["h", "v", "md", "tr", "td", "pr", "cl", "mm", "ct", "ctapp"];
-const EB_CODES = ["h", "v", "md", "tr", "td"];
 const mail = (k) => `${k}@example.test`;
 let n = 0;
 
@@ -120,7 +119,8 @@ test("the actions: form edit, delete and switches are the president's; academic 
 	assert.deepEqual(ACTIONS["applications.contacts.read"].roles, STAFF_ROLES);
 	assert.equal(ACTIONS["applications.academic.read"].assignment, undefined, "no task opens academic answers");
 	assert.equal(ACTIONS["applications.contacts.read"].assignment, undefined, "no task opens contacts (only a staff role does)");
-	assert.deepEqual(ACTIONS["applications.returning_opinions.read"].roles, EB_CODES.map((c) => c.toUpperCase()));
+	assert.deepEqual(ACTIONS["applications.returning_opinions.read"].roles, STAFF_ROLES, "every staff member reads the opinions (2026-12-22)");
+	assert.equal(ACTIONS["applications.returning_opinions.read"].assignment, undefined, "no task opens them");
 	assert.deepEqual(ACTIONS["recruitment.window.manage"].roles, ["H"]);
 });
 
@@ -174,8 +174,8 @@ test("what each role may change: switches, form and delete the president's only 
 	const me = (who) => call(db, who, "me?season=SP27").then((r) => r.body.can);
 	assert.deepEqual(await me("h"), { answers: true, academic: true, opinions: true, contacts: "all", window: true, formEdit: true, delete: true });
 	assert.deepEqual(await me("v"), { answers: true, academic: true, opinions: true, contacts: "all", window: false, formEdit: false, delete: false });
-	assert.deepEqual(await me("pr"), { answers: true, academic: true, opinions: false, contacts: "all", window: false, formEdit: false, delete: false });
-	assert.deepEqual(await me("ct"), { answers: true, academic: true, opinions: false, contacts: "all", window: false, formEdit: false, delete: false });
+	assert.deepEqual(await me("pr"), { answers: true, academic: true, opinions: true, contacts: "all", window: false, formEdit: false, delete: false });
+	assert.deepEqual(await me("ct"), { answers: true, academic: true, opinions: true, contacts: "all", window: false, formEdit: false, delete: false });
 });
 
 test("a failed permission lookup refuses with 503 and nothing else", async () => {
@@ -188,7 +188,7 @@ test("a failed permission lookup refuses with 503 and nothing else", async () =>
 
 // ---- What each person can read ----
 
-test("answers by reader, in the server's answer: general, contacts and academic every STAFF member; returning opinions EB only", async () => {
+test("answers by reader, in the server's answer: every part, returning opinions included, for every STAFF member", async () => {
 	const db = await setup();
 	const player = await apply(db, "new_player");
 	const manager = await apply(db, "new_manager"); // tracks pr, club
@@ -200,13 +200,12 @@ test("answers by reader, in the server's answer: general, contacts and academic 
 		for (const app of [player, manager, returning]) {
 			const r = await call(db, who, `application?season=SP27&id=${app.id}`);
 			assert.equal(r.status, 200);
-			const eb = EB_CODES.includes(who);
 			assert.equal(has(r.text, "contact"), true, `${who} contact ${app.body.form}`);
 			assert.equal(has(r.text, "academic"), true, `${who} academic ${app.body.form}`);
-			assert.equal(has(r.text, "opinion"), eb && app === returning, `${who} opinion ${app.body.form}`);
+			assert.equal(has(r.text, "opinion"), app === returning, `${who} opinion ${app.body.form}`);
 			const ids = r.body.application.definition.questions.map((q) => q.id);
-			if (!eb && app === returning) assert.equal(r.body.application.definition.options.satisfaction, undefined, "choice lists of hidden questions left out too");
-			assert.equal(ids.includes("previous_satisfaction") || ids.includes("improvement_feedback"), eb && app === returning, `${who} opinion questions`);
+			if (app === returning) assert.ok(r.body.application.definition.options.satisfaction, "the opinion's choice list comes with it");
+			assert.equal(ids.includes("previous_satisfaction") && ids.includes("improvement_feedback"), app === returning, `${who} opinion questions`);
 			assert.equal(ids.includes("major") && ids.includes("graduation_term"), true, `${who} academic questions`);
 			assert.equal(ids.includes("email"), true, `${who} contact questions`);
 			assert.ok(ids.includes("korean_name") && r.text.includes("테스트지원"), "general answers for every STAFF");

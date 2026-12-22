@@ -716,7 +716,7 @@ export function getStaticPaths() {
 	    const opinions = opinionQs.length ? el(
 	      "div",
 	      { class: "ra-opinions" },
-	      el("p", { class: "ra-qhead", text: "기존 선수 의견 (Executive Board 전용 · 선발과 평가에 쓰지 않습니다)" }),
+	      el("p", { class: "ra-qhead", text: "기존 선수 의견 (KICKS 운영진 전용 · 선발과 평가에 쓰지 않습니다)" }),
 	      el("dl", {}, ...opinionQs.map((q) => answerRow(a, q, phase)))
 	    ) : null;
 	    box.replaceChildren(...[head, meta, stateBlock(a), el("dl", {}, ...items), opinions, del, el("div", { id: "ra-eval-box" }), el("div", { id: "ra-sel-box" })].filter(Boolean));

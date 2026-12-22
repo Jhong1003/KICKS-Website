@@ -114,7 +114,7 @@ test("recruitment permissions: every staff member reads applications in full; ch
 	assert.deepEqual(await allowed("recruitment.window.manage"), ["h"]);
 	assert.deepEqual(await allowed("applications.answers.read"), STAFF_KEYS);
 	assert.deepEqual(await allowed("applications.academic.read"), STAFF_KEYS);
-	assert.deepEqual(await allowed("applications.returning_opinions.read"), ["h", "v", "md", "tr", "td"]);
+	assert.deepEqual(await allowed("applications.returning_opinions.read"), STAFF_KEYS);
 	assert.deepEqual(await allowed("applications.contacts.read", { applicationId: "A7" }), STAFF_KEYS, "a contact task alone (ct, no role) reads nothing");
 	assert.deepEqual(await allowed("applications.contacts.read", { applicationId: "A8" }), STAFF_KEYS);
 	for (const action of ["applications.manual_intake", "applications.correct_merge", "evaluations.correct", "evaluations.finalize",

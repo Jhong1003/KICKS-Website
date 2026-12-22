@@ -6,11 +6,8 @@
 // every request, for the club's current semester as the server knows it — never a
 // semester sent by the page. What each person gets back is cut here, in the server's
 // answer, not on the screen (15 §4):
-//   * general answers ............ STAFF
-//   * academic (major, level, graduation) ... EB only
-//   * contact (e-mail, KakaoTalk) . EB, and a contact person whose task covers one of
-//                                    the application's tracks or the application itself
-//   * returning players' opinions  EB only
+//   * every part (general, academic, contact, returning players' opinions) ... STAFF
+//     (operator, 2026-12-22); the opinions are still shown apart, never used for selection.
 // A part someone may not read is left out of the answer entirely — the question too.
 //
 // Changes never overwrite a newer state: the switches are changed only while the

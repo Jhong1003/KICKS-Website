@@ -376,11 +376,12 @@ test("V01 privacy notice: both languages, one short line on screen, the decided 
 		assert.match(text, /NetID/);
 	}
 	// Who can see it (operator's wording, 2026-12-22): KICKS staff only, one plain line. The
-	// Executive Board-only opinions are named in RETURNING_OPINION_NOTE, on the returning forms.
+	// The returning-opinion note (returning forms) names the same readers: KICKS staff (2026-12-22).
 	const who = PRIVACY.items.find((i) => i.en[0] === "Who can see it");
 	assert.equal(who.ko[1], "지원서 내용은 KICKS 운영진만 봅니다.");
 	assert.equal(who.en[1], "Your application is viewed only by KICKS staff (officers and managers).");
-	assert.match(RETURNING_OPINION_NOTE.en, /Executive Board/);
+	assert.match(RETURNING_OPINION_NOTE.en, /only to KICKS staff/);
+	assert.match(RETURNING_OPINION_NOTE.ko, /KICKS 운영진만/);
 	assert.match(details("ko"), /6개월/);
 	assert.match(details("ko"), /1년/);
 	assert.match(details("ko"), /선발/, "ko: what it is used for");
@@ -390,8 +391,8 @@ test("V01 privacy notice: both languages, one short line on screen, the decided 
 	assert.equal(CLUB_EMAIL, "kicks.uiuc@gmail.com");
 	assert.match(details("ko"), /접수 확인 메일.*Google/, "ko: the receipt e-mail goes through Google");
 	assert.match(details("en"), /Confirmation email.*Google/, "en: the receipt e-mail goes through Google");
-	// Korean sentences name the board as 임원진(Executive Board), never the English alone.
-	assert.match(RETURNING_OPINION_NOTE.ko, /임원진\(Executive Board\)/);
+	// The opinions are read by every staff member since 2026-12-22.
+	assert.doesNotMatch(RETURNING_OPINION_NOTE.ko, /임원진/, "the note no longer limits the opinions to the board");
 	assert.ok(UI.sensitiveHelp.en.includes("UIN") && UI.sensitiveHelp.ko.includes("UIN"));
 	assert.equal("privacyDraft" in UI, false, "the draft placeholder is gone");
 });

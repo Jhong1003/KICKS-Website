@@ -376,7 +376,7 @@ test("the recruiting admin page and API: built without the local switch, no stan
 		"selection.contact_log.write": { roles: ["H"] }, "selection.leads.manage": { roles: ["H"] }, "selection.response.write": { roles: ["H"] },
 		"recruitment.mail.manage": { roles: ["H"] },
 		// Unchanged, pinned here so this list can't drift: still the president's or EB's alone.
-		"applications.returning_opinions.read": { roles: ["H", "V", "MD", "TR", "TD"] }, "applications.delete": { roles: ["H"] }, "recruitment.form.edit": { roles: ["H"] },
+		"applications.returning_opinions.read": { roles: ["H", "V", "MD", "TR", "TD", "PR", "CL", "MM"] }, "applications.delete": { roles: ["H"] }, "recruitment.form.edit": { roles: ["H"] },
 		"selection.finalize": { roles: ["H"] }, "selection.propose": { roles: ["H"] }, "recruitment.mail.admin": { roles: ["H"] },
 		"evaluations.write_own": { roles: [], assignment: "evaluator", withRole: ["H"] }, "evaluations.read_assigned": { roles: [], assignment: "evaluator", withRole: ["H"] },
 	};

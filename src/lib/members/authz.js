@@ -33,14 +33,15 @@ export const ACTIONS = Object.freeze({
 	// switches, forms, entries, corrections, withdrawals, evaluations, contacts, selection,
 	// deletion, receipt e-mail — is the president's alone. Tasks (intake, contact, withdrawal)
 	// grant nothing here any more; an evaluator task counts only for the president
-	// (selection.js). Returning members' opinions stay EB only until the operator decides.
+	// (selection.js). Returning members' opinions are read by every staff member too (operator,
+	// 2026-12-22), still shown apart and never used for evaluation or selection.
 	"recruitment.window.manage": { roles: ["H"] },
 	"recruitment.form.edit": { roles: ["H"] },
 	"applications.delete": { roles: ["H"] },
 	"applications.answers.read": { roles: STAFF },
 	"applications.academic.read": { roles: STAFF },
 	"applications.contacts.read": { roles: STAFF },
-	"applications.returning_opinions.read": { roles: BOARD },
+	"applications.returning_opinions.read": { roles: STAFF },
 	"applications.manual_intake": { roles: ["H"] },
 	"applications.correct_merge": { roles: ["H"] },
 	"applications.withdraw": { roles: ["H"] },
