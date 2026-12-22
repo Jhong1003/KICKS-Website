@@ -44,7 +44,10 @@
 		"FA26-L1-T3": "861d38f368",
 		"FA26-L2-T1": "329c2164ce",
 		"FA26-L2-T2": "7fa5211aff",
-		"FA26-L2-T3": "bde39ceb29"
+		"FA26-L2-T3": "bde39ceb29",
+		"SP27-L1-T1": "a2b7428163",
+		"SP27-L1-T2": "86319cf140",
+		"SP27-L1-T3": "5f1601c009"
 	},
 	"wrapped": {
 		"FA26-L1-8cefcaea": "035ed38c9a",
@@ -115,7 +118,7 @@
 	},
 	"pages": {
 		"about": "58e36dc5b8",
-		"schedule": "17ba15c845",
+		"schedule": "59b70fd009",
 		"players": "a10ffc79d0",
 		"join": "09978f38a5",
 		"partners": "223b814de5",
