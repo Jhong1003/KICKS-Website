@@ -400,6 +400,41 @@ try {
 		ok("polls: make, vote with a reason, see who picked what, close; on the agenda");
 	}
 
+	// 확정 사항: the meeting's decision and the closed poll are there; the president writes one in,
+	// finds it, and takes it off; others read only.
+	{
+		const page = await signedIn("h@example.test");
+		await page.locator("#st-side button", { hasText: "확정 사항" }).click();
+		await page.locator("#st-main h1", { hasText: "확정 사항" }).waitFor();
+		await page.locator(".set-rows li", { hasText: "고기집, 1/31 저녁 7시" }).locator(".set-s", { hasText: "회의 · Club 매니저" }).waitFor();
+		await page.locator(".set-rows li", { hasText: "개강 회식 어디로 갈까요? → 고기집" }).locator(".set-s", { hasText: "투표" }).waitFor();
+		await page.locator(".set-tools .m-link", { hasText: "직접 적기" }).click();
+		await page.locator('.set-add input[aria-label="정한 것"]').fill("회비는 학기당 $40");
+		await page.locator(".set-add button", { hasText: "추가" }).click();
+		await toastSays(page, "확정 사항에 넣었어요");
+		const typed = page.locator(".set-rows li", { hasText: "회비는 학기당 $40" });
+		await typed.locator(".set-s", { hasText: "직접 적음" }).waitFor();
+		await page.locator(".set-tools input").fill("회비");
+		assert.equal(await page.locator(".set-rows li:visible").count(), 1);
+		await page.locator(".set-tools input").fill("없는말");
+		await page.locator(".set-list + .hint, .hint", { hasText: "찾는 내용이 없어요" }).waitFor();
+		await page.locator(".set-tools input").fill("");
+		await shot(page, "9-desk-settled");
+		await typed.locator(".memo-act").click();
+		await typed.locator(".memo-act.armed").click();
+		await toastSays(page, "지웠어요");
+		await typed.waitFor({ state: "detached" });
+		await page.context().close();
+		const tr = await signedIn("tr@example.test", PHONE);
+		await tr.locator("#st-mnav .chip", { hasText: "확정 사항" }).click();
+		await tr.locator(".set-rows li", { hasText: "고기집, 1/31 저녁 7시" }).waitFor();
+		assert.equal(await tr.locator(".set-tools .m-link").count(), 0);
+		assert.ok(await fits(tr));
+		await shot(tr, "10-phone-settled");
+		await tr.context().close();
+		ok("확정 사항: decisions, closed polls, written in by the president, searchable");
+	}
+
 	assert.deepEqual(errors, [], "no page errors");
 	assert.deepEqual(outside, [], "nothing outside 127.0.0.1");
 	ok("no errors, nothing outside");

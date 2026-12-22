@@ -747,3 +747,35 @@ test("meetings: a write whose writer loses the role on the way, or meets the mee
 	assert.equal((await h.post("meeting/end", { meeting: m2.id, rev: m2.rev })).status, 403);
 	assert.equal(t.db.raw.prepare("SELECT ended_at FROM staff_meetings WHERE meeting_id = ?").get(m2.id).ended_at, null);
 });
+
+test("확정 사항: the president writes one in and takes it off; closed polls carry the day they closed", async () => {
+	const t = await setup();
+	const h = client(t, "h"), pr = client(t, "pr");
+	const one = { clientId: hex(), on: "2027-01-10", body: "  회식은 고기집  " };
+	assert.equal((await pr.post("settled/add", { ...one, clientId: hex() })).status, 403);
+	assert.equal((await h.post("settled/add", { ...one, on: "2027-1-10" })).status, 400);
+	assert.equal((await h.post("settled/add", { ...one, body: " " })).status, 400);
+	assert.equal((await h.post("settled/add", { ...one, on: "2027-01-13" })).status, 400); // not a day ahead
+	const a = await h.post("settled/add", one);
+	assert.equal(a.status, 200);
+	assert.equal((await h.post("settled/add", one)).body.id, a.body.id); // resend: once
+	assert.equal((await h.post("settled/add", { ...one, body: "다른 것" })).status, 409);
+	const board = (await pr.get()).body; // everyone on the staff reads it
+	assert.deepEqual(board.settled, [{ id: a.body.id, on: "2027-01-10", body: "회식은 고기집", rev: 0 }]);
+	assert.equal((await pr.post("settled/delete", { settled: a.body.id, rev: 0 })).status, 403);
+	assert.equal((await h.post("settled/delete", { settled: a.body.id, rev: 1 })).status, 409);
+	// The president's role taken back between the look and the write: nothing removed.
+	t.db.before = async () => { t.db.raw.exec(`UPDATE role_grants SET revoked_at = '${AT}', revoked_by = 'setup' WHERE member_id = '${mid("h")}' AND role = 'H'`); };
+	assert.equal((await h.post("settled/delete", { settled: a.body.id, rev: 0 })).status, 403);
+	t.db.before = null;
+	t.db.raw.exec(`UPDATE role_grants SET revoked_at = NULL, revoked_by = NULL WHERE member_id = '${mid("h")}' AND role = 'H'`);
+	assert.equal((await h.post("settled/delete", { settled: a.body.id, rev: 0 })).status, 200);
+	assert.equal((await h.post("settled/delete", { settled: a.body.id, rev: 1 })).status, 404);
+	assert.deepEqual((await h.get()).body.settled, []);
+	// A poll closed early carries the Chicago day it closed; an open one none.
+	const p = await pr.post("poll/add", { clientId: hex(), kind: "choice", title: "장소", options: ["A", "B"], closes: null, toAgenda: false });
+	assert.equal((await h.get()).body.polls.find((x) => x.id === p.body.id).closedOn, null);
+	await pr.post("poll/vote", { poll: p.body.id, picks: [0] });
+	assert.equal((await pr.post("poll/close", { poll: p.body.id, rev: 0 })).status, 200);
+	assert.equal((await h.get()).body.polls.find((x) => x.id === p.body.id).closedOn, "2027-01-12");
+});
