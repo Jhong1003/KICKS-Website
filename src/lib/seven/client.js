@@ -170,15 +170,12 @@ try {
   nick.value = localStorage.getItem('seven-nick') || '';
 } catch {}
 const archiveKey = 'seven-runs-v1';
-let rows = [],
-  persisted = true;
+let rows = [];
 try {
   rows = JSON.parse(localStorage.getItem(archiveKey) || '[]').filter(
     (r) => typeof r.name === 'string' && Array.isArray(r.loss),
   );
-} catch {
-  persisted = false;
-}
+} catch {}
 const fresh = () => ({ passes: 0, ok: 0, shots: 0, longest: 0, far: 0, loss: Array(10).fill(0) });
 let stats = fresh(),
   chain = [],
@@ -278,7 +275,6 @@ let game,
   pending = 0,
   session,
   loading = false,
-  globalTab = true,
   leaders = undefined,
   latest,
   requestId = 0;
@@ -299,42 +295,27 @@ function recentRun(r) {
 function board() {
   const list = $('rows');
   list.replaceChildren();
-  $('global').setAttribute('aria-pressed', String(globalTab));
-  $('local').setAttribute('aria-pressed', String(!globalTab));
   $('scope').textContent =
-    (globalTab ? tr('전체 상위 20명', 'Global top 20') : tr('이 기기', 'On this device')) +
+    tr('전체 상위 20명', 'Global top 20') +
     tr(
       ' · 닉네임별 최고 기록 · 도달 단계 → 적은 도전 → 짧은 시간',
       ' · Best per nickname · Stage → fewest tries → fastest time',
     );
-  if (!globalTab && !persisted)
-    $('scope').textContent = tr('브라우저 저장이 제한되어 있어요.', 'Storage unavailable.');
-  const data = globalTab ? leaders : rows;
+  const data = leaders;
   if (data === undefined) {
     list.textContent = tr('랭킹 불러오는 중…', 'Loading…');
     return;
   }
   if (!data) {
-    list.textContent = tr(
-      '전체 랭킹을 불러올 수 없어요. 이 기기 기록은 볼 수 있어요.',
-      'Global board unavailable. Device records are still available.',
-    );
+    list.textContent = tr('전체 랭킹을 불러올 수 없어요.', 'Global leaderboard unavailable.');
     return;
   }
   if (!data.length) list.textContent = tr('첫 도전이 끝나면 여기에 기록이 남아요.', 'No records yet.');
   data.forEach((r, i) => {
-    const s = document.createElement(globalTab ? 'div' : 'summary');
+    const s = document.createElement('div');
     s.append(span(i + 1), span(r.name), span(stageName(r)), span(r.tries), span(format(r.seconds)));
-    if (globalTab) {
-      s.className = 'entry';
-      list.append(s);
-      return;
-    }
-    const d = document.createElement('details'),
-      label = span(styleOf(r));
-    label.className = 'type';
-    d.append(s, label, breakdown(r));
-    list.append(d);
+    s.className = 'entry';
+    list.append(s);
   });
 }
 async function api(body) {
@@ -362,17 +343,8 @@ async function refresh() {
   } catch {}
   if (id !== requestId) return;
   leaders = entries;
-  if (globalTab) board();
+  board();
 }
-$('global').onclick = () => {
-  globalTab = true;
-  board();
-  refresh();
-};
-$('local').onclick = () => {
-  globalTab = false;
-  board();
-};
 function syncStatus() {
   const label = $('sync');
   if (!session) {
@@ -542,10 +514,10 @@ function language() {
 }
 document.addEventListener('kicks:langchange', language);
 setInterval(() => {
-  if (globalTab && !document.hidden) refresh();
+  if (!document.hidden) refresh();
 }, 20000);
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && globalTab) refresh();
+  if (!document.hidden) refresh();
 });
 function start() {
   if (typeof main.scrollIntoView === 'function') main.scrollIntoView({ block: 'start' });
@@ -926,9 +898,7 @@ function saveRun(clear, elapsed, abandoned = false) {
     rows.sort(rank);
     try {
       localStorage.setItem(archiveKey, JSON.stringify(rows));
-    } catch {
-      persisted = false;
-    }
+    } catch {}
     board();
   }
   return { r, best };
