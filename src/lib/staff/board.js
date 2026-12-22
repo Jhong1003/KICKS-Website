@@ -131,7 +131,7 @@ export const canWork = (me, role) => isH(me) || me.roles.includes(role);
 /** Everything the page shows, for any staff member. */
 export async function readBoard(db, me, now) {
 	const s = me.season;
-	const [people, areas, tasks, notes, handover, links, decisions, polls, votes, meetings, agenda, answers, prep] = await Promise.all([
+	const [people, areas, tasks, notes, handover, links, decisions, polls, votes, meetings, agenda, answers, prep, settled] = await Promise.all([
 		db.prepare(`SELECT g.role, m.member_id, m.display_name FROM role_grants g
 			JOIN members m ON m.member_id = g.member_id AND m.purged_at IS NULL
 			JOIN member_terms t ON t.member_id = m.member_id AND t.season = ?1 AND t.status = 'active'
@@ -153,6 +153,7 @@ export async function readBoard(db, me, now) {
 		db.prepare(`SELECT a.item_id, a.member_id, a.body FROM staff_agenda_answers a
 			JOIN staff_agenda i ON i.item_id = a.item_id AND i.deleted_at IS NULL ORDER BY a.at`).all(),
 		db.prepare("SELECT prep_id, meeting_id, role, body, created_by, done_by, rev FROM staff_meeting_prep WHERE deleted_at IS NULL ORDER BY prep_id").all(),
+		db.prepare("SELECT settled_id, settled_on, body, rev FROM staff_settled WHERE deleted_at IS NULL ORDER BY settled_on DESC, settled_id DESC").all(),
 	]);
 	// Names of everyone named on the page (people now, and whoever wrote or ticked something).
 	const ids = new Set([...tasks.results.flatMap((t) => [t.done_by, t.created_by]), ...notes.results.map((n) => n.by_member), ...polls.results.map((p) => p.created_by), ...votes.results.map((v) => v.member_id),
@@ -190,11 +191,14 @@ export async function readBoard(db, me, now) {
 			task: tasks.results.find((t) => t.decision_id === d.decision_id)?.task_id ?? null, rev: d.rev })),
 		polls: polls.results.map((p) => ({ id: p.poll_id, kind: p.kind, title: p.title, options: JSON.parse(p.options), closes: p.closes_at ? chicagoMinute(Date.parse(p.closes_at)) : null, toAgenda: !!p.to_agenda,
 			by: p.created_by, closed: !pollOpen(p, now), rev: p.rev,
+			// The day it closed (Chicago): closed early, or the closing time passed.
+			closedOn: p.closed_at ? chicagoDate(Date.parse(p.closed_at)) : !pollOpen(p, now) && p.closes_at ? chicagoDate(Date.parse(p.closes_at)) : null,
 			votes: votes.results.filter((v) => v.poll_id === p.poll_id).map((v) => ({ by: v.member_id, picks: JSON.parse(v.picks), reason: v.reason })) })),
 		meeting: (() => {
 			const m = meetings.results.find((x) => !x.ended_at);
 			return m ? { id: m.meeting_id, date: m.meets_on, time: m.meets_at, heldOn: m.held_on, started: !!m.started_at, rev: m.rev } : null;
 		})(),
+		settled: settled.results.map((x) => ({ id: x.settled_id, on: x.settled_on, body: x.body, rev: x.rev })),
 		meetings: meetings.results.filter((m) => m.ended_at).map((m) => ({ id: m.meeting_id, heldOn: m.held_on })),
 		agenda: agenda.results.map((a) => ({ id: a.item_id, meeting: a.meeting_id, poll: a.poll_id, title: a.title, ask: a.ask, talk: a.talk, by: a.created_by, rev: a.rev,
 			answers: answers.results.filter((x) => x.item_id === a.item_id).map((x) => ({ by: x.member_id, body: x.body })) })),
@@ -929,4 +933,35 @@ export async function removePrep(db, me, b, now) {
 	if (!again) return { status: "not_found" };
 	if (again.meeting_id !== null) return { status: "closed" };
 	return again.rev === b.rev ? { status: "forbidden" } : { status: "changed" };
+}
+
+// ---- 확정 사항: what the president writes in by hand ----
+/** POST settled/add { clientId, on, body } — the president: something settled outside a meeting. */
+export async function addSettled(db, me, b, now) {
+	const body = cleanLine(b.body, LIMITS.decision);
+	if (!isClientId(b.clientId) || !validDate(b.on) || b.on > chicagoDate(now) || !body) return { status: "bad_request" };
+	if (!isH(me)) return { status: "forbidden" };
+	const key = await addKey(["settled", me.memberId, b.on, body]);
+	const resent = async () => {
+		const same = await db.prepare("SELECT settled_id, add_key FROM staff_settled WHERE client_id = ?1").bind(b.clientId).first();
+		return same && (same.add_key === key ? { status: "ok", id: same.settled_id } : { status: "conflict" });
+	};
+	const earlier = await resent();
+	if (earlier) return earlier;
+	const r = await db.prepare(`INSERT INTO staff_settled (client_id, add_key, settled_on, body, created_at, created_by, write_id)
+		SELECT ?3, ?4, ?5, ?6, ?7, ?1, ?8 WHERE ${holds(["H"])} ON CONFLICT (client_id) DO NOTHING`)
+		.bind(me.memberId, me.season, b.clientId, key, b.on, body, iso(now), writeId()).run();
+	return (await resent()) ?? { status: changed(r) ? "unavailable" : "forbidden" };
+}
+
+/** POST settled/delete { settled, rev } — the president takes one off (two taps on the page). */
+export async function deleteSettled(db, me, b, now) {
+	if (!Number.isInteger(b.settled) || !Number.isInteger(b.rev)) return { status: "bad_request" };
+	if (!isH(me)) return { status: "forbidden" };
+	const r = await db.prepare(`UPDATE staff_settled SET deleted_at = ?4, deleted_by = ?1, rev = rev + 1, write_id = ?6
+		WHERE settled_id = ?3 AND rev = ?5 AND deleted_at IS NULL AND ${holds(["H"])}`).bind(me.memberId, me.season, b.settled, iso(now), b.rev, writeId()).run();
+	if (changed(r)) return { status: "ok" };
+	const row = await db.prepare("SELECT rev FROM staff_settled WHERE settled_id = ?1 AND deleted_at IS NULL").bind(b.settled).first();
+	if (!row) return { status: "not_found" };
+	return row.rev === b.rev ? { status: "forbidden" } : { status: "changed" };
 }

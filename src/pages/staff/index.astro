@@ -346,6 +346,20 @@ import { TOOLS } from "../../lib/staff/app";
 	.dec-meta { display: flex; gap: 12px; align-items: center; margin: 2px 0 0; color: var(--faint); font-size: 0.84rem; }
 	.dec-meta .memo-act { margin-left: auto; }
 	.copy-sum { margin-top: 10px; }
+	/* 확정 사항 */
+	.set-tools { display: flex; gap: 14px; align-items: center; margin: 18px 0 0; }
+	.set-tools input { flex: 1 1 auto; min-width: 0; max-width: 420px; min-height: 42px; padding: 0 12px; border: 1px solid var(--line); font: inherit; font-size: 0.94rem; }
+	.set-tools input:focus { outline: none; border-color: var(--olive); }
+	.set-add { margin-top: 10px; }
+	.set-add input[type="date"] { flex: 0 0 auto; }
+	.set-list .grp { margin: 22px 0 6px; color: var(--muted); font-size: 0.8rem; font-weight: 700; }
+	.set-rows { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+	.set-rows li { display: grid; grid-template-columns: 56px 1fr; gap: 10px; align-items: baseline; padding: 11px 2px; border-bottom: 1px solid var(--line); }
+	.set-rows li[hidden], .set-month[hidden] { display: none; }
+	.set-d { color: var(--faint); font-size: 0.84rem; }
+	.set-t { display: block; font-weight: 600; }
+	.set-s { display: block; margin-top: 2px; color: var(--muted); font-size: 0.84rem; }
+	.set-s .memo-act { margin-left: 10px; }
 	/* 회의: next meeting, agenda, pre-meeting, the meeting itself, the record */
 	.meet-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
 	.meet-head .btn { margin-top: 0; }
