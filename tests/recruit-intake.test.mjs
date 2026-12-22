@@ -270,8 +270,12 @@ test("corrections: the president only, with a reason; the original and every ear
 	assert.equal(pr.body.application.answers.english_name, "Fixed Name Two");
 	assert.equal(pr.body.application.answers.kakao_id, "kakao_fixed_2", "every staff member reads contacts now (2026-12-22)");
 	assert.equal(pr.body.application.corrections.kakao_id.original, "kakao_secret_1");
-	for (const s of ["Fixed opinion text.", "Secret opinion text."]) assert.ok(!pr.text.includes(s), `PR never sees ${s}`);
-	assert.equal(pr.body.application.corrections.improvement_feedback, undefined, "opinions stay EB only, corrections too");
+	// Every staff member reads the opinions too since 2026-12-22, corrections and their history with them.
+	assert.equal(pr.body.application.answers.improvement_feedback, "Fixed opinion text.");
+	assert.equal(pr.body.application.corrections.improvement_feedback.original, "Secret opinion text.");
+	const member = await call(db, "member", `application?season=SP27&id=${app.id}`);
+	assert.equal(member.status, 403, "someone with no staff role reads nothing");
+	for (const s of ["Fixed opinion text.", "Secret opinion text.", "kakao_fixed_2"]) assert.ok(!member.text.includes(s));
 	const list = await call(db, "pr", "applications?season=SP27");
 	assert.match(list.body.applications[0].name, /Fixed Name Two/, "the list shows the corrected name");
 	for (const s of ["kakao_fixed_2", "Fixed opinion text."]) assert.ok(!list.text.includes(s));

@@ -753,7 +753,7 @@ site"), linked from /join since step H.
   required flag or choices, and bump `DEFINITION_VERSION`), choices, limits (code points:
   names/Kakao 50, email 254, major/favorite 100, Other 200, Open Field reason 500,
   long answers 1000) and who may read the answer (`access`: general / contact /
-  academic = EB only / returning_opinion = EB only, own API later).
+  academic / returning_opinion; since 2026-12-22 every staff member reads all four).
 - [src/lib/application/validate.js](src/lib/application/validate.js): pure checks
   shared by the page and, later, the server — required, allowed codes only, unknown
   questions refused, hidden answers dropped, positions, "none" alone, PR camera, Open
@@ -881,7 +881,8 @@ message); /join links these forms.
 **Who may do what, since 2026-12-22** (operator decision; it overrides the role lists in this
 section and the next two): every staff member of the semester (EB and the PR, Club and Match
 managers) opens 모집 관리 and reads applications in full, email, KakaoTalk ID and academic
-details included. Returning members' opinions stay EB only for now. Everything that changes
+details included, and returning members' opinions too (still shown apart, never used for
+evaluation or selection; operator, 2026-12-22). Everything that changes
 recruiting is the president's alone (H): the switches and windows, the form, staff entries,
 corrections and links, withdrawals, naming evaluators (only the president can be named, and only
 the president writes evaluations), correcting and finalizing evaluations, leads, proposals, the
@@ -893,7 +894,7 @@ only with H: `withRole` in `ACTIONS`). Every POST batch of /api/recruit/admin/* 
 they signed in with, mid-request writes nothing (409 `stale`). The leads section is no longer
 drawn. Rules in src/lib/members/authz.js (`ACTIONS`), plus `assignedTo` and `recordSelection` in
 selection.js; the privacy notice's "보는 사람" line says only that KICKS staff see applications (operator's wording),
-its "쓰는 곳" line and the returning-opinion note say the opinions are for club improvement and EB only.
+its "쓰는 곳" line and the returning-opinion note say the opinions are for club improvement, seen by KICKS staff only.
 
 The recruiting switches, the president's form editor and the applications. On the live
 site behind the "KICKS 모집" Access app (no one let in yet; see "Members on the live
@@ -907,9 +908,8 @@ site").
   for the club's current semester as the server knows it (`deps.roleSeason` /
   `KICKS_CURRENT_SEASON`, never the request; none set = 503). STAFF opens the pages;
   switches H/V; form edit and delete H only (`recruitment.form.edit`,
-  `applications.delete` in authz.js); answers are cut in the server's answer: general
-  STAFF, academic (`applications.academic.read`) and returning opinions EB only, contacts
-  EB or a contact task covering one of the application's tracks or the application itself.
+  `applications.delete` in authz.js); answers are cut in the server's answer: by
+  role (since 2026-12-22 every part goes to every STAFF member, see the top of this section).
   A part someone may not read is left out — its questions and choice lists too.
 - Writes never overwrite a newer state: switches only at the `rev` the screen showed
   (409 `stale` with the current state), a form only on top of the version the editor
@@ -955,7 +955,7 @@ Same page and API, same sign-in and isolation as Admin-1.
   the contact person covering the application, only after a final "accept". No member is
   registered (Foundation B). Nothing adds, averages, weights or ranks scores; the waiting
   list has no order; returning players' opinions are never read here (the page shows them
-  apart, EB only, marked as not used for selection). Every write is one batch with a
+  apart, marked as not used for selection). Every write is one batch with a
   claimed write_id and an ids-only audit row; evaluation writes carry `rev`, selection
   writes the track's last record id, and the evaluator task / lead is checked again inside
   the SQL.
@@ -994,7 +994,7 @@ and no e-mail is sent.
   question the backup form did not ask (name, e-mail and teams always needed). The same
   e-mail on the same kind of form (player or manager) is only pointed out, never merged.
   Corrections and links: H/V (`applications.correct_merge`), with a reason; corrections use
-  the question's own rules and the reader's access (an opinion stays EB-only); preferred
+  the question's own rules and the reader's access (every staff member reads them since 2026-12-22); preferred
   teams can't be corrected. Links: same semester and kind, never itself, no chains. A
   withdrawn or linked duplicate application takes no new evaluation or selection record
   (checked again inside the SQL); earlier records stay. Withdrawal: H, V or the withdrawal

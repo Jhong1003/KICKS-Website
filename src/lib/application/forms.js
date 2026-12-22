@@ -34,8 +34,8 @@ export const LIMITS = Object.freeze({
 export const ACCESS = Object.freeze({
 	GENERAL: "general", // STAFF: general application answers
 	CONTACT: "contact", // EB and the designated contact person
-	ACADEMIC: "academic", // EB only
-	RETURNING_OPINION: "returning_opinion", // EB only, through its own API, never in general screens or exports
+	ACADEMIC: "academic", // staff (2026-12-22)
+	RETURNING_OPINION: "returning_opinion", // staff (2026-12-22), shown apart, never used for selection or in exports
 });
 
 const o = (code, en, ko, extra = {}) => Object.freeze({ code, en, ko, ...extra });
@@ -309,8 +309,8 @@ const FORMS_LIST = [
 
 /** Shown right above the two optional returning-member questions. */
 export const RETURNING_OPINION_NOTE = Object.freeze({
-	en: "The following two optional questions help us improve KICKS. Responses are visible only to the Executive Board, shown apart from the rest of the application, and not used in evaluation scores or selection.",
-	ko: "아래 두 문항은 KICKS 운영 개선을 위한 선택 문항입니다. 임원진(Executive Board)만 열람하고, 지원서의 다른 답변과 따로 보이며, 평가 점수와 선발에 쓰지 않습니다.",
+	en: "The following two optional questions help us improve KICKS. Responses are visible only to KICKS staff, shown apart from the rest of the application, and not used in evaluation scores or selection.",
+	ko: "아래 두 문항은 KICKS 운영 개선을 위한 선택 문항입니다. KICKS 운영진만 열람하고, 지원서의 다른 답변과 따로 보이며, 평가 점수와 선발에 쓰지 않습니다.",
 });
 
 /** Closed manager team, still selectable (F07). */

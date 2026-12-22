@@ -162,8 +162,8 @@ try {
 	}
 	ok("president: all tabs; an application shows general, academic, contact and returning opinions; delete offered");
 
-	// ── PR manager: answers, contacts and academic details (2026-12-22), never returning
-	//    opinions; no changes, also by direct API calls ───
+	// ── PR manager: every answer, returning opinions included, kept apart (2026-12-22);
+	//    no changes, also by direct API calls ───
 	{
 		const { context, page } = await as("PR");
 		assert.equal(await page.locator("#ra-tab-edit").isVisible(), false);
@@ -173,7 +173,9 @@ try {
 			const text = await openApp(page, refs[form]);
 			assert.ok(text.includes("테스트지원"), "general answers shown");
 			for (const s of [SECRET.email, SECRET.kakao, SECRET.major]) assert.ok(text.includes(s), `PR sees ${s} (${form})`);
-			assert.ok(!text.includes(SECRET.opinion), `PR never sees returning opinions (${form})`);
+			assert.equal(text.includes(SECRET.opinion), form === "returning_player", `PR sees the returning opinion only on a returning form (${form})`);
+			if (form === "returning_player") assert.match(await page.locator(".ra-opinions").innerText(), /KICKS 운영진 전용 · 선발과 평가에 쓰지 않습니다[\s\S]*Secret opinion text\./, "kept apart, marked as not used");
+			if (form === "returning_player") assert.ok(!(await page.locator(".ra-opinions").innerText()).includes("Executive Board"), "no board-only label any more");
 			assert.equal(await page.locator("text=이 지원서 삭제").count(), 0);
 		}
 		const id = sql(`SELECT submission_id FROM submissions WHERE reference = '${refs.new_player}'`)[0].submission_id;
@@ -181,7 +183,7 @@ try {
 		const rid = sql(`SELECT submission_id FROM submissions WHERE reference = '${refs.returning_player}'`)[0].submission_id;
 		const rbody = await page.evaluate(async (i) => (await fetch(`/api/recruit/admin/application?season=SP27&id=${i}`)).text(), rid);
 		assert.ok(rbody.includes(SECRET.email), "the raw answer carries the contacts");
-		assert.ok(!rbody.includes(SECRET.opinion) && !body.includes(SECRET.opinion), "PR's raw answer has no returning opinion");
+		assert.ok(rbody.includes(SECRET.opinion) && !body.includes(SECRET.opinion), "the raw answer carries the opinion only for the returning form");
 		const rev = sql("SELECT rev FROM recruitment_settings")[0].rev;
 		assert.equal(await direct(page, "status", { season: SEASON, rev, paused: true }), 403);
 		assert.equal(await direct(page, "form?season=SP27&form=new_player"), 403);
@@ -191,7 +193,7 @@ try {
 		await page.screenshot({ path: `${SHOTS}/04-pr-application.png`, fullPage: true });
 		await context.close();
 	}
-	ok("PR manager: answers, contacts and academic details, never returning opinions, in the page and the raw API answer; switch, form and delete refused (403) even by direct calls");
+	ok("PR manager: answers, contacts, academic details and returning opinions (kept apart), in the page and the raw API answer; switch, form and delete refused (403) even by direct calls");
 
 	// ── Club manager with a contact task: the task adds nothing now; like every manager,
 	//    contacts and academic details of every application ─
