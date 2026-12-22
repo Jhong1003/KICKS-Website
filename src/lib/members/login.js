@@ -75,6 +75,29 @@ export function loginEnabled(env) {
 export const memberJoinOpen = (env) => env?.MEMBER_JOIN === "on";
 
 /**
+ * Who the members' page /my/ answers: every member while the switch is "on"; while it is
+ * "preview", only this semester's president and vice president (PREVIEW_ROLES), signed in
+ * through the staff sign-in, to look at it before it opens. Sign-ups and the members' own
+ * sign-in stay shut then (memberJoinOpen is false). Any other value: nobody.
+ */
+export const myOpenTo = (env) => (env?.MEMBER_JOIN === "on" ? "all" : env?.MEMBER_JOIN === "preview" ? "preview" : null);
+export const PREVIEW_ROLES = Object.freeze(["H", "V"]);
+
+/** In preview: the session's member if they are an active president or vice president this semester, else null. Any failure = null. */
+export async function previewMember(request, env, now = Date.now()) {
+	try {
+		const season = env.KICKS_CURRENT_SEASON;
+		if (!SEASON_RE.test(season ?? "")) return null;
+		const who = await signedInMember(request, env, now);
+		if (!who) return null;
+		const actor = await loadActorById(rows(env.MEMBERS_DB), who.memberId, season);
+		return actor?.active && PREVIEW_ROLES.some((r) => actor.roles.has(r)) ? who : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
  * Where to go after signing in: a staff page on this site only (/staff or /admin and
  * below), never another site, a protocol-relative path or a dot segment. The members'
  * page counts only while that is switched on (`member`).

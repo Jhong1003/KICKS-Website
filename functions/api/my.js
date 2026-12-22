@@ -34,6 +34,8 @@
 //
 //   401 signed_out · 403 season_pending (not active this semester) · 404 while MEMBER_JOIN
 //   isn't "on" · 503 unavailable. POSTs need same-origin and X-Kicks-My: 1.
+//   While MEMBER_JOIN is "preview" every route answers 404, exactly as when switched off, to
+//   anyone but this semester's president and vice president (previewMember in login.js).
 import profiles from "../../src/data/player_profiles.json" with { type: "json" };
 import leagues from "../../src/data/leagues.json" with { type: "json" };
 import matches from "../../src/data/matches.json" with { type: "json" };
@@ -42,7 +44,7 @@ import schedule from "../../src/data/schedule.json" with { type: "json" };
 import perks from "../../src/data/perks.json" with { type: "json" };
 import { chicagoDate } from "./visits.js";
 import { findPerk, perkIsOpen, REPEAT_WINDOW_MS, recentSQL, onceSQL } from "./perks.js";
-import { loginEnabled, memberJoinOpen, signedInMember, rows } from "../../src/lib/members/login.js";
+import { loginEnabled, myOpenTo, previewMember, PREVIEW_ROLES, signedInMember, rows } from "../../src/lib/members/login.js";
 import { loadActorById } from "../../src/lib/members/authz.js";
 import { LOGIN_HOSTS } from "./auth.js";
 
@@ -180,8 +182,11 @@ const ROUTES = { "/api/my/record": "GET", "/api/my/match": "GET", "/api/my/rsvp"
  */
 export async function handleMy(request, env, deps = {}) {
 	const url = new URL(request.url);
-	if (!loginEnabled(env) || !memberJoinOpen(env) || !(deps.hosts ?? LOGIN_HOSTS).includes(url.hostname) || (url.protocol !== "https:" && !deps.allowHttp)
+	const open = myOpenTo(env);
+	if (!loginEnabled(env) || !open || !(deps.hosts ?? LOGIN_HOSTS).includes(url.hostname) || (url.protocol !== "https:" && !deps.allowHttp)
 		|| !ROUTES[url.pathname]) return refuse(404, "not_found");
+	// Preview: anyone else gets the switched-off answer, before anything else is looked at.
+	if (open === "preview" && !(await previewMember(request, env, typeof deps.now === "function" ? deps.now() : deps.now ?? Date.now()))) return refuse(404, "not_found");
 	if (request.method !== ROUTES[url.pathname]) return refuse(405, "method");
 	const site = request.headers.get("Sec-Fetch-Site");
 	if (site && site !== "same-origin") return refuse(403, "forbidden");
@@ -201,7 +206,7 @@ export async function handleMy(request, env, deps = {}) {
 		if (!me) return refuse(401, "signed_out");
 		const now = clock();
 		const data = { profiles: deps.profiles ?? profiles, leagues: deps.leagues ?? leagues, matches: deps.matches ?? matches, schedule: deps.schedule ?? schedule, perks: deps.perks ?? perks };
-		if (url.pathname !== "/api/my/record") return await memberRoute(url.pathname, request, env, { db, season, me, now, clock, data, visits: deps.visits ?? env.VISITS_DB });
+		if (url.pathname !== "/api/my/record") return await memberRoute(url.pathname, request, env, { db, season, me, now, clock, data, visits: deps.visits ?? env.VISITS_DB, preview: open === "preview" });
 		const base = { ok: true, season, name: me.display_name };
 		if (!me.player_id) return json({ ...base, player: null, leagues: [], dues: null });
 		// No profile yet: a player drawn into a league whose rosters the site doesn't have.
@@ -218,9 +223,11 @@ export async function handleMy(request, env, deps = {}) {
 }
 
 /** The routes after the record: same member, same checks done. */
-async function memberRoute(path, request, env, { db, season, me, now: readAt, clock, data, visits }) {
+async function memberRoute(path, request, env, { db, season, me, now: readAt, clock, data, visits, preview }) {
 	// A POST is judged at the time its body has arrived, not when the request started.
 	const now = ROUTES[path] === "POST" ? null : readAt;
+	// Preview: whether this is still a president or vice president is asked again once the body is in.
+	const stillPreview = async () => !preview || Boolean(await previewMember(request, env, clock()));
 	if (path === "/api/my/match") {
 		// 다가오는 일정: the next three dated events of the season calendar, as the Schedule page shows them.
 		const today = chicagoDate(new Date(now));
@@ -233,6 +240,7 @@ async function memberRoute(path, request, env, { db, season, me, now: readAt, cl
 	}
 	if (path === "/api/my/rsvp") {
 		const b = await readBody(request);
+		if (!(await stillPreview())) return refuse(404, "not_found");
 		if (!b || !["yes", "no"].includes(b.answer) || typeof b.league !== "string" || !Number.isInteger(b.week)) return refuse(400, "bad_request");
 		const at = clock();
 		const e = nextWeek(season, at, data);
@@ -242,14 +250,17 @@ async function memberRoute(path, request, env, { db, season, me, now: readAt, cl
 		// Written only while the member is still what was checked above: not purged, active this
 		// semester, linked to the same player. A purge, a deactivation or an unlink that lands while
 		// this request is on its way leaves nothing behind. The same answer again keeps its time.
+		// In preview, also only while they still hold the president's or vice president's role.
 		const r = await db.prepare(`INSERT INTO rsvp (member_id, league_id, week, answer, answered_at)
 			SELECT ?1, ?2, ?3, ?4, ?5 WHERE EXISTS (SELECT 1 FROM members m
 				JOIN member_terms t ON t.member_id = m.member_id AND t.season = ?6 AND t.status = 'active'
 				JOIN member_players p ON p.member_id = m.member_id AND p.unlinked_at IS NULL AND p.player_id = ?7
 				WHERE m.member_id = ?1 AND m.purged_at IS NULL)
+			AND (?8 = 0 OR EXISTS (SELECT 1 FROM role_grants g WHERE g.member_id = ?1 AND g.season = ?6 AND g.revoked_at IS NULL
+				AND g.role IN (${PREVIEW_ROLES.map((r) => `'${r}'`).join(", ")})))
 			ON CONFLICT (member_id, league_id, week) DO UPDATE SET answer = excluded.answer,
 				answered_at = CASE WHEN rsvp.answer = excluded.answer THEN rsvp.answered_at ELSE excluded.answered_at END`)
-			.bind(me.member_id, e.league, e.week, b.answer, new Date(at).toISOString(), season, me.player_id).run();
+			.bind(me.member_id, e.league, e.week, b.answer, new Date(at).toISOString(), season, me.player_id, preview ? 1 : 0).run();
 		if (!r.meta?.changes) return refuse(409, "not_yours");
 		return json({ ok: true, answer: b.answer });
 	}
@@ -266,6 +277,7 @@ async function memberRoute(path, request, env, { db, season, me, now: readAt, cl
 	// path === "/api/my/perk": the same log as the member-code screen, one row per 30 minutes.
 	// The answer carries whose card it was logged under, so the page shows that, not what it last drew.
 	const b = await readBody(request);
+	if (!(await stillPreview())) return refuse(404, "not_found");
 	const at = clock();
 	const perk = b && typeof b.perkId === "string" ? findPerk(b.perkId, data.perks) : null;
 	const date = chicagoDate(new Date(at));

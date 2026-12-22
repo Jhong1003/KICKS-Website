@@ -495,9 +495,14 @@ keeps the original `done_at`/`done_by` and records the reapply in the audit log)
 ### Ordinary members joining (My KICKS, steps 1–4)
 
 Own Google account → name → waiting → the president approves; before approval there is no
-member, link or session. Both sides are built, but **the switch is off**, so nobody can ask
+member, link or session. Both sides are built, but **the switch is not on**, so nobody can ask
 to join: `MEMBER_JOIN` in wrangler.jsonc, only `"on"` opens it (write `"off"` to close it;
 `keep_vars` would keep a removed value). It goes on after a try with a real Google account, by the owner's decision.
+Since 2026-12-22 it is `"preview"` (operator's decision): still shut for everyone, except that
+this semester's president and vice president (`PREVIEW_ROLES`, `previewMember` in login.js),
+signed in at /staff/ first, see /my/ as a member would. Every /api/my/* route and `GET
+/api/auth/join` answer anyone else exactly as when switched off (404, before anything else is
+looked at); asking to join and the members' own sign-in stay shut for them too.
 
 - The person's page: [/my/](src/pages/my.astro) (one address for the QR and the link; noindex,
   no analytics, not linked). Every state is in the HTML, hidden; `GET /api/auth/join` names the

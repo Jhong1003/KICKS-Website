@@ -22,10 +22,13 @@
 //                                     tab has signed in as someone else since the form was drawn)
 // Their sign-ins have a limit of their own (JOIN_LIMIT): a meeting on one Wi-Fi may share
 // one address. What an unknown person is told never depends on who is registered.
+// While MEMBER_JOIN is "preview", all of that stays shut; GET /api/auth/join answers
+// { state: "member" } to this semester's president and vice president signed in through the
+// staff sign-in, and 404, as when switched off, to anyone else.
 import {
 	loginEnabled, logRefusal, startLogin, readAttempt, googleIdentity, openSession, signedInMember, endSession,
 	cookieValue, clearCookie, sessionCookie, cookie, randomToken, sha256hex, rows, LOGIN_COOKIE, SESSION_COOKIE,
-	memberJoinOpen, safeNext, MEMBER_NEXT, MEMBER_STATE,
+	memberJoinOpen, myOpenTo, previewMember, safeNext, MEMBER_NEXT, MEMBER_STATE,
 } from "../../src/lib/members/login.js";
 import { loadActorById } from "../../src/lib/members/authz.js";
 import { startJoin, submitJoin, ticketState, formId, dropTicket, REQUEST_DAYS } from "../../src/lib/members/join.js";
@@ -242,6 +245,18 @@ export async function handleAuth(request, env, deps = {}) {
 		const res = json({ ok: true }, 200, { "Set-Cookie": clearCookie(SESSION_COOKIE) });
 		if (cookieValue(request, JOIN_COOKIE)) res.headers.append("Set-Cookie", clearCookie(JOIN_COOKIE));
 		return res;
+	}
+
+	// Preview: the president and vice president see the page as a member; nobody can ask to join.
+	if (path === "/api/auth/join" && !member && myOpenTo(env) === "preview" && request.method === "GET") {
+		const who = await previewMember(request, env, now);
+		if (!who) return json({ ok: false, code: "not_found" }, 404);
+		try {
+			const row = await db.prepare("SELECT display_name FROM members WHERE member_id = ?1").bind(who.memberId).first();
+			return json({ ok: true, state: "member", season: env.KICKS_CURRENT_SEASON, name: row?.display_name ?? null });
+		} catch {
+			return json({ ok: false, code: "unavailable" }, 503);
+		}
 	}
 
 	if (path === "/api/auth/join" && member) {
