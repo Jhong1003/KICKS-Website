@@ -31,6 +31,10 @@ import { TOOLS } from "../../lib/staff/app";
 				</ul>
 			</div>
 		</main>
+		<section class="tool" id="st-tool" hidden>
+			<div class="tool-back"><button type="button" id="st-tool-back">← 메뉴</button><b></b></div>
+			<p class="tool-wait" role="status"></p>
+		</section>
 	</div>
 	<p class="toast" id="st-toast" role="status" aria-live="polite"></p>
 </BaseLayout>
@@ -39,7 +43,7 @@ import { TOOLS } from "../../lib/staff/app";
 	import { drawStaff, newView, type Board } from "../../lib/staff/app";
 
 	const $ = (id: string) => document.getElementById(id)!;
-	const side = $("st-side"), mnav = $("st-mnav"), main = $("st-main"), gate = $("st-gate");
+	const side = $("st-side"), mnav = $("st-mnav"), main = $("st-main"), gate = $("st-gate"), tool = $("st-tool");
 	const view = newView();
 	let board: Board | null = null;
 	let busy = false;
@@ -58,17 +62,24 @@ import { TOOLS } from "../../lib/staff/app";
 		mnav.replaceChildren();
 		side.hidden = mnav.hidden = true;
 		main.replaceChildren(gate);
+		main.hidden = false;
+		tool.hidden = true;
+		tool.querySelectorAll("iframe").forEach((f) => f.remove()); // nothing of a signed-out session stays
+		document.body.classList.remove("tool-full");
 		$("st-msg").textContent = msg;
 		$("st-in").hidden = !opts.signIn;
 		$("st-retry").hidden = !opts.retry;
 		$("st-tools").hidden = !opts.tools;
 		$("st-out").hidden = !opts.out;
 	}
+	function toolFailed() { if (view.screen === "tool" && view.toolOk === "checking") { view.toolOk = "failed"; redraw(); } }
 	function redraw() {
 		if (!board) return;
 		side.hidden = mnav.hidden = false;
-		drawStaff({ side, mnav, main }, board, view, api, redraw);
+		drawStaff({ side, mnav, main, tool }, board, view, api, redraw);
 	}
+	// On a phone the league screen fills the window; this goes back to the menu.
+	$("st-tool-back").addEventListener("click", () => { view.screen = ""; view.tool = null; redraw(); });
 	const MESSAGES: Record<string, string> = {
 		changed: "다른 곳에서 먼저 바뀌었어요. 새로 불러왔어요.",
 		conflict: "다른 곳에서 먼저 바뀌었어요. 새로 불러왔어요.",
@@ -93,7 +104,7 @@ import { TOOLS } from "../../lib/staff/app";
 				if (seq !== loads) return;
 			} catch {
 				if (seq !== loads) return;
-				if (board) { toast("연결이 불안정해요. 잠시 후 다시 해 주세요."); return; }
+				if (board) { toast("연결이 불안정해요. 잠시 후 다시 해 주세요."); toolFailed(); return; }
 				return gateOnly("연결이 불안정해요. 잠시 후 다시 불러와 주세요.", { retry: true });
 			}
 			const type = res.headers.get("Content-Type") ?? "";
@@ -103,10 +114,12 @@ import { TOOLS } from "../../lib/staff/app";
 			if (res.status === 401) return gateOnly("운영진 페이지는 동아리에 등록된 구글 계정으로 로그인해요.", { signIn: true });
 			if (res.status === 403) return gateOnly("이번 학기 운영진 역할이 있는 사람만 볼 수 있어요.", { out: true });
 			if (!res.ok || !body?.ok) {
-				if (board) { toast("잠시 후 다시 해 주세요."); return; }
+				if (board) { toast("잠시 후 다시 해 주세요."); toolFailed(); return; }
 				return gateOnly("지금은 불러올 수 없어요. 잠시 후 다시 불러와 주세요.", { retry: true });
 			}
 			board = body as Board;
+			view.toolOk = "yes";
+			signOuts?.postMessage({ member: board.me.memberId });
 			$("st-who").textContent = board.me.name;
 			$("st-out").hidden = false;
 			redraw();
@@ -140,11 +153,24 @@ import { TOOLS } from "../../lib/staff/app";
 		out.disabled = true;
 		try {
 			const r = await fetch("/auth/logout", { method: "POST", credentials: "same-origin", headers: { "X-Kicks-Auth": "1" } });
-			if (r.ok) { location.reload(); return; }
+			if (r.ok) { signOuts?.postMessage({ out: true }); location.reload(); return; }
 		} catch {}
 		out.disabled = false;
 		toast("로그아웃하지 못했어요. 잠시 후 다시 눌러 주세요.");
 	});
+	// Signed out in another tab (here or on /my/), or someone else signed in there: this one starts
+	// over too, so nothing it had open stays.
+	const signOuts = "BroadcastChannel" in window ? new BroadcastChannel("kicks-staff") : null;
+	signOuts?.addEventListener("message", (e) => {
+		const m = e.data as { out?: boolean; member?: string } | null;
+		if (m?.out || (m?.member && board && m.member !== board.me.memberId)) location.reload();
+	});
+	// Back on this tab (or back from the browser's cache) on an admin screen: it shows again only
+	// once the board says the same person is still signed in with that right. Other screens are
+	// left as they are, with anything being typed in them.
+	const recheck = () => { if (board && view.screen === "tool") { view.toolOk = "checking"; redraw(); void api.load(); } };
+	document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") recheck(); });
+	addEventListener("pageshow", (e) => { if (e.persisted) recheck(); });
 	api.load();
 </script>
 
@@ -170,6 +196,13 @@ import { TOOLS } from "../../lib/staff/app";
 	.side-tools { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); display: grid; }
 	.side-tools a { min-height: 36px; font-size: 0.88rem; font-weight: 500; color: var(--muted); }
 	.side-tools a:hover { color: var(--olive); }
+	.side-tools a[aria-current="true"] { background: var(--olive); color: #fff; }
+	/* An admin screen inside the page: its own scroll, the height of the window below the bar. */
+	.st-shell > .tool { grid-column: 2; min-width: 0; }
+	.tool-frame { display: block; width: 100%; height: max(480px, calc(100dvh - 120px)); border: 0; }
+	.tool-back { display: none; }
+	.tool-wait { margin: 24px 0; color: var(--muted, #666); }
+	.tool-wait[hidden] { display: none; }
 	.late-dot { display: inline-block; width: 5px; height: 5px; margin-left: 6px; border-radius: 50%; vertical-align: middle; position: relative; top: -1px; background: #d0675b; }
 	[aria-current="true"] .late-dot, [aria-pressed="true"] .late-dot { background: #f0a59b; }
 	.mnav { display: none; }
@@ -471,6 +504,14 @@ import { TOOLS } from "../../lib/staff/app";
 		.mnav-more { display: flex; gap: 16px; padding: 0 16px 8px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; white-space: nowrap; }
 		.mnav-more::-webkit-scrollbar { display: none; }
 		.mnav-more a { flex: 0 0 auto; min-height: 32px; display: inline-flex; align-items: center; color: var(--muted); font-size: 0.85rem; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line); }
+		.mnav-more a[aria-current="true"] { color: var(--olive); font-weight: 700; text-decoration-color: var(--olive); }
+		.tool-frame { height: max(420px, calc(100dvh - 150px)); }
+		/* 리그 기록 on a phone: the whole window, with a way back to the menu. */
+		body.tool-full .st-top, body.tool-full .mnav, body.tool-full .k-footer { display: none !important; }
+		body.tool-full .st-shell { padding: 0; }
+		body.tool-full .tool-back { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 12px; border-bottom: 1px solid var(--line); }
+		body.tool-full .tool-back button { border: 0; background: none; color: var(--olive); font-weight: 600; padding: 8px 4px; }
+		body.tool-full .tool-frame { height: calc(100dvh - 45px); }
 		.mnav-label { flex: 0 0 auto; align-self: center; margin-right: -6px; color: var(--faint); font-size: 0.78rem; font-weight: 700; }
 		.st-shell h1 { font-size: 1.55rem; }
 		.panel { padding-left: 14px; }

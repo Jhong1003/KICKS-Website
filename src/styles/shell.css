@@ -1144,3 +1144,9 @@ a.k-chip:focus-visible {
 	letter-spacing: -0.02em;
 
 }
+
+/* An admin screen shown inside the staff page (BaseLayout embeddable): no site chrome. */
+html[data-embed] .k-header,
+html[data-embed] .k-notice,
+html[data-embed] .k-footer,
+html[data-embed] .easter-egg-overlay { display: none !important; }

@@ -312,7 +312,11 @@ const errors = {
 		button.disabled = true;
 		try {
 			const res = await fetch("/auth/logout", { method: "POST", credentials: "same-origin", headers: { "X-Kicks-Auth": "1" } });
-			if (res.ok) await load(true);
+			if (res.ok) {
+				// A staff page open in another tab starts over too (src/pages/staff/index.astro).
+				if ("BroadcastChannel" in window) new BroadcastChannel("kicks-staff").postMessage({ out: true });
+				await load(true);
+			}
 			else showError("sign_out");
 		} catch {
 			showError("sign_out");
