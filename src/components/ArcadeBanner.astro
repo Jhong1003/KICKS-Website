@@ -1,0 +1,44 @@
+---
+import T from "./T.astro";
+---
+
+<section id="mini-games" aria-labelledby="mini-games-title">
+	<a class="arcade" href="/games/">
+		<div class="copy">
+			<h2 class="k-h2" id="mini-games-title">KICKS Arcade</h2>
+			<p>Keeper Challenge · Free Kick · 7v7 Challenge</p>
+			<span class="k-btn"><T en="Play games" ko="게임하러 가기" /> <span aria-hidden="true">→</span></span>
+		</div>
+		<div class="art" aria-hidden="true">
+			<img src="/keeper/card.webp" alt="" width="800" height="600" loading="lazy" />
+			<img src="/freekick/card.webp" alt="" width="800" height="600" loading="lazy" />
+			<img src="/7v7/card.svg" alt="" width="300" height="225" loading="lazy" />
+		</div>
+	</a>
+</section>
+
+<style>
+	#mini-games { margin-top: 36px; scroll-margin-top: 24px; }
+	.arcade {
+		display: grid;
+		grid-template-columns: minmax(310px, 2fr) 3fr;
+		align-items: center;
+		gap: 24px;
+		padding: clamp(20px, 2.5vw, 36px);
+		background: #f7f8f3;
+		border: 1px solid var(--k-line);
+		color: var(--k-ink);
+		text-decoration: none;
+	}
+	.arcade:is(:hover, :focus-visible) { border-color: var(--k-olive); }
+	.arcade:is(:hover, :focus-visible) .k-btn { background: #29381b; }
+	.copy h2 { margin: 0; font-size: clamp(1.6rem, 2.6vw, 2.35rem); letter-spacing: -.04em; }
+	.copy p { margin: 8px 0 18px; font-size: .94rem; line-height: 1.5; color: var(--k-muted); text-wrap: balance; }
+	.art { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(5px, 1vw, 14px); }
+	.art img { display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: contain; }
+	@media (max-width: 740px) {
+		.arcade { grid-template-columns: 1fr; gap: 16px; padding: 16px; }
+		.art { grid-row: 1; }
+		.copy p { font-size: .83rem; margin: 5px 0 14px; }
+	}
+</style>

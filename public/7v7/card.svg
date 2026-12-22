@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 225">
+  <path fill="#789f67" d="M0 0h300v225H0z"/>
+  <path stroke="#709761" stroke-width="25" d="M0 37.5h300M0 87.5h300M0 137.5h300M0 187.5h300"/>
+  <g fill="none" stroke="white" stroke-opacity=".85" stroke-width="1.5">
+    <path d="M16 225V18H284V225M62 18V87H238V18M104 18V43H196V18M104 18V4H196V18M124 87Q150 114 176 87"/>
+    <path d="M110 188L212 150L140 66" stroke="#ffffc1" stroke-dasharray="4 4"/>
+  </g>
+  <circle cx="150" cy="36" r="9.5" stroke="white" stroke-width="1.5" fill="#e9ad26"/>
+  <circle cx="80" cy="83" r="9.5" stroke="white" stroke-width="1.5" fill="#bd4837"/>
+  <circle cx="180" cy="118" r="9.5" stroke="white" stroke-width="1.5" fill="#bd4837"/>
+  <circle cx="223" cy="67" r="9.5" stroke="white" stroke-width="1.5" fill="#bd4837"/>
+  <circle cx="113" cy="134" r="9.5" stroke="white" stroke-width="1.5" fill="#bd4837"/>
+  <circle cx="105" cy="198" r="9.5" stroke="white" stroke-width="1.5" fill="#293e18"/>
+  <text x="105" y="201" fill="white" text-anchor="middle" font-family="Arial,sans-serif" font-size="10" font-weight="bold">7</text>
+  <circle cx="216" cy="149" r="9.5" stroke="white" stroke-width="1.5" fill="#293e18"/>
+  <text x="216" y="152" fill="white" text-anchor="middle" font-family="Arial,sans-serif" font-size="10" font-weight="bold">8</text>
+  <circle cx="139" cy="63" r="9.5" stroke="white" stroke-width="1.5" fill="#293e18"/>
+  <text x="139" y="66" fill="white" text-anchor="middle" font-family="Arial,sans-serif" font-size="10" font-weight="bold">9</text>
+  <circle cx="57" cy="160" r="9.5" stroke="white" stroke-width="1.5" fill="#293e18"/>
+  <text x="57" y="163" fill="white" text-anchor="middle" font-family="Arial,sans-serif" font-size="10" font-weight="bold">10</text>
+  <circle cx="110" cy="185" r="3.5" fill="#152015" stroke="white" stroke-width="3"/>
+</svg>
