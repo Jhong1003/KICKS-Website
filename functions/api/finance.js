@@ -165,6 +165,7 @@ function addEntry(w, e, cond = "1", condParams = []) {
 	const row = { book_id: w.book, recorded_at: w.at, recorded_by: w.by, write_id: w.id, merchant: null, purpose: null, receipt_key: null,
 		linked_grant_id: null, grant_item_id: null, dues_member_id: null, reimbursement_id: null, grant_id: null, transfer_id: null, event_id: null, pay_method: null, note: null, proof: "receipt",
 		charge_line_id: null, ...e };
+	w.rows?.set(row.client_id, row);
 	// This very row, not just any row of the batch with that client id.
 	const did = `EXISTS (SELECT 1 FROM entries WHERE client_id = ? AND write_id = ? AND account_id = ? AND cents = ?
 		AND dues_member_id IS ? AND reimbursement_id IS ? AND charge_line_id IS ?)`;
@@ -187,6 +188,18 @@ function closeReport(w, key, lineId, clientId) {
 		AND EXISTS (SELECT 1 FROM entries WHERE client_id = ? AND write_id = ? AND ${key} = ? AND voided_at IS NULL AND cents > 0)`,
 	w.at, w.by, w.id, lineId, clientId, w.id, lineId);
 }
+
+/** Why a payment dated `date` into `account` can't go in this book at all, or null. */
+async function dateRefusal(db, w, account, date) {
+	const a = await one(db, "SELECT opening_on FROM money_accounts WHERE account_id = ? AND book_id = ?", account, w.book);
+	if (!a) return "no_account";
+	if (a.opening_on > date) return "before_start";
+	if (await one(db, "SELECT 1 AS x FROM books WHERE book_id = ? AND ends_on IS NOT NULL AND ends_on <= ?", w.book, date)) return "after_end";
+	if (await one(db, "SELECT 1 AS x FROM month_locks WHERE book_id = ? AND month = substr(?, 1, 7)", w.book, date)) return "month_locked";
+	return null;
+}
+/** No entry outside this batch holds any of these client ids, voided ones included: a group goes in whole. Params: ids (JSON), write id. */
+const FRESH_IDS = "NOT EXISTS (SELECT 1 FROM json_each(?) k JOIN entries x ON x.client_id = k.value WHERE x.write_id IS NOT ?)";
 
 /**
  * The page's list of payments to book: [{ <idKey>, clientId, seenCents }], 1..120, each line and each client id once.
@@ -975,7 +988,8 @@ const ACTIONS_MORE = {
 					WHERE ${did}`, w.book, w.at, w.by, String(w.book), w.book, w.id, w.id, w.book, w.id),
 			],
 			check: async () => "saved",
-			count: async () => (await all(db, "SELECT COUNT(*) AS n FROM dues_members WHERE book_id = ? AND write_id = ?", w.book, w.id))[0].n,
+			// From this batch's own log row, which nothing changes later.
+			count: async () => (await one(db, "SELECT json_array_length(after_json) AS n FROM changes WHERE write_id = ? AND table_name = 'dues_members'", w.id))?.n ?? 0,
 		};
 	},
 	async "dues/amount"(db, me, body, w) {
@@ -1044,12 +1058,15 @@ const ACTIONS_MORE = {
 		// first INSERT passes exactly when all do.
 		const gate = `NOT EXISTS (SELECT 1 FROM json_each(?) j LEFT JOIN dues_members d ON d.member_id = json_extract(j.value, '$[0]') AND d.book_id = ?
 			WHERE d.member_id IS NULL OR d.waived <> 0 OR d.cents <> json_extract(j.value, '$[1]')
-			OR EXISTS (SELECT 1 FROM entries e WHERE e.dues_member_id = d.member_id AND e.voided_at IS NULL AND e.write_id IS NOT ?))`;
-		const gateParams = [jsonList(list.map((m) => [m.memberId, m.seenCents])), w.book, w.id];
+			OR EXISTS (SELECT 1 FROM entries e WHERE e.dues_member_id = d.member_id AND e.voided_at IS NULL AND e.write_id IS NOT ?)) AND ${FRESH_IDS}`;
+		const gateParams = [jsonList(list.map((m) => [m.memberId, m.seenCents])), w.book, w.id, jsonList(list.map((m) => m.clientId)), w.id];
 		const why = async () => {
+			const dated = await dateRefusal(db, w, account, body.occurredOn);
+			if (dated) return dated;
 			const now = await all(db, `SELECT d.member_id, d.waived, d.cents, EXISTS (SELECT 1 FROM entries e WHERE e.dues_member_id = d.member_id AND e.voided_at IS NULL) AS paid
 				FROM dues_members d WHERE d.book_id = ? AND d.member_id IN (SELECT value FROM json_each(?))`, w.book, jsonList(list.map((m) => m.memberId)));
 			if (now.length === list.length && now.every((r) => r.paid)) return "already_paid";
+			if (await one(db, "SELECT 1 AS x FROM json_each(?) k JOIN entries x ON x.client_id = k.value", jsonList(list.map((m) => m.clientId)))) return "client_conflict";
 			if (list.length > 1) return "not_all";
 			return now[0]?.paid ? "already_paid" : now[0]?.waived ? "waived" : "changed_elsewhere";
 		};
@@ -1084,10 +1101,10 @@ const ACTIONS_MORE = {
 		const did = "EXISTS (SELECT 1 FROM dues_members WHERE member_id = ? AND write_id = ?)";
 		return {
 			statements: [
-				S(`UPDATE dues_members SET member_ref = ?, player_id = COALESCE(player_id, ?), write_id = ? WHERE member_id = ? AND member_ref IS ? AND player_id IS ?
+				S(`UPDATE dues_members SET member_ref = ?, write_id = ? WHERE member_id = ? AND member_ref IS ? AND player_id IS ?
 					AND NOT EXISTS (SELECT 1 FROM pay_reports WHERE dues_member_id = ? AND state = 'open')
 					AND (? IS NULL OR NOT EXISTS (SELECT 1 FROM dues_members d WHERE d.book_id = ? AND d.member_id <> ? AND (d.member_ref = ? OR d.player_id = ?)))`,
-					memberRef, linked, w.id, member, before.member_ref, before.player_id, member, memberRef, w.book, member, memberRef, linked),
+					memberRef, w.id, member, before.member_ref, before.player_id, member, memberRef, w.book, member, memberRef, linked),
 				...logged(w, did, [member, w.id], { table: "dues_members", key: member, action: "update", before: { member_ref: before.member_ref }, after: { member_ref: memberRef } }),
 			],
 			check: async () => ((await one(db, "SELECT write_id FROM dues_members WHERE member_id = ?", member))?.write_id === w.id ? "saved"
@@ -1621,7 +1638,8 @@ const CHARGE_ACTIONS = {
 		const people = await resolvePeople(w, lines);
 		if (people.error) return { error: people.error, code: people.error === "no_member" ? 404 : 400 };
 		const did = "EXISTS (SELECT 1 FROM charge_lines WHERE charge_id = ? AND write_id = ?)";
-		const added = async () => (await all(db, "SELECT COUNT(*) AS n FROM charge_lines WHERE charge_id = ? AND write_id = ?", charge, w.id))[0].n;
+		// From this batch's own log row, which nothing changes later.
+		const added = async () => (await one(db, "SELECT json_array_length(after_json) AS n FROM changes WHERE write_id = ? AND table_name = 'charge_lines'", w.id))?.n ?? 0;
 		return {
 			statements: [
 				// Someone already on the charge (by name, member or player) is skipped; the log names only who went in.
@@ -1711,12 +1729,15 @@ const CHARGE_ACTIONS = {
 		const gate = `NOT EXISTS (SELECT 1 FROM json_each(?) j LEFT JOIN charge_lines l ON l.line_id = json_extract(j.value, '$[0]')
 			LEFT JOIN charges c ON c.charge_id = l.charge_id AND c.book_id = ?
 			WHERE c.charge_id IS NULL OR c.cancelled_at IS NOT NULL OR l.waived <> 0 OR l.cents <> json_extract(j.value, '$[1]')
-			OR EXISTS (SELECT 1 FROM entries e WHERE e.charge_line_id = l.line_id AND e.voided_at IS NULL AND e.cents > 0 AND e.write_id IS NOT ?))`;
-		const gateParams = [jsonList(list.map((m) => [m.lineId, m.seenCents])), w.book, w.id];
+			OR EXISTS (SELECT 1 FROM entries e WHERE e.charge_line_id = l.line_id AND e.voided_at IS NULL AND e.cents > 0 AND e.write_id IS NOT ?)) AND ${FRESH_IDS}`;
+		const gateParams = [jsonList(list.map((m) => [m.lineId, m.seenCents])), w.book, w.id, jsonList(list.map((m) => m.clientId)), w.id];
 		const why = async () => {
+			const dated = await dateRefusal(db, w, account, body.occurredOn);
+			if (dated) return dated;
 			const now = await all(db, `SELECT l.line_id, l.waived, c.cancelled_at, ${LINE_PAID.replace("?", "l.line_id")} AS paid
 				FROM charge_lines l JOIN charges c ON c.charge_id = l.charge_id WHERE c.book_id = ? AND l.line_id IN (SELECT value FROM json_each(?))`, w.book, ids);
 			if (now.length === list.length && now.every((r) => r.paid)) return "already_paid";
+			if (await one(db, "SELECT 1 AS x FROM json_each(?) k JOIN entries x ON x.client_id = k.value", jsonList(list.map((m) => m.clientId)))) return "client_conflict";
 			if (list.length > 1) return "not_all";
 			return now[0]?.paid ? "already_paid" : now[0]?.cancelled_at ? "charge_cancelled" : now[0]?.waived ? "waived" : "changed_elsewhere";
 		};
@@ -2186,7 +2207,7 @@ export async function onRequest({ request, env }) {
 	let body;
 	try { body = JSON.parse(text0); } catch { return respond({ error: "body" }, 400); }
 	if (!body || typeof body !== "object") return respond({ error: "body" }, 400);
-	const w = { id: crypto.randomUUID(), at, by: email, book: body.book, membersDb: env.MEMBERS_DB ?? null };
+	const w = { id: crypto.randomUUID(), at, by: email, book: body.book, membersDb: env.MEMBERS_DB ?? null, rows: new Map() };
 	if (route !== "book/create" && !PEOPLE_ACTIONS[route]) {
 		if (!BOOK_ID.test(body.book ?? "") || !(await one(db, "SELECT 1 AS x FROM books WHERE book_id = ?", body.book))) return respond({ error: "no_book" }, 404);
 	}
@@ -2205,9 +2226,17 @@ export async function onRequest({ request, env }) {
 		OR (dues_member_id = ? AND voided_at IS NULL) OR (reimbursement_id = ? AND voided_at IS NULL) OR (charge_line_id = ? AND voided_at IS NULL AND cents > 0) LIMIT 1`,
 		body.entryId ?? -1, body.memberId ?? -1, body.reqId ?? -1, body.lineId ?? -1))?.occurred_on ?? null;
 	if (plan.clientId) {
-		const row = await one(db, "SELECT write_id FROM entries WHERE client_id = ?", plan.clientId);
+		const row = await one(db, `SELECT write_id, book_id, account_id, source, occurred_on, cents, dues_member_id, reimbursement_id, charge_line_id, voided_at
+			FROM entries WHERE client_id = ?`, plan.clientId);
 		if (row?.write_id === w.id) return respond({ status: "saved" });
-		if (row) return respond({ status: "already_saved" });
+		if (row) {
+			// A resend is the same booking: anything else under that client id is not this request's.
+			const meant = w.rows.get(plan.clientId);
+			const same = meant && ["book_id", "account_id", "source", "occurred_on", "cents", "dues_member_id", "reimbursement_id", "charge_line_id"]
+				.every((k) => (row[k] ?? null) === (meant[k] ?? null));
+			if (!same) return respond({ status: "client_conflict" }, 409);
+			return row.voided_at ? respond({ status: "changed_elsewhere" }, 409) : respond({ status: "already_saved" });
+		}
 		if (await lockedFor(body.occurredOn)) return respond({ status: "month_locked" }, 409);
 		if (body.occurredOn && body.accountId && (await one(db, "SELECT 1 AS x FROM money_accounts WHERE account_id = ? AND opening_on > ?", body.accountId, body.occurredOn))) return respond({ status: "before_start" }, 409);
 		if (body.occurredOn && (await one(db, "SELECT 1 AS x FROM books WHERE book_id = ? AND ends_on <= ?", w.book, body.occurredOn))) return respond({ status: "after_end" }, 409);

@@ -337,3 +337,52 @@ test("a charge of 120 people goes through D1's limit of 100 bound values a state
 	const row = fin.raw.prepare("SELECT after_json FROM changes WHERE table_name = 'charge_lines' ORDER BY change_id DESC LIMIT 1").get();
 	assert.deepEqual(JSON.parse(row.after_json), [{ name: "새사람", cents: 500 }]);
 });
+
+test("a request id already used, even by a voided entry, books nothing and is never taken for a resend", async () => {
+	const { treas, pres, book, pay, fin } = await setup();
+	await treas("charge/create", { book: B, clientId: cid(), title: "회식", lines: ["가", "나"].map((name) => ({ name, cents: 2000 })) });
+	await treas("dues/add", { book: B, members: [{ name: "가" }, { name: "나" }] });
+	let b = await book();
+	const [ga, na] = b.charges[0].lines, [dg, dn] = b.dues;
+	const entries = () => fin.raw.prepare("SELECT COUNT(*) AS n FROM entries").get().n;
+	const logs = () => fin.raw.prepare("SELECT COUNT(*) AS n FROM changes").get().n;
+	const revision = () => fin.raw.prepare("SELECT revision FROM books WHERE book_id = ?").get(B).revision;
+	// A payment made and taken back: its request id stays with the voided entry.
+	const x = cid(), y = cid();
+	assert.equal((await treas("charge/pay", { ...pay, lineId: ga.line_id, clientId: x, seenCents: 2000 })).data.status, "saved");
+	b = await book();
+	assert.equal((await pres("charge/unpay", { book: B, lineId: ga.line_id, entryId: b.charges[0].lines[0].entry_id, reason: "잘못 누름" })).data.status, "voided");
+	const [n0, l0, r0] = [entries(), logs(), revision()];
+	const group = await treas("charge/pay-many", { ...pay, lines: [{ lineId: ga.line_id, clientId: x, seenCents: 2000 }, { lineId: na.line_id, clientId: y, seenCents: 2000 }] });
+	assert.deepEqual([group.status, group.data.status], [409, "client_conflict"], "nobody in the group is booked");
+	const dues = await treas("dues/pay-many", { ...pay, members: [{ memberId: dg.member_id, clientId: x, seenCents: 3000 }, { memberId: dn.member_id, clientId: cid(), seenCents: 3000 }] });
+	assert.deepEqual([dues.status, dues.data.status], [409, "client_conflict"]);
+	assert.deepEqual([entries(), logs(), revision()], [n0, l0, r0], "no entry, log row or revision bump");
+	// A single booking under someone else's request id is not "already saved".
+	const other = await treas("dues/pay", { ...pay, memberId: dg.member_id, clientId: x, seenCents: 3000 });
+	assert.deepEqual([other.status, other.data.status], [409, "client_conflict"]);
+	assert.equal((await treas("charge/pay", { ...pay, lineId: ga.line_id, clientId: x, seenCents: 2000 })).data.status, "changed_elsewhere", "the same booking, voided since");
+	// A real resend is still recognised.
+	const z = { ...pay, lineId: na.line_id, clientId: cid(), seenCents: 2000 };
+	assert.equal((await treas("charge/pay", z)).data.status, "saved");
+	assert.equal((await treas("charge/pay", z)).data.status, "already_saved");
+	b = await book();
+	const refund = { ...pay, lineId: na.line_id, paymentId: b.charges[0].lines[1].entry_id, cents: 500, occurredOn: "2027-02-12" };
+	assert.equal((await treas("charge/refund", { ...refund, clientId: z.clientId })).data.status, "client_conflict", "a refund under the payment's request id");
+});
+
+test("group payments say why they were refused; undoing a dues link leaves the line as it was", async () => {
+	const { treas, book, pay } = await setup();
+	await treas("charge/create", { book: B, clientId: cid(), title: "회식", lines: ["가", "나"].map((name) => ({ name, cents: 2000 })) });
+	const [ga, na] = (await book()).charges[0].lines;
+	const early = await treas("charge/pay-many", { ...pay, occurredOn: "2026-11-01", lines: [ga, na].map((l) => ({ lineId: l.line_id, clientId: cid(), seenCents: 2000 })) });
+	assert.equal(early.data.status, "before_start", "not 'someone changed'");
+	// Linking a member doesn't take on their player, so undoing the link leaves the line as it was.
+	await treas("dues/add", { book: B, members: [{ name: "바" }] });
+	const ba = (await book()).dues[0];
+	assert.equal((await treas("dues/link", { book: B, memberId: ba.member_id, memberRef: M1 })).data.status, "saved");
+	assert.equal((await book()).dues[0].player_id, null);
+	assert.equal((await treas("dues/add", { book: B, members: [{ name: "다 선수", playerId: "P007" }] })).data.count, 0, "still one line: M1's player resolves to M1");
+	assert.equal((await treas("dues/link", { book: B, memberId: ba.member_id, memberRef: null })).data.status, "saved");
+	assert.equal((await treas("dues/link", { book: B, memberId: ba.member_id, memberRef: M2 })).data.status, "saved", "another member can be linked after the undo");
+});
