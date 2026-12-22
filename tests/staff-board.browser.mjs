@@ -83,10 +83,12 @@ try {
 		ok("a member with no role sees nothing");
 	}
 
-	// The president: their own tab first, 관리 with every tool; adds, dates, edits, deletes.
+	// The president: 전체 first, 관리 with every tool; adds, dates, edits, deletes.
 	{
 		const page = await signedIn("h@example.test");
-		await page.locator("#st-main h1", { hasText: "회장" }).waitFor();
+		await page.locator("#st-main h1", { hasText: "전체" }).waitFor();
+		assert.equal(await page.locator("#st-side button").first().innerText(), "전체");
+		await page.locator(".quiet-empty", { hasText: "첫 할 일이 생기면" }).waitFor(); // no task yet: no weeks
 		const tools = await page.locator("#st-side .side-tools a").allInnerTexts();
 		assert.deepEqual(tools, ["모집 관리", "회계", "리그 기록", "혜택 사용 기록"]);
 		assert.equal(await page.locator("#st-side .side-label", { hasText: "관리" }).count(), 1);
@@ -180,12 +182,13 @@ try {
 	// The president deletes a task (two taps) and renames an area.
 	{
 		const page = await signedIn("h@example.test");
+		await page.locator("#st-main h1", { hasText: "전체" }).waitFor();
 		await page.locator("#st-side button", { hasText: "Match 매니저" }).click();
 		await page.locator(".task-body", { hasText: "조끼·공 개수 확인" }).click();
 		await page.locator(".del-task").click();
 		await page.locator(".del-task.armed").click();
 		await toastSays(page, "삭제했어요");
-		assert.equal(await page.locator(".task-title", { hasText: "조끼·공 개수 확인" }).count(), 0);
+		await page.locator(".task-title", { hasText: "조끼·공 개수 확인" }).waitFor({ state: "detached" });
 		await area(page, "장비").locator(".h3-edit").click();
 		await page.locator(".rename input").fill("장비 관리");
 		await page.locator(".rename button", { hasText: "저장" }).click();
@@ -206,6 +209,8 @@ try {
 		await form.locator('input[aria-label="안건"]').fill("개강 회식");
 		await form.locator('input[aria-label="정한 것"]').fill("고기집, 1/31 저녁 7시");
 		await form.locator(".role-pick .chip", { hasText: "Club 매니저" }).click();
+		// Due today, so 전체 lists it under this week below.
+		await form.locator('input[aria-label^="마감일"]').fill(new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date()));
 		await form.locator(".btn", { hasText: "남기기" }).click();
 		await toastSays(page, "Club 매니저 할 일로");
 		await page.locator(".decs li", { hasText: "고기집, 1/31 저녁 7시" }).waitFor();
@@ -236,6 +241,30 @@ try {
 		await shot(other, "4-phone-meeting");
 		await other.context().close();
 		ok("meeting: decisions become tasks, summary copies, others read only");
+	}
+
+	// 전체: late work across roles, this week's, the numbers; a row opens its task. Nobody else has it.
+	{
+		const page = await signedIn("h@example.test");
+		await page.locator("#st-main h1", { hasText: "전체" }).waitFor();
+		assert.equal(await page.locator(".trial tbody tr").count(), 1); // only weeks since the first task
+		const lateRow = page.locator(".all-row", { hasText: "고기집" });
+		await lateRow.waitFor();
+		await shot(page, "5-desk-all");
+		await lateRow.click();
+		await page.locator("#st-main h1", { hasText: "Club 매니저" }).waitFor();
+		await page.locator(".task--open .task-title", { hasText: "고기집" }).waitFor();
+		await page.context().close();
+		const phone = await signedIn("h@example.test", PHONE);
+		await phone.locator("#st-main h1", { hasText: "전체" }).waitFor();
+		assert.ok(await fits(phone));
+		await shot(phone, "6-phone-all");
+		await phone.context().close();
+		const other = await signedIn("md@example.test");
+		await other.locator("#st-main h1", { hasText: "경기운영팀장" }).waitFor();
+		assert.equal(await other.locator("#st-side button", { hasText: "전체" }).count(), 0);
+		await other.context().close();
+		ok("전체: the president's overview and numbers; others don't have it");
 	}
 
 	assert.deepEqual(errors, [], "no page errors");

@@ -274,6 +274,21 @@ import { TOOLS } from "../../lib/staff/app";
 	.opt-x { flex: 0 0 36px; height: 36px; border: 0; background: none; color: var(--muted); font-size: 1.35rem; line-height: 1; }
 	.opt-add { justify-self: start; padding: 6px 0; border: 0; background: none; color: var(--olive); font-weight: 700; font-size: 0.9rem; }
 	.pn-actions { display: flex; gap: 8px; }
+	.side-all { display: grid; margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+	.all-h { margin: 26px 0 8px; font-size: 1.05rem; }
+	.all-h .cnt { color: var(--faint); font-weight: 500; }
+	.all-rows { list-style: none; margin: 0; padding: 0; }
+	.all-rows li { border-bottom: 1px solid var(--line); }
+	.all-row { display: grid; grid-template-columns: 7.5em 1fr auto; gap: 10px; align-items: baseline; width: 100%; padding: 10px 0; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; color: inherit; }
+	.all-row:hover .all-t > span:first-child { text-decoration: underline; }
+	.all-role { color: var(--faint); font-size: 0.86rem; }
+	.all-t { display: grid; min-width: 0; }
+	.all-s { color: var(--faint); font-size: 0.84rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.trial-wrap { overflow-x: auto; }
+	.trial { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+	.trial th, .trial td { padding: 8px 6px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+	.trial th { color: var(--faint); font-weight: 500; font-size: 0.82rem; }
+	@media (max-width: 640px) { .all-row { grid-template-columns: 1fr auto; } .all-role { grid-column: 1 / -1; } }
 	.side-more { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); display: grid; }
 	.dec-form { display: grid; gap: 8px; margin: 18px 0 8px; padding: 14px 16px; background: var(--cream); }
 	.dec-form .ho-h { margin: 0; }

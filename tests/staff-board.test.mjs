@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
 import worker from "../worker/index.js";
 import { handleStaff, isStaffPath } from "../functions/api/staff.js";
-import { nextDue, addDays, chicagoDate, cleanUrl, cleanLine, validDate, DEFAULT_DUE_DAYS } from "../src/lib/staff/board.js";
+import { nextDue, addDays, chicagoDate, cleanUrl, cleanLine, validDate, DEFAULT_DUE_DAYS, weekOf } from "../src/lib/staff/board.js";
 import { createMember, grantRole, revokeRole, purgeMember } from "../src/lib/members/writes.js";
 import { openSession, sha256hex, randomToken, SESSION_COOKIE } from "../src/lib/members/login.js";
 
@@ -448,4 +448,54 @@ test("meeting decisions: the president's role taken back on the way writes no de
 	assert.equal(count(t, "staff_decisions"), 0);
 	assert.equal(count(t, "staff_tasks"), 0);
 	assert.equal(count(t, "staff_task_log"), 0);
+});
+
+test("전체: the trial's numbers, counted from the rows, for the president only", async () => {
+	const t = await setup();
+	const h = client(t, "h"), pr = client(t, "pr"), mm = client(t, "mm");
+	const a = await pr.post("task/add", { clientId: hex(), role: "PR", area: null, title: "포스터", repeat: null });
+	assert.equal((await pr.post("task/check", { task: a.body.id, from: "open" })).status, 200); // own tick, on time
+	const b = await h.post("task/add", { clientId: hex(), role: "PR", area: null, title: "인쇄", repeat: null });
+	assert.equal((await h.post("task/check", { task: b.body.id, from: "open" })).status, 200); // the president for PR
+	const late = await h.post("task/add", { clientId: hex(), role: "MM", area: null, title: "공 정리", repeat: null, due: "2027-01-05" });
+	assert.equal((await h.post("task/edit", { task: late.body.id, rev: 0, title: "공 정리하기", due: "2027-01-05" })).status, 200); // for MM
+	const own = await h.post("task/add", { clientId: hex(), role: "H", area: null, title: "회의 준비", repeat: null });
+	assert.equal((await h.post("task/check", { task: own.body.id, from: "open" })).status, 200); // the president's own
+
+	const board = (await h.get()).body;
+	assert.equal(board.trial.weeks.length, 1); // only since the first recorded task
+	const wk = board.trial.weeks.at(-1);
+	assert.equal(wk.week, "2027-01-11");
+	assert.equal(weekOf("2027-01-17"), "2027-01-11");
+	assert.deepEqual([wk.done, wk.onTime, wk.selfRoles, wk.forOther], [3, 3, 2, 2]); // PR and H ticked their own
+	// An older row: the weeks since then, at most six.
+	t.db.raw.prepare("UPDATE staff_task_log SET at = '2026-12-01T18:00:00Z' WHERE task_id = ? AND kind = 'add'").run(a.body.id);
+	const weeks = (await h.get()).body.trial.weeks;
+	assert.equal(weeks.length, 6);
+	assert.equal(weeks[0].week, "2026-12-07");
+	assert.equal(board.trial.lateNow, 1);
+	// Nobody else gets them.
+	assert.equal("trial" in (await pr.get()).body, false);
+	assert.equal("trial" in (await mm.get()).body, false);
+});
+
+test("전체: a president who loses the role while the board is read gets no numbers; an empty trial has no weeks", async () => {
+	const t = await setup();
+	const h = client(t, "h");
+	const empty = (await h.get()).body.trial;
+	assert.deepEqual(empty, { weeks: [], lateNow: 0 });
+	await t.db.run(grantRole({ memberId: mid("v"), season: S, role: "H", by: "setup", at: AT, writeId: wid() }));
+	await t.db.run(grantRole({ memberId: mid("h"), season: S, role: "TR", by: "setup", at: AT, writeId: wid() }));
+	await h.post("task/add", { clientId: hex(), role: "TR", area: null, title: "영수증", repeat: null });
+	t.db.before = async () => { await t.db.run(revokeRole({ memberId: mid("h"), season: S, role: "H", by: "setup", at: AT, writeId: wid() })); };
+	const r = await h.get();
+	assert.equal(r.status, 200);
+	assert.equal("trial" in r.body, false);
+	assert.deepEqual(r.body.me.roles, ["TR"]);
+	// H was all they held: not staff any more.
+	await t.db.run(grantRole({ memberId: mid("h"), season: S, role: "H", by: "setup", at: AT, writeId: wid() }));
+	await t.db.run(revokeRole({ memberId: mid("h"), season: S, role: "TR", by: "setup", at: AT, writeId: wid() }));
+	t.db.before = async () => { await t.db.run(revokeRole({ memberId: mid("h"), season: S, role: "H", by: "setup", at: AT, writeId: wid() })); };
+	const gone = await h.get();
+	assert.deepEqual([gone.status, gone.body.code], [403, "not_staff"]);
 });
