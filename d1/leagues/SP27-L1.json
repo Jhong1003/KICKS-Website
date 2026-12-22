@@ -1,0 +1,10 @@
+{
+  "league": "SP27-L1", "season": "SP27", "season_name": "Spring 2027", "number": 1,
+  "weeks": 5, "rounds_per_week": 3,
+  "teams": [
+    {"id": "T1", "name": "팀A", "color": "#ffffff", "players": []},
+    {"id": "T2", "name": "팀B", "color": "#111111", "players": []},
+    {"id": "T3", "name": "팀C", "color": "#800020", "players": []}
+  ],
+  "new_players": []
+}
