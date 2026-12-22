@@ -6,5 +6,9 @@
   "FA26-L2": {
     "digest": "ca5d72fdf60e3ac8c4343a92823b9f044f8d16b5c2e6938dff8d3de1f83ca5f8",
     "updated_at": "2026-11-17T07:57:48.639182+00:00"
+  },
+  "SP27-L1": {
+    "digest": "67cd4af8da5bf938b1cdce03b0b7e91a23e715b398d62f1f438d05e6241225fd",
+    "updated_at": "2026-12-22T15:39:14.542475+00:00"
   }
 }
