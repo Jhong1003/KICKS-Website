@@ -105,17 +105,17 @@ async function apply(db) {
 	return { id: idOf(db, r.body.reference), reference: r.body.reference };
 }
 
-/** An application with an evaluator task, a corrected evaluation (with evidence and a note), contacts and a final accept. */
+/** An application with an evaluator task (the president's: only a president evaluates since 2026-12-22), a corrected evaluation (with evidence and a note), contacts and a final accept. */
 async function evaluated(db) {
 	const a = await apply(db);
-	assert.equal((await call(db, "h", "evaluator", { season: S, id: a.id, memberId: mid("md"), on: true })).status, 200);
-	const save = await call(db, "md", "evaluation", { season: S, id: a.id, track: "player", kind: "player_interview",
+	assert.equal((await call(db, "h", "evaluator", { season: S, id: a.id, memberId: mid("h"), on: true })).status, 200);
+	const save = await call(db, "h", "evaluation", { season: S, id: a.id, track: "player", kind: "player_interview",
 		scores: { PI01: { score: 4, evidence: "Secret evidence text." } }, overall: "Secret overall note.", submit: false, rev: null });
 	assert.equal(save.status, 200, save.text);
 	const evaluationId = save.body.id;
 	const fix = await call(db, "h", "evaluation/correct", { season: S, evaluationId, scores: { PI01: { score: 3, evidence: "Secret fixed evidence." } }, overall: "Secret fixed note.", reason: "Secret correction reason.", rev: 1 });
 	assert.equal(fix.status, 200, fix.text);
-	assert.equal((await call(db, "v", "contact", { season: S, id: a.id, track: "player", kind: "interview", status: "contacted" })).status, 200);
+	assert.equal((await call(db, "h", "contact", { season: S, id: a.id, track: "player", kind: "interview", status: "contacted" })).status, 200);
 	assert.equal((await call(db, "h", "selection", { season: S, id: a.id, track: "player", kind: "final", value: "accept", seen: 0 })).status, 200);
 	db.raw.prepare("INSERT INTO assignments (member_id, season, kind, scope, assigned_at, assigned_by, write_id) VALUES (?1, ?2, 'contact', ?3, ?4, 'setup', ?5)")
 		.run(mid("ct"), S, `app:${a.id}`, AT, `w${++n}`);
@@ -202,8 +202,8 @@ test("records: nothing comes back — no new evaluation, contact or evaluator / 
 	await call(db, "h", "retention/end", { season: S, date: END }, at("2027-05-20"));
 	assert.equal((await call(db, "h", "records/delete", { season: S, id: a.id }, at(DUE))).body.result, "deleted");
 	assert.equal((await call(db, "h", "evaluator", { season: S, id: a.id, memberId: mid("pr"), on: true })).body.code, "records_deleted");
-	assert.equal((await call(db, "v", "contact", { season: S, id: a.id, track: "player", kind: "result", status: "contacted" })).body.code, "records_deleted");
-	assert.equal((await call(db, "md", "evaluation", { season: S, id: a.id, track: "player", kind: "player_interview", scores: {}, overall: null, submit: false, rev: null })).status, 403, "the evaluator task is gone");
+	assert.equal((await call(db, "h", "contact", { season: S, id: a.id, track: "player", kind: "result", status: "contacted" })).body.code, "records_deleted");
+	assert.equal((await call(db, "h", "evaluation", { season: S, id: a.id, track: "player", kind: "player_interview", scores: {}, overall: null, submit: false, rev: null })).status, 403, "the evaluator task is gone");
 	assert.throws(() => db.raw.prepare("INSERT INTO contact_log (submission_id, kind, status, at, by, write_id) VALUES (?1, 'result', 'contacted', ?2, 'x', 'w-direct-1')").run(a.id, AT), /records_deleted/);
 	assert.throws(() => db.raw.prepare(`INSERT INTO evaluations (evaluation_id, submission_id, track, kind, evaluator, criteria_version, created_at, updated_at)
 		VALUES (?1, ?2, 'player', 'player_interview', ?3, 'v', ?4, ?4)`).run("e".repeat(32), a.id, mid("md"), AT), /records_deleted/);
@@ -211,7 +211,7 @@ test("records: nothing comes back — no new evaluation, contact or evaluator / 
 		assert.throws(() => db.raw.prepare("INSERT INTO assignments (member_id, season, kind, scope, assigned_at, assigned_by) VALUES (?1, ?2, ?3, ?4, ?5, 'x')")
 			.run(mid("pr"), S, kind, `app:${a.id}`, AT), /records_deleted/, kind);
 	}
-	assert.equal((await call(db, "v", "selection", { season: S, id: a.id, track: "player", kind: "response", value: "accepted", seen: count(db, "selection_records") === 0 ? 0 : db.raw.prepare("SELECT MAX(record_id) AS m FROM selection_records WHERE submission_id = ?1 AND track = 'player'").get(a.id).m })).status, 200, "selection records are not evaluation / contact records");
+	assert.equal((await call(db, "h", "selection", { season: S, id: a.id, track: "player", kind: "response", value: "accepted", seen: count(db, "selection_records") === 0 ? 0 : db.raw.prepare("SELECT MAX(record_id) AS m FROM selection_records WHERE submission_id = ?1 AND track = 'player'").get(a.id).m })).status, 200, "selection records are not evaluation / contact records");
 	assert.deepEqual(recordsOf(db, a.id), NONE);
 });
 
@@ -268,7 +268,7 @@ test("audit: the vice president's view never includes record removals; rows carr
 test("deleting an application also removes its 'app:<id>' tasks, live or taken back; other tasks stay", async () => {
 	const db = await setup();
 	const a = await evaluated(db), b = await evaluated(db);
-	await call(db, "h", "evaluator", { season: S, id: a.id, memberId: mid("md"), on: false });
+	await call(db, "h", "evaluator", { season: S, id: a.id, memberId: mid("h"), on: false });
 	assert.equal(count(db, "assignments", `scope = 'app:${a.id}' AND revoked_at IS NOT NULL`), 1, "a taken-back task row exists");
 	db.raw.prepare("INSERT INTO assignments (member_id, season, kind, scope, assigned_at, assigned_by) VALUES (?1, ?2, 'withdrawal', ?3, ?4, 'setup')").run(mid("pr"), S, `app:${a.id}`, AT);
 	assert.equal((await call(db, "h", "delete", { season: S, id: a.id })).body.result, "deleted");
@@ -334,7 +334,7 @@ test("records: a request signed in with an address the president no longer has r
 test("retention list: an application whose only trace is an evaluator or contact task is listed, and its tasks go", async () => {
 	const db = await setup();
 	const a = await apply(db);
-	assert.equal((await call(db, "h", "evaluator", { season: S, id: a.id, memberId: mid("md"), on: true })).status, 200);
+	assert.equal((await call(db, "h", "evaluator", { season: S, id: a.id, memberId: mid("h"), on: true })).status, 200);
 	await call(db, "h", "retention/end", { season: S, date: END }, at("2027-05-20"));
 	const list = await call(db, "h", "retention?season=SP27", undefined, at(DUE));
 	assert.deepEqual(list.body.records.map((r) => [r.reference, r.evaluations, r.contacts, r.tasks]), [[a.reference, 0, 0, 1]]);
@@ -350,7 +350,10 @@ test("staff operations: no evaluator or contact task for an application whose re
 	await call(db, "h", "records/delete", { season: S, id: a.id }, at(DUE));
 	const actor = await loadAdminActor(db, mail("h"), S);
 	const op = (tasks) => runOp(db, { opId: randomOpId(), kind: "grant", season: S, memberId: mid("pr"), roles: [], tasks, reason: "role_change" }, { actor, actorEmail: mail("h"), current: S });
-	for (const kind of ["evaluator", "contact"]) assert.equal((await op([{ kind, scope: `app:${a.id}` }])).status, "records_deleted", kind);
+	assert.equal((await op([{ kind: "contact", scope: `app:${a.id}` }])).status, "records_deleted", "contact");
+	assert.equal((await op([{ kind: "evaluator", scope: `app:${a.id}` }])).status, "evaluator_president", "evaluator: only the president, refused first");
+	const opH = (tasks) => runOp(db, { opId: randomOpId(), kind: "grant", season: S, memberId: mid("h"), roles: [], tasks, reason: "role_change" }, { actor, actorEmail: mail("h"), current: S });
+	assert.equal((await opH([{ kind: "evaluator", scope: `app:${a.id}` }])).status, "records_deleted", "evaluator for the president");
 	assert.equal((await op([{ kind: "withdrawal", scope: `app:${a.id}` }])).status, "applied", "a withdrawal task is not an evaluation or contact record");
 	assert.equal(count(db, "assignments", `scope = 'app:${a.id}' AND kind IN ('evaluator', 'contact')`), 0);
 	// The trigger alone (the plan's own check skipped): the batch is refused, nothing written, no retry offered.

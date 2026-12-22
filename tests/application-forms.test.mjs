@@ -374,8 +374,13 @@ test("V01 privacy notice: both languages, one short line on screen, the decided 
 		assert.match(text, /30/, `${lang}: automatic recovery records up to 30 days`);
 		assert.match(text, /UIN/, `${lang}: UIN and NetID not asked for`);
 		assert.match(text, /NetID/);
-		assert.match(text, /Executive Board/, `${lang}: the Executive Board named`);
 	}
+	// Who can see it (operator's wording, 2026-12-22): KICKS staff only, one plain line. The
+	// Executive Board-only opinions are named in RETURNING_OPINION_NOTE, on the returning forms.
+	const who = PRIVACY.items.find((i) => i.en[0] === "Who can see it");
+	assert.equal(who.ko[1], "지원서 내용은 KICKS 운영진만 봅니다.");
+	assert.equal(who.en[1], "Your application is viewed only by KICKS staff (officers and managers).");
+	assert.match(RETURNING_OPINION_NOTE.en, /Executive Board/);
 	assert.match(details("ko"), /6개월/);
 	assert.match(details("ko"), /1년/);
 	assert.match(details("ko"), /선발/, "ko: what it is used for");

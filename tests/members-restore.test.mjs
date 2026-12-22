@@ -96,15 +96,15 @@ async function apply(db) {
 	assert.equal(r.status, 200, JSON.stringify(r.body));
 	return db.raw.prepare("SELECT submission_id FROM submissions WHERE reference = ?1").get(r.body.reference).submission_id;
 }
-/** An application with an evaluator task, an evaluation with free text, a correction and a contact record. */
+/** An application with an evaluator task (the president's: only a president evaluates since 2026-12-22), an evaluation with free text, a correction and a contact record. */
 async function evaluated(db) {
 	const id = await apply(db);
-	assert.equal((await call(db, "h", "evaluator", { season: S, id, memberId: mid("md"), on: true })).status, 200);
-	const save = await call(db, "md", "evaluation", { season: S, id, track: "player", kind: "player_interview",
+	assert.equal((await call(db, "h", "evaluator", { season: S, id, memberId: mid("h"), on: true })).status, 200);
+	const save = await call(db, "h", "evaluation", { season: S, id, track: "player", kind: "player_interview",
 		scores: { PI01: { score: 4, evidence: "Secret evidence text." } }, overall: "Secret overall note.", submit: false, rev: null });
 	assert.equal(save.status, 200, save.text);
 	assert.equal((await call(db, "h", "evaluation/correct", { season: S, evaluationId: save.body.id, scores: { PI01: { score: 3, evidence: "Secret fix." } }, overall: "Secret fixed.", reason: "Secret reason.", rev: 1 })).status, 200);
-	assert.equal((await call(db, "v", "contact", { season: S, id, track: "player", kind: "interview", status: "contacted" })).status, 200);
+	assert.equal((await call(db, "h", "contact", { season: S, id, track: "player", kind: "interview", status: "contacted" })).status, 200);
 	return id;
 }
 const count = (db, table, where = "1") => db.raw.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${where}`).get().n;

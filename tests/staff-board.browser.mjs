@@ -133,7 +133,7 @@ try {
 		const page = await signedIn("ev@example.test", PHONE);
 		await page.locator("#st-main h1", { hasText: "Match 매니저" }).waitFor();
 		assert.equal(await page.locator("#st-side").isVisible(), false);
-		assert.deepEqual(await page.locator("#st-mnav .mnav-more a").allInnerTexts(), ["리그 기록"]);
+		assert.deepEqual(await page.locator("#st-mnav .mnav-more a").allInnerTexts(), ["모집 관리", "리그 기록"]);
 		assert.equal(await page.locator(".club-row .m-link").count(), 0);
 		const weekly = page.locator(".task", { has: page.locator(".task-title", { hasText: "이번 주 경기 공지 올리기" }) });
 		await weekly.locator(".check").click();
@@ -168,11 +168,11 @@ try {
 		ok("match manager: own list on a phone, others read only");
 	}
 
-	// The treasurer sees the match manager's work and note, and only 회계 under 관리.
+	// The treasurer sees the match manager's work and note, and 모집 관리 and 회계 under 관리.
 	{
 		const page = await signedIn("tr@example.test");
 		await page.locator("#st-main h1", { hasText: "재무장" }).waitFor();
-		assert.deepEqual(await page.locator("#st-side .side-tools a").allInnerTexts(), ["회계"]);
+		assert.deepEqual(await page.locator("#st-side .side-tools a").allInnerTexts(), ["모집 관리", "회계"]);
 		await page.locator("#st-side button", { hasText: "Match 매니저" }).click();
 		await page.locator(".task-note", { hasText: "장비 상자에 붙여 두기" }).waitFor();
 		assert.equal(await page.locator(".check:not([disabled])").count(), 0);
@@ -546,7 +546,7 @@ try {
 
 		const tr = await signedIn("tr@example.test");
 		await tr.locator("#st-main h1", { hasText: "재무장" }).waitFor();
-		assert.deepEqual(await tr.locator("#st-side .side-tools a").allInnerTexts(), ["회계"]);
+		assert.deepEqual(await tr.locator("#st-side .side-tools a").allInnerTexts(), ["모집 관리", "회계"]);
 		await tr.context().close();
 
 		const mm = await signedIn("ev@example.test", PHONE);

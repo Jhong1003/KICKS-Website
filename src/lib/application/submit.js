@@ -280,6 +280,9 @@ export async function submitApplication(db, body, deps = {}) {
  * CHECK (ok = 1) and the whole batch is rolled back. `last` empties op_guards again in
  * the same batch. `holds()` reads the same condition, to tell a refused batch from a failure.
  */
+/** Thrown by a batch the president guard refused (functions/api/recruit-admin.js): never caught as an ordinary failure. */
+export class PresidentLost extends Error {}
+
 export function presidentGuard(db, { memberId, email, roleSeason }) {
 	const tag = `pg-${crypto.randomUUID()}`;
 	const condition = `${usableH("= ?2", "?3")}
@@ -509,7 +512,8 @@ export async function submitStaffApplication(db, body, deps = {}) {
 					SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12 WHERE ${exists}`)
 					.bind(row.submissionId, row.season, ...intake),
 			]);
-		} catch {
+		} catch (e) {
+			if (e instanceof PresidentLost) throw e; // no longer the president: refused, never looked up as someone else's save
 			threw = true; // the key, the backup response id or the reference was taken meanwhile — or the answer was lost
 		}
 		const mine = await db.prepare("SELECT reference FROM submissions WHERE submission_id = ?1").bind(row.submissionId).first();

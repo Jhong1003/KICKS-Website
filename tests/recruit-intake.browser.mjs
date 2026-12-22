@@ -168,16 +168,19 @@ try {
 	browser = await chromium.launch({ channel: "chrome", headless: true, args: ["--disable-background-networking", "--disable-component-update", "--disable-sync", "--no-first-run"] });
 
 	// ── Intake tab: who sees it ─────────────────────────────────────────────────────
-	for (const [code, shown] of [["H", true], ["V", true], ["IN", true], ["MD", false], ["PR", false], ["WD", false], ["MEMBER", false]]) {
+	for (const [code, shown] of [["H", true], ["V", false], ["IN", false], ["MD", false], ["PR", false], ["WD", false], ["MEMBER", false]]) {
 		const { context, page } = await as(code);
 		assert.equal(await page.locator("#ra-tab-intake").isVisible(), shown, code);
 		await context.close();
 	}
-	ok("수동 접수 tab only for the president, vice-president and the intake task");
+	ok("수동 접수 tab only for the president (not the vice-president, not an intake task)");
 
-	// ── Exception entry by the intake task (player form) ────────────────────────────
+	// ── Exception entry by the president (player form); an intake task is refused ──
 	{
-		const { context, page } = await as("IN");
+		const task = await as("IN");
+		assert.equal(await direct(task.page, "intake", { idempotencyKey: "browser-int-direct-000002", season: SEASON, form: "new_player", version: 1, answers: SAMPLE.new_player, source: "exception", reason: "x", applicantConfirmed: false }), 403, "an intake task enters nothing now");
+		await task.context.close();
+		const { context, page } = await as("H");
 		const settings = JSON.stringify(sql("SELECT * FROM recruitment_settings")) + JSON.stringify(sql("SELECT * FROM recruitment_windows"));
 		await page.click('[data-tab="intake"]');
 		await page.waitForSelector('#ra-in-questions [data-q="motivation"]');
@@ -207,20 +210,21 @@ try {
 		await page.click("#ra-in-send");
 		await waitMsg(page, "ra-in-msg", "접수했습니다");
 		assert.equal(count("submissions"), 4);
-		assert.equal(count("intake_records", `source = 'exception' AND entered_by = '${id("IN")}' AND confirmed_at IS NULL`), 1);
+		assert.equal(count("intake_records", `source = 'exception' AND entered_by = '${id("H")}' AND confirmed_at IS NULL`), 1);
 		assert.equal(count("email_outbox"), 4, "a pending receipt row, nothing sent");
 		assert.equal(JSON.stringify(sql("SELECT * FROM recruitment_settings")) + JSON.stringify(sql("SELECT * FROM recruitment_windows")), settings, "recruiting switches unchanged");
 		refs.manual = sql("SELECT s.reference FROM submissions s JOIN intake_records i USING (submission_id)")[0].reference;
 		ids.manual = sql("SELECT submission_id FROM intake_records")[0].submission_id;
-		await page.selectOption("#ra-in-form", "new_manager");
-		assert.equal(await direct(page, "intake", { idempotencyKey: "browser-int-direct-000001", season: SEASON, form: "new_manager", version: 1, answers: SAMPLE.new_manager, source: "exception", reason: "x", applicantConfirmed: false }), 403, "manager form outside the task");
 		await context.close();
 	}
-	ok("intake task enters a player application: required answers checked, entry recorded, switches untouched; manager form refused");
+	ok("president enters a player application: required answers checked, entry recorded, switches untouched; an intake task refused");
 
-	// ── Backup form import by the vice-president, with not-collected questions ──────
+	// ── Backup form import by the president, with not-collected questions ───────────
 	{
-		const { context, page } = await as("V");
+		const vp = await as("V");
+		assert.equal(await direct(vp.page, "intake", { idempotencyKey: "browser-int-direct-000003", season: SEASON, form: "new_manager", version: 1, answers: SAMPLE.new_manager, source: "exception", reason: "x", applicantConfirmed: false }), 403, "the vice-president enters nothing now");
+		await vp.context.close();
+		const { context, page } = await as("H");
 		await page.click('[data-tab="intake"]');
 		await page.selectOption("#ra-in-source", "backup_form");
 		await page.waitForSelector("#ra-in-backup:not([hidden])");
@@ -260,7 +264,7 @@ try {
 		await page.screenshot({ path: `${SHOTS}/02-backup.png`, fullPage: true });
 		await context.close();
 	}
-	ok("backup import keeps the response id once, the applicant's own time, and empty not-collected questions");
+	ok("backup import (president only) keeps the response id once, the applicant's own time, and empty not-collected questions");
 
 	// ── Detail: confirmation, duplicate link, correction ────────────────────────────
 	{
@@ -317,9 +321,14 @@ try {
 	}
 	ok("a manager sees the corrected answer only; no correction, link, withdrawal or retention");
 
-	// ── Withdrawal by the withdrawal task ───────────────────────────────────────────
+	// ── Withdrawal by the president; a withdrawal task is refused ───────────────────
 	{
-		const { context, page } = await as("WD");
+		const task = await as("WD");
+		await openApp(task.page, refs.manual);
+		assert.doesNotMatch(await detail(task.page), /철회 처리/, "no withdrawal button for a task");
+		assert.equal(await direct(task.page, "withdraw", { season: SEASON, id: ids.manual, channel: "kakao", identityVerified: true }), 403);
+		await task.context.close();
+		const { context, page } = await as("H");
 		await openApp(page, refs.manual);
 		await page.click("text=철회 처리");
 		await waitMsg(page, "ra-state-msg", "본인 확인을 먼저 해 주세요");
@@ -337,7 +346,7 @@ try {
 		assert.equal(await direct(page, "selection", { season: SEASON, id: ids.returning_player, track: "player", kind: "final", value: "accept", seen: 0 }), 409, "nor for a linked duplicate");
 		await context.close();
 	}
-	ok("withdrawal task records a withdrawal after the identity check; no new selection record for withdrawn or linked applications");
+	ok("president records a withdrawal after the identity check (a withdrawal task can't); no new selection record for withdrawn or linked applications");
 
 	// ── Retention date ──────────────────────────────────────────────────────────────
 	{

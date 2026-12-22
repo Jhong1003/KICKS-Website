@@ -78,7 +78,7 @@ import {
 	readSelection, recordSelection, addContact, readLeads,
 } from "../../src/lib/application/selection.js";
 import { ITEMS, KINDS, CRITERIA_VERSION, ANCHORS_STATUS } from "../../src/lib/application/criteria.js";
-import { submitStaffApplication } from "../../src/lib/application/submit.js";
+import { submitStaffApplication, presidentGuard, PresidentLost } from "../../src/lib/application/submit.js";
 import { mailStatus, resolveReceipt, resumeSending, sendTest } from "../../src/lib/application/receipt-mail.js";
 import {
 	mayIntake, mayEnter, intakeForm, possibleDuplicates, confirmApplicant, correctAnswer, linkDuplicate, unlinkDuplicate, withdraw,
@@ -153,6 +153,29 @@ async function readJson(request) {
 	}
 }
 
+/**
+ * Every write here is the president's alone (2026-12-22). Each batch a POST runs goes through
+ * this: the president is checked again inside the batch itself (presidentGuard: still a usable
+ * H with the address signed in with, no recovery), so a role taken away while the request was
+ * on its way writes nothing. The guard's two statements are taken off the results again.
+ */
+function guardedDb(db, guard) {
+	return new Proxy(db, {
+		get(target, key) {
+			if (key === "batch") return async (statements) => {
+				try {
+					return (await target.batch([guard.first, ...statements, guard.last])).slice(1, -1);
+				} catch (e) {
+					if (await guard.refused(e)) throw new PresidentLost();
+					throw e;
+				}
+			};
+			const value = target[key];
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+}
+
 /** Routes /api/recruit/admin/*. deps: { signedInEmail?(request, env), roleSeason? }. */
 export async function handleRecruitAdmin(request, env, deps = {}) {
 	const url = new URL(request.url);
@@ -178,7 +201,7 @@ export async function handleRecruitAdmin(request, env, deps = {}) {
 			if (read.error) return read.error;
 			body = read.body;
 		}
-		const db = env?.MEMBERS_DB;
+		let db = env?.MEMBERS_DB;
 		const roleSeason = deps.roleSeason ?? env?.KICKS_CURRENT_SEASON;
 		if (!db || !SEASON_RE.test(roleSeason ?? "")) return refuse(503, "unavailable");
 
@@ -201,6 +224,7 @@ export async function handleRecruitAdmin(request, env, deps = {}) {
 		// Anything on these pages needs a STAFF role this semester.
 		const staff = gate("applications.answers.read");
 		if (staff) return staff;
+		if (request.method === "POST") db = guardedDb(db, presidentGuard(db, { memberId: actor.memberId, email, roleSeason }));
 
 		const season = body ? body.season : url.searchParams.get("season");
 		if (typeof season !== "string" || !SEASON_RE.test(season)) return refuse(400, "bad_request");
@@ -215,12 +239,12 @@ export async function handleRecruitAdmin(request, env, deps = {}) {
 				correctEvaluations: decide(actor, "evaluations.correct").allow,
 				finalizeSelection: decide(actor, "selection.finalize").allow,
 			};
-			const evaluating = actor.assignments.filter((a) => a.kind === "evaluator").map((a) => a.scope);
+			const evaluating = actor.roles.has("H") ? actor.assignments.filter((a) => a.kind === "evaluator").map((a) => a.scope) : [];
 			const leadOf = Object.keys(leads).filter((t) => leads[t].includes(actor.memberId));
 			const intakeCan = {
 				intake: mayIntake(actor),
 				correctMerge: decide(actor, "applications.correct_merge").allow,
-				withdraw: decide(actor, "applications.withdraw").allow || (actor.active && actor.assignments.some((a) => a.kind === "withdrawal")),
+				withdraw: decide(actor, "applications.withdraw").allow,
 				retention: decide(actor, "recruitment.retention.manage").allow,
 				mail: decide(actor, "recruitment.mail.manage").allow,
 				mailAdmin: decide(actor, "recruitment.mail.admin").allow,
@@ -336,7 +360,7 @@ export async function handleRecruitAdmin(request, env, deps = {}) {
 			const form = url.searchParams.get("form") || null;
 			const list = await listApplications(db, season, form);
 			if (!list) return refuse(400, "bad_request");
-			const mine = new Set(actor.assignments.filter((a) => a.kind === "evaluator").map((a) => a.scope));
+			const mine = new Set(actor.roles.has("H") ? actor.assignments.filter((a) => a.kind === "evaluator").map((a) => a.scope) : []);
 			for (const a of list) a.evaluating = mine.has(`app:${a.id}`) || mine.has("*");
 			return json({ ok: true, season, applications: list });
 		}
@@ -356,6 +380,7 @@ export async function handleRecruitAdmin(request, env, deps = {}) {
 		if (r === "has_duplicates") return refuse(409, "has_duplicates");
 		return refuse(r === "invalid" ? 400 : 404, r === "invalid" ? "bad_request" : "not_found");
 	} catch (e) {
+		if (e instanceof PresidentLost) return refuse(409, "stale");
 		// A write that passed its check just before the application's records were removed
 		// is stopped by a 0008 trigger: say so instead of "unavailable".
 		if (String(e?.message ?? "").includes("records_deleted")) return refuse(409, "records_deleted");

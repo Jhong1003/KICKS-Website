@@ -410,9 +410,9 @@ test("the one permission check: roles of the server's semester, re-read every ti
 	assert.equal((await can(h, "members.ops", { KICKS_CURRENT_SEASON: "FA27" })).status, "inactive", "another semester: no rows, no rights");
 	assert.equal((await can(h, "members.ops", { KICKS_CURRENT_SEASON: undefined })).status, "unavailable");
 	await db.run(grantRole({ memberId: idOf("mm"), season: S, role: "V", by: idOf("h"), at: AT, writeId: wid() }));
-	assert.equal((await can(mm, "recruitment.window.manage")).allow, true, "a role given now counts on the next request");
+	assert.equal((await can(mm, "audit.read_manager")).allow, true, "a role given now counts on the next request");
 	await db.run(revokeRole({ memberId: idOf("mm"), season: S, role: "V", by: idOf("h"), at: AT, writeId: wid() }));
-	assert.equal((await can(mm, "recruitment.window.manage")).allow, false, "a role taken back stops at once, same session");
+	assert.equal((await can(mm, "audit.read_manager")).allow, false, "a role taken back stops at once, same session");
 	assert.equal((await signedInMember(new Request(`${HOST}/x`, { headers: asCookie(mm) }), e)).memberId, idOf("mm"));
 });
 

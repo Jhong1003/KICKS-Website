@@ -162,7 +162,8 @@ try {
 	}
 	ok("president: all tabs; an application shows general, academic, contact and returning opinions; delete offered");
 
-	// ── PR manager: general answers only; no changes, also by direct API calls ───
+	// ── PR manager: answers, contacts and academic details (2026-12-22), never returning
+	//    opinions; no changes, also by direct API calls ───
 	{
 		const { context, page } = await as("PR");
 		assert.equal(await page.locator("#ra-tab-edit").isVisible(), false);
@@ -171,12 +172,16 @@ try {
 		for (const form of Object.keys(refs)) {
 			const text = await openApp(page, refs[form]);
 			assert.ok(text.includes("테스트지원"), "general answers shown");
-			for (const s of Object.values(SECRET)) assert.ok(!text.includes(s), `PR never sees ${s} (${form})`);
+			for (const s of [SECRET.email, SECRET.kakao, SECRET.major]) assert.ok(text.includes(s), `PR sees ${s} (${form})`);
+			assert.ok(!text.includes(SECRET.opinion), `PR never sees returning opinions (${form})`);
 			assert.equal(await page.locator("text=이 지원서 삭제").count(), 0);
 		}
 		const id = sql(`SELECT submission_id FROM submissions WHERE reference = '${refs.new_player}'`)[0].submission_id;
 		const body = await page.evaluate(async (i) => (await fetch(`/api/recruit/admin/application?season=SP27&id=${i}`)).text(), id);
-		for (const s of Object.values(SECRET)) assert.ok(!body.includes(s), `PR's raw answer has no ${s}`);
+		const rid = sql(`SELECT submission_id FROM submissions WHERE reference = '${refs.returning_player}'`)[0].submission_id;
+		const rbody = await page.evaluate(async (i) => (await fetch(`/api/recruit/admin/application?season=SP27&id=${i}`)).text(), rid);
+		assert.ok(rbody.includes(SECRET.email), "the raw answer carries the contacts");
+		assert.ok(!rbody.includes(SECRET.opinion) && !body.includes(SECRET.opinion), "PR's raw answer has no returning opinion");
 		const rev = sql("SELECT rev FROM recruitment_settings")[0].rev;
 		assert.equal(await direct(page, "status", { season: SEASON, rev, paused: true }), 403);
 		assert.equal(await direct(page, "form?season=SP27&form=new_player"), 403);
@@ -186,19 +191,19 @@ try {
 		await page.screenshot({ path: `${SHOTS}/04-pr-application.png`, fullPage: true });
 		await context.close();
 	}
-	ok("PR manager: general answers only, in the page and in the raw API answer; switch, form and delete refused (403) even by direct calls");
+	ok("PR manager: answers, contacts and academic details, never returning opinions, in the page and the raw API answer; switch, form and delete refused (403) even by direct calls");
 
-	// ── Club contact person: contacts of Club applications only, never academic ─
+	// ── Club manager with a contact task: the task adds nothing now; like every manager,
+	//    contacts and academic details of every application ─
 	{
 		const { context, page } = await as("CT");
-		const manager = await openApp(page, refs.new_manager);
-		assert.ok(manager.includes(SECRET.email) && manager.includes(SECRET.kakao), "contacts of a Club application");
-		assert.ok(!manager.includes(SECRET.major));
-		const player = await openApp(page, refs.new_player);
-		assert.ok(!player.includes(SECRET.email) && !player.includes(SECRET.major), "no contacts outside the task");
+		for (const ref of [refs.new_manager, refs.new_player]) {
+			const text = await openApp(page, ref);
+			assert.ok(text.includes(SECRET.email) && text.includes(SECRET.kakao) && text.includes(SECRET.major), "contacts and academic details");
+		}
 		await context.close();
 	}
-	ok("Club contact person: e-mail and KakaoTalk of the Club application only; never academic answers");
+	ok("Club manager: contacts and academic details of every application, task or not");
 
 	// ── People who may not open the page ───────────────────────────────────────────
 	for (const [code, text] of [["MEMBER", /권한이 없습니다/], ["OLD", /권한이 없습니다/], ["NONE", /로그인이 필요합니다/]]) {
@@ -211,7 +216,7 @@ try {
 
 	// ── Switches: saved, and a second screen's old state is refused ────────────────
 	{
-		const a = await as("H"), b = await as("V");
+		const a = await as("H"), b = await as("H");
 		await a.page.selectOption("#ra-w-player", "closed");
 		await a.page.click("#ra-status-save");
 		await a.page.waitForSelector("#ra-status-msg:text('저장했습니다.')");
@@ -225,7 +230,15 @@ try {
 		await a.context.close();
 		await b.context.close();
 	}
-	ok("switches: the president's change saved; the vice president's screen from before was refused and redrawn, nothing overwritten");
+	ok("switches: the president's change saved; the president's second screen from before was refused and redrawn, nothing overwritten");
+	{
+		const { context, page } = await as("V");
+		assert.equal(await page.locator("#ra-status-save").isVisible(), false, "the vice president changes no switch now");
+		const rev = sql("SELECT rev FROM recruitment_settings")[0].rev;
+		assert.equal(await direct(page, "status", { season: SEASON, rev, paused: true }), 403);
+		await context.close();
+	}
+	ok("vice president: switches only the president's (refused even by a direct call)");
 
 	// ── Form edit: locked while open; closed → new version; applicants see it ─────
 	{

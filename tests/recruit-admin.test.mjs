@@ -112,12 +112,16 @@ const count = (db, table, where = "1") => db.raw.prepare(`SELECT COUNT(*) AS n F
 
 // ---- Sign-in and who may do what ----
 
-test("the new actions: form edit and delete are the president's, academic answers EB only", () => {
+test("the actions: form edit, delete and switches are the president's; academic and contacts every staff member's (2026-12-22)", () => {
+	const STAFF_ROLES = ["H", "V", "MD", "TR", "TD", "PR", "CL", "MM"];
 	assert.deepEqual(ACTIONS["recruitment.form.edit"].roles, ["H"]);
 	assert.deepEqual(ACTIONS["applications.delete"].roles, ["H"]);
-	assert.deepEqual(ACTIONS["applications.academic.read"].roles, EB_CODES.map((c) => c.toUpperCase()));
+	assert.deepEqual(ACTIONS["applications.academic.read"].roles, STAFF_ROLES);
+	assert.deepEqual(ACTIONS["applications.contacts.read"].roles, STAFF_ROLES);
 	assert.equal(ACTIONS["applications.academic.read"].assignment, undefined, "no task opens academic answers");
-	assert.deepEqual(ACTIONS["recruitment.window.manage"].roles, ["H", "V"]);
+	assert.equal(ACTIONS["applications.contacts.read"].assignment, undefined, "no task opens contacts (only a staff role does)");
+	assert.deepEqual(ACTIONS["applications.returning_opinions.read"].roles, EB_CODES.map((c) => c.toUpperCase()));
+	assert.deepEqual(ACTIONS["recruitment.window.manage"].roles, ["H"]);
 });
 
 test("default sign-in is Access only: no local stand-in, no cookie, no header", async () => {
@@ -152,13 +156,13 @@ test("who may open the pages: STAFF this semester; members, inactive, unknown an
 	}
 });
 
-test("what each role may change: switches H/V, form H, delete H — checked by the server for every role", async () => {
+test("what each role may change: switches, form and delete the president's only — checked by the server for every role", async () => {
 	const db = await setup();
 	const app = await apply(db, "new_player");
 	for (const who of STAFF_CODES) {
 		const rev = (await call(db, "h", "status?season=SP27")).body.rev;
 		const sw = await call(db, who, "status", { body: { season: S, rev, openFieldPhase: "after" } });
-		assert.equal(sw.status, ["h", "v"].includes(who) ? 200 : 403, `switch ${who}`);
+		assert.equal(sw.status, who === "h" ? 200 : 403, `switch ${who}`);
 		if (sw.status === 200) await call(db, who, "status", { body: { season: S, rev: rev + 1, openFieldPhase: "before" } });
 		assert.equal((await call(db, who, "form?season=SP27&form=new_player")).status, who === "h" ? 200 : 403, `form ${who}`);
 		assert.equal((await call(db, who, "form", { body: { season: S, form: "new_player", baseVersion: 1, definition: {} } })).status, who === "h" ? 422 : 403, `publish ${who}`);
@@ -169,9 +173,9 @@ test("what each role may change: switches H/V, form H, delete H — checked by t
 	}
 	const me = (who) => call(db, who, "me?season=SP27").then((r) => r.body.can);
 	assert.deepEqual(await me("h"), { answers: true, academic: true, opinions: true, contacts: "all", window: true, formEdit: true, delete: true });
-	assert.deepEqual(await me("v"), { answers: true, academic: true, opinions: true, contacts: "all", window: true, formEdit: false, delete: false });
-	assert.deepEqual(await me("pr"), { answers: true, academic: false, opinions: false, contacts: "none", window: false, formEdit: false, delete: false });
-	assert.deepEqual(await me("ct"), { answers: true, academic: false, opinions: false, contacts: "assigned", window: false, formEdit: false, delete: false });
+	assert.deepEqual(await me("v"), { answers: true, academic: true, opinions: true, contacts: "all", window: false, formEdit: false, delete: false });
+	assert.deepEqual(await me("pr"), { answers: true, academic: true, opinions: false, contacts: "all", window: false, formEdit: false, delete: false });
+	assert.deepEqual(await me("ct"), { answers: true, academic: true, opinions: false, contacts: "all", window: false, formEdit: false, delete: false });
 });
 
 test("a failed permission lookup refuses with 503 and nothing else", async () => {
@@ -184,7 +188,7 @@ test("a failed permission lookup refuses with 503 and nothing else", async () =>
 
 // ---- What each person can read ----
 
-test("answers by reader, in the server's answer: general STAFF, academic and opinions EB, contacts EB or the covering contact task", async () => {
+test("answers by reader, in the server's answer: general, contacts and academic every STAFF member; returning opinions EB only", async () => {
 	const db = await setup();
 	const player = await apply(db, "new_player");
 	const manager = await apply(db, "new_manager"); // tracks pr, club
@@ -197,25 +201,22 @@ test("answers by reader, in the server's answer: general STAFF, academic and opi
 			const r = await call(db, who, `application?season=SP27&id=${app.id}`);
 			assert.equal(r.status, 200);
 			const eb = EB_CODES.includes(who);
-			const contactOk = eb || (who === "ct" && app === manager);
-			assert.equal(has(r.text, "contact"), contactOk, `${who} contact ${app.body.form}`);
-			assert.equal(has(r.text, "academic"), eb, `${who} academic ${app.body.form}`);
+			assert.equal(has(r.text, "contact"), true, `${who} contact ${app.body.form}`);
+			assert.equal(has(r.text, "academic"), true, `${who} academic ${app.body.form}`);
 			assert.equal(has(r.text, "opinion"), eb && app === returning, `${who} opinion ${app.body.form}`);
 			const ids = r.body.application.definition.questions.map((q) => q.id);
-			if (!eb) assert.equal(r.body.application.definition.options.academic_level, undefined, "choice lists of hidden questions left out too");
-			assert.equal(ids.includes("major") || ids.includes("graduation_term"), eb, `${who} academic questions`);
-			assert.equal(ids.includes("email"), contactOk, `${who} contact questions`);
+			if (!eb && app === returning) assert.equal(r.body.application.definition.options.satisfaction, undefined, "choice lists of hidden questions left out too");
+			assert.equal(ids.includes("previous_satisfaction") || ids.includes("improvement_feedback"), eb && app === returning, `${who} opinion questions`);
+			assert.equal(ids.includes("major") && ids.includes("graduation_term"), true, `${who} academic questions`);
+			assert.equal(ids.includes("email"), true, `${who} contact questions`);
 			assert.ok(ids.includes("korean_name") && r.text.includes("테스트지원"), "general answers for every STAFF");
 		}
 		const list = await call(db, who, "applications?season=SP27");
 		assert.equal(list.body.applications.length, 3);
 		for (const part of ["contact", "academic", "opinion"]) assert.equal(has(list.text, part), false, `list never carries ${part}`);
 	}
-	// A contact task for one application covers that application only.
-	await db.batch(assign({ memberId: "M_CTAPP00000000000", season: S, kind: "contact", scope: `app:${player.id}`, by: "setup", at: AT, writeId: `w${++n}` }).map(([s, p]) => db.prepare(s).bind(...p)));
-	assert.equal(has((await call(db, "ctapp", `application?season=SP27&id=${player.id}`)).text, "contact"), true);
-	assert.equal(has((await call(db, "ctapp", `application?season=SP27&id=${manager.id}`)).text, "contact"), false);
-	assert.equal(has((await call(db, "ctapp", `application?season=SP27&id=${player.id}`)).text, "academic"), false);
+	// Not staff this semester: nothing at all, contacts included.
+	for (const who of ["member", "old"]) assert.equal((await call(db, who, `application?season=SP27&id=${player.id}`)).status, 403, who);
 });
 
 // ---- Switches ----
@@ -224,7 +225,7 @@ test("switches: saved only at the rev the screen showed; an old request changes 
 	const db = await setup();
 	const start = (await call(db, "h", "status?season=SP27")).body;
 	const a = call(db, "h", "status", { body: { season: S, rev: start.rev, windows: { player: "closed" } } });
-	const b = call(db, "v", "status", { body: { season: S, rev: start.rev, windows: { player: "scheduled" }, paused: true } });
+	const b = call(db, "h", "status", { body: { season: S, rev: start.rev, windows: { player: "scheduled" }, paused: true } });
 	const [ra, rb] = await Promise.all([a, b]);
 	assert.deepEqual([ra.status, rb.status].sort(), [200, 409]);
 	const now = (await call(db, "h", "status?season=SP27")).body;

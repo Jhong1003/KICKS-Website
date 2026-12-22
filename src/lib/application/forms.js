@@ -309,8 +309,8 @@ const FORMS_LIST = [
 
 /** Shown right above the two optional returning-member questions. */
 export const RETURNING_OPINION_NOTE = Object.freeze({
-	en: "The following two optional questions help us improve KICKS. Responses are visible only to the Executive Board and are excluded from general selection screens and evaluation scores.",
-	ko: "아래 두 문항은 KICKS 운영 개선을 위한 선택 문항입니다. 임원진(Executive Board)만 열람하며 일반 선발 화면과 평가 점수에 반영하지 않습니다.",
+	en: "The following two optional questions help us improve KICKS. Responses are visible only to the Executive Board, shown apart from the rest of the application, and not used in evaluation scores or selection.",
+	ko: "아래 두 문항은 KICKS 운영 개선을 위한 선택 문항입니다. 임원진(Executive Board)만 열람하고, 지원서의 다른 답변과 따로 보이며, 평가 점수와 선발에 쓰지 않습니다.",
 });
 
 /** Closed manager team, still selectable (F07). */
@@ -443,16 +443,16 @@ export const PRIVACY = Object.freeze({
 	more: { en: "Details", ko: "자세히" },
 	items: Object.freeze([
 		{
-			en: ["How we use it", "Only to select KICKS players and managers and to contact you about selection."],
-			ko: ["쓰는 곳", "KICKS 선수·매니저 선발과 선발 관련 연락에만 씁니다."],
+			en: ["How we use it", "Only to select KICKS players and managers and to contact you about selection. Returning members' two optional opinion questions are used only to improve KICKS, not for selection."],
+			ko: ["쓰는 곳", "KICKS 선수·매니저 선발과 선발 관련 연락에만 씁니다. 기존 회원의 선택 의견 두 문항은 KICKS 운영 개선에만 쓰고 선발에는 쓰지 않습니다."],
 		},
 		{
 			en: ["What we collect", "What you enter in this application (your name, email, KakaoTalk ID, major, year of study, expected graduation term and your answers), plus submission details recorded automatically, such as the time. We do not ask for your UIN, NetID or student ID."],
 			ko: ["받는 정보", "이 지원서에 적는 내용(이름, 이메일, 카카오톡 ID, 전공, 학년, 졸업 예정 학기, 각 문항 답변)을 받고, 제출 시각 같은 접수 정보는 자동으로 기록합니다. UIN, NetID, 학번은 따로 요구하지 않습니다."],
 		},
 		{
-			en: ["Who can see it", "This semester's KICKS staff (the Executive Board and managers) can see your answers. Your email and KakaoTalk ID are visible only to the Executive Board and staff assigned to contact you. Academic details and returning members' opinions are visible to the Executive Board only."],
-			ko: ["보는 사람", "답변은 이번 학기 KICKS 운영진(임원진과 매니저)이 볼 수 있습니다. 이메일과 카카오톡 ID는 임원진(Executive Board)과 연락을 맡은 운영진만, 학업 정보와 기존 회원 의견은 임원진만 봅니다."],
+			en: ["Who can see it", "Your application is viewed only by KICKS staff (officers and managers)."],
+			ko: ["보는 사람", "지원서 내용은 KICKS 운영진만 봅니다."],
 		},
 		{
 			en: ["How long we keep it", "Applications not selected or withdrawn are deleted 6 months after selection ends. Evaluation and contact records are deleted 6 months after selection ends, whether or not you were selected. Accepted applications are deleted 1 year after your activity ends. Withdrawing alone does not delete your application right away."],

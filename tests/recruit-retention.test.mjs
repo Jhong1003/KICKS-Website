@@ -102,17 +102,17 @@ async function apply(db) {
 	return { id: idOf(db, r.body.reference), reference: r.body.reference };
 }
 
-/** An application with an evaluator task, a corrected evaluation (with evidence and a note), contacts and a final accept. */
+/** An application with an evaluator task (the president's: only a president evaluates since 2026-12-22), a corrected evaluation (with evidence and a note), contacts and a final accept. */
 async function evaluated(db) {
 	const a = await apply(db);
-	assert.equal((await call(db, "h", "evaluator", { season: S, id: a.id, memberId: mid("md"), on: true })).status, 200);
-	const save = await call(db, "md", "evaluation", { season: S, id: a.id, track: "player", kind: "player_interview",
+	assert.equal((await call(db, "h", "evaluator", { season: S, id: a.id, memberId: mid("h"), on: true })).status, 200);
+	const save = await call(db, "h", "evaluation", { season: S, id: a.id, track: "player", kind: "player_interview",
 		scores: { PI01: { score: 4, evidence: "Secret evidence text." } }, overall: "Secret overall note.", submit: false, rev: null });
 	assert.equal(save.status, 200, save.text);
 	const evaluationId = save.body.id;
 	const fix = await call(db, "h", "evaluation/correct", { season: S, evaluationId, scores: { PI01: { score: 3, evidence: "Secret fixed evidence." } }, overall: "Secret fixed note.", reason: "Secret correction reason.", rev: 1 });
 	assert.equal(fix.status, 200, fix.text);
-	assert.equal((await call(db, "v", "contact", { season: S, id: a.id, track: "player", kind: "interview", status: "contacted" })).status, 200);
+	assert.equal((await call(db, "h", "contact", { season: S, id: a.id, track: "player", kind: "interview", status: "contacted" })).status, 200);
 	assert.equal((await call(db, "h", "selection", { season: S, id: a.id, track: "player", kind: "final", value: "accept", seen: 0 })).status, 200);
 	db.raw.prepare("INSERT INTO assignments (member_id, season, kind, scope, assigned_at, assigned_by, write_id) VALUES (?1, ?2, 'contact', ?3, ?4, 'setup', ?5)")
 		.run(mid("ct"), S, `app:${a.id}`, AT, `w${++n}`);
@@ -225,7 +225,7 @@ test("retention: a withdrawn accepted application counts as withdrawn (6 months)
 	const db = await setup();
 	const a = await evaluated(db), b = await rejected(db);
 	assert.equal((await call(db, "h", "retention/end", { season: S, date: END }, at("2027-05-20"))).status, 200);
-	assert.equal((await call(db, "v", "withdraw", { season: S, id: a.id, channel: "email", identityVerified: true })).status, 200);
+	assert.equal((await call(db, "h", "withdraw", { season: S, id: a.id, channel: "email", identityVerified: true })).status, 200);
 	assert.deepEqual((await list(db, DUE)).applications.map((x) => [x.reference, x.category]).sort(), [[a.reference, "withdrawn"], [b.reference, "not_accepted"]].sort());
 	assert.equal((await del(db, "h", a.id, DUE)).body.result, "deleted");
 
