@@ -78,7 +78,10 @@ export async function handleStaff(request, env, deps = {}) {
 		if (!who) return refuse(401, "signed_out");
 		const me = await loadStaff(db, who.memberId, season);
 		if (!me) return refuse(403, "not_staff");
-		if (isRead) return json({ ok: true, ...(await readBoard(db, me, clock())) });
+		if (isRead) {
+			const board = await readBoard(db, me, clock());
+			return board.status === "ok" ? json({ ok: true, ...board }) : refuse(403, "not_staff");
+		}
 		const r = await WRITES[path](db, me, body, clock());
 		if (r.status === "ok") { const { status, ...rest } = r; return json({ ok: true, ...rest }); }
 		return refuse(STATUS[r.status] ?? 400, r.status);

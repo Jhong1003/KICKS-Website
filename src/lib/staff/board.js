@@ -144,6 +144,11 @@ export async function readBoard(db, me, now) {
 		const { results } = await db.prepare(`SELECT member_id, display_name FROM members WHERE member_id IN (${part.map((_, j) => `?${j + 1}`).join(", ")})`).bind(...part).all();
 		for (const r of results) names[r.member_id] = r.display_name; // null after a purge: the page shows "지난 운영진"
 	}
+	// The president's numbers last, right before answering, with H checked again in their batch;
+	// a president who lost the role meanwhile gets neither the numbers nor H in `me`.
+	const trial = isH(me) ? await trialNumbers(db, me, now) : null;
+	if (isH(me) && !trial) me = { ...me, roles: me.roles.filter((r) => r !== "H") };
+	if (!me.roles.length) return { status: "not_staff" };
 	return {
 		status: "ok",
 		today: chicagoDate(now),
@@ -158,7 +163,54 @@ export async function readBoard(db, me, now) {
 		clubLinks: links ? { links: JSON.parse(links.links), rev: links.rev } : { links: [], rev: 0 },
 		decisions: decisions.results.map((d) => ({ id: d.decision_id, meetingOn: d.meeting_on, topic: d.topic, body: d.body, role: d.role,
 			task: tasks.results.find((t) => t.decision_id === d.decision_id)?.task_id ?? null, rev: d.rev })),
+		...(trial ? { trial } : {}),
 	};
+}
+
+/** Monday of a date's week ("YYYY-MM-DD"); a week runs Monday to Sunday. */
+export const weekOf = (date) => addDays(date, -((new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7));
+export const TRIAL_WEEKS = 6;
+
+/**
+ * The trial's numbers for the president (planning doc 5-11 §3), counted from the rows, never
+ * typed: per week (Monday–Sunday, Chicago), of the tasks finished that week how many by their
+ * due date; how many roles ticked a task of their own; how many times the president ticked or
+ * changed another role's task (for_other: done, reopen, edit). Plus tasks past due right now.
+ */
+export async function trialNumbers(db, me, now) {
+	const today = chicagoDate(now), thisWeek = weekOf(today);
+	const oldest = addDays(thisWeek, -7 * (TRIAL_WEEKS - 1));
+	// One batch: one consistent moment, and H checked again in it (a president who loses the
+	// role while this runs gets no numbers).
+	const [guard, first, done, log, late] = await db.batch([
+		db.prepare(`SELECT ${holds(["H"])} AS ok`).bind(me.memberId, me.season),
+		db.prepare("SELECT min(at) AS at FROM staff_task_log"),
+		db.prepare(`SELECT done_at, due FROM staff_tasks WHERE deleted_at IS NULL AND status = 'done' AND done_at >= ?1`).bind(`${addDays(oldest, -1)}T00:00:00Z`),
+		db.prepare("SELECT kind, role, for_other, at FROM staff_task_log WHERE at >= ?1").bind(`${addDays(oldest, -1)}T00:00:00Z`),
+		db.prepare("SELECT count(*) AS n FROM staff_tasks WHERE deleted_at IS NULL AND status = 'open' AND due < ?1").bind(today),
+	]);
+	if (!guard.results[0]?.ok) return null;
+	// Only weeks since the page's first recorded task (the trial's start), at most TRIAL_WEEKS.
+	const firstAt = first.results[0]?.at;
+	const start = firstAt ? weekOf(chicagoDate(Date.parse(firstAt))) : null;
+	const weeks = start ? Array.from({ length: TRIAL_WEEKS }, (_, i) => addDays(thisWeek, -7 * (TRIAL_WEEKS - 1 - i))).filter((w) => w >= start) : [];
+	const rows = weeks.map((w) => ({ week: w, done: 0, onTime: 0, selfRoles: 0, forOther: 0 }));
+	const at = (w) => rows.find((r) => r.week === w);
+	for (const t of done.results) {
+		const day = chicagoDate(Date.parse(t.done_at)), r = at(weekOf(day));
+		if (!r) continue;
+		r.done += 1;
+		if (day <= t.due) r.onTime += 1;
+	}
+	const self = new Map();
+	for (const l of log.results) {
+		const r = at(weekOf(chicagoDate(Date.parse(l.at))));
+		if (!r) continue;
+		if (l.kind === "done" && !l.for_other) (self.get(r.week) ?? self.set(r.week, new Set()).get(r.week)).add(l.role);
+		if (l.for_other && ["done", "reopen", "edit"].includes(l.kind)) r.forOther += 1;
+	}
+	for (const r of rows) r.selfRoles = self.get(r.week)?.size ?? 0;
+	return { weeks: rows, lateNow: late.results[0]?.n ?? 0 };
 }
 
 const taskRow = (db, id) => db.prepare("SELECT task_id, role, area_id, title, due, repeat, status, rev, spawned_from FROM staff_tasks WHERE task_id = ?1 AND deleted_at IS NULL").bind(id).first();

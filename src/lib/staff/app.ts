@@ -20,6 +20,7 @@ export type Board = {
 	handover: Partial<Record<Role, Hand>>;
 	clubLinks: { links: string[][]; rev: number };
 	decisions: Decision[];
+	trial?: { weeks: { week: string; done: number; onTime: number; selfRoles: number; forOther: number }[]; lateNow: number };
 };
 export type Api = {
 	load: () => Promise<void>;
@@ -72,12 +73,14 @@ export type View = {
 	role: Role | null; openTask: number | null; adding: string | null; renaming: number | null;
 	editingNote: number | null; confirm: string | null; handEdit: Role | null; linksEdit: boolean;
 	justDone: Set<number>; handOpen: Set<Role>; pastOpen: boolean;
-	screen: "role" | "meeting"; decRole: Role | null | undefined; meetOpen: Set<string>; decTopic: string; decDate: string;
+	screen: "role" | "meeting" | "all" | ""; decRole: Role | null | undefined; meetOpen: Set<string>; decTopic: string; decDate: string;
 };
 export const newView = (): View => ({ role: null, openTask: null, adding: null, renaming: null, editingNote: null, confirm: null, handEdit: null, linksEdit: false,
-	justDone: new Set(), handOpen: new Set(), pastOpen: false, screen: "role", decRole: undefined, meetOpen: new Set(), decTopic: "", decDate: "" });
+	justDone: new Set(), handOpen: new Set(), pastOpen: false, screen: "", decRole: undefined, meetOpen: new Set(), decTopic: "", decDate: "" });
 
 /** The meeting's summary for the group chat: date line, blank line, one "• 안건: 결정 (역할)" per decision. */
+const addDaysTo = (date: string, days: number) => { const d = new Date(`${date}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
+
 export function meetingSummary(date: string, list: { topic: string; body: string; role: string | null }[], roleName: (r: string) => string) {
 	const d = new Date(`${date}T12:00:00Z`);
 	return [`[KICKS 운영진 회의] ${d.getUTCMonth() + 1}/${d.getUTCDate()} (${DAYS[d.getUTCDay()]})`, "",
@@ -92,13 +95,18 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 	const open = (r: Role) => b.tasks.filter((t) => t.role === r && t.status === "open");
 	const late = (r: Role) => open(r).some((t) => t.due < b.today);
 	if (!v.role) v.role = b.me.roles[0];
+	// The president opens on 전체; everyone else on their own role.
+	if (!v.screen) v.screen = isH && b.trial ? "all" : "role";
+	if (v.screen === "all" && !b.trial) { v.screen = "role"; v.role = b.me.roles[0]; } // the role was taken away meanwhile
 	const role = v.role;
 	const tools = TOOLS.filter((t) => t.roles.some((r) => b.me.roles.includes(r)));
 	const go = (r: Role) => () => { v.screen = "role"; v.role = r; v.openTask = v.adding = null; v.renaming = v.editingNote = null; v.confirm = null; v.handEdit = null; v.linksEdit = false; v.justDone = new Set(); redraw(); scrollTo({ top: 0 }); };
 
 	// ---- menu (left on a computer, chips on a phone) ----
 	const lateDot = (r: Role) => (late(r) ? el("span", { class: "late-dot", title: "마감 지난 일" }) : null);
+	const goAll = () => { v.screen = "all"; v.confirm = null; redraw(); scrollTo({ top: 0 }); };
 	root.side.replaceChildren(...kids(
+		b.trial ? el("div", { class: "side-all" }, el("button", { type: "button", "aria-current": String(v.screen === "all"), onclick: goAll }, el("span", {}, "전체"))) : null,
 		el("p", { class: "side-label" }, "역할"),
 		...b.roles.map((r) => el("button", { type: "button", "aria-current": String(v.screen === "role" && r.code === role), onclick: go(r.code) },
 			el("span", {}, r.name, lateDot(r.code)), el("span", { class: "cnt" }, String(open(r.code).length)))),
@@ -106,14 +114,14 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 		tools.length ? el("div", { class: "side-tools" }, el("p", { class: "side-label" }, "관리"), ...tools.map((t) => el("a", { href: t.href }, t.name))) : null,
 	));
 	root.mnav.replaceChildren(...kids(
-		el("div", { class: "mnav-main" }, ...b.roles.map((r) => el("button", { type: "button", class: `chip${b.me.roles.includes(r.code) ? " chip--me" : ""}`, "aria-pressed": String(v.screen === "role" && r.code === role), onclick: go(r.code) },
+		el("div", { class: "mnav-main" }, ...kids(b.trial ? el("button", { type: "button", class: "chip", "aria-pressed": String(v.screen === "all"), onclick: goAll }, "전체") : null), ...b.roles.map((r) => el("button", { type: "button", class: `chip${b.me.roles.includes(r.code) ? " chip--me" : ""}`, "aria-pressed": String(v.screen === "role" && r.code === role), onclick: go(r.code) },
 			r.name, lateDot(r.code), " ", el("span", { class: "cnt" }, String(open(r.code).length)))),
 			el("button", { type: "button", class: "chip", "aria-pressed": String(v.screen === "meeting"), onclick: goMeeting }, "회의")),
 		tools.length ? el("div", { class: "mnav-more" }, el("span", { class: "mnav-label" }, "관리"), ...tools.map((t) => el("a", { href: t.href }, t.name))) : null,
 	));
 
-	if (v.screen === "meeting") {
-		root.main.replaceChildren(...meeting());
+	if (v.screen === "meeting" || v.screen === "all") {
+		root.main.replaceChildren(...(v.screen === "all" ? overview() : meeting()));
 		root.mnav.querySelector('[aria-pressed="true"]')?.scrollIntoView({ inline: "center", block: "nearest" });
 		return;
 	}
@@ -135,6 +143,40 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 		v.screen = "role"; v.role = t.role; v.openTask = id; v.adding = null; v.confirm = null;
 		redraw();
 		document.getElementById(`task-${id}`)?.scrollIntoView({ block: "center" });
+	}
+
+	// ---- 전체 (the president): what is late, what is due this week, and the trial's numbers ----
+	function overview(): Node[] {
+		const openAll = b.tasks.filter((t) => t.status === "open");
+		const sunday = addDaysTo(b.today, (7 - new Date(`${b.today}T12:00:00Z`).getUTCDay()) % 7);
+		const lateList = openAll.filter((t) => t.due < b.today).sort((x, y) => x.due.localeCompare(y.due));
+		const week = openAll.filter((t) => t.due >= b.today && t.due <= sunday).sort((x, y) => x.due.localeCompare(y.due));
+		const row = (t: Task) => {
+			const note = b.notes.find((n) => n.task === t.id);
+			return el("li", {}, el("button", { type: "button", class: "all-row", onclick: () => openTaskOf(t.id) },
+				el("span", { class: "all-role" }, roleName(t.role)),
+				el("span", { class: "all-t" }, el("span", {}, t.title), note ? el("span", { class: "all-s" }, `${note.body} · ${who(note.by)}`) : null),
+				dueBadge(t)));
+		};
+		const block = (title: string, list: Task[], empty: string) => [
+			el("h2", { class: "all-h" }, title, " ", el("span", { class: "cnt" }, String(list.length))),
+			list.length ? el("ul", { class: "all-rows" }, ...list.map(row)) : el("p", { class: "quiet-empty" }, empty)];
+		const tr = b.trial ?? { weeks: [], lateNow: 0 };
+		const wk = (w: string) => { const d = new Date(`${w}T12:00:00Z`); return `${d.getUTCMonth() + 1}/${d.getUTCDate()}~`; };
+		return [
+			el("h1", {}, "전체"),
+			...block("마감 지난 일", lateList, "지금은 없어요"),
+			...block("이번 주 마감", week, "이번 주 마감은 없어요"),
+			el("h2", { class: "all-h" }, "시험 기간 숫자"),
+			el("p", { class: "hint" }, `지금 마감 지난 일 ${tr.lateNow}개 · 페이지가 저절로 센 것이에요`),
+			tr.weeks.length ? el("div", { class: "trial-wrap" }, el("table", { class: "trial" },
+				el("thead", {}, el("tr", {}, el("th", {}, "주"), el("th", {}, "기한 안에 끝남"), el("th", {}, "직접 체크한 역할"), el("th", {}, "회장이 대신"))),
+				el("tbody", {}, ...tr.weeks.slice().reverse().map((r) => el("tr", {},
+					el("td", {}, wk(r.week)),
+					el("td", {}, r.done ? `${Math.round((r.onTime / r.done) * 100)}% (${r.onTime}/${r.done})` : "–"),
+					el("td", {}, `${r.selfRoles}/8`),
+					el("td", {}, String(r.forOther))))))) : el("p", { class: "quiet-empty" }, "첫 할 일이 생기면 그 주부터 세요"),
+		];
 	}
 
 	// ---- 회의: what each meeting decided; the president writes it during the meeting ----
