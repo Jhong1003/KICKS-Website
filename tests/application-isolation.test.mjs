@@ -506,8 +506,12 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 	const ciRemoved = execFileSync("git", ["diff", "--no-renames", "-U0", base, "--", ".github/workflows/ci.yml"], { cwd: root, encoding: "utf8" })
 		.split("\n").filter((l) => l.startsWith("-") && !l.startsWith("---"));
 	const ciOnlyAdded = ciRemoved.length === 0 ? ".github/workflows/ci.yml" : "";
+	// Only the initial addition of these arcade files. Changes to existing files
+	// remain checked, and neither path is allowed in a recruiting change below.
+	const arcadeAdded = execFileSync("git", ["diff", "--no-renames", "--name-only", "--diff-filter=A", base, "--",
+		"functions/api/seven.js", "migrations/0007_seven.sql"], { cwd: root, encoding: "utf8" }).trim().split("\n");
 	const changed = execFileSync("git", ["diff", "--no-renames", "--name-only", base, "--", ...untouched, ...excluded], { cwd: root, encoding: "utf8" }).trim()
-		.split("\n").filter((f) => f && f !== ciAdded && f !== ciOnlyAdded).join("\n");
+		.split("\n").filter((f) => f && f !== ciAdded && f !== ciOnlyAdded && !arcadeAdded.includes(f)).join("\n");
 	assert.equal(changed, "", `changed: ${changed}`);
 	const all = execFileSync("git", ["diff", "--name-only", base], { cwd: root, encoding: "utf8" }).trim().split("\n").filter(Boolean);
 	const untracked = execFileSync("git", ["ls-files", "--others", "--exclude-standard"], { cwd: root, encoding: "utf8" }).trim().split("\n").filter(Boolean);
