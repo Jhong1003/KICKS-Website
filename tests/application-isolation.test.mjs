@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { ACTIONS } from "../src/lib/members/authz.js";
 
 const root = new URL("..", import.meta.url).pathname;
 const read = (p) => readFileSync(join(root, p), "utf8");
@@ -362,13 +363,31 @@ test("the recruiting admin page and API: built without the local switch, no stan
 		.filter((l) => /^"[^"]+":\s*\{/.test(l) || /\broles\s*:/.test(l));
 	// Narrowing only: two grants no code used (staff registration is members.ops, H only).
 	const unusedRemoved = new Set(['-\t"members.register": { roles: ["H", "V"] },', '-\t"members.assign": { roles: ["H", "V"] },']);
-	const removed = authz.split("\n").filter((l) => l.startsWith("-") && !l.startsWith("---") && !unusedRemoved.has(l));
+	// Narrowing only (2026-12-22): an assignment also needs the rule's `withRole`, when it has one.
+	unusedRemoved.add("-\tif (rule.assignment && actor.assignments.some((a) => a.kind === rule.assignment && scopeCovers(a.scope, target))) {");
+	assert.match(read("src/lib/members/authz.js"), /if \(rule\.assignment && \(!rule\.withRole \|\| rule\.withRole\.some\(\(r\) => actor\.roles\.has\(r\)\)\)\n\t\t&& actor\.assignments\.some/, "the narrowed assignment check");
+	// The operator's decision of 2026-12-22 (every staff member reads applications in full; every
+	// recruiting change is the president's): these actions may change, and only to exactly this.
+	const STAFF8 = ["H", "V", "MD", "TR", "TD", "PR", "CL", "MM"];
+	const DECIDED = {
+		"recruitment.window.manage": { roles: ["H"] }, "applications.academic.read": { roles: STAFF8 }, "applications.contacts.read": { roles: STAFF8 },
+		"applications.manual_intake": { roles: ["H"] }, "applications.correct_merge": { roles: ["H"] }, "applications.withdraw": { roles: ["H"] },
+		"evaluations.assign": { roles: ["H"] }, "evaluations.read_all": { roles: ["H"] }, "evaluations.correct": { roles: ["H"] }, "evaluations.finalize": { roles: ["H"] },
+		"selection.contact_log.write": { roles: ["H"] }, "selection.leads.manage": { roles: ["H"] }, "selection.response.write": { roles: ["H"] },
+		"recruitment.mail.manage": { roles: ["H"] },
+		// Unchanged, pinned here so this list can't drift: still the president's or EB's alone.
+		"applications.returning_opinions.read": { roles: ["H", "V", "MD", "TR", "TD"] }, "applications.delete": { roles: ["H"] }, "recruitment.form.edit": { roles: ["H"] },
+		"selection.finalize": { roles: ["H"] }, "selection.propose": { roles: ["H"] }, "recruitment.mail.admin": { roles: ["H"] },
+		"evaluations.write_own": { roles: [], assignment: "evaluator", withRole: ["H"] }, "evaluations.read_assigned": { roles: [], assignment: "evaluator", withRole: ["H"] },
+	};
+	for (const [action, rule] of Object.entries(DECIDED)) assert.deepEqual({ ...ACTIONS[action], roles: [...ACTIONS[action].roles] }, rule, action);
+	const decidedLine = (l) => Object.keys(DECIDED).some((a) => l.includes(`"${a}":`));
+	const removed = authz.split("\n").filter((l) => l.startsWith("-") && !l.startsWith("---") && !unusedRemoved.has(l) && !decidedLine(l) && !/^-\s*\/\//.test(l)); // comments don't grant
 	assert.deepEqual(removed, [], "no existing permission changed");
 	// Staff operations' one action is on main now (as Admin-3's is): a branch adds no
 	// permission without updating this test. Record removal adds one, president-only.
-	// The receipt e-mail adds two: H/V settle unclear sends, the president alone tests and resumes.
-	const RECEIPT_ACTIONS = ['"recruitment.mail.manage": { roles: ["H", "V"] },', '"recruitment.mail.admin": { roles: ["H"] },'];
-	assert.deepEqual(added.filter((l) => l !== '"applications.records.delete": { roles: ["H"] },' && !RECEIPT_ACTIONS.includes(l)
+	// The receipt e-mail actions are pinned in DECIDED above (both the president's since 2026-12-22).
+	assert.deepEqual(added.filter((l) => l !== '"applications.records.delete": { roles: ["H"] },' && !decidedLine(l)
 		&& l !== '"members.join.manage": { roles: ["H"] },'), [], "no other new permission since main");
 	assert.match(read("src/lib/members/authz.js"), /^\s*"applications\.records\.delete": \{ roles: \["H"\] \},$/m, "record removal stays president-only");
 	assert.match(read("src/lib/members/authz.js"), /^\s*"members\.ops": \{ roles: \["H"\] \},$/m, "staff operations stay president-only");

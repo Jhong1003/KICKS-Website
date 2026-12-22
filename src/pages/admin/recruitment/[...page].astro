@@ -397,8 +397,8 @@ export function getStaticPaths() {
 	    }));
 	    $("ra-status").replaceChildren(el("div", { class: "ra-grid" }, ...rows, phase), paused, el("h2", { text: "양식" }), forms);
 	    $("ra-status-save").hidden = !can;
-	    if (me.selectionCan.manageLeads) drawLeads();
-	    else $("ra-leads").replaceChildren();
+	    // Track leads grant nothing since 2026-12-22 (proposals are the president's alone): not shown.
+	    $("ra-leads").replaceChildren();
 	    drawRetention();
 	    drawMail();
 	  }
@@ -479,7 +479,7 @@ export function getStaticPaths() {
 	    not_submitted: "제출된 평가만 확정할 수 있습니다.",
 	    not_accepted: "최종 합격으로 확정된 뒤에만 응답을 기록할 수 있습니다.",
 	    not_board: "담당 보드는 Executive Board만 지정할 수 있습니다.",
-	    not_staff: "평가자는 이번 학기 운영진만 지정할 수 있습니다.",
+	    not_staff: "평가자는 이번 학기 회장만 지정할 수 있습니다.",
 	  };
 	  // The server answered but changed nothing (already so, or the person left the staff in
 	  // between): never reported as done.
@@ -623,7 +623,7 @@ export function getStaticPaths() {
 	      if (!r.body.ok) { out.textContent = selMsg(r.body.code); return; }
 	      await drawEvaluation(a, r.body.result === "no_change" ? NOT_APPLIED[on] : on ? "평가자를 지정했습니다." : "평가자 배정을 회수했습니다.");
 	    };
-	    const pick = el("select", { "aria-label": "평가자" }, ...staff.filter((s) => !ev.evaluators.includes(s.memberId)).map((s) => el("option", { value: s.memberId, text: `${s.name} (${roleNames(s.roles)})` })));
+	    const pick = el("select", { "aria-label": "평가자" }, ...staff.filter((s) => s.roles.includes("H") && !ev.evaluators.includes(s.memberId)).map((s) => el("option", { value: s.memberId, text: `${s.name} (${roleNames(s.roles)})` })));
 	    return el("div", { class: "ra-assign" },
 	      el("p", { class: "ra-qhead", text: `평가자: ${ev.evaluators.length ? ev.evaluators.map(staffName).join(", ") : "없음"}` }),
 	      ...ev.evaluators.map((id) => el("button", { type: "button", class: "ra-small-btn", text: `${staffName(id)} 회수`, onclick: () => set(id, false) })),
@@ -1323,6 +1323,7 @@ export function getStaticPaths() {
 	    no_change: "바꿀 것이 없습니다.",
 	    last_president: "이 학기(또는 이후 학기)에 쓸 수 있는 마지막 회장이라 회수할 수 없습니다. 다음 회장을 먼저 등록해 주세요.",
 	    not_staff: "업무는 그 학기 운영진 역할이 있는 사람에게만 줄 수 있습니다.",
+	    evaluator_president: "평가자 업무는 회장에게만 줄 수 있습니다.",
 	    no_application: "그 학기에 없는 지원서입니다.",
 	    records_deleted: "이 지원서의 평가·연락 기록은 보존 기한이 지나 삭제되어 평가자·연락 업무를 줄 수 없습니다.",
 	    too_large: "요청이 너무 큽니다.",

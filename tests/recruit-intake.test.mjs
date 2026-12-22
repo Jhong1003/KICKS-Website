@@ -45,7 +45,7 @@ function wrap(raw) {
 	};
 }
 
-// in: intake task for the player track; wd: withdrawal task for the player track.
+// in: intake task for the player track; wd: withdrawal task for the player track. Since 2026-12-22 neither task grants anything: intake, corrections, links and withdrawals are the president's.
 const PEOPLE = { h: ["H"], v: ["V"], md: ["MD"], pr: ["PR"], in: ["CL"], wd: ["MM"], member: [] };
 const mid = (k) => `M_${k.toUpperCase().padEnd(16, "0")}`;
 const mail = (k) => `${k}@example.test`;
@@ -138,24 +138,24 @@ test("0004 adds only its own objects; 0001–0003 stay as they were", () => {
 
 // ---- Staff intake ----
 
-test("intake: H, V and the intake task (its tracks only); nobody else; the general switches untouched", async () => {
+test("intake: the president only (V and an intake task are refused); the general switches untouched", async () => {
 	const db = await setup({ windows: { player: "closed", pr: "closed", club: "closed", match: "closed" } });
 	db.raw.exec("UPDATE recruitment_settings SET paused = 1");
 	const before = JSON.stringify(db.raw.prepare("SELECT * FROM recruitment_settings").all()) + JSON.stringify(db.raw.prepare("SELECT * FROM recruitment_windows").all());
-	for (const who of ["pr", "md", "wd", "member"]) {
+	for (const who of ["v", "in", "pr", "md", "wd", "member"]) {
 		assert.equal((await call(db, who, "intake", intakeBody(db, "new_player"))).status, 403, who);
 		assert.equal((await call(db, who, "intake/form?season=SP27&form=new_player")).status, 403, who);
 	}
-	assert.equal((await call(db, "in", "intake", intakeBody(db, "new_manager"))).status, 403, "intake task covers the player track only");
-	assert.equal((await call(db, "in", "intake/form?season=SP27&form=new_player")).body.version, 1);
-	for (const who of ["h", "v", "in"]) assert.equal((await call(db, who, "intake", intakeBody(db, "new_player"))).status, 200, who);
+	assert.equal(count(db, "submissions"), 0, "refused entries write nothing");
+	assert.equal((await call(db, "h", "intake/form?season=SP27&form=new_player")).body.version, 1);
+	assert.equal((await call(db, "h", "intake", intakeBody(db, "new_player"))).status, 200);
 	assert.equal((await call(db, "h", "intake", intakeBody(db, "new_manager"))).status, 200);
 	const after = JSON.stringify(db.raw.prepare("SELECT * FROM recruitment_settings").all()) + JSON.stringify(db.raw.prepare("SELECT * FROM recruitment_windows").all());
 	assert.equal(after, before, "switches and rev unchanged");
 	const pub = await submitApplication(db, { idempotencyKey: "public-key-closed-0000001", season: S, form: "new_player", version: 1, rev: 2, answers: SAMPLE.new_player, turnstileToken: "pass" }, { verifyTurnstile: async () => ({ ok: true }) });
 	assert.equal(pub.status, 403, "the public form stays closed");
-	assert.equal(count(db, "intake_records", "source = 'exception'"), 4);
-	assert.equal(count(db, "email_outbox"), 4, "one pending receipt row each, nothing sent");
+	assert.equal(count(db, "intake_records", "source = 'exception'"), 2);
+	assert.equal(count(db, "email_outbox"), 2, "one pending receipt row each, nothing sent");
 	assert.equal(db.raw.prepare("SELECT entered_by FROM intake_records ORDER BY entered_at LIMIT 1").get().entered_by, mid("h"));
 });
 
@@ -189,7 +189,7 @@ test("backup form: response id once per semester; the applicant's own time kept 
 		source: "backup_form", reason: "백업 폼 이관 (가상)", answers, sourceResponseId: "2_ABaOnudTest0001", sourceSubmittedAt: "2027-01-12T15:04:00-06:00",
 		sourceFormLabel: "SP27 백업 신청서", notCollected: ["kakao_id", "expectations"],
 	});
-	const r = await call(db, "v", "intake", body);
+	const r = await call(db, "h", "intake", body);
 	assert.equal(r.status, 200, r.text);
 	const row = db.raw.prepare("SELECT * FROM intake_records").get();
 	assert.equal(row.source_submitted_at, "2027-01-12T15:04:00-06:00");
@@ -224,8 +224,9 @@ test("applicant confirmation is recorded only when it happens; possible duplicat
 	const db = await setup();
 	const first = await enter(db, "h", "new_player");
 	assert.equal(db.raw.prepare("SELECT confirmed_at FROM intake_records").get().confirmed_at, null);
-	assert.equal((await call(db, "pr", "intake/confirm", { season: S, id: first.id })).status, 403);
-	assert.equal((await call(db, "in", "intake/confirm", { season: S, id: first.id })).body.result, "saved");
+	for (const who of ["pr", "v", "in"]) assert.equal((await call(db, who, "intake/confirm", { season: S, id: first.id })).status, 403, who);
+	assert.equal(db.raw.prepare("SELECT confirmed_at FROM intake_records").get().confirmed_at, null, "a refused confirmation records nothing");
+	assert.equal((await call(db, "h", "intake/confirm", { season: S, id: first.id })).body.result, "saved");
 	assert.equal((await call(db, "h", "intake/confirm", { season: S, id: first.id })).body.result, "no_change");
 	const pub = await apply(db, "new_player");
 	assert.equal((await call(db, "h", "intake/confirm", { season: S, id: pub.id })).body.code, "not_staff_entry");
@@ -233,25 +234,25 @@ test("applicant confirmation is recorded only when it happens; possible duplicat
 	assert.deepEqual(manager.body.possibleDuplicates, [], "a manager application by the same person is normal");
 	const dup = await call(db, "h", "intake", intakeBody(db, "new_player"));
 	assert.deepEqual(dup.body.possibleDuplicates.sort(), [first.reference, pub.reference].sort());
-	const byTask = await call(db, "in", "intake", intakeBody(db, "new_player"));
-	assert.equal(byTask.body.possibleDuplicates, 3, "the intake task gets a count, not references");
+	assert.equal((await call(db, "in", "intake", intakeBody(db, "new_player"))).status, 403, "an intake task enters nothing");
 	assert.equal(count(db, "submission_links"), 0);
 	const state = (await call(db, "h", `application?season=SP27&id=${pub.id}`)).body.application.state;
-	assert.equal(state.candidates.length, 3);
+	assert.equal(state.candidates.length, 2);
 	assert.equal((await call(db, "pr", `application?season=SP27&id=${pub.id}`)).body.application.state.candidates, undefined);
 });
 
 // ---- Corrections ----
 
-test("corrections: H/V only, with a reason; the original and every earlier correction kept; same reader limits; no structural fields", async () => {
+test("corrections: the president only, with a reason; the original and every earlier correction kept; same reader limits; no structural fields", async () => {
 	const db = await setup();
 	const app = await apply(db, "returning_player");
 	const original = JSON.stringify(db.raw.prepare("SELECT * FROM submissions").get());
 	const fix = (who, questionId, value, reason = "지원자 요청 정정 (가상)") => call(db, who, "correct", { season: S, id: app.id, questionId, value, reason });
-	for (const who of ["md", "pr", "in"]) assert.equal((await fix(who, "english_name", "Fixed Name")).status, 403, who);
+	for (const who of ["v", "md", "pr", "in"]) assert.equal((await fix(who, "english_name", "Fixed Name")).status, 403, who);
+	assert.equal(count(db, "answer_corrections"), 0, "refused corrections write nothing");
 	assert.equal((await fix("h", "english_name", "Fixed Name", "")).status, 400);
 	assert.equal((await fix("h", "english_name", "Fixed Name One")).status, 200);
-	assert.equal((await fix("v", "english_name", "Fixed Name Two")).status, 200);
+	assert.equal((await fix("h", "english_name", "Fixed Name Two")).status, 200);
 	assert.equal((await fix("h", "kakao_id", "kakao_fixed_2")).status, 200);
 	assert.equal((await fix("h", "improvement_feedback", "Fixed opinion text.")).status, 200);
 	assert.equal(JSON.stringify(db.raw.prepare("SELECT * FROM submissions").get()), original, "original row unchanged");
@@ -267,8 +268,10 @@ test("corrections: H/V only, with a reason; the original and every earlier corre
 	assert.equal(h.answers.kakao_id, "kakao_fixed_2");
 	const pr = await call(db, "pr", `application?season=SP27&id=${app.id}`);
 	assert.equal(pr.body.application.answers.english_name, "Fixed Name Two");
-	for (const s of ["kakao_fixed_2", "kakao_secret_1", "Fixed opinion text.", "Secret opinion text."]) assert.ok(!pr.text.includes(s), `PR never sees ${s}`);
-	assert.equal(pr.body.application.corrections.kakao_id, undefined);
+	assert.equal(pr.body.application.answers.kakao_id, "kakao_fixed_2", "every staff member reads contacts now (2026-12-22)");
+	assert.equal(pr.body.application.corrections.kakao_id.original, "kakao_secret_1");
+	for (const s of ["Fixed opinion text.", "Secret opinion text."]) assert.ok(!pr.text.includes(s), `PR never sees ${s}`);
+	assert.equal(pr.body.application.corrections.improvement_feedback, undefined, "opinions stay EB only, corrections too");
 	const list = await call(db, "pr", "applications?season=SP27");
 	assert.match(list.body.applications[0].name, /Fixed Name Two/, "the list shows the corrected name");
 	for (const s of ["kakao_fixed_2", "Fixed opinion text."]) assert.ok(!list.text.includes(s));
@@ -282,11 +285,12 @@ test("corrections: H/V only, with a reason; the original and every earlier corre
 
 // ---- Links ----
 
-test("links: H/V only; never itself, across kinds or semesters, or in a chain; both originals and their records stay; a duplicate takes no new records", async () => {
+test("links: the president only; never itself, across kinds or semesters, or in a chain; both originals and their records stay; a duplicate takes no new records", async () => {
 	const db = await setup();
 	const a = await apply(db, "new_player"), b = await apply(db, "new_player"), c = await apply(db, "returning_player"), m = await apply(db, "new_manager");
 	const link = (who, duplicateId, primaryId, reason = "동일인 확인 (가상)") => call(db, who, "link", { season: S, duplicateId, primaryId, reason });
-	for (const who of ["md", "pr", "in"]) assert.equal((await link(who, b.id, a.id)).status, 403, who);
+	for (const who of ["v", "md", "pr", "in"]) assert.equal((await link(who, b.id, a.id)).status, 403, who);
+	assert.equal(count(db, "submission_links"), 0, "refused links write nothing");
 	assert.equal((await link("h", a.id, a.id)).body.code, "self");
 	assert.equal((await link("h", m.id, a.id)).body.code, "different_kind", "a player and a manager application are not duplicates");
 	assert.equal((await link("h", b.id, a.id, "")).status, 400);
@@ -294,48 +298,49 @@ test("links: H/V only; never itself, across kinds or semesters, or in a chain; b
 	await seedRecruitment(db, "FA27");
 	const otherSeason = await call(db, "h", "intake", { ...intakeBody(db, "new_player"), season: "FA27", version: 1 });
 	assert.equal((await link("h", idOf(db, otherSeason.body.reference), a.id)).status, 404);
-	await call(db, "h", "evaluator", { season: S, id: b.id, memberId: mid("pr"), on: true });
-	await call(db, "pr", "evaluation", { season: S, id: b.id, track: "player", kind: "player_interview", scores: {} });
-	const [x, y] = await Promise.all([link("h", b.id, a.id), link("v", b.id, c.id)]);
+	await call(db, "h", "evaluator", { season: S, id: b.id, memberId: mid("h"), on: true });
+	await call(db, "h", "evaluation", { season: S, id: b.id, track: "player", kind: "player_interview", scores: {} });
+	const [x, y] = await Promise.all([link("h", b.id, a.id), link("h", b.id, c.id)]);
 	assert.deepEqual([x.status, y.status].sort(), [200, 409], "two links at once for one duplicate: one wins");
 	const primary = x.status === 200 ? a : c;
 	assert.equal((await link("h", primary.id, b.id)).body.code, "conflict", "no cycle");
 	assert.equal((await link("h", c.id === primary.id ? a.id : c.id, b.id)).body.code, "conflict", "a duplicate can't be kept for others");
 	assert.equal((await link("h", primary.id, c.id === primary.id ? a.id : c.id)).body.code, "conflict", "the kept one can't become a duplicate while it keeps one");
 	assert.equal(count(db, "evaluations", `submission_id = '${b.id}'`), 1, "records stay");
-	assert.equal((await call(db, "pr", "evaluation", { season: S, id: b.id, track: "player", kind: "open_field", scores: {} })).body.code, "merged");
+	assert.equal((await call(db, "h", "evaluation", { season: S, id: b.id, track: "player", kind: "open_field", scores: {} })).body.code, "merged");
 	assert.equal((await call(db, "h", "selection", { season: S, id: b.id, track: "player", kind: "final", value: "accept", seen: 0 })).body.code, "merged");
 	const list = (await call(db, "h", "applications?season=SP27")).body.applications;
 	assert.equal(list.find((r) => r.id === b.id).mergedInto, primary.reference);
 	assert.throws(() => db.raw.exec("UPDATE submission_links SET reason = 'x'"), /only ever unlinked/);
-	assert.equal((await call(db, "md", "unlink", { season: S, duplicateId: b.id, reason: "x" })).status, 403);
-	assert.equal((await call(db, "v", "unlink", { season: S, duplicateId: b.id, reason: "다른 사람으로 확인 (가상)" })).body.result, "saved");
-	assert.equal((await call(db, "v", "unlink", { season: S, duplicateId: b.id, reason: "again" })).body.result, "no_change");
+	for (const who of ["md", "v"]) assert.equal((await call(db, who, "unlink", { season: S, duplicateId: b.id, reason: "x" })).status, 403, who);
+	assert.equal((await call(db, "h", "unlink", { season: S, duplicateId: b.id, reason: "다른 사람으로 확인 (가상)" })).body.result, "saved");
+	assert.equal((await call(db, "h", "unlink", { season: S, duplicateId: b.id, reason: "again" })).body.result, "no_change");
 	assert.throws(() => db.raw.exec("UPDATE submission_links SET unlinked_at = 'x'"), /only ever unlinked/);
-	assert.equal((await call(db, "pr", "evaluation", { season: S, id: b.id, track: "player", kind: "open_field", scores: {} })).status, 200, "takes records again");
+	assert.equal((await call(db, "h", "evaluation", { season: S, id: b.id, track: "player", kind: "open_field", scores: {} })).status, 200, "takes records again");
 });
 
 // ---- Withdrawal ----
 
-test("withdrawal: H, V and the withdrawal task, after a request and an identity check; originals and earlier records kept; no new evaluation or selection record", async () => {
+test("withdrawal: the president only (V and a withdrawal task are refused), after a request and an identity check; originals and earlier records kept; no new evaluation or selection record", async () => {
 	const db = await setup();
 	const app = await apply(db, "new_player");
 	const manager = await apply(db, "new_manager");
 	await call(db, "h", "selection", { season: S, id: app.id, track: "player", kind: "final", value: "accept", seen: 0 });
 	const w = (who, id, body) => call(db, who, "withdraw", { season: S, id, channel: "kakao", identityVerified: true, ...body });
-	for (const who of ["md", "pr", "in"]) assert.equal((await w(who, app.id)).status, 403, who);
-	assert.equal((await w("wd", manager.id)).status, 403, "the task covers the player track only");
+	for (const who of ["v", "wd", "md", "pr", "in"]) assert.equal((await w(who, app.id)).status, 403, who);
+	assert.equal((await w("wd", manager.id)).status, 403);
+	assert.equal(count(db, "withdrawals"), 0, "refused withdrawals write nothing");
 	assert.equal((await w("h", app.id, { identityVerified: false })).status, 400, "identity check required");
 	assert.equal((await w("h", app.id, { channel: "phone" })).status, 400);
 	const before = JSON.stringify(db.raw.prepare("SELECT * FROM selection_records").all());
-	assert.equal((await w("wd", app.id)).body.result, "saved");
+	assert.equal((await w("h", app.id)).body.result, "saved");
 	assert.equal((await w("h", app.id, { channel: "email" })).body.result, "no_change");
 	assert.equal(JSON.stringify(db.raw.prepare("SELECT * FROM selection_records").all()), before, "the earlier final accept stays as it was");
 	assert.equal(count(db, "submissions", `submission_id = '${app.id}'`), 1, "not a deletion");
 	const last = db.raw.prepare("SELECT MAX(record_id) AS m FROM selection_records").get().m;
 	assert.equal((await call(db, "h", "selection", { season: S, id: app.id, track: "player", kind: "response", value: "accepted", seen: last })).body.code, "withdrawn");
-	await call(db, "h", "evaluator", { season: S, id: app.id, memberId: mid("pr"), on: true });
-	assert.equal((await call(db, "pr", "evaluation", { season: S, id: app.id, track: "player", kind: "player_interview", scores: {} })).body.code, "withdrawn");
+	await call(db, "h", "evaluator", { season: S, id: app.id, memberId: mid("h"), on: true });
+	assert.equal((await call(db, "h", "evaluation", { season: S, id: app.id, track: "player", kind: "player_interview", scores: {} })).body.code, "withdrawn");
 	const detail = (await call(db, "h", `application?season=SP27&id=${app.id}`)).body.application.state;
 	assert.equal(detail.withdrawal.channel, "kakao");
 	assert.equal(detail.registrable, false, "not for a later member registration");
@@ -365,8 +370,8 @@ test("retention: the president sets the selection end once; the list is read-onl
 	await call(db, "h", "selection", { season: S, id: rejected.id, track: "player", kind: "final", value: "reject", seen: 0 });
 	await call(db, "h", "selection", { season: S, id: waiting.id, track: "player", kind: "final", value: "waitlist", seen: 0 });
 	await call(db, "h", "selection", { season: S, id: dupe.id, track: "player", kind: "final", value: "accept", seen: 0 });
-	await call(db, "v", "contact", { season: S, id: accepted.id, kind: "interview", status: "contacted" });
-	await call(db, "md", "contact", { season: S, id: accepted.id, kind: "interview", status: "contacted" });
+	await call(db, "h", "contact", { season: S, id: accepted.id, kind: "interview", status: "contacted" });
+	await call(db, "h", "contact", { season: S, id: accepted.id, kind: "result", status: "contacted" });
 	await call(db, "h", "withdraw", { season: S, id: withdrawn.id, channel: "email", identityVerified: true });
 	await call(db, "h", "link", { season: S, duplicateId: dupe.id, primaryId: accepted.id, reason: "동일인 (가상)" });
 	const at = (today) => ({ today });
@@ -430,34 +435,35 @@ test("delete: an application kept by a live duplicate is refused; a duplicate's 
 	}
 });
 
-test("mayEnter: no tracks is never 'all covered' — only H/V, never a track-scoped intake task", async () => {
+test("mayEnter: the president only — never V, never an intake task, whatever its scope", async () => {
 	const db = await setup();
 	const as = (k) => loadAdminActor(db, mail(k), S);
 	const [h, v, intake, member] = await Promise.all(["h", "v", "in", "member"].map(as));
-	assert.equal(mayEnter(intake, ["player"]), true, "control: the task covers its track");
+	assert.equal(mayEnter(intake, ["player"]), false, "an intake task grants nothing (2026-12-22)");
+	assert.equal(mayEnter(h, ["player"]), true);
+	assert.equal(mayEnter(v, ["player"]), false);
 	assert.equal(mayEnter({ ...intake, assignments: [...intake.assignments, { kind: "intake", scope: "*" }] }, []), false, "not even a task with scope *");
 	assert.equal(mayEnter(intake, ["club"]), false);
 	for (const empty of [[], undefined, null]) {
 		assert.equal(mayEnter(intake, empty), false, "an empty list used to pass every()");
 		assert.equal(mayEnter(member, empty), false);
 		assert.equal(mayEnter(h, empty), true);
-		assert.equal(mayEnter(v, empty), true);
+		assert.equal(mayEnter(v, empty), false);
 	}
 });
 
-test("a resend after the intake task moved to another track: no receipt, no reference", async () => {
+test("a resend of the president's entry by someone with an intake task: no receipt, no reference", async () => {
 	const db = await setup();
 	const body = intakeBody(db, "new_player");
-	const first = await call(db, "in", "intake", body);
+	const first = await call(db, "h", "intake", body);
 	assert.equal(first.status, 200, JSON.stringify(first.body));
 	assert.ok(first.body.reference);
-	// Still an intake person, now for Club only: the player resend must not hand the receipt back.
-	for (const pairs of [unassign({ memberId: mid("in"), season: S, kind: "intake", scope: "player", by: mid("h"), at: AT, writeId: "w-unassign" }),
-		assign({ memberId: mid("in"), season: S, kind: "intake", scope: "club", by: mid("h"), at: AT, writeId: "w-club" })]) {
-		await db.batch(pairs.map(([sql, p]) => db.prepare(sql).bind(...p)));
+	// An intake task, even for every track, never hands the receipt back.
+	await db.batch(assign({ memberId: mid("in"), season: S, kind: "intake", scope: "*", by: mid("h"), at: AT, writeId: "w-all" }).map(([sql, p]) => db.prepare(sql).bind(...p)));
+	for (const who of ["in", "v"]) {
+		const again = await call(db, who, "intake", body);
+		assert.equal(again.status, 403, who);
+		assert.equal(again.body.reference, undefined, who);
 	}
-	const again = await call(db, "in", "intake", body);
-	assert.equal(again.status, 403);
-	assert.equal(again.body.reference, undefined);
 	assert.equal(count(db, "submissions"), 1);
 });

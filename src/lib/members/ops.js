@@ -272,6 +272,8 @@ export async function planOp(db, op, { actor, current }) {
 		if (op.tasks.some((t) => held.tasks.some((h) => taskKey(h) === taskKey(t)))) return { refuse: "already" };
 		const willHold = [...held.roles, ...op.roles];
 		if (op.tasks.length && !willHold.some((r) => STAFF.includes(r))) return { refuse: "not_staff" };
+		// Only the president evaluates (2026-12-22): an evaluator task goes to an H only.
+		if (op.tasks.some((t) => t.kind === "evaluator") && !willHold.includes("H")) return { refuse: "evaluator_president" };
 		for (const t of op.tasks.filter((x) => x.scope.startsWith("app:"))) {
 			const app = await first(db, "SELECT 1 AS x FROM submissions WHERE submission_id = ?1 AND season = ?2", t.scope.slice(4), op.season);
 			if (!app) return { refuse: "no_application" };
@@ -287,7 +289,7 @@ export async function planOp(db, op, { actor, current }) {
 			step(setTerm({ memberId, season: op.season, status: "active", from: null, by, at, writeId: newWriteId() }));
 		}
 		for (const role of op.roles) step(grantRole({ memberId, season: op.season, role, by, at, writeId: newWriteId() }));
-		for (const t of op.tasks) step(assign({ memberId, season: op.season, kind: t.kind, scope: t.scope, by, at, writeId: newWriteId(), onlyTo: STAFF }));
+		for (const t of op.tasks) step(assign({ memberId, season: op.season, kind: t.kind, scope: t.scope, by, at, writeId: newWriteId(), onlyTo: t.kind === "evaluator" ? ["H"] : STAFF }));
 		after.push(["active", "EXISTS (SELECT 1 FROM member_terms WHERE member_id = ?2 AND season = ?3 AND status = 'active')", [memberId, op.season]]);
 		if (op.tasks.length) {
 			after.push(["staff", `EXISTS (SELECT 1 FROM role_grants g JOIN member_terms t ON t.member_id = g.member_id AND t.season = g.season AND t.status = 'active'

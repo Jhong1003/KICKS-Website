@@ -142,54 +142,45 @@ const waitMsg = (page, box, text) => page.waitForFunction(([b, t]) => document.g
 try {
 	browser = await chromium.launch({ channel: "chrome", headless: true, args: ["--disable-background-networking", "--disable-component-update", "--disable-sync", "--no-first-run"] });
 
-	// ── President names an evaluator ───────────────────────────────────────────────
+	// ── The president names themself as evaluator; nobody else can be named ───────
 	{
 		const { context, page } = await as("H");
 		await openApp(page, refs.new_player);
 		assert.match(await evalText(page), /평가자: 없음/);
-		await page.selectOption('select[aria-label="평가자"]', id("EV"));
+		const options = await page.locator('select[aria-label="평가자"] option').allInnerTexts();
+		assert.equal(options.length, 1, "only the president is offered");
+		assert.match(options[0], /Test H/);
+		assert.equal(await direct(page, "evaluator", { season: SEASON, id: ids.new_player, memberId: id("EV"), on: true }), 422, "a manager can't be named");
+		assert.equal(await direct(page, "evaluator", { season: SEASON, id: ids.new_player, memberId: id("V"), on: true }), 422, "nor the vice president");
+		await page.selectOption('select[aria-label="평가자"]', id("H"));
 		await page.click('#ra-eval-box button:text("평가자 지정")');
 		await waitMsg(page, "ra-eval-box", "평가자를 지정했습니다");
-		assert.match(await evalText(page), /평가자: Test EV/);
+		assert.match(await evalText(page), /평가자: Test H/);
 		assert.equal(count("assignments", `kind = 'evaluator' AND scope = 'app:${ids.new_player}' AND revoked_at IS NULL`), 1);
+		assert.equal(await page.locator("#ra-leads").innerText(), "", "no track-lead section");
 		await context.close();
 	}
-	ok("president names an evaluator for one application");
+	ok("president names themself as evaluator; nobody else can be named; no track-lead section");
 
 	// ── An assignment the server didn't apply is never shown as done ─────────────
-	// (the person left the staff between the check and the write: the server answers
-	// ok with result "no_change"; that answer is stood in for here.)
 	{
 		const { context, page } = await as("H");
 		const noChange = (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, status: "no_change", result: "no_change" }) });
-		await openApp(page, refs.new_player);
+		await openApp(page, refs.new_manager);
 		const before = count("assignments", "revoked_at IS NULL");
 		await page.route("**/api/recruit/admin/evaluator", noChange);
-		await page.selectOption('select[aria-label="평가자"]', id("MD"));
+		await page.selectOption('select[aria-label="평가자"]', id("H"));
 		await page.click('#ra-eval-box button:text("평가자 지정")');
 		await waitMsg(page, "ra-eval-box", "지정되지 않았습니다");
 		assert.ok(!(await evalText(page)).includes("평가자를 지정했습니다"));
 		assert.equal(count("assignments", "revoked_at IS NULL"), before);
-		await page.reload();
-		await page.waitForSelector("#ra-leads .ra-lead");
-		const leadsBefore = count("selection_leads", "revoked_at IS NULL");
-		await page.route("**/api/recruit/admin/lead", noChange);
-		const prRow = page.locator(".ra-lead").filter({ hasText: "PR 매니저" });
-		await prRow.locator("select").selectOption(id("V"));
-		await prRow.locator("button:text('지정')").click();
-		await waitMsg(page, "ra-leads-msg", "지정되지 않았습니다");
-		assert.ok(!(await page.locator("#ra-leads-msg").innerText()).includes("지정했습니다"));
-		assert.equal(count("selection_leads", "revoked_at IS NULL"), leadsBefore);
 		await context.close();
 	}
-	ok("an evaluator or lead assignment the server didn't apply says so, not 'done'");
+	ok("an evaluator assignment the server didn't apply says so, not 'done'");
 
-	// ── The evaluator: own forms only, N/A, draft, submit, then locked ─────────────
+	// ── The president evaluates: N/A, draft, submit, then locked ───────────────────
 	{
-		const { context, page } = await as("EV");
-		await page.click('[data-tab="apps"]');
-		await page.waitForSelector(`.ra-row:has-text("${refs.new_player}")`);
-		assert.match(await page.locator(`.ra-row:has-text("${refs.new_player}")`).innerText(), /내 평가 대상/);
+		const { context, page } = await as("H");
 		await openApp(page, refs.new_player);
 		const form = page.locator(".ra-eval-mine").filter({ hasText: "선수 면접" });
 		await form.locator('[data-item="PI01"] input[value="na"]').check();
@@ -206,38 +197,37 @@ try {
 		await waitMsg(page, "ra-eval-box", "평가를 제출했습니다");
 		assert.equal(sql("SELECT state FROM evaluations WHERE kind = 'player_interview'")[0].state, "submitted");
 		assert.deepEqual(sql("SELECT score, na FROM evaluation_scores WHERE item = 'PI01'")[0], { score: null, na: 1 });
-		assert.match(await evalText(page), /제출됨/);
-		assert.equal(await page.locator(".ra-eval-mine").filter({ hasText: "선수 면접" }).count(), 0, "no form after submitting");
-		assert.equal(await page.locator(".ra-eval-mine").filter({ hasText: "Open Field" }).count(), 1, "the other kind can still be written");
 		assert.equal(await direct(page, "evaluation", { season: SEASON, id: ids.new_player, track: "player", kind: "player_interview", scores: {}, rev: 2 }), 409);
-		assert.equal(await direct(page, "evaluations?season=SP27&id=" + ids.new_manager), 403, "not assigned to this one");
-		assert.ok(!(await selText(page)).includes("제안"), "an evaluator doesn't see proposals");
 		await page.screenshot({ path: `${SHOTS}/02-evaluator-submitted.png`, fullPage: true });
 		await context.close();
 	}
-	ok("evaluator: own forms only; N/A kept; draft then submit; afterwards locked (409), other applications refused");
+	ok("president evaluates: N/A kept; draft then submit; afterwards locked (409)");
 
-	// ── A manager without a task sees no evaluation or selection ───────────────────
-	{
-		const { context, page } = await as("PR");
+	// ── Everyone else: an old evaluator task, the vice president, a manager — no
+	//    evaluation or selection section, and refused by direct calls ────────────────
+	for (const who of ["EV", "V", "MD", "PR", "CT"]) {
+		const { context, page } = await as(who);
 		await openApp(page, refs.new_player);
-		assert.equal(await evalText(page), "");
-		assert.equal(await selText(page), "");
-		assert.doesNotMatch(await page.locator("#ra-detail").innerText(), /^null$/m, "no stray text for sections this person doesn't get");
+		assert.equal(await evalText(page), "", `${who}: no evaluation section`);
+		assert.equal(await selText(page), "", `${who}: no selection section`);
+		assert.doesNotMatch(await page.locator("#ra-detail").innerText(), /^null$/m);
 		assert.equal(await direct(page, `evaluations?season=SP27&id=${ids.new_player}`), 403);
-		assert.equal(await direct(page, "selection", { season: SEASON, id: ids.new_player, track: "player", kind: "proposal", value: "accept", seen: 0 }), 403);
-		assert.equal(await direct(page, "evaluator", { season: SEASON, id: ids.new_player, memberId: id("PR"), on: true }), 403);
+		assert.equal(await direct(page, "evaluation", { season: SEASON, id: ids.new_player, track: "player", kind: "open_field", scores: {}, rev: null }), 403);
+		for (const kind of ["proposal", "final", "response"]) assert.equal(await direct(page, "selection", { season: SEASON, id: ids.new_player, track: "player", kind, value: kind === "response" ? "accepted" : "accept", seen: 0 }), 403, `${who} ${kind}`);
+		assert.equal(await direct(page, "contact", { season: SEASON, id: ids.new_player, kind: "result", status: "confirmed" }), 403);
+		assert.equal(await direct(page, "evaluator", { season: SEASON, id: ids.new_player, memberId: id(who === "CT" ? "PR" : who), on: true }), 403);
 		await context.close();
 	}
-	ok("PR manager without a task: no evaluation or selection section; direct API calls refused");
+	assert.equal(count("evaluations"), 1, "nothing written by anyone else");
+	ok("an evaluator task, the vice president, the match lead and managers: no evaluation or selection, refused by direct calls");
 
-	// ── Vice president: correct with a reason, finalize ────────────────────────────
+	// ── The president corrects with a reason and finalizes ─────────────────────────
 	{
-		const { context, page } = await as("V");
+		const { context, page } = await as("H");
 		await openApp(page, refs.new_player);
-		assert.match(await evalText(page), /Test EV · 제출됨/);
+		assert.match(await evalText(page), /Test H · 제출됨/);
 		assert.doesNotMatch((await page.locator("#ra-eval-box .ra-eval").allInnerTexts()).join("\n"), /합계|총점|평균|순위/, "item by item only");
-		const card = page.locator(".ra-eval").filter({ hasText: "Test EV · 제출됨" });
+		const card = page.locator(".ra-eval").filter({ hasText: "Test H · 제출됨" });
 		await card.locator("text=예외 정정").click();
 		await card.locator('.ra-fix [data-item="PI02"] input[value="5"]').check();
 		await card.locator('.ra-fix button:text("정정 저장")').click();
@@ -247,26 +237,20 @@ try {
 		await waitMsg(page, "ra-eval-box", "정정했습니다");
 		assert.equal(count("evaluation_corrections"), 1);
 		assert.equal(JSON.parse(sql("SELECT before_json FROM evaluation_corrections")[0].before_json).scores.PI02.score, 3, "the value before is kept");
-		await page.locator(".ra-eval").filter({ hasText: "Test EV · 제출됨" }).locator("text=평가 확정").click();
+		await page.locator(".ra-eval").filter({ hasText: "Test H · 제출됨" }).locator("text=평가 확정").click();
 		await waitMsg(page, "ra-eval-box", "평가를 확정했습니다");
 		assert.equal(sql("SELECT state FROM evaluations WHERE kind = 'player_interview'")[0].state, "finalized");
-		await page.screenshot({ path: `${SHOTS}/03-vice-president-corrected.png`, fullPage: true });
+		await page.screenshot({ path: `${SHOTS}/03-president-corrected.png`, fullPage: true });
 		await context.close();
 	}
-	ok("vice president: a correction needs a reason and keeps the values before; finalize");
+	ok("president: a correction needs a reason and keeps the values before; finalize");
 
-	// ── Lead proposes; president decides; the answer after a final accept ──────────
+	// ── Selection: the president proposes, decides and records the answer ─────────
 	{
-		const md = await as("MD");
-		await openApp(md.page, refs.new_player);
-		assert.equal(await md.page.locator('[data-sel="player:final:accept"]').count(), 0, "a lead doesn't finalize");
-		await md.page.click('[data-sel="player:proposal:accept"]');
-		await waitMsg(md.page, "ra-sel-box", "기록했습니다");
-		assert.match(await selText(md.page), /제안: Test MD 합격/);
-		await md.context.close();
-
 		const h = await as("H");
 		await openApp(h.page, refs.new_player);
+		await h.page.click('[data-sel="player:proposal:accept"]');
+		await waitMsg(h.page, "ra-sel-box", "기록했습니다");
 		assert.equal(await h.page.locator('[data-sel="player:response:accepted"]').count(), 0, "no answer before a final accept");
 		await h.page.click('[data-sel="player:final:accept"]');
 		await waitMsg(h.page, "ra-sel-box", "기록했습니다");
@@ -277,7 +261,7 @@ try {
 		await h.page.screenshot({ path: `${SHOTS}/04-selection.png`, fullPage: true });
 		await h.context.close();
 	}
-	ok("selection: the track's lead proposes, the president finalizes, the answer only after a final accept; no member registered");
+	ok("selection: the president proposes, finalizes, then records the answer after a final accept; no member registered");
 
 	// ── Two screens deciding at once: the older one is refused ─────────────────────
 	{
@@ -295,49 +279,36 @@ try {
 	}
 	ok("two screens at once: the older decision is refused and the newer state drawn");
 
-	// ── Club contact person: answers and contact records for Club only ─────────────
+	// ── Contact records: the president only ────────────────────────────────────────
 	{
-		const h = await as("H");
-		await openApp(h.page, refs.new_manager);
-		await h.page.click('[data-sel="club:final:accept"]');
-		await waitMsg(h.page, "ra-sel-box", "최종: 합격");
-		await h.context.close();
-		const { context, page } = await as("CT");
+		const { context, page } = await as("H");
 		await openApp(page, refs.new_manager);
-		assert.doesNotMatch(await selText(page), /제안/);
+		await page.click('[data-sel="club:final:accept"]');
+		await waitMsg(page, "ra-sel-box", "최종: 합격");
 		await page.click('[data-sel="club:response:no_response"]');
 		await waitMsg(page, "ra-sel-box", "응답: 미응답");
 		await page.selectOption('select[aria-label="연락 유형"]', "result");
 		await page.selectOption('select[aria-label="연락 상태"]', "confirmed");
 		await page.click('button:text("연락 기록")');
 		await waitMsg(page, "ra-sel-box", "연락 기록을 남겼습니다");
-		assert.match(await selText(page), /Test CT · 결과 · 확인됨/);
-		await openApp(page, refs.new_player);
-		assert.equal(await selText(page), "", "a player application is outside the Club task");
+		assert.match(await selText(page), /Test H · 결과 · 확인됨/);
 		await context.close();
+		const ct = await as("CT");
+		await openApp(ct.page, refs.new_manager);
+		assert.equal(await selText(ct.page), "", "a contact task adds nothing now");
+		await ct.context.close();
 	}
-	ok("Club contact person: records the Club answer and a contact (no text); nothing on a player application");
+	ok("contacts: the president records the answer and a contact (no text); a contact task adds nothing");
 
-	// ── Leads on the status tab; returning players' opinions kept apart ────────────
+	// ── Returning players' opinions kept apart ─────────────────────────────────────
 	{
 		const { context, page } = await as("H");
-		await page.waitForSelector("#ra-leads .ra-lead");
-		assert.match(await page.locator("#ra-leads").innerText(), /선수\s*Test MD/);
-		const prRow = page.locator(".ra-lead").filter({ hasText: "PR 매니저" });
-		await prRow.locator("select").selectOption(id("V"));
-		await prRow.locator("button:text('지정')").click();
-		await waitMsg(page, "ra-leads-msg", "담당 보드를 지정했습니다");
-		assert.equal(count("selection_leads", `track = 'pr' AND member_id = '${id("V")}' AND revoked_at IS NULL`), 1);
-		await page.locator(".ra-lead").filter({ hasText: "PR 매니저" }).locator("button:text('Test V 해제')").click();
-		await waitMsg(page, "ra-leads-msg", "담당 보드를 해제했습니다");
-		assert.equal(count("selection_leads", "track = 'pr' AND revoked_at IS NULL"), 0);
-		await page.screenshot({ path: `${SHOTS}/05-leads.png`, fullPage: true });
 		await openApp(page, refs.returning_player);
 		assert.match(await page.locator(".ra-opinions").innerText(), /선발과 평가에 쓰지 않습니다[\s\S]*Secret opinion text\./);
 		assert.ok(!(await evalText(page)).includes(SECRET.opinion) && !(await selText(page)).includes(SECRET.opinion));
 		await context.close();
 	}
-	ok("status tab: the president names and removes a track lead; returning players' opinions shown apart and never in evaluation or selection");
+	ok("returning players' opinions shown apart and never in evaluation or selection");
 
 	// ── Deleting an application takes its records ──────────────────────────────────
 	{

@@ -257,8 +257,15 @@ export async function readApplication(db, season, id, actor) {
 		definition: { ...def, options, questions },
 		answers,
 		corrections,
-		state: await applicationState(db, { actor, season, submissionId: id }),
+		state: await stateFor(db, actor, season, id, new Set(questions.map((q) => q.id))),
 	};
+}
+
+/** The application's intake/withdrawal/link facts, with not-collected questions cut to those this reader sees. */
+async function stateFor(db, actor, season, id, visible) {
+	const state = await applicationState(db, { actor, season, submissionId: id });
+	if (state.intake?.notCollected) state.intake.notCollected = state.intake.notCollected.filter((q) => visible.has(q));
+	return state;
 }
 
 /** Delete one application of this semester (president only — checked by the caller). */

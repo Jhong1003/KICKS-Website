@@ -44,7 +44,7 @@ const repName = (r: Repeat | null) => REPEATS.find(([k]) => k === r)?.[1] ?? "";
 /** The admin screens, under 관리, for whoever may use them (as decided 2026-12-21). The first
  * three open inside this page (`inside`); each still checks the person's rights on its own. */
 export const TOOLS: { href: string; name: string; roles: Role[]; inside?: boolean }[] = [
-	{ href: "/admin/recruitment/", name: "모집 관리", roles: ["H"], inside: true },
+	{ href: "/admin/recruitment/", name: "모집 관리", roles: ["H", "V", "MD", "TR", "TD", "PR", "CL", "MM"], inside: true },
 	{ href: "/admin/finance/", name: "회계", roles: ["H", "V", "TR"], inside: true },
 	{ href: "/admin/", name: "리그 기록", roles: ["H", "V", "MD", "MM"], inside: true },
 	{ href: "/benefits/admin/", name: "혜택 사용 기록", roles: ["H"] },

@@ -140,12 +140,13 @@ export async function setEvaluator(db, { actor, roleSeason, season, submissionId
 	if (!MEMBER_RE.test(memberId ?? "") || typeof on !== "boolean") return "invalid";
 	if (!(await applicationTracks(db, season, submissionId))) return "not_found";
 	if (on && await recordsGone(db, submissionId)) return "records_deleted";
-	if (on && !(await staffRoles(db, roleSeason, memberId)).some((r) => STAFF.includes(r))) return "not_staff";
+	// Only the president evaluates (2026-12-22): nobody else can be named.
+	if (on && !(await staffRoles(db, roleSeason, memberId)).includes("H")) return "not_staff";
 	const at = nowIso(), writeId = newWriteId();
 	// The board / staff check is repeated inside the write: a lead or an evaluator task never
 	// lands on someone taken off the staff after the look above.
 	const pairs = on
-		? assign({ memberId, season: roleSeason, kind: "evaluator", scope: `app:${submissionId}`, by: actor.memberId, at, writeId, onlyTo: STAFF })
+		? assign({ memberId, season: roleSeason, kind: "evaluator", scope: `app:${submissionId}`, by: actor.memberId, at, writeId, onlyTo: ["H"] })
 		: unassign({ memberId, season: roleSeason, kind: "evaluator", scope: `app:${submissionId}`, by: actor.memberId, at, writeId });
 	const r = await db.batch(pairs.map(([sql, params]) => db.prepare(sql).bind(...params)));
 	return r[1].meta?.changes === 1 ? "applied" : "no_change";
@@ -159,7 +160,8 @@ const EVALUATOR_LIVE = `EXISTS (SELECT 1 FROM assignments a WHERE a.member_id = 
 const evaluatorLive = (member, season, app) => EVALUATOR_LIVE.replace("?MEMBER", member).replace("?SEASON", season).replace("?APP", app);
 
 const canReadAll = (actor) => can(actor, "evaluations.read_all");
-const assignedTo = (actor, submissionId) => can(actor, "evaluations.write_own", { applicationId: submissionId });
+// Only the president evaluates (2026-12-22): an evaluator task held by anyone else counts for nothing.
+const assignedTo = (actor, submissionId) => isH(actor) && can(actor, "evaluations.write_own", { applicationId: submissionId });
 
 async function evaluationRows(db, where, ...params) {
 	const evals = (await db.prepare(`SELECT e.*, m.display_name AS evaluator_name FROM evaluations e JOIN members m ON m.member_id = e.evaluator
@@ -382,8 +384,7 @@ export async function readSelection(db, { actor, roleSeason, season, submissionI
 	const responseOk = coversContact(actor, "selection.response.write", submissionId, app.tracks);
 	const tracks = {};
 	for (const track of app.tracks) {
-		const lead = await isLead(db, actor, roleSeason, track);
-		const full = isH(actor) || lead;
+		const full = isH(actor); // proposals are the president's alone (2026-12-22); a lead no longer adds anything
 		if (full) tracks[track] = { ...all[track], canPropose: true, canFinalize: isH(actor), canRespond: responseOk };
 		else if (responseOk) tracks[track] = { lastRecord: all[track].lastRecord, final: all[track].final, response: all[track].response, canPropose: false, canFinalize: false, canRespond: true };
 	}
@@ -406,7 +407,7 @@ export async function recordSelection(db, { actor, roleSeason, season, submissio
 	if (!app.tracks.includes(track) || !["proposal", "final", "response"].includes(kind) || !Number.isInteger(seen) || seen < 0) return { status: "invalid" };
 	if (!(kind === "response" ? RESPONSE_VALUES : PROPOSAL_VALUES).includes(value)) return { status: "invalid" };
 	let allowed;
-	if (kind === "proposal") allowed = isH(actor) || (await isLead(db, actor, roleSeason, track));
+	if (kind === "proposal") allowed = isH(actor);
 	else if (kind === "final") allowed = can(actor, "selection.finalize");
 	else allowed = coversContact(actor, "selection.response.write", submissionId, [track]);
 	if (!allowed) return { status: "forbidden" };

@@ -461,8 +461,8 @@ test("the submit route calls afterSaved only for a saved application, and its fa
 	assert.deepEqual(await Promise.all(waits), ["none"]);
 });
 
-test("permissions: H/V settle sends, the president alone tests and resumes", () => {
-	assert.deepEqual(ACTIONS["recruitment.mail.manage"].roles, ["H", "V"]);
+test("permissions: the president alone settles sends, tests and resumes", () => {
+	assert.deepEqual(ACTIONS["recruitment.mail.manage"].roles, ["H"]);
 	assert.deepEqual(ACTIONS["recruitment.mail.admin"].roles, ["H"]);
 	assert.equal(ACTIONS["recruitment.mail.manage"].assignment, undefined);
 });

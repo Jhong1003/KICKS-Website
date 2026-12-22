@@ -25,7 +25,7 @@ import { validateWithDefinition } from "./validate.js";
 import { FORM_TRACK } from "./definition.js";
 import { ACCESS } from "./forms.js";
 import { usableH } from "../members/writes.js";
-import { presidentGuard, deleteSubmission } from "./submit.js";
+import { presidentGuard, deleteSubmission, PresidentLost } from "./submit.js";
 
 const APP_RE = /^[0-9a-f]{32}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -52,7 +52,7 @@ export const mayEnter = (actor, tracks) => (Array.isArray(tracks) && tracks.leng
 	? tracks.every((track) => can(actor, "applications.manual_intake", { track }))
 	: !!actor?.active && (actor.roles?.has?.("H") || actor.roles?.has?.("V")) && can(actor, "applications.manual_intake"));
 /** May this actor take staff entries at all (H/V or any intake task)? */
-export const mayIntake = (actor) => can(actor, "applications.manual_intake") || !!actor?.active && actor.assignments.some((a) => a.kind === "intake");
+export const mayIntake = (actor) => can(actor, "applications.manual_intake");
 
 async function app(db, season, id) {
 	if (!APP_RE.test(id ?? "")) return null;
@@ -206,7 +206,7 @@ export async function linkDuplicate(db, { actor, season, duplicateId, primaryId,
 			AND NOT EXISTS (SELECT 1 FROM submission_links WHERE primary_id = ?1 AND unlinked_at IS NULL)`)
 			.bind(duplicateId, primaryId, reason.trim(), at, actor.memberId, w, season, ...forms),
 		audit(db, w, at, actor.memberId, "link.duplicate", duplicateId, "submission_links"),
-	]).catch(() => null);
+	]).catch((e) => { if (e instanceof PresidentLost) throw e; return null; });
 	if (r?.[1].meta?.changes === 1) return { status: "saved" };
 	return { status: "conflict" }; // already linked, a chain, or changed meanwhile
 }

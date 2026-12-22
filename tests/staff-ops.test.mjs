@@ -117,7 +117,7 @@ test("0005 adds only its own three tables; 0001–0004 stay as they were", () =>
 
 // ---- Who may run them; nobody else's rights change ----
 
-test("staff operations are the president's alone; the vice president and every other role keep exactly what they had", async () => {
+test("staff operations are the president's alone; the vice president keeps only the manager audit (recruiting writes are the president's since 2026-12-22)", async () => {
 	assert.deepEqual(ACTIONS["members.ops"], { roles: ["H"] });
 	const db = await setup();
 	for (const k of Object.keys(PEOPLE)) {
@@ -125,11 +125,12 @@ test("staff operations are the president's alone; the vice president and every o
 		assert.equal(decide(a, "members.ops").allow, k === "h", k);
 	}
 	const v = await actorOf(db, "v");
-	for (const action of ["recruitment.window.manage", "evaluations.assign", "evaluations.read_all", "evaluations.correct", "evaluations.finalize",
-		"selection.leads.manage", "applications.manual_intake", "applications.correct_merge", "applications.withdraw", "audit.read_manager"]) {
+	for (const action of ["audit.read_manager", "applications.answers.read", "applications.contacts.read", "applications.academic.read"]) {
 		assert.equal(decide(v, action).allow, true, `V keeps ${action}`);
 	}
-	for (const action of ["recruitment.form.edit", "applications.delete", "selection.propose", "selection.finalize", "recruitment.retention.manage", "members.purge", "audit.read_all"]) {
+	for (const action of ["recruitment.window.manage", "evaluations.assign", "evaluations.read_all", "evaluations.correct", "evaluations.finalize",
+		"selection.leads.manage", "applications.manual_intake", "applications.correct_merge", "applications.withdraw",
+		"recruitment.form.edit", "applications.delete", "selection.propose", "selection.finalize", "recruitment.retention.manage", "members.purge", "audit.read_all"]) {
 		assert.equal(decide(v, action).allow, false, `V still can't ${action}`);
 	}
 });
@@ -179,11 +180,13 @@ test("register: refused shapes and states write nothing", async () => {
 		[{ ...REG, memberId: idOf("cl") }, "invalid"],
 		[{ ...REG, email: mail("cl") }, "email_taken"],
 		[{ ...REG, email: "  CL@Example.TEST " }, "email_taken"],
-		[{ ...REG, tasks: [{ kind: "evaluator", scope: `app:${"0".repeat(32)}` }] }, "no_application"],
+		[{ ...REG, tasks: [{ kind: "contact", scope: `app:${"0".repeat(32)}` }] }, "no_application"],
+		// Only the president evaluates: an evaluator task for a manager is refused before anything else.
+		[{ ...REG, tasks: [{ kind: "evaluator", scope: `app:${appId}` }] }, "evaluator_president"],
 	];
 	for (const [body, status] of cases) assert.equal((await op(db, "h", body)).status, status, JSON.stringify(body));
 	assert.deepEqual(snapshot(db), before);
-	const ok = await op(db, "h", { ...REG, tasks: [{ kind: "evaluator", scope: `app:${appId}` }, { kind: "withdrawal", scope: `app:${appId}` }, { kind: "intake", scope: "player" }] });
+	const ok = await op(db, "h", { ...REG, tasks: [{ kind: "contact", scope: `app:${appId}` }, { kind: "withdrawal", scope: `app:${appId}` }, { kind: "intake", scope: "player" }] });
 	assert.equal(ok.status, "applied");
 });
 
@@ -278,21 +281,24 @@ test("round-1 fixes: an offboard in between stops a planned grant, an evaluator 
 	db.beforeBatch = async () => assert.equal((await op(db, "v", { kind: "offboard", memberId: idOf("cl"), reason: "left" })).status, "applied");
 	assert.equal((await op(db, "h", { kind: "grant", season: NEXT, memberId: idOf("cl"), roles: ["PR"], tasks: [], reason: "role_change" })).status, "stale");
 	assert.deepEqual(live(db, idOf("cl"), NEXT), { roles: [], tasks: [], leads: [], term: "inactive" });
-	// The vice president's existing evaluator and lead writes: checked again inside the write.
+	// The president's evaluator and lead writes: checked again inside the write. Only a president
+	// can be named evaluator (2026-12-22), so the one offboarded in between is the second president, v.
 	const appId = await application(db);
-	const v = await actorOf(db, "v");
-	db.beforeBatch = async () => assert.equal((await op(db, "h", { kind: "offboard", memberId: idOf("pr"), reason: "left" })).status, "applied");
-	assert.equal(await setEvaluator(db, { actor: v, roleSeason: S, season: S, submissionId: appId, memberId: idOf("pr"), on: true }), "no_change");
-	assert.equal(count(db, "assignments", "member_id = ?1 AND revoked_at IS NULL", idOf("pr")), 0);
+	const h = await actorOf(db, "h");
+	db.beforeBatch = async () => assert.equal((await op(db, "h", { kind: "offboard", memberId: idOf("v"), reason: "left" })).status, "applied");
+	assert.equal(await setEvaluator(db, { actor: h, roleSeason: S, season: S, submissionId: appId, memberId: idOf("v"), on: true }), "no_change");
+	assert.equal(count(db, "assignments", "member_id = ?1 AND revoked_at IS NULL", idOf("v")), 0);
 	db.beforeBatch = async () => assert.equal((await op(db, "h", { kind: "offboard", memberId: idOf("td"), reason: "left" })).status, "applied");
-	assert.equal(await setLead(db, { actor: v, roleSeason: S, memberId: idOf("td"), track: "player", on: true }), "no_change");
+	assert.equal(await setLead(db, { actor: h, roleSeason: S, memberId: idOf("td"), track: "player", on: true }), "no_change");
 	assert.equal(count(db, "selection_leads", "member_id = ?1", idOf("td")), 0);
-	// Unchanged for an active staff member.
-	assert.equal(await setEvaluator(db, { actor: v, roleSeason: S, season: S, submissionId: appId, memberId: idOf("mm"), on: true }), "not_staff", "mm was offboarded above");
-	assert.equal(await setEvaluator(db, { actor: v, roleSeason: S, season: S, submissionId: appId, memberId: idOf("md"), on: true }), "applied");
-	assert.equal(await setLead(db, { actor: v, roleSeason: S, memberId: idOf("tr"), track: "club", on: true }), "applied");
+	// Unchanged for an active staff member; a staff member who isn't president is never named evaluator.
+	assert.equal(await setEvaluator(db, { actor: h, roleSeason: S, season: S, submissionId: appId, memberId: idOf("mm"), on: true }), "not_staff", "mm was offboarded above");
+	assert.equal(await setEvaluator(db, { actor: h, roleSeason: S, season: S, submissionId: appId, memberId: idOf("md"), on: true }), "not_staff");
+	assert.equal(count(db, "assignments", "member_id = ?1 AND kind = 'evaluator' AND revoked_at IS NULL", idOf("md")), 0);
+	assert.equal(await setEvaluator(db, { actor: h, roleSeason: S, season: S, submissionId: appId, memberId: idOf("h"), on: true }), "applied");
+	assert.equal(await setLead(db, { actor: h, roleSeason: S, memberId: idOf("tr"), track: "club", on: true }), "applied");
 	// Reactivating someone offboarded above works: nothing slipped in.
-	assert.equal((await op(db, "h", { kind: "reactivate", season: S, memberId: idOf("pr"), reason: "returning" })).status, "applied");
+	assert.equal((await op(db, "h", { kind: "reactivate", season: S, memberId: idOf("v"), reason: "returning" })).status, "applied");
 });
 
 test("round-1 fixes: the exact signed-in address must still be live; an unknown database error is not called stale", async () => {

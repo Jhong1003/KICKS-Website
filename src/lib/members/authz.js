@@ -28,33 +28,38 @@ export const ROLES = STAFF;
  * president's final say are left out until that step is designed.
  */
 export const ACTIONS = Object.freeze({
-	"recruitment.window.manage": { roles: ["H", "V"] },
-	// Recruitment Admin-1 (operator decisions): only the president edits a form or deletes
-	// an application; major, level and graduation term are EB only, like contacts minus CT.
+	// Operator decision 2026-12-22: every staff member (EB and managers) reads applications in
+	// full, contacts and academic details included; everything that changes recruiting —
+	// switches, forms, entries, corrections, withdrawals, evaluations, contacts, selection,
+	// deletion, receipt e-mail — is the president's alone. Tasks (intake, contact, withdrawal)
+	// grant nothing here any more; an evaluator task counts only for the president
+	// (selection.js). Returning members' opinions stay EB only until the operator decides.
+	"recruitment.window.manage": { roles: ["H"] },
 	"recruitment.form.edit": { roles: ["H"] },
 	"applications.delete": { roles: ["H"] },
 	"applications.answers.read": { roles: STAFF },
-	"applications.academic.read": { roles: BOARD },
-	"applications.contacts.read": { roles: BOARD, assignment: "contact" },
+	"applications.academic.read": { roles: STAFF },
+	"applications.contacts.read": { roles: STAFF },
 	"applications.returning_opinions.read": { roles: BOARD },
-	"applications.manual_intake": { roles: ["H", "V"], assignment: "intake" },
-	"applications.correct_merge": { roles: ["H", "V"] },
-	"applications.withdraw": { roles: ["H", "V"], assignment: "withdrawal" },
-	"evaluations.assign": { roles: ["H", "V"] },
-	"evaluations.read_all": { roles: ["H", "V"] },
-	"evaluations.read_assigned": { roles: [], assignment: "evaluator" },
-	"evaluations.write_own": { roles: [], assignment: "evaluator" },
-	"evaluations.correct": { roles: ["H", "V"] },
-	"evaluations.finalize": { roles: ["H", "V"] },
+	"applications.manual_intake": { roles: ["H"] },
+	"applications.correct_merge": { roles: ["H"] },
+	"applications.withdraw": { roles: ["H"] },
+	"evaluations.assign": { roles: ["H"] },
+	"evaluations.read_all": { roles: ["H"] },
+	// An evaluator task counts only for someone who also holds H (`withRole`): nobody else evaluates.
+	"evaluations.read_assigned": { roles: [], assignment: "evaluator", withRole: ["H"] },
+	"evaluations.write_own": { roles: [], assignment: "evaluator", withRole: ["H"] },
+	"evaluations.correct": { roles: ["H"] },
+	"evaluations.finalize": { roles: ["H"] },
 	"selection.finalize": { roles: ["H"] },
-	"selection.contact_log.write": { roles: BOARD, assignment: "contact" },
+	"selection.contact_log.write": { roles: ["H"] },
 	// Recruitment Admin-2 (PM-B): proposals come from the president and the track's lead
 	// board member (selection_leads, checked in src/lib/application/selection.js), whom the
 	// president or vice president names; the applicant's answer is recorded by EB or the
 	// contact person for that application.
 	"selection.propose": { roles: ["H"] },
-	"selection.leads.manage": { roles: ["H", "V"] },
-	"selection.response.write": { roles: BOARD, assignment: "contact" },
+	"selection.leads.manage": { roles: ["H"] },
+	"selection.response.write": { roles: ["H"] },
 	// Recruitment Admin-3 (§9): the selection end date and the retention list are the president's.
 	"recruitment.retention.manage": { roles: ["H"] },
 	// §9: removing an application's evaluation and contact records after the retention date.
@@ -62,7 +67,7 @@ export const ACTIONS = Object.freeze({
 	// Receipt e-mail (Application C): H/V see the sending state and settle unclear sends
 	// (mark sent after checking the club Gmail, or send once more); the president alone
 	// sends the test message to their own address and resumes sending after a stop.
-	"recruitment.mail.manage": { roles: ["H", "V"] },
+	"recruitment.mail.manage": { roles: ["H"] },
 	"recruitment.mail.admin": { roles: ["H"] },
 	// No route uses this yet: kept for the deletion-request removal (purgeMember in writes.js).
 	"members.purge": { roles: ["H"] },
@@ -133,7 +138,8 @@ export function decide(actor, action, target = {}) {
 	const rule = Object.hasOwn(ACTIONS, action) ? ACTIONS[action] : null;
 	if (!rule) return { allow: false, status: "unknown_action" };
 	if (rule.roles.some((r) => actor.roles.has(r))) return { allow: true, status: "ok", via: "role" };
-	if (rule.assignment && actor.assignments.some((a) => a.kind === rule.assignment && scopeCovers(a.scope, target))) {
+	if (rule.assignment && (!rule.withRole || rule.withRole.some((r) => actor.roles.has(r)))
+		&& actor.assignments.some((a) => a.kind === rule.assignment && scopeCovers(a.scope, target))) {
 		return { allow: true, status: "ok", via: "assignment" };
 	}
 	return { allow: false, status: "no_permission" };

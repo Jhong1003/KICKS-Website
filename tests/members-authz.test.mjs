@@ -106,27 +106,34 @@ test("a failed lookup refuses", async () => {
 	assert.equal((await readAudit(broken, { email: mail("h"), season: S })).allow, false);
 });
 
-test("recruitment permissions follow 15 §4", async () => {
+test("recruitment permissions: every staff member reads applications in full; changes are the president's (2026-12-22)", async () => {
 	const db = setup();
 	const who = Object.keys(PEOPLE);
 	const allowed = async (action, target) => (await Promise.all(who.map(async (k) => (await can(db, k, action, target)) ? k : null))).filter(Boolean);
-	assert.deepEqual(await allowed("recruitment.window.manage"), ["h", "v"]);
-	assert.deepEqual(await allowed("applications.answers.read"), ["h", "v", "md", "tr", "td", "pr", "cl", "mm"]);
+	const STAFF_KEYS = ["h", "v", "md", "tr", "td", "pr", "cl", "mm"];
+	assert.deepEqual(await allowed("recruitment.window.manage"), ["h"]);
+	assert.deepEqual(await allowed("applications.answers.read"), STAFF_KEYS);
+	assert.deepEqual(await allowed("applications.academic.read"), STAFF_KEYS);
 	assert.deepEqual(await allowed("applications.returning_opinions.read"), ["h", "v", "md", "tr", "td"]);
-	assert.deepEqual(await allowed("applications.contacts.read", { applicationId: "A7" }), ["h", "v", "md", "tr", "td", "ct"]);
-	assert.deepEqual(await allowed("applications.contacts.read", { applicationId: "A8" }), ["h", "v", "md", "tr", "td"]);
-	assert.deepEqual(await allowed("evaluations.assign"), ["h", "v"]);
-	assert.deepEqual(await allowed("evaluations.read_all"), ["h", "v"]);
-	assert.deepEqual(await allowed("evaluations.read_assigned", { track: "Player" }), ["ev"]);
+	assert.deepEqual(await allowed("applications.contacts.read", { applicationId: "A7" }), STAFF_KEYS, "a contact task alone (ct, no role) reads nothing");
+	assert.deepEqual(await allowed("applications.contacts.read", { applicationId: "A8" }), STAFF_KEYS);
+	for (const action of ["applications.manual_intake", "applications.correct_merge", "evaluations.correct", "evaluations.finalize",
+		"selection.contact_log.write", "selection.response.write", "selection.leads.manage", "selection.propose", "recruitment.mail.manage", "recruitment.form.edit", "applications.delete"]) {
+		assert.deepEqual(await allowed(action, { applicationId: "A7" }), ["h"], action);
+	}
+	assert.deepEqual(await allowed("evaluations.assign"), ["h"]);
+	assert.deepEqual(await allowed("evaluations.read_all"), ["h"]);
+	// ev holds an evaluator task without H: it counts for nothing (only the president evaluates).
+	assert.deepEqual(await allowed("evaluations.read_assigned", { track: "Player" }), []);
 	assert.deepEqual(await allowed("evaluations.read_assigned", { track: "Club" }), []);
-	assert.deepEqual(await allowed("evaluations.write_own", { track: "Player" }), ["ev"]);
+	assert.deepEqual(await allowed("evaluations.write_own", { track: "Player" }), []);
 	assert.deepEqual(await allowed("evaluations.write_own", { track: "Club" }), []);
 	assert.deepEqual(await allowed("selection.finalize"), ["h"]);
 	assert.deepEqual(await allowed("members.register"), [], "removed (members.ops covers staff registration): unknown actions are refused");
 	assert.deepEqual(await allowed("members.purge"), ["h"]);
 	assert.deepEqual(await allowed("audit.read_manager"), ["h", "v"]);
 	assert.deepEqual(await allowed("audit.read_all"), ["h"]);
-	assert.deepEqual(await allowed("applications.withdraw", { applicationId: "A7" }), ["h", "v"]);
+	assert.deepEqual(await allowed("applications.withdraw", { applicationId: "A7" }), ["h"]);
 });
 
 test("audit rows: the server query gives V manager changes only, H everything, others nothing", async () => {
@@ -159,9 +166,16 @@ test("assignments: scope, revocation, and per-season", async () => {
 	const db = setup();
 	assert.equal(scopeCovers("*", {}), true);
 	assert.equal(scopeCovers("Player", {}), false);
+	// An evaluator task counts only together with H: the role alone isn't enough, nor the task alone.
+	assert.equal(await can(db, "h", "evaluations.write_own", { applicationId: "A1" }), false, "H without the task");
+	runBatch(db, assign({ memberId: mid("h"), season: S, kind: "evaluator", scope: "*", by: mid("h"), at: AT, writeId: wid() }));
+	assert.equal(await can(db, "h", "evaluations.write_own", { applicationId: "A1" }), true);
+	runBatch(db, unassign({ memberId: mid("h"), season: S, kind: "evaluator", scope: "*", by: mid("h"), at: AT, writeId: wid() }));
+	assert.equal(await can(db, "h", "evaluations.write_own", { applicationId: "A1" }), false);
+	runBatch(db, assign({ memberId: mid("plain"), season: S, kind: "evaluator", scope: "*", by: mid("h"), at: AT, writeId: wid() }));
+	assert.equal(await can(db, "plain", "evaluations.write_own", { applicationId: "A1" }), false, "the task without H");
+	// A withdrawal task grants nothing any more (withdrawals are the president's).
 	runBatch(db, assign({ memberId: mid("pr"), season: S, kind: "withdrawal", scope: "*", by: mid("h"), at: AT, writeId: wid() }));
-	assert.equal(await can(db, "pr", "applications.withdraw", { applicationId: "A1" }), true);
-	runBatch(db, unassign({ memberId: mid("pr"), season: S, kind: "withdrawal", scope: "*", by: mid("h"), at: AT, writeId: wid() }));
 	assert.equal(await can(db, "pr", "applications.withdraw", { applicationId: "A1" }), false);
 	runBatch(db, assign({ memberId: mid("plain"), season: "FA27", kind: "evaluator", scope: "Player", by: mid("h"), at: AT, writeId: wid() }));
 	assert.equal(await can(db, "plain", "evaluations.write_own", { track: "Player" }), false);
