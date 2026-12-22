@@ -87,7 +87,8 @@ function opening(){
  scenario=''
  if(n===0||lastSpecial||Math.random()>.28){lastSpecial=false;return A[0]}
  lastSpecial=true
- let mode=(n+Math.floor(Math.random()*5))%5
+ // In the last two stages keep the start deep and the box defended.
+ const mode=n>=8?[1,2,4][Math.floor(Math.random()*3)]:(n+Math.floor(Math.random()*5))%5
  scenario=['코너킥','역습','골키퍼 빌드업','상대 진영 가로채기','3대2 찬스'][mode]
  let formations=[
  [[39,46,103,105,209,91,310,138,126,227,266,305],[88,69,152,129,234,138,277,92,194,201,313,249]],
@@ -95,6 +96,8 @@ function opening(){
  [[187,327,65,216,283,154,338,281,79,385,313,401],[137,271,235,252,102,150,250,96,264,349,174,370]],
  [[123,190,59,103,219,138,325,168,82,318,292,340],[182,189,127,108,272,121,237,269,74,260,324,312]],
  [[202,265,69,157,313,153,333,361,85,379,236,426],[131,126,256,149,101,316,269,323,179,361,311,388]]][mode]
+ if(n>=8&&mode===1)formations[0][5]=191
+ if(n>=8&&mode===4)formations[0]=[202,300,69,201,313,209,333,361,85,379,236,426]
  ;[A,R].forEach((team,j)=>formations[j].forEach((v,i)=>{
  let p=team[Math.floor(i/2)]
  if(i%2)p.y=p.base.y=v
