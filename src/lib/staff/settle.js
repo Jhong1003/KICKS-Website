@@ -81,7 +81,7 @@ export async function readSettlements(db, me) {
 		// Each share's latest report: open (waiting), or turned down (its reason shows while the share is
 		// still owed and wasn't taken off and put back since). Older ones are history.
 		db.prepare(`SELECT r.report_id, r.share_id, r.state, r.reported_at, r.reason,
-			EXISTS (SELECT 1 FROM settlement_log g WHERE g.share_id = r.share_id AND g.action = 'share_add' AND g.at >= r.closed_at) AS revived
+			${revivedAfter("r")} AS revived
 			FROM settlement_reports r JOIN settlement_shares h ON h.share_id = r.share_id JOIN settlements s ON s.settle_id = h.settle_id
 			WHERE ${manages("s")} AND r.report_id = (SELECT max(x.report_id) FROM settlement_reports x WHERE x.share_id = r.share_id)`).bind(me.memberId, me.season),
 	]);
@@ -325,6 +325,13 @@ export async function cancelSettlement(db, me, b, now) {
 	if (s.rev === b.rev && !s.cancelled_at) return { status: "has_report" };
 	return { status: "changed" };
 }
+
+/**
+ * Whether report `r`'s share was put back (share_add) after its latest turn-down. Ordered by the log's
+ * own ids, never by time: an add and a turn-down in the same second would read either way round.
+ */
+export const revivedAfter = (r) => `EXISTS (SELECT 1 FROM settlement_log g WHERE g.share_id = ${r}.share_id AND g.action = 'share_add'
+	AND g.log_id > (SELECT max(j.log_id) FROM settlement_log j WHERE j.share_id = ${r}.share_id AND j.action = 'report_reject'))`;
 
 /** POST settle/reject { report, reason } — a 송금했어요 turned down; the person sees the reason. */
 export async function rejectReport(db, me, b, now) {

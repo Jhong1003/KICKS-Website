@@ -98,7 +98,7 @@ try {
 		await share(page, "시험 회식", 1).locator(".settle-c", { hasText: "$12.50" }).waitFor();
 		await row(page, "시험 회식").locator(".m-side", { hasText: "$10.00 / $22.50" }).waitFor();
 		const [{ share_id: sid, member_id: who }] = sql("SELECT share_id, member_id FROM settlement_shares WHERE state = 'open' ORDER BY share_id LIMIT 1");
-		sql(`INSERT INTO settlement_reports (share_id, member_id, client_id, reported_at, write_id) VALUES (${sid}, '${who}', '${"a".repeat(32)}', '2027-01-12T18:00:00Z', 'browser-test')`);
+		sql(`INSERT INTO settlement_reports (share_id, member_id, cents, client_id, reported_at, write_id) SELECT ${sid}, '${who}', cents, '${"a".repeat(32)}', '2027-01-12T18:00:00Z', 'browser-test' FROM settlement_shares WHERE share_id = ${sid}`);
 		await page.reload();
 		await settle(page).click();
 		await settle(page).locator(".todo-dot").waitFor();

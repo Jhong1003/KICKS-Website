@@ -89,7 +89,7 @@ const share = (t, id) => t.db.raw.prepare("SELECT * FROM settlement_shares WHERE
 const srev = (t, id) => t.db.raw.prepare("SELECT rev FROM settlements WHERE settle_id = ?").get(id).rev;
 const logs = (t, action) => t.db.raw.prepare("SELECT * FROM settlement_log WHERE action = ? ORDER BY log_id").all(action);
 /** A 송금했어요 report as My KICKS will write it (a later step): put in directly here. */
-const report = (t, shareId, member) => Number(t.db.raw.prepare(`INSERT INTO settlement_reports (share_id, member_id, client_id, reported_at, write_id) VALUES (?, ?, ?, ?, ?)`)
+const report = (t, shareId, member) => Number(t.db.raw.prepare(`INSERT INTO settlement_reports (share_id, member_id, cents, client_id, reported_at, write_id) SELECT ?1, ?2, cents, ?3, ?4, ?5 FROM settlement_shares WHERE share_id = ?1`)
 	.run(shareId, member, hex(), AT, "w-report").lastInsertRowid);
 const DINNER = { title: "회식 고기집", spentOn: "2027-01-10", payNote: "Venmo @made-up" };
 async function made(t, who = "pr", people = [["x", 2500], ["h", 2500]]) {
@@ -325,4 +325,21 @@ test("reports: only on the reporter's own share; after a turned-down one, an acc
 	assert.deepEqual([shown.state, shown.report, shown.rejected], ["paid", null, null]);
 	const row = t.db.raw.prepare("SELECT state, write_id FROM settlement_reports WHERE report_id = ?").get(second);
 	assert.deepEqual([row.state, row.write_id], ["accepted", share(t, x.id).write_id], "stamped by the payment's batch");
+});
+
+test("a turn-down shows even when the person was added in the same second; a share put back after it starts clean", async () => {
+	const t = await setup();
+	const pr = client(t, "pr");
+	const { id } = await made(t, "pr", [["x", 2500]]);
+	// Added, reported and turned down within one second (every call here runs at NOW).
+	assert.equal((await pr.post("settle/share-add", { settle: id, rev: srev(t, id), shares: [{ member: mid("h"), cents: 1200 }] })).status, 200);
+	const sid = (k) => t.db.raw.prepare("SELECT share_id FROM settlement_shares WHERE settle_id = ? AND member_id = ?").get(id, mid(k)).share_id;
+	const rep = report(t, sid("h"), mid("h"));
+	assert.equal((await pr.post("settle/reject", { report: rep, reason: "아직 안 들어왔어요" })).status, 200);
+	const seen = async () => (await pr.get()).body.settlements.find((s) => s.id === id).shares.find((h) => h.member === mid("h"));
+	assert.equal((await seen()).rejected, "아직 안 들어왔어요");
+	// Taken off and put back, still in that same second: the old reason is gone.
+	assert.equal((await pr.post("settle/remove", { share: sid("h"), rev: share(t, sid("h")).rev })).status, 200);
+	assert.equal((await pr.post("settle/share-add", { settle: id, rev: srev(t, id), shares: [{ member: mid("h"), cents: 1200 }] })).status, 200);
+	assert.equal((await seen()).rejected, null);
 });

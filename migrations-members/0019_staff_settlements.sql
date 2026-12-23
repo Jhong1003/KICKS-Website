@@ -56,6 +56,8 @@ CREATE TABLE IF NOT EXISTS settlement_reports (
 	report_id   INTEGER PRIMARY KEY AUTOINCREMENT,
 	share_id    INTEGER NOT NULL REFERENCES settlement_shares(share_id),
 	member_id   TEXT NOT NULL REFERENCES members(member_id),
+	-- the amount the member saw when they said it (the share's amount then; a resend must say the same)
+	cents       INTEGER NOT NULL CHECK (cents > 0),
 	client_id   TEXT NOT NULL UNIQUE CHECK (length(client_id) = 32 AND client_id NOT GLOB '*[^0-9a-f]*'),
 	reported_at TEXT NOT NULL,
 	state       TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'accepted', 'rejected', 'withdrawn')),
