@@ -128,7 +128,7 @@ function playerCard(p) {
 	const photoPath = typeof photoEntry === "string" ? photoEntry : photoEntry?.card;
 	const photoFile = photoPath && join(ROOT, "public", photoPath);
 	const avatar = photoFile && existsSync(photoFile)
-		? `<img class="avatar" src="${dataUrl(photoFile, imageMime(photoFile))}" alt="">`
+		? `<img class="avatar" style="background:${team.color}" src="${dataUrl(photoFile, imageMime(photoFile))}" alt="">`
 		: `<div class="avatar" style="background:${team.color};color:${textOn(team.color)}">${esc(p.avatar_initials)}</div>`;
 	const badges = [...s.badges].sort((a, b) => badgeRank(a) - badgeRank(b)).slice(0, 7);
 	return frame("player", `
