@@ -120,10 +120,14 @@ const careerRows = player.leagues.map((section) => {
 	<main class="k-page pp">
 		<a class="k-link pp-back" href="/players/">← <T en="Players" ko="선수" /></a>
 
-		<header class="pp-head" style={`background: color-mix(in srgb, ${headColor} 82%, #000)`}>
-			<span class="pp-avatar" style={`background: ${headColor}; color: ${getContrastingTextColor(headColor)}`}>
-				{photos.card ? <img src={photos.card} alt="" /> : player.avatar_initials}
-			</span>
+		<header class:list={["pp-head", photos.figure && "has-figure"]} style={`background: color-mix(in srgb, ${headColor} 82%, #000)`}>
+			{photos.figure ? (
+				<img class="pp-figure" src={photos.figure} alt="" />
+			) : (
+				<span class="pp-avatar" style={`background: ${headColor}; color: ${getContrastingTextColor(headColor)}`}>
+					{photos.card ? <img src={photos.card} alt="" /> : player.avatar_initials}
+				</span>
+			)}
 			<div class="pp-head-text">
 				<h1 class="pp-name">{player.name}</h1>
 				{newest && (
@@ -137,8 +141,13 @@ const careerRows = player.leagues.map((section) => {
 						<span class="pp-team-league">{fullLeague(newest.league)}</span>
 					</p>
 				)}
+				{photos.figure && wrappedLeague && (
+					<a class="pp-wrapped" href={`/wrapped/${wrappedLeague}/${player.id}/`}>
+						<T en={`${leagueParts(wrappedLeague).name} Wrapped`} ko={`${leagueParts(wrappedLeague).name} Wrapped`} /> →
+					</a>
+				)}
 			</div>
-			{wrappedLeague && (
+			{!photos.figure && wrappedLeague && (
 				<a class="pp-wrapped" href={`/wrapped/${wrappedLeague}/${player.id}/`}>
 					<T en={`${leagueParts(wrappedLeague).name} Wrapped`} ko={`${leagueParts(wrappedLeague).name} Wrapped`} /> →
 				</a>
@@ -384,6 +393,24 @@ const careerRows = player.leagues.map((section) => {
 		width: 100%;
 		height: 100%;
 		object-fit: cover;
+	}
+	/* A full-body picture instead of the circle: always beside the name, the Wrapped button under it. */
+	.pp-head.has-figure {
+		flex-wrap: nowrap;
+		gap: 40px;
+		padding: 20px 48px;
+	}
+	.pp-figure {
+		flex: none;
+		width: auto;
+		height: 240px;
+	}
+	.has-figure .pp-head-text {
+		min-width: 0;
+	}
+	.has-figure .pp-wrapped {
+		display: inline-block;
+		margin-top: 18px;
 	}
 	.pp-head-text {
 		flex: 1;
@@ -656,6 +683,13 @@ const careerRows = player.leagues.map((section) => {
 	@media (max-width: 860px) {
 		.pp-head {
 			padding: 20px;
+		}
+		.pp-head.has-figure {
+			gap: 18px;
+			padding: 16px 18px;
+		}
+		.pp-figure {
+			height: 210px;
 		}
 		.pp-avatar {
 			width: 72px;
