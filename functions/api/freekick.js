@@ -4,8 +4,11 @@ import { VERSION, KICKS, replay, validSwipe } from '../../src/lib/freekick/rules
 // typed-in score never reaches the board. Mirrors functions/api/keeper.js.
 const MIN_RUN = 20000; // ms: ten kicks can't be taken faster (run-up, flight, result)
 const MAX_RUN = 30 * 60000; // ms: a run older than this is refused
+// Legacy players used bare UUIDs. Keep their scores intact and scope both
+// runs and personal bests to this ladder. Protocol updates need not reset it.
+const LADDER = 'v2:';
 const BEST_PER_NAME = `WITH ranked AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY lower(trim(name))
-  ORDER BY score DESC, goals DESC, updated_at ASC) AS rn FROM freekick_scores)
+  ORDER BY score DESC, goals DESC, updated_at ASC) AS rn FROM freekick_scores WHERE player_id GLOB '${LADDER}*')
   SELECT * FROM ranked WHERE rn = 1`;
 export const boardSQL = `${BEST_PER_NAME} ORDER BY score DESC, goals DESC, updated_at ASC LIMIT 20`;
 export const rankSQL = `WITH best AS (${BEST_PER_NAME})
@@ -22,7 +25,7 @@ export async function onRequest({ request, env }) {
   const respond = (data, status = 200, extra = {}) => Response.json(data, { status, headers: { ...headers, ...extra } });
   const url = new URL(request.url);
   const cookie = request.headers.get('Cookie')?.match(/(?:^|;\s*)kicks-freekick=([^;]+)/)?.[1];
-  const player = cookie && UUID.test(cookie) ? cookie : null;
+  const player = cookie && UUID.test(cookie) ? LADDER + cookie : null;
   if (request.method !== 'GET' && request.method !== 'POST') return respond({ error: 'method' }, 405);
   if (request.method === 'POST' && (request.headers.get('Origin') !== url.origin || request.headers.get('X-Kicks-Freekick') !== '1')) return respond({ error: 'origin' }, 403);
   try {
@@ -40,7 +43,8 @@ export async function onRequest({ request, env }) {
     if (body.action === 'start') {
       const name = typeof body.name === 'string' ? body.name.normalize('NFKC').trim().replace(/\s+/gu, ' ') : '';
       if (!/^[\p{L}\p{N} ._-]{1,16}$/u.test(name)) return respond({ error: 'name' }, 400);
-      const playerId = player || crypto.randomUUID();
+      const token = player ? cookie : crypto.randomUUID();
+      const playerId = LADDER + token;
       const recent = await db.prepare('SELECT started_at FROM freekick_runs WHERE player_id = ?1 ORDER BY started_at DESC LIMIT 1').bind(playerId).first();
       if (recent && now - recent.started_at < 2500) return respond({ error: 'rate' }, 429);
       const id = crypto.randomUUID(), seed = crypto.getRandomValues(new Uint32Array(1))[0];
@@ -48,7 +52,7 @@ export async function onRequest({ request, env }) {
         db.prepare('DELETE FROM freekick_runs WHERE started_at < ?1').bind(now - 2 * MAX_RUN),
         db.prepare('INSERT INTO freekick_runs (id, player_id, name, seed, started_at) VALUES (?1, ?2, ?3, ?4, ?5)').bind(id, playerId, name, seed, now),
       ]);
-      return respond({ id, seed, version: VERSION }, 200, { 'Set-Cookie': `kicks-freekick=${playerId}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=31536000` });
+      return respond({ id, seed, version: VERSION }, 200, { 'Set-Cookie': `kicks-freekick=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=31536000` });
     }
     if (body.action !== 'finish' || !player || !UUID.test(body.id ?? '')) return respond({ error: 'input' }, 400);
     const run = await db.prepare('SELECT * FROM freekick_runs WHERE id = ?1 AND player_id = ?2').bind(body.id, player).first();
