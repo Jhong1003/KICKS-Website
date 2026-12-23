@@ -217,6 +217,13 @@ const STAFF_BOARD_FILES = [
 	"migrations-members/0016_staff_meetings.sql",
 	"migrations-members/0017_staff_settled.sql",
 	"migrations-members/0018_staff_events.sql",
+	// 정산 (agenda 8-1): staff members' own settlements, apart from the club ledger.
+	"migrations-members/0019_staff_settlements.sql",
+	"src/lib/staff/settle.js",
+	"src/lib/staff/settle-screen.ts",
+	"src/lib/settle/split.js",
+	"tests/staff-settle.test.mjs",
+	"tests/staff-settle.browser.mjs",
 	"src/lib/staff/board.js",
 	"src/lib/staff/app.ts",
 	"functions/api/staff.js",
