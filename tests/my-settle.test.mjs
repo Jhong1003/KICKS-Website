@@ -290,6 +290,16 @@ test("a report whose check can't run is taken back; one whose take-back failed t
 	assert.equal(reports(money).at(-1).state, "open");
 	assert.equal(await send(sixth), "not_yours");
 	assert.equal(reports(money).at(-1).state, "withdrawn");
+	// A different request under an open report's id, from someone no longer theirs to report: the open one stays.
+	assert.equal((await linkPlayer(db, { memberId: a.memberId, playerId: "P901", lastLink: lastLink(db) }, ctx())).status, "linked");
+	const seventh = { ...first, clientId: hex() };
+	assert.equal(await send(seventh), "ok");
+	db.raw.prepare("UPDATE member_terms SET status = 'inactive' WHERE member_id = ? AND season = ?").run(a.memberId, S);
+	for (const other of [{ ...seventh, cents: 4999 }, { ...seventh, id: dues + 100 }, { ...seventh, kind: "charge" }]) assert.equal(await send(other), "not_yours");
+	assert.equal(reports(money).at(-1).state, "open", "only the very same request takes it back");
+	assert.equal(await send(seventh), "not_yours");
+	assert.equal(reports(money).at(-1).state, "withdrawn");
+	db.raw.prepare("UPDATE member_terms SET status = 'active' WHERE member_id = ? AND season = ?").run(a.memberId, S);
 	// Over HTTP the codes are 503 and 409: the phone keeps the request id on a 503 only.
 	assert.equal((await a.record({ path: "/api/my/settle/report", method: "POST", body: JSON.stringify(first), headers: { Origin: HOST, "X-Kicks-My": "1", "Content-Type": "application/json" } }))[0], 409);
 });

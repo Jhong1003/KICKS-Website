@@ -127,16 +127,18 @@ export async function reportPaid({ finance, members, season, me, body: b, now, g
 		return { status: !h || h.member_id !== me.member_id || h.state === "removed" ? "not_yours" : h.reported ? "already" : "changed" };
 	}
 	if (!finance) return { status: "unavailable" };
-	/** This request's report, if it is still open, taken back. True when that ran. */
+	const dues = b.kind === "dues";
+	const col = dues ? "dues_member_id" : "charge_line_id";
+	/** This request's report (its id, and the same book, kind, line and amount), if it is still open, taken back. True when that ran. */
 	const takeBack = () => finance.prepare(`UPDATE pay_reports SET state = 'withdrawn', closed_at = ?2, closed_by = ?3, write_id = ?4
-		WHERE client_id = ?1 AND member_ref = ?3 AND state = 'open'`).bind(b.clientId, at, me.member_id, writeId()).run().then(() => true, () => false);
+		WHERE client_id = ?1 AND member_ref = ?3 AND state = 'open' AND book_id = ?5 AND ${col} = ?6 AND cents = ?7`)
+		.bind(b.clientId, at, me.member_id, writeId(), season, b.id, b.cents).run().then(() => true, () => false);
 	// The player link as it is now, read after the body arrived (the session's was read before).
 	const fresh = await members.prepare(`SELECT ${stillMember} AND ${guard} AS ok,
 		(SELECT p.player_id FROM member_players p WHERE p.member_id = ?1 AND p.unlinked_at IS NULL) AS player_id`).bind(me.member_id, season).first();
 	// No longer theirs to report: an earlier try of this same request left open, if any, goes too.
 	if (!fresh?.ok) return (await takeBack()) ? { status: "not_yours" } : { status: "unavailable" };
 	const player = fresh.player_id ?? null, asNow = { ...me, player_id: player };
-	const dues = b.kind === "dues";
 	const target = dues
 		? `EXISTS (SELECT 1 FROM dues_members d WHERE d.member_id = ?4 AND d.book_id = ?1 AND ${owns("d")} AND d.waived = 0 AND d.cents = ?5
 			AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.dues_member_id = d.member_id AND e.voided_at IS NULL)
@@ -144,7 +146,6 @@ export async function reportPaid({ finance, members, season, me, body: b, now, g
 		: `EXISTS (SELECT 1 FROM charge_lines l JOIN charges c ON c.charge_id = l.charge_id WHERE l.line_id = ?4 AND c.book_id = ?1 AND ${owns("l")}
 			AND l.waived = 0 AND l.cents = ?5 AND c.cancelled_at IS NULL
 			AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.charge_line_id = l.line_id AND e.voided_at IS NULL AND e.cents > 0))`;
-	const col = dues ? "dues_member_id" : "charge_line_id";
 	const r = await finance.prepare(`INSERT INTO pay_reports (book_id, client_id, dues_member_id, charge_line_id, member_ref, cents, reported_at, write_id)
 		SELECT ?1, ?6, ${dues ? "?4, NULL" : "NULL, ?4"}, ?2, ?5, ?7, ?8 WHERE ${target}
 		AND NOT EXISTS (SELECT 1 FROM pay_reports p WHERE p.${col} = ?4 AND p.state = 'open')
