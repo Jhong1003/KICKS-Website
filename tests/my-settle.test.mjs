@@ -244,35 +244,54 @@ test("the player link is read after the body arrived; one that moves on during t
 	assert.deepEqual(reports(money).map((x) => x.state), ["withdrawn"]);
 });
 
-test("a check that can't run leaves the report for the same request to settle: kept if still right, taken back if not", async () => {
+test("a report whose check can't run is taken back; one whose take-back failed too is settled by the same request, even after the member left", async () => {
 	const all = await setup(), { db, money } = all;
 	book(money);
 	const dues = line(money, "김시험", "P901");
 	const a = await member(all, "a", "김시험", "P901");
 	const me = { member_id: a.memberId, player_id: "P901" };
-	const body = { kind: "dues", id: dues, cents: 5000, clientId: hex() };
 	const down = () => hooked(db, CHECK, { fail: true });
-	assert.equal((await reportPaid({ finance: money, members: down(), season: S, me, body, now: NOW })).status, "unavailable");
-	assert.deepEqual(reports(money).map((x) => x.state), ["open"], "left as it is: 503, the phone sends it again");
-	// Sent again, nothing changed: kept.
-	assert.equal((await reportPaid({ finance: money, members: db, season: S, me, body, now: NOW })).status, "ok");
-	assert.deepEqual(reports(money).map((x) => x.state), ["open"]);
-	// The same, but the link moved on before it was sent again: taken back.
-	const again = { ...body, clientId: hex() };
-	money.raw.prepare("UPDATE pay_reports SET state = 'withdrawn', closed_at = ?, closed_by = 'x' WHERE state = 'open'").run(AT);
-	assert.equal((await reportPaid({ finance: money, members: down(), season: S, me, body: again, now: NOW })).status, "unavailable");
-	unlink(db, a.memberId);
-	assert.equal((await reportPaid({ finance: money, members: db, season: S, me, body: again, now: NOW })).status, "not_yours");
-	assert.deepEqual(reports(money).map((x) => x.state), ["withdrawn", "withdrawn"]);
-	// The take-back itself failing: 503, and the next resend finishes it.
-	const third = { ...body, clientId: hex() };
-	assert.equal((await linkPlayer(db, { memberId: a.memberId, playerId: "P901", lastLink: lastLink(db) }, ctx())).status, "linked");
-	const racing = hooked(db, FRESH, { after: () => unlink(db, a.memberId) });
 	const stuck = { ...money, prepare: (sql) => (/SET state = 'withdrawn'/.test(sql) ? { bind: () => ({ run: async () => { throw new Error("finance unreachable"); } }) } : money.prepare(sql)) };
-	assert.equal((await reportPaid({ finance: stuck, members: racing, season: S, me, body: third, now: NOW })).status, "unavailable");
+	const send = (body, { members = db, finance = money } = {}) => reportPaid({ finance, members, season: S, me, body, now: NOW }).then((r) => r.status);
+	// The check can't run: taken back at once, 503. The same request again: "changed"; a new tap reports again.
+	const first = { kind: "dues", id: dues, cents: 5000, clientId: hex() };
+	assert.equal(await send(first, { members: down() }), "unavailable");
+	assert.deepEqual(reports(money).map((x) => x.state), ["withdrawn"], "never left open unchecked");
+	assert.equal(await send(first), "changed");
+	const second = { ...first, clientId: hex() };
+	assert.equal(await send(second), "ok");
+	assert.deepEqual(reports(money).map((x) => x.state), ["withdrawn", "open"]);
+	assert.equal(await send(second), "ok", "the same request again, still right: kept");
+	money.raw.prepare("UPDATE pay_reports SET state = 'withdrawn', closed_at = ?, closed_by = 'x' WHERE state = 'open'").run(AT);
+	// The check and the take-back both fail: left open, 503. Still right when sent again: kept.
+	const third = { ...first, clientId: hex() };
+	assert.equal(await send(third, { members: down(), finance: stuck }), "unavailable");
 	assert.equal(reports(money).at(-1).state, "open");
-	assert.equal((await reportPaid({ finance: money, members: db, season: S, me, body: third, now: NOW })).status, "not_yours");
+	assert.equal(await send(third), "ok");
+	assert.equal(reports(money).at(-1).state, "open");
+	money.raw.prepare("UPDATE pay_reports SET state = 'withdrawn', closed_at = ?, closed_by = 'x' WHERE state = 'open'").run(AT);
+	// Both fail again, then the member is no longer active this semester: the same request takes it back.
+	const fourth = { ...first, clientId: hex() };
+	assert.equal(await send(fourth, { members: down(), finance: stuck }), "unavailable");
+	db.raw.prepare("UPDATE member_terms SET status = 'inactive' WHERE member_id = ? AND season = ?").run(a.memberId, S);
+	assert.equal(await send(fourth), "not_yours");
 	assert.equal(reports(money).at(-1).state, "withdrawn");
+	db.raw.prepare("UPDATE member_terms SET status = 'active' WHERE member_id = ? AND season = ?").run(a.memberId, S);
+	// Both fail, then the link moves on: the same request takes it back.
+	const fifth = { ...first, clientId: hex() };
+	assert.equal(await send(fifth, { members: down(), finance: stuck }), "unavailable");
+	unlink(db, a.memberId);
+	assert.equal(await send(fifth), "not_yours");
+	assert.equal(reports(money).at(-1).state, "withdrawn");
+	// A link that moves on during the write, with the take-back failing: 503, and the same request finishes it.
+	assert.equal((await linkPlayer(db, { memberId: a.memberId, playerId: "P901", lastLink: lastLink(db) }, ctx())).status, "linked");
+	const sixth = { ...first, clientId: hex() };
+	assert.equal(await send(sixth, { members: hooked(db, FRESH, { after: () => unlink(db, a.memberId) }), finance: stuck }), "unavailable");
+	assert.equal(reports(money).at(-1).state, "open");
+	assert.equal(await send(sixth), "not_yours");
+	assert.equal(reports(money).at(-1).state, "withdrawn");
+	// Over HTTP the codes are 503 and 409: the phone keeps the request id on a 503 only.
+	assert.equal((await a.record({ path: "/api/my/settle/report", method: "POST", body: JSON.stringify(first), headers: { Origin: HOST, "X-Kicks-My": "1", "Content-Type": "application/json" } }))[0], 409);
 });
 
 test("a request id says one thing: another amount under it is a conflict, in both databases", async () => {

@@ -13,8 +13,9 @@
 // open report is checked inside the INSERT itself. The two databases are never joined: a club line
 // owned through the player link is reported with the link read just before (after the request's
 // body arrived), and the report is taken back if the member's place (active this semester, that
-// link, the preview role) changed meanwhile. A resend of the same request runs that check again, so
-// a check that failed to run, or a take-back that failed, is finished by sending again.
+// link, the preview role) changed meanwhile. A report whose check can't run is taken back too (503: a
+// new tap reports again); a resend of the same request runs the check again, and settles one whose
+// take-back also failed.
 // Every function answers { status, ... }: "ok", or a code for the API.
 
 import { revivedAfter } from "./staff/settle.js";
@@ -126,10 +127,14 @@ export async function reportPaid({ finance, members, season, me, body: b, now, g
 		return { status: !h || h.member_id !== me.member_id || h.state === "removed" ? "not_yours" : h.reported ? "already" : "changed" };
 	}
 	if (!finance) return { status: "unavailable" };
+	/** This request's report, if it is still open, taken back. True when that ran. */
+	const takeBack = () => finance.prepare(`UPDATE pay_reports SET state = 'withdrawn', closed_at = ?2, closed_by = ?3, write_id = ?4
+		WHERE client_id = ?1 AND member_ref = ?3 AND state = 'open'`).bind(b.clientId, at, me.member_id, writeId()).run().then(() => true, () => false);
 	// The player link as it is now, read after the body arrived (the session's was read before).
 	const fresh = await members.prepare(`SELECT ${stillMember} AND ${guard} AS ok,
 		(SELECT p.player_id FROM member_players p WHERE p.member_id = ?1 AND p.unlinked_at IS NULL) AS player_id`).bind(me.member_id, season).first();
-	if (!fresh?.ok) return { status: "not_yours" };
+	// No longer theirs to report: an earlier try of this same request left open, if any, goes too.
+	if (!fresh?.ok) return (await takeBack()) ? { status: "not_yours" } : { status: "unavailable" };
 	const player = fresh.player_id ?? null, asNow = { ...me, player_id: player };
 	const dues = b.kind === "dues";
 	const target = dues
@@ -146,14 +151,18 @@ export async function reportPaid({ finance, members, season, me, body: b, now, g
 		ON CONFLICT DO NOTHING`).bind(season, me.member_id, player, b.id, b.cents, b.clientId, at, wid).run();
 	if (!changed(r)) {
 		// The same request again (same book, line, kind, person and amount) is checked again below; anything else under its id is a conflict.
-		const same = await finance.prepare(`SELECT book_id, dues_member_id, charge_line_id, member_ref, cents FROM pay_reports WHERE client_id = ?1`).bind(b.clientId).first();
+		const same = await finance.prepare(`SELECT book_id, dues_member_id, charge_line_id, member_ref, cents, state FROM pay_reports WHERE client_id = ?1`).bind(b.clientId).first();
 		if (!same) return { status: await clubWhy(finance, season, asNow, b) };
 		if (same.book_id !== season || same[col] !== b.id || same.member_ref !== me.member_id || same.cents !== b.cents) return { status: "conflict" };
+		// Taken back (by the member, or below when its check couldn't run): a new tap is a new request.
+		if (same.state === "withdrawn") return { status: "changed" };
+		if (same.state !== "open") return { status: "ok" }; // confirmed or turned down: it landed
 	}
 	// Written with the link read above: still that member, active, with the same player link or still none
 	// (and, in preview, the same role)? A resend also asks whether the line is still theirs with that link.
-	// Otherwise it is taken back and refused. If this check or the take-back can't run, the answer is 503
-	// and the report stays as it is until the same request comes again.
+	// Otherwise it is taken back and refused. If the check can't run, it is taken back all the same and the
+	// answer is 503: a report that was never checked doesn't stay open. Only if the take-back can't run
+	// either does it stay, for the same request sent again to settle (or the treasurer to turn down).
 	let keep;
 	try {
 		keep = (changed(r) || (await clubWhy(finance, season, asNow, b)) !== "not_yours")
@@ -162,16 +171,11 @@ export async function reportPaid({ finance, members, season, me, body: b, now, g
 				AND (?3 IS NOT NULL OR NOT EXISTS (SELECT 1 FROM member_players p WHERE p.member_id = ?1 AND p.unlinked_at IS NULL)) AS ok`)
 				.bind(me.member_id, season, player).first())?.ok);
 	} catch {
+		await takeBack();
 		return { status: "unavailable" };
 	}
 	if (keep) return { status: "ok" };
-	try {
-		await finance.prepare(`UPDATE pay_reports SET state = 'withdrawn', closed_at = ?2, closed_by = ?3, write_id = ?4
-			WHERE client_id = ?1 AND member_ref = ?3 AND state = 'open'`).bind(b.clientId, at, me.member_id, writeId()).run();
-	} catch {
-		return { status: "unavailable" };
-	}
-	return { status: "not_yours" };
+	return (await takeBack()) ? { status: "not_yours" } : { status: "unavailable" };
 }
 
 /** Why a club report went nowhere: not mine (the same answer whether or not the line exists), one already waiting, or the line moved on. */

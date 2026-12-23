@@ -562,8 +562,9 @@ looked at); asking to join and the members' own sign-in stay shut for them too.
   `POST /api/my/settle/report` (송금했어요, two taps, at the amount on screen; ownership, owed, not waived,
   live and no open report all checked in the INSERT; the player link is read again once the body is in,
   and a club report is taken back if the link or the member's place changed meanwhile, as the two
-  databases are never joined; a check or take-back that can't run answers 503 and the same request sent
-  again finishes it; a request id stands for one line at one amount) and `POST /api/my/settle/withdraw`
+  databases are never joined; a report whose check can't run is taken back at once (503: a new tap
+  reports again), and the same request sent again settles one whose take-back failed too, also once the
+  member has left; a request id stands for one line at one amount) and `POST /api/my/settle/withdraw`
   (their own open one, this semester's book only). A turned-down report shows its reason until the next
   one; someone else's open report on a line that is the member's now reads as waiting, with nothing of
   theirs. Where to send money shows only while something is owed; every open share shows, settled ones
