@@ -46,7 +46,10 @@ export function kicksFor(seed) {
     // The wall starts just outside the line from the ball to the near post and
     // runs toward the middle.
     const line = x0 + (side * POST - x0) * (WALL_GAP / D);
-    const wall = Array.from({ length: n }, (_, i) => line + side * 0.12 - side * (i * WALL_HALF * 2));
+    // Tuck in the ends of the four-player wall to leave room around it.
+    const edge = n === 4 ? 0.075 : 0.12;
+    const spacing = n === 4 ? 0.43 : WALL_HALF * 2;
+    const wall = Array.from({ length: n }, (_, i) => line + side * (edge - i * spacing));
     const jump = index >= 2 && r() < 0.22 + 0.047 * (index - 2);
     const jumpDelay = 0.04 + r() * 0.12;
     // Specials: a golden ball now and then (×2), wind from the 4th kick (it
@@ -55,7 +58,7 @@ export function kicksFor(seed) {
     const wind = index >= 3 && r() < 0.5 ? Math.round((r() < 0.5 ? -1 : 1) * (0.8 + r() * 1.0) * 10) / 10 : 0;
     return {
       index, D, x0, side, wall, jump, jumpDelay, golden, wind, last: index === KICKS - 1,
-      keeper: { level: index, x: -side * (n >= 3 ? 0.10 : 0.12), react: 0.269 - 0.0045 * index, speed: 1.54 + 0.042 * index },
+      keeper: { level: index, x: -side * (n >= 3 ? 0.10 : 0.12), react: 0.319 - 0.010 * index, speed: 1.48 + 0.049 * index },
     };
   });
 }
@@ -128,9 +131,12 @@ export function shotFromSwipe(kick, points) {
   const curl = Math.sign(raw) * Math.min(0.25, Math.max(0, Math.abs(raw) - 0.035));
   // Bending the ball trades some forward speed for spin. The strongest
   // swipes must still be kept below the crossbar.
-  const forward = v * (1 - Math.abs(curl) * 0.95);
+  // Let moderate swipes keep their pace, tapering the help at extreme spin.
+  const bend = Math.abs(curl);
+  const assist = Math.min(1, Math.max(0, (0.18 - bend) * 22));
+  const forward = v * (1 - bend * (0.93 - 0.21 * assist));
   const T = kick.D / forward, k = v / V_REF;
-  const ax = -8 * curl * 3.6 / (T * T);
+  const ax = -8 * curl * 3.6 * 1.3 / (T * T);
   const foot = project(cam, 0, 0, 0)[1];
   let ex = last[1], ey = last[2];
   if (ey > foot) {
@@ -172,7 +178,7 @@ export function jumpAt(kick, t, i = 0) {
 // Where the keeper can reach by time t (seconds after the strike).
 export function keeperReach(kick, t, screened) {
   const react = kick.keeper.react + (screened ? 0.09 : 0);
-  return Math.min(2.2, 0.725 + 0.007 * kick.keeper.level + Math.max(0, t - react) * kick.keeper.speed);
+  return Math.min(2.2, 0.69 + 0.011 * kick.keeper.level + Math.max(0, t - react) * kick.keeper.speed);
 }
 
 // What happens to a kick: the first thing the ball meets.
@@ -225,10 +231,10 @@ export function keeperMove(kick, shot, gx, gy, screened) {
   // A shot hidden by jumping feet comes into view later than a chip.
   const delay = (wrongFoot ? 0.085 : 0) + (screened && shot.ground ? 0.14 : 0);
   const react = Math.min(T - 0.235, kick.keeper.react + (screened ? 0.09 : 0) + delay);
-  const cost = Math.max(0, gy - 1.48) * 0.65 + Math.max(0, 0.52 - gy) * 0.49;
+  const cost = Math.max(0, gy - 1.48) * 0.65 + Math.max(0, 0.60 - gy) * 0.61;
   const reach = keeperReach(kick, T - delay, screened);
   // Limit a single dive. Extra flight time lets the keeper take another step.
-  const limit = 1.36 + 0.017 * kick.keeper.level + Math.max(0, T - 0.82) * 0.85;
+  const limit = 1.18 + 0.039 * kick.keeper.level + Math.max(0, T - 0.86) * 0.55;
   const range = Math.max(0.26, Math.min(limit, reach) - cost);
   const margin = Math.abs(dx) - range;
   const saved = margin <= 0;
