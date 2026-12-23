@@ -31,6 +31,13 @@
 // POST /api/my/perk { perkId }: opening a coupon, logged like /api/perks/redeem (by player
 //   id, or member id for a member who isn't a player), without the shared member code.
 //   200 { ok, redeemedAt, now, name, team }: name and team of the member it was logged under.
+// GET /api/my/settle: 정산 — this semester's dues and club charges that are the member's
+//   (finance database) and their shares of staff members' settlements (members database), each
+//   with its own report (송금했어요) and the reason of a turned-down one (src/lib/my-settle.js).
+//   200 { ok, club: [...] | null (books unreadable), personal: [...] }
+// POST /api/my/settle/report { kind: dues | charge | share, id, cents, clientId }: 송금했어요, at
+//   the amount on screen. Never money. 200 { ok } · 409 not_yours / changed / already / conflict
+// POST /api/my/settle/withdraw { kind, report }: take my own open report back. 200 · 409
 //
 //   401 signed_out · 403 season_pending (not active this semester) · 404 while MEMBER_JOIN
 //   isn't "on" · 503 unavailable. POSTs need same-origin and X-Kicks-My: 1.
@@ -47,6 +54,7 @@ import { findPerk, perkIsOpen, REPEAT_WINDOW_MS, recentSQL, onceSQL } from "./pe
 import { loginEnabled, myOpenTo, previewMember, PREVIEW_ROLES, signedInMember, rows } from "../../src/lib/members/login.js";
 import { loadActorById } from "../../src/lib/members/authz.js";
 import { LOGIN_HOSTS } from "./auth.js";
+import { readMySettle, reportPaid, withdrawReport, previewGuard, owns } from "../../src/lib/my-settle.js";
 
 const HEADERS = {
 	"Cache-Control": "private, no-store",
@@ -80,12 +88,13 @@ function leagueRecords(profile, allLeagues, standings = table) {
 	});
 }
 
-/** This player's own line in the semester's book. */
-async function ownDues(db, season, playerId) {
+/** The member's own dues line in the semester's book. */
+async function ownDues(db, season, me) {
 	try {
+		// The member's line: one with their member_ref, or with none and their linked player (the same rule as 정산).
 		const { results } = await db.prepare(`SELECT d.cents, d.waived, e.cents AS paid, e.occurred_on AS paid_on
-			FROM dues_members d LEFT JOIN entries e ON e.dues_member_id = d.member_id AND e.voided_at IS NULL
-			WHERE d.book_id = ?1 AND d.player_id = ?2 LIMIT 2`).bind(season, playerId).all();
+			FROM dues_members d LEFT JOIN entries e ON e.dues_member_id = d.member_id AND e.voided_at IS NULL AND e.cents > 0
+			WHERE d.book_id = ?1 AND ${owns("d")} LIMIT 2`).bind(season, me.member_id, me.player_id ?? null).all();
 		if (!results.length) return { status: "none" };
 		if (results.length > 1) return { status: "checking" };
 		const [line] = results;
@@ -174,7 +183,9 @@ async function readBody(request) {
 	try { const b = JSON.parse(text); return b && typeof b === "object" && !Array.isArray(b) ? b : null; } catch { return null; }
 }
 
-const ROUTES = { "/api/my/record": "GET", "/api/my/match": "GET", "/api/my/rsvp": "POST", "/api/my/perks": "GET", "/api/my/perk": "POST" };
+const ROUTES = { "/api/my/record": "GET", "/api/my/match": "GET", "/api/my/rsvp": "POST", "/api/my/perks": "GET", "/api/my/perk": "POST",
+	"/api/my/settle": "GET", "/api/my/settle/report": "POST", "/api/my/settle/withdraw": "POST" };
+const SETTLE_STATUS = { bad_request: 400, not_yours: 409, changed: 409, already: 409, conflict: 409, unavailable: 503 };
 
 /**
  * deps: { hosts?, allowHttp?, now?, profiles?, leagues?, matches?, schedule?, perks?, table?, visits? } — stand-ins for
@@ -215,7 +226,7 @@ export async function handleMy(request, env, deps = {}) {
 			...base,
 			player: profile ? { id: profile.id, name: profile.name } : { id: null, name: null },
 			leagues: leagueRecords(profile, data.leagues, deps.table ?? table),
-			dues: await ownDues(env.FINANCE_DB, season, me.player_id),
+			dues: await ownDues(env.FINANCE_DB, season, me),
 		});
 	} catch {
 		return refuse(503, "unavailable");
@@ -263,6 +274,18 @@ async function memberRoute(path, request, env, { db, season, me, now: readAt, cl
 			.bind(me.member_id, e.league, e.week, b.answer, new Date(at).toISOString(), season, me.player_id, preview ? 1 : 0).run();
 		if (!r.meta?.changes) return refuse(409, "not_yours");
 		return json({ ok: true, answer: b.answer });
+	}
+	if (path.startsWith("/api/my/settle")) {
+		const finance = env.FINANCE_DB ?? null;
+		if (path === "/api/my/settle") {
+			const { club, personal } = await readMySettle({ finance, members: db, season, me });
+			return json({ ok: true, club, personal });
+		}
+		const body = await readBody(request);
+		if (!(await stillPreview())) return refuse(404, "not_found");
+		const args = { finance, members: db, season, me, body, now: clock() };
+		const r = path === "/api/my/settle/report" ? await reportPaid({ ...args, guard: previewGuard(preview ? PREVIEW_ROLES : null) }) : await withdrawReport(args);
+		return r.status === "ok" ? json({ ok: true }) : refuse(SETTLE_STATUS[r.status] ?? 503, r.status);
 	}
 	const profile = me.player_id ? data.profiles.find((p) => p.player_id === me.player_id) : null;
 	const latest = profile?.leagues[0];

@@ -207,6 +207,11 @@ const JOIN_MEMBER_FILES = [
 	"functions/api/perks.js", // the coupon log, shared with /api/my/perk
 	"tests/perks.test.mjs",
 	"tests/members-my.browser.mjs",
+	// 정산 (agenda 8-1): the member's dues, club charges and settlement shares, and 송금했어요.
+	"src/lib/my-settle.js",
+	"tests/my-settle.test.mjs",
+	"tests/my-settle.browser.mjs",
+	"docs/finance.md", // the treasurer's runbook line on members' 송금했어요
 ];
 
 /** The staff page (/staff/): each role's work list, over the members database. */
@@ -418,7 +423,9 @@ test("the members' page /my/: one way to ask to join, behind its switch; nothing
 	assert.match(read("src/lib/members/login.js"), /memberJoinOpen = \(env\) => env\?\.MEMBER_JOIN === "on";/);
 	const page = read("src/pages/my.astro");
 	assert.doesNotMatch(page, /localStorage|sessionStorage|console\.|innerHTML|document\.cookie/);
-	assert.deepEqual([...page.matchAll(/\bfetch\(([^,]+),/g)].map((m) => m[1].trim()), ["API", "path", '"/api/my/rsvp"', "API", '"/auth/logout"']);
+	// get(path) for the reads; settleWrite(path) only for 정산's report and withdraw.
+	assert.deepEqual([...page.matchAll(/\bfetch\(([^,]+),/g)].map((m) => m[1].trim()), ["API", "path", "path", '"/api/my/rsvp"', "API", '"/auth/logout"']);
+	assert.deepEqual([...page.matchAll(/settleWrite\("([^"]+)"/g)].map((m) => m[1]), ["/api/my/settle/report", "/api/my/settle/withdraw"]);
 	assert.doesNotMatch(read("src/lib/my-app.ts"), /innerHTML|outerHTML|insertAdjacentHTML|localStorage|sessionStorage|fetch\(/, "drawn as text, asks nothing itself");
 	assert.match(page, /noindex analytics=\{false\}/);
 	for (const f of ["src/components/Header.astro", "src/components/Footer.astro", "src/pages/sitemap.xml.ts"]) assert.doesNotMatch(read(f), /["'`]\/my\//, `${f}: not linked yet`);

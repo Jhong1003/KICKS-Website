@@ -416,7 +416,7 @@ paid); `charge/unpay` is the president's, refused while a refund stands; `entry/
 go only before any money (`line-amount`, `line-remove`). Cancelling a charge keeps what was paid;
 the rest is no longer owed. `dues_members.member_ref` links a dues line to a member who isn't a
 player (`dues/link`, one line per member per book). `pay_reports` are members' "송금했어요"
-(written by My KICKS, next step): at most one open report per line, never money; the payment
+(written by My KICKS' 정산 tab): at most one open report per line, never money; the payment
 that books the line closes it in the same batch (`closeReport`), `report/reject` turns it down
 with a reason, and while one is open the line can't be waived, unlinked or its charge cancelled.
 `GET members` (president/treasurer) lists this semester's active members for the pickers. Charges
@@ -555,8 +555,23 @@ looked at); asking to join and the members' own sign-in stay shut for them too.
   members only), 내 시즌 (this semester's league: team, place, attendance, goals, assists, week by
   week; "리그 기록 없음" without a player link) and 혜택 (/benefits/, its usual look, the card filled
   from the session: `GET /api/my/perks`, `POST /api/my/perk` logs a coupon under the player id, or
-  the member id for someone who isn't a player, without the member code). No dues tab or settlement
-  yet (agenda 8-1). `GET /api/my/match` / `POST /api/my/rsvp`: the next league week of this semester
+  the member id for someone who isn't a player, without the member code). 정산 (agenda 8-1, [src/lib/my-settle.js](src/lib/my-settle.js)):
+  `GET /api/my/settle` — this semester's dues line and club charge lines that are the member's (a line's
+  `member_ref`, else their linked player; two dues lines = "확인 중", nothing to report), from FINANCE_DB
+  (unreadable = said so, the rest still shows), and their shares of staff settlements with whom to pay;
+  `POST /api/my/settle/report` (송금했어요, two taps, at the amount on screen; ownership, owed, not waived,
+  live and no open report all checked in the INSERT; the player link is read again once the body is in,
+  and a club report is taken back if the link or the member's place changed meanwhile, as the two
+  databases are never joined; a report whose check can't run is taken back at once (503: a new tap
+  reports again), and the same request sent again settles one whose take-back failed too, also once the
+  member has left; a request id stands for one line at one amount) and `POST /api/my/settle/withdraw`
+  (their own open one, this semester's book only). A turned-down report shows its reason until the next
+  one; someone else's open report on a line that is the member's now reads as waiting, with nothing of
+  theirs. Where to send money shows only while something is owed; every open share shows, settled ones
+  the latest `CLOSED_SHOWN`. The screen's buttons wait while a request is on its way, and an answer whose
+  refresh fails shows no old buttons. /api/my/record's 회비 follows the same ownership rule. The home
+  screen's 할 일 counts what is still owed and not reported. Tests:
+  `node --test tests/my-settle.test.mjs`; `PLAYWRIGHT_MODULE=<playwright index.mjs> node tests/my-settle.browser.mjs`. `GET /api/my/match` / `POST /api/my/rsvp`: the next league week of this semester
   from schedule.json; answering only that week, only for someone drawn into the league, until
   `RSVP_CLOSE` in functions/api/my.js (two days before the match day, 23:59 Chicago, that minute included; change it
   there). **An answer is a plan, never attendance**: table `rsvp` (migrations-members/0011_rsvp.sql,
@@ -1889,7 +1904,7 @@ cards whose HTML changed. Locally: `NODE_PATH=<dir with playwright> CHROME_PATH=
   comes back if they get a role again. Nobody else sees it, the president included. Per share: 받았어요 (paid; an open 송금했어요 report is
   accepted in the same batch), amount (before any money, not while a report waits), 빼기, 확인 취소 (not with a refund), 환불 (the amount
   that went back, never more than paid); add people (someone taken off comes back); 정산 취소 keeps paid shares and cancels the rest (not
-  while a report waits). `settlement_reports` (one open per share, partial unique index) are written by My KICKS (next step) and turned down
+  while a report waits). `settlement_reports` (one open per share, partial unique index) are written by My KICKS' 정산 tab and turned down
   here with a reason the person sees (until the share is taken off and put back, judged by the log's order, never by time); a report can only be on the reporter's own share (a composite key) and keeps the amount they saw. Every write carries the share's
   or settlement's `rev` (adding people: the settlement's) and checks inside its SQL that the person still handles it; every change to a
   share moves the settlement's `rev` on too, so a cancel or an add from a screen that hasn't seen it is refused, and an open editor closes
