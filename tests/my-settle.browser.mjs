@@ -114,6 +114,32 @@ try {
 	assert.equal(await pane(page, "home").locator(".my-todo", { hasText: "낼 돈" }).count(), 0, "nothing left to do once said");
 	ok("송금했어요 with two taps; taken back; said again");
 
+	// A slow answer: every 정산 button waits meanwhile. Then the refresh after it fails: no old buttons, "please refresh".
+	sql(`INSERT INTO settlements (client_id, add_key, title, spent_on, created_by, created_at, write_id)
+		VALUES ('${hex(16)}', '${hex(32)}', '시험 점심', '2026-12-02', '${H}', '2026-12-02T20:00:00Z', 'browser-test')`);
+	sql(`INSERT INTO settlement_shares (settle_id, member_id, sort_order, cents, write_id) SELECT settle_id, '${m2}', 0, 800, 'browser-test' FROM settlements WHERE title = '시험 점심'`);
+	await page.reload();
+	await page.locator('[data-state="member"]').waitFor();
+	await tab(page, "pay");
+	let release, failRead = true;
+	const held = new Promise((r) => (release = r));
+	await page.route("**/api/my/settle/report", async (route) => { await held; await route.continue(); });
+	await page.route((url) => url.pathname === "/api/my/settle", (route) => (failRead ? route.abort() : route.continue()));
+	await item(page, "시험 점심").getByRole("button", { name: "송금했어요" }).click();
+	await item(page, "시험 점심").getByRole("button", { name: /\$8\.00 보냈으면 한 번 더/ }).click();
+	await item(page, "시험 점심").locator("button.my-pay-btn[disabled]", { hasText: "송금했어요" }).waitFor(); // on its way: the button waits
+	assert.ok(await item(page, "시험 고기집").getByRole("button", { name: "취소" }).isDisabled(), "the other line's button waits too");
+	release();
+	await pane(page, "pay").getByText("정산을 불러오지 못했어요").waitFor();
+	assert.equal(await pane(page, "pay").locator(".my-pay-btn, .my-pay-undo").count(), 0, "no stale buttons");
+	assert.equal(sql("SELECT count(*) AS n FROM settlement_reports WHERE state = 'open'")[0].n, 2, "the report itself went in");
+	failRead = false;
+	await page.unroute("**/api/my/settle/report");
+	await page.reload();
+	await page.locator('[data-state="member"]').waitFor();
+	await item(page, "시험 점심").locator(".my-pill", { hasText: "확인 기다리는 중" }).waitFor();
+	ok("a slow answer: the buttons wait; a failed refresh shows no stale buttons");
+
 	// The registrant turns it down: the reason shows, and the button is back.
 	sql("UPDATE settlement_reports SET state = 'rejected', closed_at = '2026-12-02T00:00:00Z', closed_by = 'x', reason = '아직 안 들어왔어요' WHERE state = 'open'");
 	await page.reload();

@@ -11,9 +11,13 @@
 // or turns it down with a reason shown here; the member may take an open one back. That the line
 // is the member's, owed, not waived, still live, at the amount the screen showed, and without an
 // open report is checked inside the INSERT itself. The two databases are never joined: a club line
-// owned through the player link is reported with the link read just before, and the report is
-// taken back at once if the member's place (active this semester, that link, the preview role)
-// changed meanwhile. Every function answers { status, ... }: "ok", or a code for the API.
+// owned through the player link is reported with the link read just before (after the request's
+// body arrived), and the report is taken back if the member's place (active this semester, that
+// link, the preview role) changed meanwhile. A resend of the same request runs that check again, so
+// a check that failed to run, or a take-back that failed, is finished by sending again.
+// Every function answers { status, ... }: "ok", or a code for the API.
+
+import { revivedAfter } from "./staff/settle.js";
 
 const CLIENT_ID = /^[0-9a-f]{32}$/;
 export const KINDS = Object.freeze(["dues", "charge", "share"]);
@@ -21,9 +25,11 @@ const iso = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 const changed = (r) => (r?.meta?.changes ?? 0) > 0;
 const writeId = () => crypto.randomUUID().replaceAll("-", "");
 const isId = (x) => Number.isInteger(x) && x > 0;
+/** Settled shares (paid or cancelled) shown under the open ones; every open share always shows. */
+export const CLOSED_SHOWN = 30;
 
 /** Finance: dues line `d` or charge line `l` is ?2's (member id) or, with no member_ref, ?3's (player id). */
-const owns = (a) => `(${a}.member_ref = ?2 OR (${a}.member_ref IS NULL AND ?3 IS NOT NULL AND ${a}.player_id = ?3))`;
+export const owns = (a) => `(${a}.member_ref = ?2 OR (${a}.member_ref IS NULL AND ?3 IS NOT NULL AND ${a}.player_id = ?3))`;
 /** Members: ?1 is active in semester ?2 and not purged. */
 const stillMember = `EXISTS (SELECT 1 FROM members m JOIN member_terms t ON t.member_id = m.member_id AND t.season = ?2 AND t.status = 'active'
 	WHERE m.member_id = ?1 AND m.purged_at IS NULL)`;
@@ -31,13 +37,16 @@ const stillMember = `EXISTS (SELECT 1 FROM members m JOIN member_terms t ON t.me
 export const previewGuard = (roles) => (roles ? `EXISTS (SELECT 1 FROM role_grants g WHERE g.member_id = ?1 AND g.season = ?2 AND g.revoked_at IS NULL
 	AND g.role IN (${roles.map((r) => `'${r}'`).join(", ")}))` : "1");
 
-/** The latest of `reports` (ascending by id) for one line: open → waiting; rejected → its reason, while still owed. */
-function shown(reports, owed, revived = false) {
+/**
+ * The latest of my `reports` (ascending by id) for one line: open → waiting; rejected → its reason, while
+ * still owed. `others` = someone else has an open report on it (a player link that moved on): waiting
+ * too, with nothing of theirs shown and nothing to take back.
+ */
+function shown(reports, owed, revived = false, others = false) {
 	const r = reports.at(-1);
-	return {
-		report: r?.state === "open" ? { id: r.report_id, at: r.reported_at } : null,
-		rejected: r?.state === "rejected" && owed && !revived ? r.reason : null,
-	};
+	if (r?.state === "open") return { report: { id: r.report_id, at: r.reported_at }, rejected: null };
+	if (others) return { report: { id: null, at: null }, rejected: null };
+	return { report: null, rejected: r?.state === "rejected" && owed && !revived ? r.reason : null };
 }
 
 /** Everything on the member's 정산 screen. `me` = { member_id, player_id }. Without a finance database, club is null. */
@@ -56,32 +65,39 @@ export async function readMySettle({ finance, members, season, me }) {
 					(SELECT e.cents FROM entries e WHERE e.charge_line_id = l.line_id AND e.voided_at IS NULL AND e.cents > 0),
 					coalesce((SELECT -sum(e.cents) FROM entries e WHERE e.charge_line_id = l.line_id AND e.voided_at IS NULL AND e.cents < 0), 0), c.charge_id
 					FROM charge_lines l JOIN charges c ON c.charge_id = l.charge_id WHERE c.book_id = ?1 AND ${owns("l")}`).bind(season, me.member_id, me.player_id ?? null),
-				finance.prepare(`SELECT report_id, dues_member_id, charge_line_id, state, reported_at, reason FROM pay_reports
-					WHERE book_id = ?1 AND member_ref = ?2 ORDER BY report_id`).bind(season, me.member_id),
+				// Mine, and anyone's open one on a line that is mine now (its reporter's id never leaves here).
+				finance.prepare(`SELECT p.report_id, p.dues_member_id, p.charge_line_id, p.state, p.reported_at, p.reason, p.member_ref = ?2 AS mine
+					FROM pay_reports p WHERE p.book_id = ?1 AND (p.member_ref = ?2 OR (p.state = 'open' AND (
+						EXISTS (SELECT 1 FROM dues_members d WHERE d.member_id = p.dues_member_id AND d.book_id = ?1 AND ${owns("d")})
+						OR EXISTS (SELECT 1 FROM charge_lines l JOIN charges c ON c.charge_id = l.charge_id WHERE l.line_id = p.charge_line_id AND c.book_id = ?1 AND ${owns("l")}))))
+					ORDER BY p.report_id`).bind(season, me.member_id, me.player_id ?? null),
 			]);
 			const dues = lines.results.filter((x) => x.kind === "dues").length;
 			// Dues first, then charges newest first, each charge's lines in order.
 			club = lines.results.sort((x, y) => (x.kind === "dues" ? 0 : 1) - (y.kind === "dues" ? 0 : 1) || y.sort - x.sort || x.id - y.id).map((x) => {
 				const status = x.paid != null ? "paid" : x.waived ? "waived" : x.cancelled ? "cancelled" : x.kind === "dues" && dues > 1 ? "checking" : "unpaid";
-				const mine = reports.results.filter((r) => (x.kind === "dues" ? r.dues_member_id : r.charge_line_id) === x.id);
-				return { kind: x.kind, id: x.id, title: x.title, due: x.due_on, payNote: x.pay_note, cents: x.paid ?? x.cents, status, paidOn: x.paid_on, refunded: x.refunded,
-					...shown(mine, status === "unpaid") };
+				const on = reports.results.filter((r) => (x.kind === "dues" ? r.dues_member_id : r.charge_line_id) === x.id);
+				const others = on.some((r) => !r.mine && r.state === "open");
+				return { kind: x.kind, id: x.id, title: x.title, due: x.due_on, payNote: status === "unpaid" ? x.pay_note : null, cents: x.paid ?? x.cents, status,
+					paidOn: x.paid_on, refunded: x.refunded, ...shown(on.filter((r) => r.mine), status === "unpaid", false, others) };
 			});
 		} catch {
 			club = null;
 		}
 	}
 	const [shares, reports] = await members.batch([
+		// Every open share; of the settled ones, the latest CLOSED_SHOWN only.
 		members.prepare(`SELECT h.share_id, s.title, s.spent_on, s.pay_note, m.display_name AS to_name, h.cents, h.state, h.refund_cents, h.paid_at
 			FROM settlement_shares h JOIN settlements s ON s.settle_id = h.settle_id JOIN members m ON m.member_id = s.created_by
-			WHERE h.member_id = ?1 AND h.state <> 'removed' ORDER BY h.state = 'open' DESC, s.spent_on DESC, s.settle_id DESC LIMIT 100`).bind(me.member_id),
-		members.prepare(`SELECT r.report_id, r.share_id, r.state, r.reported_at, r.reason,
-			EXISTS (SELECT 1 FROM settlement_log g WHERE g.share_id = r.share_id AND g.action = 'share_add' AND g.at >= r.closed_at) AS revived
+			WHERE h.member_id = ?1 AND (h.state = 'open' OR h.share_id IN (SELECT h2.share_id FROM settlement_shares h2 JOIN settlements s2 ON s2.settle_id = h2.settle_id
+				WHERE h2.member_id = ?1 AND h2.state IN ('paid', 'cancelled') ORDER BY s2.spent_on DESC, s2.settle_id DESC LIMIT ${CLOSED_SHOWN}))
+			ORDER BY h.state = 'open' DESC, s.spent_on DESC, s.settle_id DESC`).bind(me.member_id),
+		members.prepare(`SELECT r.report_id, r.share_id, r.state, r.reported_at, r.reason, ${revivedAfter("r")} AS revived
 			FROM settlement_reports r WHERE r.member_id = ?1 ORDER BY r.report_id`).bind(me.member_id),
 	]);
 	const personal = shares.results.map((h) => {
 		const mine = reports.results.filter((r) => r.share_id === h.share_id);
-		return { kind: "share", id: h.share_id, title: h.title, date: h.spent_on, payNote: h.pay_note, to: h.to_name, cents: h.cents,
+		return { kind: "share", id: h.share_id, title: h.title, date: h.spent_on, payNote: h.state === "open" ? h.pay_note : null, to: h.to_name, cents: h.cents,
 			status: h.state === "open" ? "unpaid" : h.state, paidOn: h.paid_at ? h.paid_at.slice(0, 10) : null, refunded: h.refund_cents,
 			...shown(mine, h.state === "open", Boolean(mine.at(-1)?.revived)) };
 	});
@@ -96,20 +112,25 @@ export async function reportPaid({ finance, members, season, me, body: b, now, g
 	if (!b || !KINDS.includes(b.kind) || !isId(b.id) || !Number.isInteger(b.cents) || b.cents < 1 || typeof b.clientId !== "string" || !CLIENT_ID.test(b.clientId)) return { status: "bad_request" };
 	const at = iso(now), wid = writeId();
 	if (b.kind === "share") {
-		const r = await members.prepare(`INSERT INTO settlement_reports (share_id, member_id, client_id, reported_at, write_id)
-			SELECT ?3, ?1, ?4, ?5, ?6 WHERE ${stillMember} AND ${guard}
+		const r = await members.prepare(`INSERT INTO settlement_reports (share_id, member_id, cents, client_id, reported_at, write_id)
+			SELECT ?3, ?1, ?7, ?4, ?5, ?6 WHERE ${stillMember} AND ${guard}
 			AND EXISTS (SELECT 1 FROM settlement_shares h JOIN settlements s ON s.settle_id = h.settle_id
 				WHERE h.share_id = ?3 AND h.member_id = ?1 AND h.state = 'open' AND h.cents = ?7 AND s.cancelled_at IS NULL)
 			AND NOT EXISTS (SELECT 1 FROM settlement_reports x WHERE x.share_id = ?3 AND x.state = 'open')
 			ON CONFLICT DO NOTHING`).bind(me.member_id, season, b.id, b.clientId, at, wid, b.cents).run();
 		if (changed(r)) return { status: "ok" };
-		const same = await members.prepare("SELECT share_id, member_id FROM settlement_reports WHERE client_id = ?1").bind(b.clientId).first();
-		if (same) return same.share_id === b.id && same.member_id === me.member_id ? { status: "ok" } : { status: "conflict" };
+		const same = await members.prepare("SELECT share_id, member_id, cents FROM settlement_reports WHERE client_id = ?1").bind(b.clientId).first();
+		if (same) return same.share_id === b.id && same.member_id === me.member_id && same.cents === b.cents ? { status: "ok" } : { status: "conflict" };
 		const h = await members.prepare(`SELECT h.member_id, h.state, EXISTS (SELECT 1 FROM settlement_reports x WHERE x.share_id = h.share_id AND x.state = 'open') AS reported
 			FROM settlement_shares h WHERE h.share_id = ?1`).bind(b.id).first();
 		return { status: !h || h.member_id !== me.member_id || h.state === "removed" ? "not_yours" : h.reported ? "already" : "changed" };
 	}
 	if (!finance) return { status: "unavailable" };
+	// The player link as it is now, read after the body arrived (the session's was read before).
+	const fresh = await members.prepare(`SELECT ${stillMember} AND ${guard} AS ok,
+		(SELECT p.player_id FROM member_players p WHERE p.member_id = ?1 AND p.unlinked_at IS NULL) AS player_id`).bind(me.member_id, season).first();
+	if (!fresh?.ok) return { status: "not_yours" };
+	const player = fresh.player_id ?? null, asNow = { ...me, player_id: player };
 	const dues = b.kind === "dues";
 	const target = dues
 		? `EXISTS (SELECT 1 FROM dues_members d WHERE d.member_id = ?4 AND d.book_id = ?1 AND ${owns("d")} AND d.waived = 0 AND d.cents = ?5
@@ -122,24 +143,35 @@ export async function reportPaid({ finance, members, season, me, body: b, now, g
 	const r = await finance.prepare(`INSERT INTO pay_reports (book_id, client_id, dues_member_id, charge_line_id, member_ref, cents, reported_at, write_id)
 		SELECT ?1, ?6, ${dues ? "?4, NULL" : "NULL, ?4"}, ?2, ?5, ?7, ?8 WHERE ${target}
 		AND NOT EXISTS (SELECT 1 FROM pay_reports p WHERE p.${col} = ?4 AND p.state = 'open')
-		ON CONFLICT DO NOTHING`).bind(season, me.member_id, me.player_id ?? null, b.id, b.cents, b.clientId, at, wid).run();
+		ON CONFLICT DO NOTHING`).bind(season, me.member_id, player, b.id, b.cents, b.clientId, at, wid).run();
 	if (!changed(r)) {
-		const same = await finance.prepare(`SELECT ${col} AS line, member_ref FROM pay_reports WHERE client_id = ?1`).bind(b.clientId).first();
-		if (same) return same.line === b.id && same.member_ref === me.member_id ? { status: "ok" } : { status: "conflict" };
-		return { status: await clubWhy(finance, season, me, b) };
+		// The same request again (same book, line, kind, person and amount) is checked again below; anything else under its id is a conflict.
+		const same = await finance.prepare(`SELECT book_id, dues_member_id, charge_line_id, member_ref, cents FROM pay_reports WHERE client_id = ?1`).bind(b.clientId).first();
+		if (!same) return { status: await clubWhy(finance, season, asNow, b) };
+		if (same.book_id !== season || same[col] !== b.id || same.member_ref !== me.member_id || same.cents !== b.cents) return { status: "conflict" };
 	}
-	// Written with what was read before the INSERT: still that member, active, with the same player
-	// link or still none (and, in preview, the same role)? Otherwise it is taken back at once and refused.
-	const still = await members.prepare(`SELECT ${stillMember} AND ${guard}
-		AND (?3 IS NULL OR EXISTS (SELECT 1 FROM member_players p WHERE p.member_id = ?1 AND p.player_id = ?3 AND p.unlinked_at IS NULL))
-		AND (?3 IS NOT NULL OR NOT EXISTS (SELECT 1 FROM member_players p WHERE p.member_id = ?1 AND p.unlinked_at IS NULL)) AS ok`)
-		.bind(me.member_id, season, me.player_id ?? null).first();
-	if (!still?.ok) {
-		await finance.prepare(`UPDATE pay_reports SET state = 'withdrawn', closed_at = ?2, closed_by = ?3, write_id = ?4 WHERE client_id = ?1 AND write_id = ?5 AND state = 'open'`)
-			.bind(b.clientId, at, me.member_id, writeId(), wid).run();
-		return { status: "not_yours" };
+	// Written with the link read above: still that member, active, with the same player link or still none
+	// (and, in preview, the same role)? A resend also asks whether the line is still theirs with that link.
+	// Otherwise it is taken back and refused. If this check or the take-back can't run, the answer is 503
+	// and the report stays as it is until the same request comes again.
+	let keep;
+	try {
+		keep = (changed(r) || (await clubWhy(finance, season, asNow, b)) !== "not_yours")
+			&& Boolean((await members.prepare(`SELECT ${stillMember} AND ${guard}
+				AND (?3 IS NULL OR EXISTS (SELECT 1 FROM member_players p WHERE p.member_id = ?1 AND p.player_id = ?3 AND p.unlinked_at IS NULL))
+				AND (?3 IS NOT NULL OR NOT EXISTS (SELECT 1 FROM member_players p WHERE p.member_id = ?1 AND p.unlinked_at IS NULL)) AS ok`)
+				.bind(me.member_id, season, player).first())?.ok);
+	} catch {
+		return { status: "unavailable" };
 	}
-	return { status: "ok" };
+	if (keep) return { status: "ok" };
+	try {
+		await finance.prepare(`UPDATE pay_reports SET state = 'withdrawn', closed_at = ?2, closed_by = ?3, write_id = ?4
+			WHERE client_id = ?1 AND member_ref = ?3 AND state = 'open'`).bind(b.clientId, at, me.member_id, writeId()).run();
+	} catch {
+		return { status: "unavailable" };
+	}
+	return { status: "not_yours" };
 }
 
 /** Why a club report went nowhere: not mine (the same answer whether or not the line exists), one already waiting, or the line moved on. */
@@ -155,7 +187,7 @@ async function clubWhy(finance, season, me, b) {
 }
 
 /** POST /api/my/settle/withdraw { kind, report } — take my own open report back. Taken back already: "ok". */
-export async function withdrawReport({ finance, members, me, body: b, now }) {
+export async function withdrawReport({ finance, members, season, me, body: b, now }) {
 	if (!b || !KINDS.includes(b.kind) || !isId(b.report)) return { status: "bad_request" };
 	const share = b.kind === "share", db = share ? members : finance;
 	if (!db) return { status: "unavailable" };
@@ -165,10 +197,10 @@ export async function withdrawReport({ finance, members, me, body: b, now }) {
 		? await members.prepare(`UPDATE settlement_reports SET state = 'withdrawn', closed_at = ?3, closed_by = ?2, write_id = ?4
 			WHERE report_id = ?1 AND member_id = ?2 AND state = 'open'`).bind(b.report, me.member_id, at, wid).run()
 		: await finance.prepare(`UPDATE pay_reports SET state = 'withdrawn', closed_at = ?3, closed_by = ?2, write_id = ?4
-			WHERE report_id = ?1 AND member_ref = ?2 AND state = 'open' AND ${col} IS NOT NULL`).bind(b.report, me.member_id, at, wid).run();
+			WHERE report_id = ?1 AND member_ref = ?2 AND state = 'open' AND ${col} IS NOT NULL AND book_id = ?5`).bind(b.report, me.member_id, at, wid, season).run();
 	if (changed(r)) return { status: "ok" };
-	const row = await db.prepare(share ? "SELECT member_id AS who, state FROM settlement_reports WHERE report_id = ?1"
-		: `SELECT member_ref AS who, state FROM pay_reports WHERE report_id = ?1 AND ${col} IS NOT NULL`).bind(b.report).first();
+	const row = await (share ? db.prepare("SELECT member_id AS who, state FROM settlement_reports WHERE report_id = ?1").bind(b.report)
+		: db.prepare(`SELECT member_ref AS who, state FROM pay_reports WHERE report_id = ?1 AND ${col} IS NOT NULL AND book_id = ?2`).bind(b.report, season)).first();
 	if (!row || row.who !== me.member_id) return { status: "not_yours" };
 	return { status: row.state === "withdrawn" ? "ok" : "changed" };
 }

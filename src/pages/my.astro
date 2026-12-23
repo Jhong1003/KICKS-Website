@@ -241,7 +241,7 @@ const errors = {
 	let tab = ["match", "season", "pay"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "home";
 	function draw() {
 		if (!mine) return;
-		drawApp(root, mine, { tab, both, formatShortDate, weekLabel, go, rsvp, pay, unpay, armed });
+		drawApp(root, mine, { tab, both, formatShortDate, weekLabel, go, rsvp, pay, unpay, armed, busy: paying });
 		for (const b of all("[data-tab]")) {
 			if (b.dataset.tab === tab) b.setAttribute("aria-current", "page");
 			else b.removeAttribute("aria-current");
@@ -266,14 +266,15 @@ const errors = {
 		if (paying || !mine) return;
 		paying = true;
 		appError(null);
+		draw(); // the buttons wait while it is on its way
 		try {
 			const res = await fetch(path, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-Kicks-My": "1" }, body: JSON.stringify(body) });
 			const answer = await res.json().catch(() => null);
 			if (res.status >= 500 || !answer) { appError("pay"); return; } // not answered: the same request goes again
 			sends.delete(key);
 			if (!answer.ok) appError(res.status === 409 ? "pay_moved" : "pay");
-			const fresh = await readSettle();
-			if (fresh && mine) mine.settle = fresh;
+			// Answered: what shows now must come from the server. Unread = no buttons, "please refresh".
+			if (mine) mine.settle = await readSettle();
 		} catch {
 			appError("pay");
 		} finally {
@@ -282,6 +283,7 @@ const errors = {
 		}
 	}
 	function pay(x: PayItem) {
+		if (paying) return; // the buttons are off meanwhile; a tap that gets through changes nothing
 		const key = payKey(x);
 		if (armed !== key) { armed = key; draw(); return; }
 		armed = null;
@@ -289,8 +291,9 @@ const errors = {
 		void settleWrite("/api/my/settle/report", { kind: x.kind, id: x.id, cents: x.cents, clientId: sends.get(key) }, key);
 	}
 	function unpay(x: PayItem) {
+		if (paying) return;
 		armed = null;
-		if (x.report) void settleWrite("/api/my/settle/withdraw", { kind: x.kind, report: x.report.id }, `undo:${payKey(x)}`);
+		if (x.report?.id) void settleWrite("/api/my/settle/withdraw", { kind: x.kind, report: x.report.id }, `undo:${payKey(x)}`);
 	}
 
 	let sending = false;
@@ -474,6 +477,7 @@ const errors = {
 	.my-pay-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 	.my-pay-btn { min-height: 44px; padding: 0 16px; border: 2px solid var(--k-olive); background: #fff; color: var(--k-olive); font: inherit; font-weight: 700; cursor: pointer; }
 	.my-pay-btn.is-armed { background: var(--k-olive); color: #fff; }
+	.my-pay-btn:disabled, .my-pay-undo:disabled { cursor: default; opacity: 0.55; }
 	.my-pay-undo { min-height: 40px; padding: 0 6px; border: 0; background: none; color: var(--k-muted); font: inherit; font-size: 0.875rem; text-decoration: underline; cursor: pointer; }
 	.my-perks-link { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border: 1px solid var(--k-line); background: #fff; color: var(--k-ink); font-weight: 700; text-decoration: none; }
 	.my-perks-link > :nth-child(2) { flex: 1; }

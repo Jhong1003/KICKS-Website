@@ -1,21 +1,20 @@
 // My KICKS 정산 (src/lib/my-settle.js through functions/api/my.js): a member sees their own dues,
 // club charges and shares of staff settlements, and says 송금했어요. Made-up people only.
 //
+// Against SQLite with every migrations-members and migrations-finance file; the session comes
+// from the real sign-in, name form and approval (only Google is a stand-in).
+//
 //   node --test tests/my-settle.test.mjs
-// A signed-in member's own record (functions/api/my.js) against SQLite with every
-// migrations-members and migrations-finance file. The session comes from the real sign-in,
-// name form and approval; only Google is a stand-in. Made-up people, records and money.
-// Run: node --test tests/members-record.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
 import { handleAuth } from "../functions/api/auth.js";
 import { handleMy } from "../functions/api/my.js";
-import { addSettlement, payShare, rejectReport } from "../src/lib/staff/settle.js";
-import { reportPaid } from "../src/lib/my-settle.js";
-import { approveRequest, unlinkPlayer, setTerms, endSignIns } from "../src/lib/members/join.js";
-import { createMember, grantRole, purgeMember } from "../src/lib/members/writes.js";
+import { addSettlement, addShares, payShare, rejectReport, cancelSettlement } from "../src/lib/staff/settle.js";
+import { reportPaid, CLOSED_SHOWN } from "../src/lib/my-settle.js";
+import { approveRequest, linkPlayer } from "../src/lib/members/join.js";
+import { createMember, grantRole } from "../src/lib/members/writes.js";
 
 const S = "SP27", HOST = "https://kicksuiuc.com", AT = "2026-12-16T12:00:00Z", PATH = "/api/my/settle";
 const H = "M_H000000000000000";
@@ -129,8 +128,8 @@ function charge(money, title, lines, { cancelled = false } = {}) {
 		.run(id, name, ref, player, cents, i).lastInsertRowid));
 }
 /** A staff settlement by the president with the given [memberId, cents] shares. */
-async function settlement(db, title, shares) {
-	const r = await addSettlement(db, staff, { clientId: hex(), title, spentOn: "2026-12-01", payNote: "Venmo @made-up", shares: shares.map(([member, cents]) => ({ member, cents })) }, NOW);
+async function settlement(db, title, shares, spentOn = "2026-12-01") {
+	const r = await addSettlement(db, staff, { clientId: hex(), title, spentOn, payNote: "Venmo @made-up", shares: shares.map(([member, cents]) => ({ member, cents })) }, NOW);
 	assert.equal(r.status, "ok");
 	return db.raw.prepare("SELECT share_id, member_id, cents, rev FROM settlement_shares WHERE settle_id = ? ORDER BY sort_order").all(r.id);
 }
@@ -209,18 +208,169 @@ test("nothing is reported on a line that isn't mine, moved on, is paid, waived, 
 	assert.equal(reports(money).length, 0);
 });
 
-test("a club report taken back at once when the player link changed on the way", async () => {
+/** `db` whose first statement matching `re` runs `after` once it has answered, or throws (`fail`). */
+function hooked(db, re, { after, fail } = {}) {
+	let done = false;
+	const watch = (st) => ({ ...st, bind: (...a) => watch(st.bind(...a)), async first() {
+		if (done) return st.first();
+		done = true;
+		if (fail) throw new Error("members database unreachable");
+		const r = await st.first();
+		after?.();
+		return r;
+	} });
+	return { ...db, prepare: (sql) => (re.test(sql) ? watch(db.prepare(sql)) : db.prepare(sql)) };
+}
+const linkOf = (db, member) => db.raw.prepare("SELECT link_id FROM member_players WHERE member_id = ? AND unlinked_at IS NULL").get(member)?.link_id;
+const unlink = (db, member) => db.raw.prepare("UPDATE member_players SET unlinked_at = ?, unlinked_by = ? WHERE link_id = ?").run(AT, H, linkOf(db, member));
+/** The newest link id: what the president's screen saw before linking. */
+const lastLink = (db) => db.raw.prepare("SELECT coalesce(max(link_id), 0) AS n FROM member_players").get().n;
+const FRESH = /AS player_id\b/, CHECK = /p\.player_id = \?3 AND/;
+
+test("the player link is read after the body arrived; one that moves on during the write takes the report back", async () => {
 	const all = await setup(), { db, money } = all;
 	book(money);
 	const dues = line(money, "김시험", "P901");
 	const a = await member(all, "a", "김시험", "P901");
-	const link = db.raw.prepare("SELECT link_id FROM member_players WHERE member_id = ? AND unlinked_at IS NULL").get(a.memberId).link_id;
-	// Read with the link, then the president unlinks before the write lands.
-	const me = { member_id: a.memberId, player_id: "P901" };
-	db.raw.prepare("UPDATE member_players SET unlinked_at = ?, unlinked_by = ? WHERE link_id = ?").run(AT, H, link);
-	const r = await reportPaid({ finance: money, members: db, season: S, me, body: { kind: "dues", id: dues, cents: 5000, clientId: hex() }, now: NOW });
-	assert.equal(r.status, "not_yours");
+	const me = { member_id: a.memberId, player_id: "P901" }; // as the session read it
+	// Unlinked before the body arrived: nothing is written at all.
+	unlink(db, a.memberId);
+	assert.equal((await reportPaid({ finance: money, members: db, season: S, me, body: { kind: "dues", id: dues, cents: 5000, clientId: hex() }, now: NOW })).status, "not_yours");
+	assert.equal(reports(money).length, 0);
+	// Linked again; unlinked between that read and the write: written, then taken back at once.
+	assert.equal((await linkPlayer(db, { memberId: a.memberId, playerId: "P901", lastLink: lastLink(db) }, ctx())).status, "linked");
+	const racing = hooked(db, FRESH, { after: () => unlink(db, a.memberId) });
+	assert.equal((await reportPaid({ finance: money, members: racing, season: S, me, body: { kind: "dues", id: dues, cents: 5000, clientId: hex() }, now: NOW })).status, "not_yours");
 	assert.deepEqual(reports(money).map((x) => x.state), ["withdrawn"]);
+});
+
+test("a check that can't run leaves the report for the same request to settle: kept if still right, taken back if not", async () => {
+	const all = await setup(), { db, money } = all;
+	book(money);
+	const dues = line(money, "김시험", "P901");
+	const a = await member(all, "a", "김시험", "P901");
+	const me = { member_id: a.memberId, player_id: "P901" };
+	const body = { kind: "dues", id: dues, cents: 5000, clientId: hex() };
+	const down = () => hooked(db, CHECK, { fail: true });
+	assert.equal((await reportPaid({ finance: money, members: down(), season: S, me, body, now: NOW })).status, "unavailable");
+	assert.deepEqual(reports(money).map((x) => x.state), ["open"], "left as it is: 503, the phone sends it again");
+	// Sent again, nothing changed: kept.
+	assert.equal((await reportPaid({ finance: money, members: db, season: S, me, body, now: NOW })).status, "ok");
+	assert.deepEqual(reports(money).map((x) => x.state), ["open"]);
+	// The same, but the link moved on before it was sent again: taken back.
+	const again = { ...body, clientId: hex() };
+	money.raw.prepare("UPDATE pay_reports SET state = 'withdrawn', closed_at = ?, closed_by = 'x' WHERE state = 'open'").run(AT);
+	assert.equal((await reportPaid({ finance: money, members: down(), season: S, me, body: again, now: NOW })).status, "unavailable");
+	unlink(db, a.memberId);
+	assert.equal((await reportPaid({ finance: money, members: db, season: S, me, body: again, now: NOW })).status, "not_yours");
+	assert.deepEqual(reports(money).map((x) => x.state), ["withdrawn", "withdrawn"]);
+	// The take-back itself failing: 503, and the next resend finishes it.
+	const third = { ...body, clientId: hex() };
+	assert.equal((await linkPlayer(db, { memberId: a.memberId, playerId: "P901", lastLink: lastLink(db) }, ctx())).status, "linked");
+	const racing = hooked(db, FRESH, { after: () => unlink(db, a.memberId) });
+	const stuck = { ...money, prepare: (sql) => (/SET state = 'withdrawn'/.test(sql) ? { bind: () => ({ run: async () => { throw new Error("finance unreachable"); } }) } : money.prepare(sql)) };
+	assert.equal((await reportPaid({ finance: stuck, members: racing, season: S, me, body: third, now: NOW })).status, "unavailable");
+	assert.equal(reports(money).at(-1).state, "open");
+	assert.equal((await reportPaid({ finance: money, members: db, season: S, me, body: third, now: NOW })).status, "not_yours");
+	assert.equal(reports(money).at(-1).state, "withdrawn");
+});
+
+test("a request id says one thing: another amount under it is a conflict, in both databases", async () => {
+	const all = await setup(), { db, money } = all;
+	book(money);
+	const dues = line(money, "김시험", "P901");
+	const a = await member(all, "a", "김시험", "P901");
+	const [sa] = await settlement(db, "고기집", [[a.memberId, 1250]]);
+	const club = { kind: "dues", id: dues, cents: 5000, clientId: hex() }, mine = { kind: "share", id: sa.share_id, cents: 1250, clientId: hex() };
+	assert.deepEqual(await report(a, club), [200, { ok: true }]);
+	assert.deepEqual(await report(a, mine), [200, { ok: true }]);
+	money.raw.prepare("UPDATE dues_members SET cents = 6000 WHERE member_id = ?").run(dues);
+	assert.equal((await report(a, { ...club, cents: 6000 }))[1].code, "conflict");
+	assert.equal((await report(a, { ...mine, cents: 1300 }))[1].code, "conflict");
+	assert.deepEqual(await report(a, mine), [200, { ok: true }], "the very same request again");
+	assert.equal(db.raw.prepare("SELECT cents FROM settlement_reports").get().cents, 1250, "the amount the member saw is kept");
+});
+
+test("taking back works on this semester's book only", async () => {
+	const all = await setup(), { money } = all;
+	book(money);
+	book(money, "FA26");
+	const old = line(money, "김시험", "P901", { id: "FA26" });
+	const a = await member(all, "a", "김시험", "P901");
+	const rid = Number(money.raw.prepare(`INSERT INTO pay_reports (book_id, client_id, dues_member_id, member_ref, cents, reported_at, write_id) VALUES ('FA26', ?, ?, ?, 5000, ?, 'w')`)
+		.run(hex(), old, a.memberId, AT).lastInsertRowid);
+	assert.deepEqual(await withdraw(a, { kind: "dues", report: rid }), [409, { ok: false, code: "not_yours" }]);
+	assert.equal(reports(money)[0].state, "open");
+});
+
+test("a line named for one member is theirs, whoever holds its player: on 정산 and in the record", async () => {
+	const all = await setup(), { money } = all;
+	book(money);
+	const a = await member(all, "a", "김시험", "P901"), b = await member(all, "b", "이가상", "P902");
+	const dues = line(money, "김시험", "P902", { cents: 4321 });
+	money.raw.prepare("UPDATE dues_members SET member_ref = ? WHERE member_id = ?").run(a.memberId, dues);
+	const [, bSettle] = await b.record();
+	assert.deepEqual(bSettle.club, []);
+	const [, bRecord] = await b.record({ path: "/api/my/record" });
+	assert.deepEqual(bRecord.dues, { status: "none" }, "not B's, though B holds its player");
+	const [, aSettle] = await a.record();
+	assert.deepEqual(aSettle.club.map((x) => [x.id, x.cents]), [[dues, 4321]]);
+	const [, aRecord] = await a.record({ path: "/api/my/record" });
+	assert.deepEqual(aRecord.dues, { status: "unpaid", cents: 4321 });
+	assert.equal((await report(b, { kind: "dues", id: dues, cents: 4321 }))[1].code, "not_yours");
+});
+
+test("someone else's report on a line that is mine now reads as waiting, with nothing of theirs", async () => {
+	const all = await setup(), { db, money } = all;
+	book(money);
+	const dues = line(money, "김시험", "P901");
+	const a = await member(all, "a", "김시험", "P901"), b = await member(all, "b", "이가상", null);
+	assert.deepEqual(await report(a, { kind: "dues", id: dues, cents: 5000 }), [200, { ok: true }]);
+	const rid = reports(money)[0].report_id;
+	unlink(db, a.memberId);
+	assert.equal((await linkPlayer(db, { memberId: b.memberId, playerId: "P901", lastLink: lastLink(db) }, ctx())).status, "linked");
+	const [, seen] = await b.record();
+	assert.deepEqual(seen.club.map((x) => [x.id, x.status, x.report, x.rejected]), [[dues, "unpaid", { id: null, at: null }, null]]);
+	assert.ok(!JSON.stringify(seen).includes(a.memberId), "nothing of the reporter");
+	assert.equal((await report(b, { kind: "dues", id: dues, cents: 5000 }))[1].code, "already");
+	assert.deepEqual(await withdraw(b, { kind: "dues", report: rid }), [409, { ok: false, code: "not_yours" }]);
+	assert.deepEqual((await a.record())[1].club, [], "A no longer sees it");
+});
+
+test("where to send money shows only while it is owed; every open share shows however many are settled", async () => {
+	const all = await setup(), { db, money } = all;
+	book(money);
+	const a = await member(all, "a", "김시험", "P901");
+	const [gone] = charge(money, "취소된 회식", [["김시험", a.memberId, null, 2000]], { cancelled: true });
+	const [first] = await settlement(db, "오래된 점심", [[a.memberId, 700]], "2026-10-01");
+	for (let i = 0; i <= CLOSED_SHOWN; i++) {
+		const [x] = await settlement(db, `저녁 ${i}`, [[a.memberId, 1000 + i]], `2026-11-${String(1 + (i % 28)).padStart(2, "0")}`);
+		assert.equal((await payShare(db, staff, { share: x.share_id, rev: x.rev }, NOW)).status, "ok");
+	}
+	const [, seen] = await a.record();
+	assert.deepEqual(seen.club.map((x) => [x.id, x.status, x.payNote]), [[gone, "cancelled", null]]);
+	assert.equal(seen.personal.length, CLOSED_SHOWN + 1);
+	assert.deepEqual(seen.personal[0], { ...seen.personal[0], id: first.share_id, status: "unpaid", payNote: "Venmo @made-up" }, "the open one first, however old");
+	assert.ok(seen.personal.slice(1).every((x) => x.status === "paid" && x.payNote === null));
+	// A cancelled settlement: no payment details either.
+	const [c] = await settlement(db, "취소될 정산", [[a.memberId, 500]]);
+	const sid = db.raw.prepare("SELECT settle_id, rev FROM settlements WHERE settle_id = (SELECT settle_id FROM settlement_shares WHERE share_id = ?)").get(c.share_id);
+	assert.equal((await cancelSettlement(db, staff, { settle: sid.settle_id, rev: sid.rev }, NOW)).status, "ok");
+	const [, after] = await a.record();
+	assert.deepEqual(after.personal.filter((x) => x.id === c.share_id).map((x) => [x.status, x.payNote]), [["cancelled", null]]);
+});
+
+test("a turn-down made in the same second as adding the person still shows on My KICKS", async () => {
+	const all = await setup(), { db } = all;
+	const a = await member(all, "a", "김시험", "P901"), b = await member(all, "b", "이가상", "P902");
+	await settlement(db, "고기집", [[a.memberId, 1250]]);
+	const settle = db.raw.prepare("SELECT settle_id, rev FROM settlements").get();
+	assert.equal((await addShares(db, staff, { settle: settle.settle_id, rev: settle.rev, shares: [{ member: b.memberId, cents: 900 }] }, NOW)).status, "ok");
+	const sb = db.raw.prepare("SELECT share_id FROM settlement_shares WHERE member_id = ?").get(b.memberId).share_id;
+	assert.deepEqual(await report(b, { kind: "share", id: sb, cents: 900 }), [200, { ok: true }]);
+	const rid = db.raw.prepare("SELECT report_id FROM settlement_reports WHERE share_id = ?").get(sb).report_id;
+	assert.equal((await rejectReport(db, staff, { report: rid, reason: "아직 안 들어왔어요" }, NOW)).status, "ok");
+	assert.equal((await b.record())[1].personal[0].rejected, "아직 안 들어왔어요");
 });
 
 test("송금했어요 on a settlement share: the registrant turns it down or confirms it; the member sees which", async () => {

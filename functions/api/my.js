@@ -54,7 +54,7 @@ import { findPerk, perkIsOpen, REPEAT_WINDOW_MS, recentSQL, onceSQL } from "./pe
 import { loginEnabled, myOpenTo, previewMember, PREVIEW_ROLES, signedInMember, rows } from "../../src/lib/members/login.js";
 import { loadActorById } from "../../src/lib/members/authz.js";
 import { LOGIN_HOSTS } from "./auth.js";
-import { readMySettle, reportPaid, withdrawReport, previewGuard } from "../../src/lib/my-settle.js";
+import { readMySettle, reportPaid, withdrawReport, previewGuard, owns } from "../../src/lib/my-settle.js";
 
 const HEADERS = {
 	"Cache-Control": "private, no-store",
@@ -88,12 +88,13 @@ function leagueRecords(profile, allLeagues, standings = table) {
 	});
 }
 
-/** This player's own line in the semester's book. */
-async function ownDues(db, season, playerId) {
+/** The member's own dues line in the semester's book. */
+async function ownDues(db, season, me) {
 	try {
+		// The member's line: one with their member_ref, or with none and their linked player (the same rule as 정산).
 		const { results } = await db.prepare(`SELECT d.cents, d.waived, e.cents AS paid, e.occurred_on AS paid_on
-			FROM dues_members d LEFT JOIN entries e ON e.dues_member_id = d.member_id AND e.voided_at IS NULL
-			WHERE d.book_id = ?1 AND d.player_id = ?2 LIMIT 2`).bind(season, playerId).all();
+			FROM dues_members d LEFT JOIN entries e ON e.dues_member_id = d.member_id AND e.voided_at IS NULL AND e.cents > 0
+			WHERE d.book_id = ?1 AND ${owns("d")} LIMIT 2`).bind(season, me.member_id, me.player_id ?? null).all();
 		if (!results.length) return { status: "none" };
 		if (results.length > 1) return { status: "checking" };
 		const [line] = results;
@@ -225,7 +226,7 @@ export async function handleMy(request, env, deps = {}) {
 			...base,
 			player: profile ? { id: profile.id, name: profile.name } : { id: null, name: null },
 			leagues: leagueRecords(profile, data.leagues, deps.table ?? table),
-			dues: await ownDues(env.FINANCE_DB, season, me.player_id),
+			dues: await ownDues(env.FINANCE_DB, season, me),
 		});
 	} catch {
 		return refuse(503, "unavailable");

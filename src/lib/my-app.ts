@@ -17,7 +17,8 @@ type League = {
 export type PayItem = {
 	kind: "dues" | "charge" | "share"; id: number; title: string | null; due?: string | null; date?: string; to?: string | null; payNote: string | null;
 	cents: number; status: "unpaid" | "paid" | "waived" | "cancelled" | "checking"; paidOn: string | null; refunded: number;
-	report: { id: number; at: string } | null; rejected: string | null;
+	/** Waiting for a check; id null = someone else's report on a line that is mine now (nothing to take back). */
+	report: { id: number | null; at: string | null } | null; rejected: string | null;
 };
 export type Settle = { club: PayItem[] | null; personal: PayItem[] };
 export type AppData = {
@@ -40,8 +41,11 @@ type Tools = {
 	pay: (item: PayItem) => void;
 	unpay: (item: PayItem) => void;
 	armed: string | null;
+	/** A 정산 request is on its way: its buttons wait. */
+	busy: boolean;
 };
-export const payKey = (x: PayItem) => `${x.kind}:${x.id}`;
+/** One line at one amount: a changed amount needs both taps again, and gets a new request id. */
+export const payKey = (x: PayItem) => `${x.kind}:${x.id}:${x.cents}`;
 
 type Kid = Node | string | null | undefined | false;
 /** `html` is the element's first content: a node (two languages from t.both) or plain text. */
@@ -213,6 +217,7 @@ export function drawApp(root: HTMLElement, a: AppData, t: Tools) {
 	// ----- 정산 -----
 	const pay = root.querySelector<HTMLElement>('[data-pane="pay"]')!;
 	const money = (c: number) => `$${(c / 100).toFixed(2)}`;
+	const wait: Record<string, string> = t.busy ? { disabled: "" } : {}; // the buttons wait while a request is on its way
 	const item = (x: PayItem) => {
 		const title = x.kind === "dues" ? T(`Dues · ${a.record.season}`, `회비 · ${a.record.season}`) : el("span", {}, x.title ?? "");
 		const facts = [
@@ -235,9 +240,9 @@ export function drawApp(root: HTMLElement, a: AppData, t: Tools) {
 			x.refunded ? el("p", { class: "my-muted", html: t.both(`${money(x.refunded)} refunded`, `${money(x.refunded)} 환불됨`) }) : null,
 			x.status === "checking" ? T("You have two dues lines this semester: the treasurer will sort it out.", "이번 학기 회비 줄이 두 개라 회계가 확인하고 있어요.", "p", "my-note") : null,
 			el("div", { class: "my-pay-foot" }, state,
-				x.status === "unpaid" && !x.report ? el("button", { type: "button", class: `my-pay-btn${armed ? " is-armed" : ""}`, onclick: () => t.pay(x) },
+				x.status === "unpaid" && !x.report ? el("button", { type: "button", class: `my-pay-btn${armed ? " is-armed" : ""}`, ...wait, onclick: () => t.pay(x) },
 					armed ? T(`Sent ${money(x.cents)}? Tap again`, `${money(x.cents)} 보냈으면 한 번 더`) : T("I've sent it", "송금했어요")) : null,
-				x.status === "unpaid" && x.report ? el("button", { type: "button", class: "my-pay-undo", onclick: () => t.unpay(x) }, T("Take back", "취소")) : null));
+				x.status === "unpaid" && x.report?.id ? el("button", { type: "button", class: "my-pay-undo", ...wait, onclick: () => t.unpay(x) }, T("Take back", "취소")) : null));
 	};
 	const list = (items: PayItem[] | null, emptyEn: string, emptyKo: string, failEn: string, failKo: string) =>
 		items === null ? T(failEn, failKo, "p", "my-muted") : items.length ? el("div", { class: "my-pays" }, ...items.map(item)) : T(emptyEn, emptyKo, "p", "my-muted");
