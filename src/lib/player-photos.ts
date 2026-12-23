@@ -3,12 +3,15 @@
 // A value is either a path ("/players/x.jpg": the small square photo in the
 // avatar circle) or { "card": ..., "portrait": ... }, where "portrait" is a
 // tall 4:5 photo shown big on that player's own page instead of the circle.
+// "figure" is a full-body picture (transparent, cropped to the figure) standing
+// in the header of that player's own page in place of the circle.
 // Files live in public/players/. Missing = initials on the team color.
 import photosData from "../data/player-photos.json";
 
 export interface PlayerPhotos {
 	card?: string;
 	portrait?: string;
+	figure?: string;
 }
 
 type Entry = string | PlayerPhotos;

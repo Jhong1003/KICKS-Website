@@ -1587,7 +1587,9 @@ slug, not the Sheet's `P001`-style `player_id`) — e.g.
 "portrait": "/players/x-portrait.jpg"}`: `card` is the small square photo in the
 team-color circle (any page), `portrait` a tall 4:5 photo shown big in place of
 the circle on that player's own page (`portraitPhoto` on `PlayerCard`). Read
-through `getPlayerPhotos` in [src/lib/player-photos.ts](src/lib/player-photos.ts).
+through `getPlayerPhotos` in [src/lib/player-photos.ts](src/lib/player-photos.ts). `figure` is a full-body picture
+(transparent, cropped to the figure) that stands on the left of that player's own page header
+in place of the circle; lists and link previews keep `card`.
 
 **Player id vs URL slug**: `player_profiles.json` and
 `player_leaderboard.json` both carry `player_id` (the Sheet's `P001`, the
