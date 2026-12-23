@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../worker/index.js';
 import {
-  VERSION, KICKS, BALL_R, V_REF, BONUS, kicksFor, camera, project, validSwipe, shotFromSwipe, judgeKick, replay,
+  VERSION, KICKS, BALL_R, V_REF, BONUS, ballAt, WALL_H, WALL_GAP, kicksFor, camera, project, goalPoint, validSwipe, shotFromSwipe, judgeKick, replay,
 } from '../src/lib/freekick/rules.js';
 import { validSwipes } from '../functions/api/freekick.js';
 
@@ -198,4 +198,148 @@ test('API: refuses bad names, bad swipes, cross-site posts and rapid restarts', 
 test('API without a database answers 503', async () => {
   const response = await worker.fetch(new Request(`${ORIGIN}/api/freekick`), { ASSETS });
   assert.equal(response.status, 503);
+});
+
+test('a low drive only goes under a wall that jumps in time', () => {
+  const k = kicksFor(7)[0];
+  const low = [[0, 327, 520], [32, 337, 478], [64, 347, 436]];
+  assert.equal(judgeKick(k, low).kind, 'wall');
+  const r = judgeKick({ ...k, jump: true }, low);
+  assert.equal(r.kind, 'goal');
+  assert.equal(r.at[1], BALL_R);
+  assert.ok(r.bonuses.some(([key]) => key === 'under'));
+  assert.equal(judgeKick({ ...k, jump: true, jumpDelay: 0.6 }, low).kind, 'wall');
+});
+
+test('a straight chip clears the standing wall and dips under the crossbar', () => {
+  const k = kicksFor(7)[0];
+  const r = judgeKick(k, swipeTo(k, 1.2, 1.55, { step: 11 }));
+  assert.equal(r.kind, 'goal');
+  assert.equal(r.shot.curl, 0);
+  const [x, y] = ballAt(k, r.shot, WALL_GAP / r.shot.v);
+  assert.ok(k.wall.some(px => Math.abs(px - x) < 0.23));
+  assert.ok(y > WALL_H + BALL_R && r.at[1] < y && r.at[1] < 2);
+});
+
+test('mirrored curls avoid the wall on either side and return to the same aim', () => {
+  const k = kicksFor(7)[0];
+  const aim = [1.2, 0.11];
+  assert.equal(judgeKick(k, swipeTo(k, ...aim)).kind, 'wall');
+  for (const bow of [-0.21, 0.21]) {
+    const r = judgeKick(k, swipeTo(k, ...aim, { bow, step: 11 }));
+    assert.equal(r.kind, 'goal');
+    const [x] = ballAt(k, r.shot, WALL_GAP / r.shot.v);
+    assert.ok(bow < 0 ? x > Math.max(...k.wall) : x < Math.min(...k.wall));
+    assert.ok(Math.abs(r.at[0] - aim[0]) < 0.02);
+  }
+});
+
+test('keeper targets agree with saves and goals at every difficulty', () => {
+  let saves = 0, goals = 0, wrongFeet = 0;
+  for (const k of kicksFor(87)) {
+    for (const x of [-1.3, -0.5, 0, 0.5, 1.3]) for (const bow of [-0.2, 0, 0.2]) {
+      const r = judgeKick(k, swipeTo(k, x, 1.55, { bow }));
+      if (!r.keeper) continue;
+      if (r.keeper.wrongFoot) wrongFeet++;
+      assert.ok(r.keeper.react < r.t);
+      if (r.kind === 'save') {
+        saves++;
+        assert.deepEqual([r.keeper.x, r.keeper.y], r.at.slice(0, 2));
+      } else {
+        goals++;
+        assert.ok(Math.abs(r.keeper.x - r.at[0]) > 0.2);
+      }
+    }
+  }
+  assert.ok(saves && goals && wrongFeet);
+});
+
+test('keeper uses a range of saves and every wall contact identifies the defender', () => {
+  const styles = new Set();
+  const defenders = new Set();
+  for (const k of kicksFor(152)) {
+    for (const x of [-1.2, -0.6, -0.2, 0, 0.3, 0.7, 1.1]) {
+      for (const y of [0.12, 0.9, 1.35, 1.7, 1.85]) {
+        for (const step of [5, 9, 12, 16, 21]) {
+          const r = judgeKick(k, swipeTo(k, x, y, { step }));
+          if (r.kind === 'save') styles.add(r.save);
+          if (r.kind === 'wall') {
+            assert.ok(Math.abs(k.wall[r.defender] - r.at[0]) < 0.29);
+            defenders.add(r.defender);
+          }
+        }
+      }
+    }
+  }
+  assert.deepEqual(styles, new Set(['catch', 'scoop', 'tip', 'punch', 'dive', 'lowDive']));
+  assert.deepEqual(defenders, new Set([0, 1, 2, 3]));
+});
+
+test('angled kicks keep both posts and the ball in frame and preserve goal-plane aiming', () => {
+  for (let seed = 1; seed <= 100; seed++) {
+    const kicks = kicksFor(seed * 7919);
+    let previous = 0;
+    for (const kick of kicks) {
+      const cam = camera(kick);
+      const [bx, by] = project(cam, kick.x0, BALL_R, kick.D);
+      assert.ok(bx > 200 && bx < 440 && by > 480 && by < 540);
+      for (const x of [-1.5, 0, 1.5]) {
+        for (const y of [0, 2]) {
+          const [sx, sy] = project(cam, x, y, 0);
+          assert.ok(sx > 30 && sx < 610 && sy > 50 && sy < 300);
+          const [wx, wy] = goalPoint(cam, sx, sy);
+          assert.ok(Math.hypot(wx - x, wy - y) < 1e-8);
+        }
+      }
+      const angle = Math.atan2(kick.x0, kick.D) * 180 / Math.PI;
+      if (kick.index) assert.ok(Math.abs(angle - previous) > 3);
+      if (kick.last) assert.ok(Math.abs(angle) >= 33.99);
+      previous = angle;
+    }
+  }
+});
+
+test('a single hard outside curl cannot sweep the round; late corners remain reachable', () => {
+  let scored = 0, stopped = 0;
+  for (let i = 1; i <= 24; i++) {
+    const kicks = kicksFor(i * 12787);
+    for (const k of kicks) {
+      const shot = swipeTo(k, k.side * 1.1, 1.4, { step: 5, bow: -0.22 * k.side });
+      const result = judgeKick(k, shot);
+      if (result.kind === 'goal') scored++;
+      if (result.kind === 'save') stopped++;
+    }
+    const last = kicks.at(-1);
+    const targets = [-1.7,-1.55,-1.38,-1.28,-1.15,-1,-.85,.85,1,1.15,1.28,1.38,1.55,1.7];
+    assert.ok(targets.some(x => [.11,1.25,1.47,1.62,1.72].some(y =>
+      [4,5,6,7,9,11].some(step => [-.22,0,.22].some(bow =>
+        judgeKick(last, swipeTo(last, x, y, { step, bow })).kind === 'goal')))));
+  }
+  assert.ok(scored > 0 && scored < 144 && stopped > 0);
+});
+
+test('season two starts empty and preserves the same browser’s legacy best', async () => {
+  const time = clock();
+  try {
+    const env = { ASSETS, VISITS_DB: sqliteD1() };
+    const me = client(env);
+    const start = await me.call({ action: 'start', name: 'Player' });
+    const token = start.set.split(';')[0].split('=')[1];
+    const db = env.VISITS_DB.raw;
+    const insert = db.prepare('INSERT INTO freekick_scores VALUES (?, ?, ?, 10, 800, 1)');
+    insert.run(token, 'Player', 99999);
+    insert.run(crypto.randomUUID(), 'Other', 99998);
+    const old = db.prepare('SELECT * FROM freekick_scores WHERE player_id = ?').get(token);
+    assert.deepEqual((await me.call()).data, { entries: [], best: null, rank: null, version: VERSION });
+    time.advance(30000);
+    const swipes = allCorners(start.data.seed);
+    const done = await me.call({ action: 'finish', id: start.data.id, version: VERSION, swipes });
+    assert.equal(done.data.newBest, true);
+    const board = (await me.call()).data;
+    assert.equal(board.entries.length, 1);
+    assert.equal(board.best, done.data.score);
+    assert.equal(board.rank, 1);
+    assert.deepEqual(db.prepare('SELECT * FROM freekick_scores WHERE player_id = ?').get(token), old);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM freekick_scores').get().n, 3);
+  } finally { time.restore(); }
 });

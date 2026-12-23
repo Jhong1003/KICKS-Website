@@ -553,6 +553,17 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 	// remain checked, and neither path is allowed in a recruiting change below.
 	const arcadeAdded = execFileSync("git", ["diff", "--no-renames", "--name-only", "--diff-filter=A", base, "--",
 		"functions/api/seven.js", "migrations/0007_seven.sql"], { cwd: root, encoding: "utf8" }).trim().split("\n");
+	// Only the Free Kick season boundary is allowed. Any other API edit
+	// still fails here, and recruiting changes cannot include this file.
+	const freeKick = "functions/api/freekick.js";
+	const originalKick = execFileSync("git", ["show", base + ":" + freeKick], { cwd: root, encoding: "utf8" });
+	const seasonTwo = originalKick
+		.replace("const BEST_PER_NAME", "// Legacy players used bare UUIDs. Keep their scores intact and scope both\n// runs and personal bests to this ladder. Protocol updates need not reset it.\nconst LADDER = 'v2:';\nconst BEST_PER_NAME")
+		.replace("FROM freekick_scores)", "FROM freekick_scores WHERE player_id GLOB '${LADDER}*')")
+		.replace("? cookie : null", "? LADDER + cookie : null")
+		.replace("const playerId = player || crypto.randomUUID();", "const token = player ? cookie : crypto.randomUUID();\n      const playerId = LADDER + token;")
+		.replace("kicks-freekick=${playerId}", "kicks-freekick=${token}");
+	if (!originalKick.includes("const LADDER") && read(freeKick) === seasonTwo) arcadeAdded.push(freeKick);
 	const changed = execFileSync("git", ["diff", "--no-renames", "--name-only", base, "--", ...untouched, ...excluded], { cwd: root, encoding: "utf8" }).trim()
 		.split("\n").filter((f) => f && f !== ciAdded && f !== ciOnlyAdded && !arcadeAdded.includes(f)).join("\n");
 	assert.equal(changed, "", `changed: ${changed}`);

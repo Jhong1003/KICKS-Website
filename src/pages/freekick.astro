@@ -20,13 +20,17 @@ import T from "../components/T.astro";
 			<T
 				as="p"
 				class="mg-intro fk-intro"
-				en="Ten free kicks. Bend them over the wall and past the keeper."
-				ko="프리킥 기회는 10번. 수비벽을 넘기고 골키퍼를 피해 감아 차세요."
+				en="Flick short to roll it, swipe up to clear the wall, or curve your swipe to bend it."
+				ko="공을 짧게 밀면 땅볼, 길게 올리면 벽 위로! 휘어 그리면 감아차기가 돼요."
 			/>
 
 			<div class="mg-body">
 			<div class="fk-game mg-game">
-				<div class="fk-hud" aria-live="off">
+				<div class="fk-hud" data-warmup>
+					<strong><T en="Practice" ko="자유 연습" /></strong>
+					<span data-practice-count><T en="Try a shot without a nickname" ko="닉네임 없이 바로 차보세요" /></span>
+				</div>
+				<div class="fk-hud" data-ranked hidden aria-live="off">
 					<span><span class="fk-hud-label"><T en="Score" ko="점수" /></span> <strong data-hud-score>0</strong></span>
 					<span><span class="fk-hud-label"><T en="Streak" ko="연속" /></span> <strong data-hud-combo>0</strong></span>
 					<span class="fk-dots" data-hud-dots></span>
@@ -37,34 +41,32 @@ import T from "../components/T.astro";
 					<p class="fk-toast" data-toast aria-live="assertive"></p>
 					<p class="fk-tip" data-tip></p>
 
-					<form class="fk-panel" data-start-panel novalidate>
-						<T as="h2" en="Step up and take it" ko="프리킥을 차볼까요?" />
-						<ul class="fk-howto">
-							<T as="li" en="Flick up from the ball toward a corner — a short flick is fine." ko="공에서 골대 구석 쪽으로 휙 쓸어 올리세요. 짧게 쓸어도 돼요." />
-							<T as="li" en="Bend the line to curl it." ko="선을 휘게 그리면 공도 휘어요." />
-							<T as="li" en="Faster swipe = harder shot. Too hard flies over the bar." ko="빠르게 쓸면 강하게, 살살 쓸면 약하게. 너무 세면 크로스바를 넘어가요." />
-						</ul>
-						<label class="fk-name">
-							<T en="Name on the leaderboard" ko="랭킹에 표시할 이름" />
-							<input type="text" name="name" maxlength="16" autocomplete="nickname" required data-name placeholder="Nickname"
-								data-i18n-attrs={JSON.stringify({ placeholder: { en: "Nickname", ko: "닉네임" } })} />
-						</label>
-						<p class="fk-error" data-start-error role="alert"></p>
-						<button type="submit" class="button-primary fk-button" data-start><T en="Start" ko="시작" /></button>
-					</form>
-
 					<div class="fk-panel" data-result-panel hidden>
 						<T as="h2" en="Full time" ko="경기 종료" />
 						<p class="fk-final" data-final-score>0</p>
 						<p class="fk-final-detail" data-final-detail></p>
 						<p class="fk-final-note" data-final-note role="status"></p>
 						<button type="button" class="button-primary fk-button" data-again><T en="Play again" ko="다시 하기" /></button>
+						<button type="button" class="fk-return" data-return><T en="Practice or change nickname" ko="연습 · 닉네임 변경" /></button>
 					</div>
 				</div>
+				<div class="fk-controls">
+					<label data-jump-option><input type="checkbox" data-jump /> <T en="Jumping wall" ko="수비벽 점프" /></label>
+					<button type="button" data-sound aria-pressed="false"><T en="Sound" ko="효과음" /> <span>OFF</span></button>
+				</div>
+				<form class="fk-start" data-start-panel novalidate>
+					<label class="fk-name">
+						<T en="Public leaderboard nickname" ko="랭킹에 표시할 닉네임" />
+						<input type="text" name="name" maxlength="16" autocomplete="nickname" required data-name placeholder="Nickname"
+							data-i18n-attrs={JSON.stringify({ placeholder: { en: "Nickname", ko: "닉네임" } })} />
+					</label>
+					<button type="submit" class="button-primary fk-button" data-start><T en="Ranked · 10 kicks" ko="랭킹 도전 · 10회" /></button>
+					<p class="fk-error" data-start-error role="alert"></p>
+				</form>
 			</div>
 
 			<div class="fk-board mg-board">
-				<T as="h2" en="Leaderboard" ko="랭킹" />
+				<T as="h2" en="Season 2 leaderboard" ko="시즌 2 랭킹" />
 				<p class="fk-board-me" data-board-me hidden></p>
 				<ol class="fk-board-list" data-board-list></ol>
 				<p class="fk-board-empty" data-board-empty><T en="No scores yet." ko="아직 기록이 없습니다." /></p>
@@ -76,7 +78,8 @@ import T from "../components/T.astro";
 </BaseLayout>
 
 <script>
-	import { VERSION, KICKS, VIEW, BALL_R, WALL_GAP, kicksFor, judgeKick, ballAt, jumpAt, camera, project, validSwipe, replay } from "../lib/freekick/rules.js";
+	import { VERSION, KICKS, VIEW, BALL_R, WALL_GAP, kicksFor, judgeKick, ballAt, camera, project, goalPoint, validSwipe, scoreKicks, shotFromSwipe } from "../lib/freekick/rules.js";
+	import { enableSound, impact } from "../lib/freekick/sound";
 	import { makeDraw, clamp, type Pt } from "../lib/freekick/draw";
 	import { bilingualHtml as L } from "../lib/i18n";
 
@@ -114,7 +117,32 @@ import T from "../components/T.astro";
 	type Bit = { x: number; y: number; vx: number; vy: number; spin: number; colour: string; born: number };
 	let confetti: Bit[] = [];
 	let run: Run | null = null;
-	let preview = kicksFor(7)[0]; // the scene behind the start panel
+	const jump = $<HTMLInputElement>("[data-jump]");
+	const sound = $<HTMLButtonElement>("[data-sound]");
+	let audible = false;
+	sound.addEventListener("click", async () => {
+		sound.disabled = true;
+		try {
+			audible = !audible && await enableSound();
+			sound.setAttribute("aria-pressed", String(audible));
+			sound.querySelector("span")!.textContent = audible ? "ON" : "OFF";
+		} catch {
+			flash(L("Sound unavailable", "효과음을 켤 수 없어요"), "neutral");
+		} finally { sound.disabled = false; }
+	});
+	jump.addEventListener("change", () => {
+		if (practicing && run?.state === "aim") {
+			run.kicks[0].jump = jump.checked;
+			showTip();
+		}
+	});
+	const preview = kicksFor(7)[0];
+	let practicing = false, attempts = 0, goals = 0;
+	const again = $<HTMLButtonElement>("[data-again]");
+	const back = $<HTMLButtonElement>("[data-return]");
+	function busy(value: boolean) {
+		startButton.disabled = nameInput.readOnly = again.disabled = back.disabled = value;
+	}
 
 	function resize() {
 		const ratio = Math.min(window.devicePixelRatio || 1, 2);
@@ -135,6 +163,7 @@ import T from "../components/T.astro";
 	nameInput.value = store.get(NAME_KEY) ?? store.get("kicks-keeper-name") ?? "";
 	async function api(body?: object) {
 		const response = await fetch(API, body ? {
+			signal: AbortSignal.timeout?.(8000),
 			method: "POST", headers: { "Content-Type": "application/json", "X-Kicks-Freekick": "1" }, body: JSON.stringify(body),
 		} : { cache: "no-store" });
 		return { ok: response.ok, status: response.status, data: await response.json().catch(() => ({})) };
@@ -143,7 +172,8 @@ import T from "../components/T.astro";
 		const list = $<HTMLOListElement>("[data-board-list]"), empty = $<HTMLElement>("[data-board-empty]"), me = $<HTMLElement>("[data-board-me]");
 		try {
 			const { ok, data } = await api();
-			if (!ok) throw Error();
+			if (!ok || data.version !== VERSION) throw Error();
+			empty.innerHTML = L("No scores yet.", "아직 기록이 없습니다.");
 			list.replaceChildren(...data.entries.map((entry: any, i: number) => {
 				const li = document.createElement("li");
 				const rank = document.createElement("span"); rank.className = "fk-rank"; rank.textContent = String(i + 1);
@@ -159,6 +189,7 @@ import T from "../components/T.astro";
 			if (data.best != null) me.innerHTML = L(`Your best: ${data.best.toLocaleString()} · #${data.rank}`, `내 최고 기록: ${data.best.toLocaleString()}점 · ${data.rank}위`);
 		} catch {
 			list.replaceChildren();
+			me.hidden = true;
 			empty.innerHTML = L("The leaderboard is unavailable right now.", "지금은 랭킹을 불러올 수 없어요.");
 			empty.hidden = false;
 		}
@@ -167,35 +198,54 @@ import T from "../components/T.astro";
 	// ---------- flow ----------
 	startPanel.addEventListener("submit", async (event) => {
 		event.preventDefault();
+		if (startButton.disabled) return;
+		const error = resultPanel.hidden ? startError : $<HTMLElement>("[data-final-note]");
 		const name = nameInput.value.normalize("NFKC").trim().replace(/\s+/gu, " ");
 		if (!NAME_RULE.test(name)) {
+			if (!resultPanel.hidden) begin(null, 7, true);
 			startError.innerHTML = L("Use 1–16 letters, numbers, spaces, . _ -", "이름은 1–16자, 글자·숫자·공백·. _ - 만 쓸 수 있어요.");
 			nameInput.focus();
 			return;
 		}
 		startError.textContent = "";
 		store.set(NAME_KEY, name);
-		startButton.disabled = true;
+		busy(true);
+		nameInput.blur();
 		let id: string | null = null, seed: number;
 		try {
 			const { ok, status, data } = await api({ action: "start", name });
-			if (status === 429) { startError.innerHTML = L("Hold on a second and try again.", "잠시 후 다시 시작해주세요."); startButton.disabled = false; return; }
-			if (status === 400 && data.error === "name") { startError.innerHTML = L("That name can't be used.", "사용할 수 없는 이름이에요."); startButton.disabled = false; return; }
+			if (status === 429) { error.innerHTML = L("Hold on a second and try again.", "잠시 후 다시 시작해주세요."); busy(false); return; }
+			if (status === 400 && data.error === "name") { error.innerHTML = L("That name can't be used.", "사용할 수 없는 이름이에요."); busy(false); return; }
 			if (!ok || data.version !== VERSION) throw Error();
 			id = data.id; seed = data.seed;
 		} catch {
 			seed = (import.meta.env.DEV && (window as any).__fkSeed) || crypto.getRandomValues(new Uint32Array(1))[0];
 		}
-		startButton.disabled = false;
+		busy(false);
 		begin(id, seed);
 	});
-	$("[data-again]").addEventListener("click", () => { resultPanel.hidden = true; startPanel.hidden = false; startButton.focus(); });
+	again.addEventListener("click", () => startPanel.requestSubmit());
+	back.addEventListener("click", () => begin(null, 7, true));
 
-	function begin(id: string | null, seed: number) {
+	function begin(id: string | null, seed: number, practice = false) {
+		practicing = practice;
+		clearTimeout(toastTimer);
+		toast.classList.remove("show");
+		confetti = []; trail = null; swipe = null;
+		$<HTMLElement>("[data-warmup]").hidden = !practice;
+		$<HTMLElement>("[data-ranked]").hidden = practice;
 		run = { id, seed, kicks: kicksFor(seed), swipes: [], index: 0, state: "aim", kickAt: 0, result: null, resolved: false, score: 0, combo: 0, big: false };
-		startPanel.hidden = true; resultPanel.hidden = true;
+		$<HTMLElement>("[data-jump-option]").hidden = !practice;
+		jump.disabled = false;
+		if (practice) {
+			// Repeat each angle three times before moving the ball.
+			const round = Math.floor(attempts / 3);
+			const setup = run.kicks[[0, 3, 6, 9][round % 4]];
+			run.kicks[0] = { ...setup, index: 0, jump: jump.checked, golden: false, last: false, wind: 0 };
+		}
+		startPanel.hidden = !practice; resultPanel.hidden = true;
 		hud(); showTip();
-		if (!id) setTimeout(() => flash(L("Practice — not ranked", "연습 모드 · 기록 저장 안 됨"), "neutral", 1600), 1900);
+		if (!practice) stage.scrollIntoView({ block: "center", behavior: "instant" });
 	}
 
 	async function finish(r: Run) {
@@ -214,10 +264,12 @@ import T from "../components/T.astro";
 
 	function showTip() {
 		if (!run || run.state !== "aim") { tip.textContent = ""; return; }
+		if (practicing) { tip.innerHTML = jump.checked ? L("Flick short under the wall", "짧게 밀어 발밑을 노려보세요") : ""; return; }
 		const kick = run.kicks[run.index];
 		const wind = kick.wind ? L(` · wind ${kick.wind < 0 ? "←" : "→"}`, ` · 바람 ${kick.wind < 0 ? "←" : "→"}`) : "";
-		tip.innerHTML = L(`Kick ${run.index + 1}/${KICKS} · ${kick.D.toFixed(1)} m`, `${run.index + 1}/${KICKS}번째 · ${kick.D.toFixed(1)}m`) + wind +
-			(kick.jump ? L(" · the wall may jump", " · 벽이 점프할 수도 있어요") : "");
+		tip.innerHTML = L(`Kick ${run.index + 1}/${KICKS} · ${Math.hypot(kick.x0, kick.D).toFixed(1)} m`, `${run.index + 1}/${KICKS}번째 · ${Math.hypot(kick.x0, kick.D).toFixed(1)}m`) + wind +
+			(kick.jump ? L(" · jumping wall", " · 점프 주의") : "");
+		if (!run.id) tip.innerHTML = L("Unranked · ", "미등록 · ") + tip.innerHTML;
 		if (kick.last) flash(L("Last chance! Points ×2", "라스트 찬스! 점수 ×2"), "special", 1800);
 		else if (kick.golden) flash(L("Golden ball! Points ×2", "황금공! 점수 ×2"), "special", 1800);
 	}
@@ -225,7 +277,7 @@ import T from "../components/T.astro";
 		const r = run;
 		hudScore.textContent = (r?.score ?? 0).toLocaleString();
 		hudCombo.textContent = String(r?.combo ?? 0);
-		const outcomes = r ? replay(r.seed, r.swipes).outcomes : [];
+		const outcomes = r ? scoreKicks(r.kicks, r.swipes).outcomes : [];
 		hudDots.replaceChildren(...Array.from({ length: KICKS }, (_, i) => {
 			const dot = document.createElement("span");
 			const o = outcomes[i];
@@ -258,13 +310,24 @@ import T from "../components/T.astro";
 	};
 	function resolve(r: Run, now: number) {
 		r.resolved = true;
-		const res = replay(r.seed, r.swipes);
+		if (audible && r.result?.shot) impact(r.result.kind, r.result.shot.power);
+		const res = scoreKicks(r.kicks, r.swipes);
 		const last = res.outcomes.at(-1)!;
 		const kick = r.kicks[last.index];
 		r.score = res.score; r.combo = res.combo;
 		hud();
-		if (last.kind !== "goal") { r.big = false; flash(TEXT[last.kind] ?? "", "miss", 1700); return; }
-		r.big = last.base >= BIG_GOAL;
+		if (practicing) {
+			attempts++;
+			if (last.kind === "goal") goals++;
+			$("[data-practice-count]").innerHTML = L(`${goals} goals in ${attempts} kicks`, `${attempts}회 중 ${goals}골`);
+		}
+		tip.textContent = "";
+		if (last.kind !== "goal") {
+			r.big = false;
+			flash(TEXT[last.kind] ?? "", "miss", 1700);
+			return;
+		}
+		r.big = !practicing && last.base >= BIG_GOAL;
 		// The toast builds up: the headline, each bonus, the multipliers, the total.
 		// The headline climbs with the points scored (after streak, golden and last-kick multipliers).
 		const title = last.points >= 500 ? L("WORLD CLASS!", "월드클래스!")
@@ -294,12 +357,15 @@ import T from "../components/T.astro";
 		}));
 	}
 	function next(r: Run) {
+		clearTimeout(toastTimer);
+		toast.classList.remove("show");
+		if (practicing) { begin(null, 7, true); return; }
 		r.index++;
 		r.result = null; r.resolved = false;
 		if (r.index >= KICKS) {
 			r.state = "done";
 			tip.textContent = "";
-			const res = replay(r.seed, r.swipes);
+			const res = scoreKicks(r.kicks, r.swipes);
 			$("[data-final-score]").textContent = res.score.toLocaleString();
 			$("[data-final-detail]").innerHTML = L(`${res.goals}/${KICKS} goals · best streak ${res.bestCombo} · best kick +${res.bestKick}`, `${KICKS}개 중 ${res.goals}골 · 최고 연속 ${res.bestCombo} · 최고 한 방 +${res.bestKick}`);
 			resultPanel.hidden = false;
@@ -319,7 +385,7 @@ import T from "../components/T.astro";
 		return [((e.clientX - box.left) / box.width) * VIEW.w, ((e.clientY - box.top) / box.height) * VIEW.h];
 	};
 	stage.addEventListener("pointerdown", (e) => {
-		if (!run || run.state !== "aim" || (e.target as Element).closest(".fk-panel")) return;
+		if (swipe || startButton.disabled || !e.isPrimary || e.button !== 0 || !run || run.state !== "aim" || (e.target as Element).closest(".fk-panel")) return;
 		const [x, y] = toCanvas(e);
 		swipe = { id: e.pointerId, t0: e.timeStamp, pts: [[0, Math.round(x), Math.round(y)]] };
 		try { stage.setPointerCapture(e.pointerId); } catch {}
@@ -337,29 +403,55 @@ import T from "../components/T.astro";
 			swipe.pts.push([Math.max(t, last[0]), Math.round(x), Math.round(y)]);
 		}
 		trail = { pts: swipe.pts, at: performance.now() };
+		if (run && validSwipe(swipe.pts)) {
+			tip.innerHTML = technique(shotFromSwipe(run.kicks[run.index], swipe.pts));
+		}
 	});
+	function technique(shot: ReturnType<typeof shotFromSwipe>) {
+		if (shot.ground) return L("Low drive", "땅볼 슛");
+		if (shot.curl > 0.06) return L("Curl ←", "왼쪽 감아차기 ←");
+		if (shot.curl < -0.06) return L("Curl →", "오른쪽 감아차기 →");
+		return L("Straight", "직선 슛");
+	}
 	const release = (e: PointerEvent) => {
 		if (!swipe || e.pointerId !== swipe.id || !run) return;
+		const swipeStart = swipe.t0;
 		let pts = swipe.pts;
 		swipe = null;
+		// On touch screens the lift can be past the last pointermove.
+		if (e.type === "pointerup") {
+			const [x, y] = toCanvas(e);
+			const last = pts.at(-1)!;
+			if (Math.round(x) !== last[1] || Math.round(y) !== last[2])
+				pts.push([Math.max(last[0], Math.round(e.timeStamp - swipeStart)), Math.round(x), Math.round(y)]);
+		}
 		// keep at most 60 points: thin the middle, keep the last 20 (they set the power)
 		if (pts.length > 60) { const head = pts.slice(0, -20), keep = Math.ceil(head.length / 40); pts = [...head.filter((_, i) => i % keep === 0), ...pts.slice(-20)]; }
+		// Some phones only report the start and lift of a quick low kick.
+		if (pts.length === 2) {
+			const [a, b] = pts;
+			pts.splice(1, 0, [0, 1, 2].map(i => Math.round((a[i] + b[i]) / 2)) as Swipe[number]);
+		}
 		if (e.type !== "pointerup" || !validSwipe(pts)) {
 			trail = null;
+			showTip();
 			flash(L("Swipe up from the ball", "공에서 위로 쓸어 올리세요"), "neutral", 1200);
 			return;
 		}
 		const r = run;
 		r.swipes[r.index] = pts;
 		r.result = judgeKick(r.kicks[r.index], pts);
+		jump.disabled = true;
+		struck = false;
 		r.state = "kick"; r.kickAt = performance.now();
 		trail = { pts, at: performance.now() };
-		tip.innerHTML = L(`Power ${Math.round(r.result.shot!.power * 100)}%`, `파워 ${Math.round(r.result.shot!.power * 100)}%`);
+		tip.innerHTML = technique(r.result.shot!) + " · " + Math.round(r.result.shot!.power * 100) + "%";
 	};
 	stage.addEventListener("pointerup", release);
 	stage.addEventListener("pointercancel", release);
 
 	// ---------- frame ----------
+	let struck = false;
 	function frame(now: number) {
 		requestAnimationFrame(frame);
 		const r = run;
@@ -383,13 +475,19 @@ import T from "../components/T.astro";
 		// ball position
 		let bp: [number, number, number] = [kick.x0, BALL_R, kick.D], spin = 0, alpha = 1, netFlash = 0;
 		if (shot && t > 0) {
-			spin = t * 14;
+			if (!struck) {
+				struck = true;
+				if (audible) impact("kick", shot.power);
+			}
+			spin = t * (shot.ground ? 26 : 14) * (shot.curl > 0 ? -1 : 1);
 			if (t < tEnd) bp = ballAt(kick, shot, t) as [number, number, number];
 			else {
 				const since = t - tEnd, [ax, ay, az] = res!.at as number[];
 				if (res!.kind === "goal") {
-					const p = clamp(since / 0.25);
-					bp = [ax + (ax > 0 ? -0.1 : 0.1) * p, Math.max(BALL_R, ay - 0.3 * p), -0.75 * p];
+					const p = clamp(since / 0.11);
+					const rebound = clamp((since - 0.11) / 0.32);
+					bp = [ax * (1 - 0.05 * rebound), Math.max(BALL_R, ay - 4.9 * since ** 2),
+						-0.89 * p + 0.48 * (1 - (1 - rebound) ** 2)];
 					netFlash = 1 - clamp(since / 0.6);
 				} else if (res!.kind === "wall") {
 					bp = [ax + 0.4 * since, Math.max(BALL_R, ay + 1.5 * since - 4.9 * since * since), az + 6 * since];
@@ -397,7 +495,13 @@ import T from "../components/T.astro";
 					const out = Math.abs(ax) > 1.2 ? Math.sign(ax) : 0;
 					bp = [ax + out * 2.5 * since, Math.max(BALL_R, ay + (out ? 0.5 : 2) * since - 4.9 * since * since), az + 5 * since];
 				} else if (res!.kind === "save") {
-					bp = [ax + Math.sign(ax - kick.keeper.x || 1) * 3 * since, ay + 2 * since - 4.9 * since * since, az + 2 * since];
+					const side = Math.sign(ax - kick.keeper.x || 1);
+					const tipOver = res!.save === "tip";
+					const punch = res!.save === "punch";
+					const lift = tipOver ? 4.3 : res!.save === "lowDive" ? 1.4 : 2.8;
+					bp = [ax + side * (tipOver ? 1 : 4) * since, ay + lift * since - 4.9 * since * since,
+						(tipOver ? -2 : punch ? 5 : 2.5) * since];
+					if (tipOver) alpha = 1 - clamp((since - 0.3) / 0.42);
 				} else {
 					bp = ballAt(kick, shot, t) as [number, number, number];
 					alpha = 1 - clamp(since / 0.5);
@@ -408,28 +512,34 @@ import T from "../components/T.astro";
 		}
 		const after = res && t >= tEnd ? (res.kind === "goal" ? "cheer" : "sad") : null;
 		const afterFor = res ? (t - tEnd) * 1000 : 0;
-		const doneAt = r?.big && res?.kind === "goal" ? replayStart + REPLAY_LEN + REPLAY_AFTER : tEnd + AFTER / 1000;
+		const doneAt = r?.big && res?.kind === "goal" ? replayStart + REPLAY_LEN + REPLAY_AFTER : tEnd + (practicing ? 1.05 : AFTER / 1000);
 		if (r && r.state === "kick" && res && tReal > doneAt) next(r);
 
-		// keeper: reacts after his reaction time (later if the wall hid the ball) and
-		// dives toward where the ball crosses, as far as he can reach in time.
-		let kp = draw.keeperPose(kick, null, false, 0, now);
+		// Settle on the line during the run-up. Both contact and the dive
+		// come from the shared simulation, including a late change of direction.
+		const idle = 0.07 * Math.sin(now / 365) * (res ? clamp(1 - phase / RUNUP) : 1);
+		let kp = draw.keeperPose(kick, null, 0, now, 0, idle, "", res ? clamp(phase / RUNUP) : 0);
 		if (shot && res && res.kind !== "wall" && t > 0) {
-			const react = kick.keeper.react + (res.screened ? 0.12 : 0);
 			const tg = kick.D / shot.v;
-			const [cx, cy] = ballAt(kick, shot, tg);
-			// On a goal he dives the right way but falls about 75 cm short.
-			const gap = cx - kick.keeper.x;
-			const dx = res.kind === "goal" ? Math.sign(gap) * Math.max(0, Math.abs(gap) - 0.75) : gap;
-			const tx = kick.keeper.x + dx, ty = Math.min(cy, 2.1);
-			const [sx, sy] = project(cam, tx, ty, 0.3);
-			const p = clamp((t - react) / Math.max(0.12, tg - react));
-			const fall = clamp((t - tg - 0.35) / 0.3);
-			kp = draw.keeperPose(kick, [sx, sy], ty > 1.1, p, now, fall);
+			const move = res.keeper;
+			const react = move?.react ?? Math.min(tg - 0.15, kick.keeper.react);
+			const tx = move?.x ?? clamp(res.at![0], -1.46, 1.46);
+			const ty = move?.y ?? clamp(res.at![1], BALL_R, 2.04);
+			const [sx, sy] = project(cam, tx, ty, 0);
+			const p = clamp((t - react) / (tg - react));
+			const fall = clamp((t - tg - 0.08) / 0.42);
+			const shift = move?.wrongFoot ? -Math.sign(tx - kick.keeper.x) * 0.14 * Math.sin(Math.PI * clamp(t / react)) : 0;
+			kp = draw.keeperPose(kick, [sx, sy], p, now, fall, shift, res.save);
+			if (t >= tg && (res.save === "catch" || res.save === "scoop")) {
+				const [hx, hy] = draw.gloves(kp);
+				const [wx, wy] = goalPoint(cam, hx, hy);
+				bp = [wx, wy, 0];
+				spin = tg * 14;
+			}
 		}
 
 		// draw back to front
-		draw.scene(kick, netFlash);
+		draw.scene(kick, netFlash, res?.kind === "goal" ? res.at : undefined);
 		// the net ripples out from where the ball hit it
 		if (res?.kind === "goal" && t > tEnd) {
 			const since = t - tEnd, [ax, ay] = res.at as number[];
@@ -468,16 +578,32 @@ import T from "../components/T.astro";
 		draw.keeper(kp);
 		if (bp[2] < wallZ) ballTrail();
 		if (bp[2] >= 0 && bp[2] < wallZ) draw.ball(kick, ...bp, spin, alpha, gold);
-		const lift = shot && t > 0 ? jumpAt(kick, t) : 0;
 		const order = kick.wall.map((x, i) => ({ x, i })).sort((a, b) => Math.abs(b.x - cam.x) - Math.abs(a.x - cam.x));
-		for (const { x, i } of order) draw.wallMan(kick, x, lift, i, [4, 7, 8, 5, 11][i]);
+		for (const { i } of order) {
+			const impactAge = res?.kind === "wall" && res.defender === i ? t - tEnd : -1;
+			draw.wallMan(kick, i, t, now, impactAge);
+		}
+		// Keep the figures solid. Trace a brief outline around an obscured ball
+		// in the net, using its actual projected position rather than a fixed marker.
+		if (res?.kind === "goal" && t > tEnd && t < tEnd + 0.72) {
+			const [x, y, scale] = project(cam, ...bp);
+			const behind = Math.abs(x - kp.x) < 40 || order.some(w => Math.abs(project(cam, w.x, 0, wallZ)[0] - x) < 40);
+			if (behind) {
+				ctx.save();
+				ctx.globalAlpha = 0.92 * clamp((tEnd + 0.72 - t) / 0.24);
+				ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
+				ctx.shadowColor = "#142218"; ctx.shadowBlur = 4;
+				ctx.beginPath(); ctx.arc(x, y, BALL_R * scale + 3, 0, Math.PI * 2); ctx.stroke();
+				ctx.restore();
+			}
+		}
 		if (bp[2] >= wallZ) { ballTrail(); draw.ball(kick, ...bp, spin, alpha, gold); }
-		draw.kicker(kick, phase, RUNUP, after, afterFor);
+		draw.kicker(kick, phase, RUNUP, after, afterFor, shot, now);
 
 		// the swipe line, fading after the kick
 		if (trail) {
 			const age = now - trail.at;
-			const a = swipe ? 0.9 : 0.9 * (1 - clamp((age - 600) / 900));
+			const a = swipe ? 0.9 : 0.9 * (1 - clamp((age - 140) / 360));
 			if (a <= 0) trail = null;
 			else {
 				ctx.save();
@@ -532,14 +658,14 @@ import T from "../components/T.astro";
 		ctx.restore(); // shake
 	}
 	requestAnimationFrame(frame);
-	hud();
+	begin(null, 7, true);
 	loadBoard();
 	if (import.meta.env.DEV) (window as any).__fk = { get run() { return run; }, validSwipe, judgeKick };
 </script>
 
 <style>
-	.fk-intro { margin-top: 16px; }
-	.fk-game { max-width: 640px; margin: 28px 0 0; }
+	.fk-intro { margin-top: 12px; text-wrap: pretty; }
+	.fk-game { max-width: 640px; margin: 12px 0 0; }
 	.fk-hud { display: flex; align-items: center; gap: 20px; margin-bottom: 10px; font-size: 0.95rem; }
 	.fk-hud strong { font-variant-numeric: tabular-nums; }
 	.fk-hud-label { color: rgba(41, 41, 41, 0.6); font-size: 0.75rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
@@ -561,13 +687,15 @@ import T from "../components/T.astro";
 		opacity: 0; transform: translateY(-6px); transition: opacity 0.15s, transform 0.15s;
 	}
 	.fk-toast.show { opacity: 1; transform: none; }
-	.fk-toast[data-kind="special"] { color: #3a2a00; background: #f2c94c; }
+	.fk-toast[data-kind="miss"] { top: 4%; max-width: 95%; }
+	.fk-toast[data-kind="special"] { top: 49%; color: #3a2a00; background: #f2c94c; }
 	.fk-toast[data-kind="goal"], .fk-toast[data-kind="golazo"] {
-		display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 18px; border-radius: 16px;
+		top: 49%; max-width: 93%; display: flex; flex-wrap: wrap; justify-content: center; align-items: center;
+		gap: 2px 8px; padding: 6px 12px; border-radius: 12px;
 		color: #ffffff; background: rgba(227, 27, 35, 0.94);
 	}
 	.fk-toast[data-kind="golazo"] { background: linear-gradient(135deg, #e31b23, #1d3f9e); }
-	.fk-toast :global(.fk-goal-title) { font-size: clamp(1.4rem, 6.5vw, 2.2rem); letter-spacing: 0.02em; }
+	.fk-toast :global(.fk-goal-title) { width: 100%; font-size: clamp(1.4rem, 6.5vw, 2.2rem); letter-spacing: 0.02em; }
 	.fk-toast[data-kind="golazo"] :global(.fk-goal-title) { font-size: clamp(1.8rem, 9vw, 2.9rem); font-style: italic; }
 	.fk-toast :global(.fk-chip) { font-size: clamp(0.8rem, 3.4vw, 1rem); font-weight: 700; }
 	.fk-toast :global(.fk-mult) { opacity: 0.85; }
@@ -578,7 +706,7 @@ import T from "../components/T.astro";
 	.fk-toast[data-kind="neutral"] { font-size: 0.95rem; font-weight: 700; }
 	.fk-toast :global(small) { font-size: 0.7em; font-weight: 700; opacity: 0.75; }
 	.fk-tip {
-		position: absolute; left: 10px; bottom: 10px; margin: 0; padding: 3px 10px; border-radius: 999px;
+		position: absolute; right: 6px; top: 6px; max-width: 73%; margin: 0; padding: 3px 10px; border-radius: 999px;
 		background: rgba(20, 27, 45, 0.6); color: #ffffff; font-size: 0.78rem; font-weight: 700; pointer-events: none;
 	}
 	.fk-tip:empty { display: none; }
@@ -588,7 +716,27 @@ import T from "../components/T.astro";
 	}
 	.fk-panel[hidden] { display: none; }
 	.fk-panel h2 { margin: 0; font-size: clamp(1.25rem, 4vw, 1.6rem); }
-	.fk-howto { margin: 0; padding: 0; list-style: none; font-size: 0.9rem; line-height: 1.6; color: rgba(41, 41, 41, 0.78); }
+	.fk-hud[hidden], .fk-start[hidden], .fk-error:empty { display: none; }
+	.fk-hud { min-height: 24px; }
+	@media (max-width: 380px) {
+		.fk-hud { gap: 10px; font-size: .88rem; }
+		.fk-dots { gap: 4px; }
+		.fk-dots :global(span) { width: 8px; height: 8px; }
+	}
+	[data-warmup] { justify-content: space-between; gap: 4px; color: var(--color-green); }
+	[data-practice-count] { font-size: .82rem; color: #565950; }
+	.fk-controls { display: flex; align-items: center; justify-content: space-between; color: var(--color-green); font-size: .84rem; font-weight: 600; }
+	.fk-controls label:not([hidden]) { display: flex; align-items: center; gap: 6px; min-height: 44px; cursor: pointer; }
+	.fk-controls input { margin: 0; width: 16px; height: 16px; accent-color: var(--color-green); }
+	.fk-controls button { margin-left: auto; padding: 10px 0 10px 10px; min-height: 44px; border: none; background: none; color: inherit; font: inherit; cursor: pointer; }
+	.fk-controls button[aria-pressed="false"] { color: #62645f; }
+	.fk-start { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; margin-top: 4px; }
+	.fk-start .fk-button { min-height: 46px; padding: 10px 16px; font-size: .93rem; }
+	.fk-start .fk-name, .fk-name input { width: 100%; min-width: 0; }
+	.fk-start input { height: 46px; }
+	.fk-error { grid-column: 1 / -1; }
+	.fk-return { background: none; border: 0; padding: 9px; font: inherit; font-size: .9rem; text-decoration: underline; cursor: pointer; }
+	@media (max-width: 370px) { .fk-start .fk-button { padding: 10px; font-size: .83rem; } }
 	.fk-button { border: 0; cursor: pointer; font: inherit; font-weight: 700; }
 	.fk-final { margin: 0; font-size: clamp(2.6rem, 11vw, 3.6rem); font-weight: 800; color: var(--color-green); font-variant-numeric: tabular-nums; }
 	.fk-final-detail { margin: 0; font-size: 0.9rem; }
