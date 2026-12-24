@@ -46,7 +46,7 @@
     // Members signing in on /my/ and asking to join (functions/api/auth.js). Only "on" opens
     // it; write "off" to close it, don't remove it, since keep_vars would keep the old value.
     // "preview": still shut for everyone, except that this semester's president and vice
-    // president, signed in at /staff/, see /my/ as a member would (operator, 2026-12-22).
+    // president, signed in at /staff/ or /my/, see /my/ as a member would (operator, 2026-12-22).
     "MEMBER_JOIN": "preview"
   },
   "d1_databases": [

@@ -8,11 +8,12 @@
 //
 // Every state is in the page, hidden; the script shows the one the server names
 // (GET /api/auth/join in functions/api/auth.js). While members' sign-in is switched off that
-// answers 404 and the page says it isn't open yet ("preview": the same, except for this
-// semester's president and vice president, signed in at /staff/ first). Google refuses to sign anyone in inside
+// answers 404 and the page says it is coming soon ("preview": the same, except for this
+// semester's president and vice president, who sign in with the small link under it; anyone
+// else who does is back at the same words). Google refuses to sign anyone in inside
 // another app's browser (KakaoTalk, Instagram ...), so there the page first offers to open
 // itself in Safari or Chrome. Nothing is kept in the browser but the server's own cookies.
-// Link-only: noindex, not in the menu or the sitemap, no analytics.
+// In the menu (Header.astro), but noindex, not in the sitemap, no analytics.
 import BaseLayout from "../layouts/BaseLayout.astro";
 import T from "../components/T.astro";
 
@@ -46,8 +47,12 @@ const errors = {
 		</section>
 
 		<section class="my-card" data-state="closed" hidden>
-			<h2 class="k-h2"><T en="Not open yet" ko="아직 열리지 않았어요" /></h2>
-			<p><T en="We'll let you know when member registration opens." ko="회원 등록이 시작되면 알려드릴게요." /></p>
+			<h2 class="k-h2"><T en="Coming soon" ko="현재 준비 중입니다" /></h2>
+			<p><T>
+				<Fragment slot="en">A space for KICKS members is opening soon. <span class="my-keep">See you in SP27!</span></Fragment>
+				<Fragment slot="ko">KICKS 멤버를 위한 공간이 곧 열려요. <span class="my-keep">SP27에 만나요!</span></Fragment>
+			</T></p>
+			<a class="my-leave my-staff" href={signIn} data-staff-in><T en="Staff sign-in" ko="운영진 로그인" /></a>
 		</section>
 
 		<section class="my-card" data-state="failed" hidden>
@@ -183,22 +188,42 @@ const errors = {
 		}
 	}
 
-	let asked = 0;
+	let asked = 0, waiting = false, told = false; // waiting: for the server's word on who this is
+	/** This page was opened, perhaps back from signing in with another account, and shows no member: windows that still
+	 *  do (or are about to) ask again. Once a page, so two windows never keep asking each other; a member's own
+	 *  screens say {my} below. */
+	function tell(member = false) {
+		if (!told && !member) signal?.postMessage({ none: true });
+		told = true;
+	}
+	/** Not known who this is now: nothing of a member's stays in the page but a character being picked, shown again only to the same one. */
+	function lost() {
+		tell();
+		for (const p of all("[data-pane]")) if (p.dataset.pane !== "character") p.replaceChildren();
+		show("failed");
+	}
 	async function load(moved = false, again = true) {
 		const turn = ++asked;
+		waiting = true;
 		let res: Response, a: Answer | null = null;
 		try {
 			res = await fetch(API, { credentials: "same-origin", cache: "no-store" });
 			a = await res.json().catch(() => null);
 		} catch {
-			if (turn === asked) show("failed");
+			if (turn === asked) { waiting = false; lost(); }
 			return;
 		}
 		if (turn !== asked) return; // a newer look is on its way
-		if (res.status === 404) return show("closed");
-		if (!res.ok || !a?.ok) return show("failed");
-		// Someone else than the member drawn here: nothing of the last one's stays, not even while theirs loads.
-		if (a.state === "member" && a.key !== shownFor) clearApp();
+		waiting = false;
+		if (res.status !== 404 && (!res.ok || !a?.ok)) return lost();
+		tell(a?.state === "member");
+		if (res.status === 404 || !a) {
+			clearApp();
+			return show("closed");
+		}
+		// Nobody signed in, or someone else than the member drawn here: nothing of the last one's stays, not even
+		// hidden or while theirs loads.
+		if (a.state !== "member" || a.key !== shownFor) clearApp();
 		show(a.state, a, moved);
 		if (a.state === "member") loadApp(a.key, again);
 	}
@@ -478,6 +503,12 @@ const errors = {
 	});
 
 	root.querySelector("[data-reload]")!.addEventListener("click", () => location.reload());
+	// Google can't sign anyone in here: say where it can, as for the members' own sign-in.
+	root.querySelector("[data-staff-in]")!.addEventListener("click", (event) => {
+		if (!app) return;
+		event.preventDefault();
+		show("signed_out", {}, true);
+	});
 	root.querySelector("[data-open-external]")!.addEventListener("click", () => {
 		location.href = `kakaotalk://web/openExternal?url=${encodeURIComponent(location.origin + "/my/")}`;
 	});
@@ -498,8 +529,8 @@ const errors = {
 	});
 	// The same for two windows side by side, where nothing is hidden: another tab says someone signed out or in.
 	signal?.addEventListener("message", (e) => {
-		const m = e.data as { out?: boolean; member?: string; my?: string } | null;
-		if (document.hidden || !(m?.out || m?.member || (m?.my && m.my !== shownFor))) return;
+		const m = e.data as { out?: boolean; member?: string; my?: string; none?: boolean } | null;
+		if (document.hidden || !(m?.out || m?.member || (m?.my && m.my !== shownFor) || (m?.none && (waiting || !root.querySelector<HTMLElement>('[data-state="member"]')!.hidden)))) return;
 		root.classList.add("my-away");
 		load();
 	});
@@ -518,6 +549,8 @@ const errors = {
 	.my-first { margin: 28px 0 0; padding-top: 20px; border-top: 1px solid var(--k-line); font-size: 1rem; }
 	.my-steps { margin: 10px 0 0; padding-left: 22px; line-height: 1.8; }
 	.my-leave { display: block; min-height: 44px; margin: 8px auto -12px; padding: 0 12px; border: 0; background: none; font: inherit; font-size: 0.9rem; color: var(--k-muted); text-decoration: underline; cursor: pointer; }
+	.my-staff { width: fit-content; margin: 12px 0 -12px; padding: 0; line-height: 44px; }
+	.my-keep { white-space: nowrap; }
 	.my-card .k-h2:focus { outline: none; }
 	.my-account { overflow-wrap: anywhere; }
 	.my-address { font-weight: 700; user-select: all; }

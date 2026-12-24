@@ -29,7 +29,8 @@
 // Members signing in on /my/ (functions/api/auth.js) runs here with Google replaced by a
 // made-up account list (/local-google): nothing is sent to Google, and the answer's "ID
 // token" is the account picked there. The switch MEMBER_JOIN is on here and only for these
-// paths, so the staff APIs below keep their own stand-in sign-in.
+// paths, so the staff APIs below keep their own stand-in sign-in; a browser with the cookie
+// `kicks-local-join=preview` gets it as the live site has it now ("preview").
 //
 // The first president and recovery (/api/members/recovery/*, functions/api/
 // members-recovery.js) and the address claim (/api/recruit/admin/claim) run here too,
@@ -82,10 +83,12 @@ const ACCOUNTS = [["local-new1", "new.member@example.test"], ["local-new2", "sec
 	...["h", "v", "md", "tr", "pr", "ev", "member"].map((k) => [`local-${k}`, `${k}@example.test`, "example.test"])];
 const LOCAL_CLIENT = "1-local.apps.googleusercontent.com";
 
+const localJoin = (request) => (/(?:^|;\s*)kicks-local-join=preview(?:;|$)/.test(request.headers.get("Cookie") ?? "") ? "preview" : "on");
+
 async function localAuth(request, env, url) {
 	const always = { limit: async () => ({ success: true }) };
 	const res = await handleAuth(request, { ...env, GOOGLE_CLIENT_ID: LOCAL_CLIENT, GOOGLE_CLIENT_SECRET: "made-up-local", KICKS_CURRENT_SEASON: recruitment.season,
-		MEMBER_JOIN: "on", JOIN_LIMIT: always, LOGIN_LIMIT: always }, {
+		MEMBER_JOIN: localJoin(request), JOIN_LIMIT: always, LOGIN_LIMIT: always }, {
 		hosts: [...LOOPBACK], allowHttp: true,
 		fetch: async (_, init) => Response.json({ id_token: new URLSearchParams(init.body).get("code") }),
 		verifyIdToken: async (t) => ({ ...JSON.parse(t), email_verified: true }),
@@ -129,7 +132,7 @@ export default {
 		if (url.pathname === "/local-google") return localGoogle(url);
 		if (isAuthPath(url.pathname)) return localAuth(request, env, url);
 		// My KICKS on a made-up league (localMyData): week 3 is always a few days ahead.
-		if (isMyPath(url.pathname)) return handleMy(request, { ...env, GOOGLE_CLIENT_ID: LOCAL_CLIENT, GOOGLE_CLIENT_SECRET: "made-up-local", KICKS_CURRENT_SEASON: recruitment.season, MEMBER_JOIN: "on" },
+		if (isMyPath(url.pathname)) return handleMy(request, { ...env, GOOGLE_CLIENT_ID: LOCAL_CLIENT, GOOGLE_CLIENT_SECRET: "made-up-local", KICKS_CURRENT_SEASON: recruitment.season, MEMBER_JOIN: localJoin(request) },
 			{ hosts: [...LOOPBACK], allowHttp: true, visits: localVisits, ...localMyData() });
 		// The staff page (/staff/): the same Google stand-in session as /my/.
 		if (isStaffPath(url.pathname)) return handleStaff(request, { ...env, GOOGLE_CLIENT_ID: LOCAL_CLIENT, GOOGLE_CLIENT_SECRET: "made-up-local", KICKS_CURRENT_SEASON: recruitment.season },

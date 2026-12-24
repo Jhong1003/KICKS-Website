@@ -22,9 +22,10 @@
 //                                     tab has signed in as someone else since the form was drawn)
 // Their sign-ins have a limit of their own (JOIN_LIMIT): a meeting on one Wi-Fi may share
 // one address. What an unknown person is told never depends on who is registered.
-// While MEMBER_JOIN is "preview", all of that stays shut; GET /api/auth/join answers
-// { state: "member" } to this semester's president and vice president signed in through the
-// staff sign-in, and 404, as when switched off, to anyone else.
+// While MEMBER_JOIN is "preview", asking to join stays shut; GET /api/auth/join answers
+// { state: "member" } to this semester's president and vice president, and 404, as when
+// switched off, to anyone else. next=/my/ is then the staff sign-in, by the staff rules alone,
+// that comes back to /my/: someone it refuses gets nothing, not even the reason.
 import {
 	loginEnabled, logRefusal, startLogin, readAttempt, googleIdentity, openSession, signedInMember, endSession,
 	cookieValue, clearCookie, sessionCookie, cookie, randomToken, sha256hex, screenKey, rows, LOGIN_COOKIE, SESSION_COOKIE,
@@ -108,8 +109,9 @@ function ownRequest(request, url) {
  * Google has vouched for this person, who came from the members' page. A session when the
  * club knows the account; otherwise none, and the session this browser had ends. When
  * something fails here, this browser keeps nothing of whoever used it before either.
+ * `join` false ("preview"): someone unknown can't ask to join, and goes back with nothing.
  */
-async function finishMember(request, env, who, now) {
+async function finishMember(request, env, who, now, join) {
 	const db = env.MEMBERS_DB, season = env.KICKS_CURRENT_SEASON;
 	const old = cookieValue(request, SESSION_COOKIE);
 	const done = [clearCookie(LOGIN_COOKIE)], nothing = [...done, clearCookie(SESSION_COOKIE), clearCookie(JOIN_COOKIE)];
@@ -120,6 +122,11 @@ async function finishMember(request, env, who, now) {
 				replaces: old ? await sha256hex(old) : null });
 			if (opened.ok) return toMemberPage(null, [...done, sessionCookie(raw), clearCookie(JOIN_COOKIE)]);
 			if (opened.error === "unavailable") break;
+			if (!join) {
+				logRefusal("roster", 0, opened.error);
+				await endSession(db, old, now);
+				return toMemberPage(null, nothing);
+			}
 			const { state, ticket } = await startJoin(db, { sub: who.sub, email: who.email, season, now });
 			if (state === "member") continue; // approved just now: the session opens on the second look
 			await endSession(db, old, now);
@@ -182,10 +189,11 @@ export async function handleAuth(request, env, deps = {}) {
 	const path = url.pathname;
 
 	const member = memberJoinOpen(env);
-	const attempt = path === "/auth/callback" ? readAttempt(cookieValue(request, LOGIN_COOKIE), member) : null;
+	const back = myOpenTo(env) !== null; // is /my/ a place to come back to?
+	const attempt = path === "/auth/callback" ? readAttempt(cookieValue(request, LOGIN_COOKIE), back) : null;
 	// From the members' page? Read from Google's answer, since another tab may have replaced the
 	// attempt; an answer that doesn't belong to the attempt is refused below either way.
-	const fromMembers = member && (path === "/auth/login" ? safeNext(url.searchParams.get("next"), true) === MEMBER_NEXT
+	const fromMembers = back && (path === "/auth/login" ? safeNext(url.searchParams.get("next"), true) === MEMBER_NEXT
 		: path === "/auth/callback" && (url.searchParams.get("state") ?? "").endsWith(MEMBER_STATE));
 	const sent = attempt && (attempt.next === MEMBER_NEXT ? attempt.state + MEMBER_STATE : attempt.state);
 	const given = url.searchParams.get("state");
@@ -193,7 +201,7 @@ export async function handleAuth(request, env, deps = {}) {
 	const refuse = (code, status) => {
 		const res = fromMembers ? toMemberPage(code) : errorPage(code, status);
 		// An answer to an older sign-in: the newer one, begun in another tab, goes on.
-		if (member && attempt && !ours) res.headers.delete("Set-Cookie");
+		if (back && attempt && !ours) res.headers.delete("Set-Cookie");
 		return res;
 	};
 
@@ -204,7 +212,7 @@ export async function handleAuth(request, env, deps = {}) {
 	}
 
 	if (path === "/auth/login") {
-		const { location, setCookie } = await startLogin({ origin: url.origin, next: url.searchParams.get("next"), clientId: env.GOOGLE_CLIENT_ID, member });
+		const { location, setCookie } = await startLogin({ origin: url.origin, next: url.searchParams.get("next"), clientId: env.GOOGLE_CLIENT_ID, member: back });
 		return new Response(null, { status: 302, headers: { ...BASE, Location: location, "Set-Cookie": setCookie } });
 	}
 
@@ -214,7 +222,7 @@ export async function handleAuth(request, env, deps = {}) {
 		if (!ours) return refuse("bad_request");
 		const who = await googleIdentity({ code: url.searchParams.get("code"), attempt, origin: url.origin, env, deps });
 		if (who.error) return refuse(who.error, 403);
-		if (fromMembers) return finishMember(request, env, who, now);
+		if (fromMembers) return finishMember(request, env, who, now, member);
 		const raw = randomToken();
 		let opened;
 		try {
