@@ -1,16 +1,22 @@
 // The 내 캐릭터 만들기 screen on /my/ (#character): pick parts, see the whole character change, save
 // it, or delete it. What can be picked is parts.js; the drawing is draw.ts; the page passes in how
 // to save and delete (src/pages/my.astro). Everything is set as text, in both languages.
+// A member with a hand-drawn original (originals.js) also gets a switch between that and the parts, and
+// picks the uniform and the armband on it; whichever they save last is the one shown.
 import { COVERS_BROWS, FIRST, KINDS, sameLook } from "./parts.js";
-import { paint, type Look, type Picture } from "./draw";
+import { KITS } from "./originals.js";
+import { paint, type Look, type Original, type Picture } from "./draw";
 import { SKINS, SKIN_FROM } from "./skin.js";
 import "../../styles/character.css";
 
 /** ok · changed (someone else signed in here: the page asks again who this is) · failed (try again). */
 export type Answer = "ok" | "changed" | "failed";
+/** What a save keeps: the picked parts, or what is worn on the original. */
+export type Keep = { look: Look } | { original: { kit: string; band: boolean } };
+type Mode = "original" | "parts";
 type Tools = {
 	both: (en: string, ko: string) => Node;
-	save: (key: string, look: Look) => Promise<Answer>;
+	save: (key: string, keep: Keep) => Promise<Answer>;
 	remove: (key: string) => Promise<Answer>;
 	/** Leave for another My KICKS screen. */
 	go: (tab: string) => void;
@@ -21,6 +27,7 @@ const kinds = KINDS as unknown as Kind[], first = FIRST as unknown as Look;
 const CROP: Partial<Record<keyof Look, Picture["box"]>> = { face: [196, 300, 570, 450], hair: [131, 30, 700, 690], eye: [275, 365, 420, 200], brow: [275, 340, 420, 200], glasses: [215, 345, 540, 270] };
 const WIDE = ["eye", "brow", "glasses"];
 const BUST: Picture["box"] = [130, 30, 703, 760], FULL: Picture["box"] = [150, 40, 663, 1590];
+const SHIRT: Picture["box"] = [170, 640, 624, 500];
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, string> = {}, ...kids: (Node | string)[]) {
 	const node = document.createElement(tag);
@@ -31,11 +38,23 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string,
 
 export function makeMaker(pane: HTMLElement, { both, save, remove, go }: Tools) {
 	let key = "", saved: Look | null = null, look: Look = { ...first }, tab: keyof Look = "face";
+	// The original, as saved and as on screen; null for everyone who has none.
+	let theirs: (Original & { shown: boolean }) | null = null, worn: Original | null = null, mode: Mode = "parts";
 	let busy = false, drawing = 0, armed = false, asking = false, act: (() => void) | null = null;
 	const kindOf = (id: string) => kinds.find((k) => k.id === id)!;
 	const nameOf = (kind: Kind, code: string) => kind.items.find(([c]) => c === code)!;
-	/** Something on screen that saving would keep: any look of someone with none saved counts only once touched. */
-	const unsaved = () => !sameLook(look, saved ?? first);
+	const savedMode = (): Mode => (theirs?.shown ? "original" : "parts");
+	const otherLook = () => !sameLook(look, saved ?? first), otherWorn = () => Boolean(worn && theirs) && (worn!.kit !== theirs!.kit || worn!.band !== theirs!.band);
+	/** Something on screen that saving would keep: any look of someone with none saved counts only once touched. What was changed on the side not shown waits there. */
+	const unsaved = () => (mode === "original" ? otherWorn() : otherLook()) || mode !== savedMode();
+	const isSaved = () => Boolean(mode === "original" ? theirs : saved) && !unsaved();
+	const onScreen = () => (mode === "original" ? worn! : look);
+	/** The switch, the uniforms and the armband: radio buttons like the parts. */
+	const choice = (name: string, value: string, label: Node, pick: () => void, pic?: Node) => {
+		const input = el("input", { type: "radio", name, value });
+		input.addEventListener("change", pick);
+		return el("label", { class: pic ? "mk-item" : "mk-side" }, input, el("span", {}, ...(pic ? [pic] : []), el("b", {}, label)));
+	};
 
 	const bust = el("canvas", { class: "mk-bust" }), full = el("canvas", { class: "mk-full" });
 	const now = el("p", { class: "visually-hidden", id: "mk-now" });
@@ -44,6 +63,15 @@ export function makeMaker(pane: HTMLElement, { both, save, remove, go }: Tools) 
 	const grid = el("div", { class: "mk-grid", role: "radiogroup" });
 	const del = el("button", { type: "button", class: "mk-del" });
 	const panel = el("section", { class: "mk-pane", role: "tabpanel", id: "mk-panel" }, note, grid, del);
+	const wearing = (change: Partial<Original>) => () => { worn = { ...worn!, ...change }; quiet(); draw(); };
+	const kits = el("div", { class: "mk-grid", role: "radiogroup", "aria-labelledby": "mk-kits-name" }, ...KITS.map((k) => choice("mk-kit", k.id, both(k.en, k.ko), wearing({ kit: k.id }), el("canvas", { style: `aspect-ratio: ${SHIRT[2]} / ${SHIRT[3]}` }))));
+	const bands = el("div", { class: "mk-sides", role: "radiogroup", "aria-labelledby": "mk-bands-name" },
+		choice("mk-band", "on", both("On", "있음"), wearing({ band: true })), choice("mk-band", "off", both("Off", "없음"), wearing({ band: false })));
+	const wardrobe = el("section", { class: "mk-pane mk-wardrobe" },
+		el("h2", { id: "mk-kits-name" }, both("Uniform", "유니폼")), kits, el("h2", { id: "mk-bands-name" }, both("Captain's armband", "주장 완장")), bands);
+	const sides = el("div", { class: "mk-sides", role: "radiogroup", "aria-labelledby": "mk-sides-name" },
+		...([["original", "Original", "원본"], ["parts", "Made from parts", "조합형"]] as const).map(([id, en, ko]) => choice("mk-mode", id, both(en, ko), () => { mode = id; armed = false; quiet(); draw(); })));
+	const switcher = el("div", {}, el("span", { class: "visually-hidden", id: "mk-sides-name" }, both("Which character to show", "보여 줄 캐릭터")), sides);
 	const line = el("p", { role: "status" }), extra = el("button", { type: "button" }), say = el("div", { class: "mk-say" }, line, extra);
 	const button = (cls: string, en: string, ko: string, act: () => void) => {
 		const b = el("button", { type: "button", class: `mk-btn${cls}` }, both(en, ko));
@@ -62,7 +90,7 @@ export function makeMaker(pane: HTMLElement, { both, save, remove, go }: Tools) 
 				el("span", { class: "visually-hidden", id: "mk-tabs-name" }, both("Parts to pick", "고를 부품")), tabs),
 			panel),
 		el("div", { class: "mk-bar" }, say, el("div", { class: "mk-buttons" },
-			button("", "Surprise me", "무작위로", shuffle), button("", "Start over", "처음으로", () => change({ ...first }, "Back to the first look.", "처음 모습으로 바꿨어요.")), keep)));
+			button(" is-parts", "Surprise me", "무작위로", shuffle), button(" is-parts", "Start over", "처음으로", () => change({ ...first }, "Back to the first look.", "처음 모습으로 바꿨어요.")), keep)));
 
 	// ---------- the line above the buttons ----------
 	extra.addEventListener("click", () => act?.());
@@ -78,6 +106,10 @@ export function makeMaker(pane: HTMLElement, { both, save, remove, go }: Tools) 
 
 	// ---------- drawing ----------
 	function summary() {
+		if (mode === "original") {
+			const k = KITS.find((x) => x.id === worn!.kit)!;
+			return both(`Your character: the original, ${k.en} uniform, ${worn!.band ? "with" : "without"} the captain's armband`, `지금 캐릭터: 원본, ${k.ko} 유니폼, 주장 완장 ${worn!.band ? "있음" : "없음"}`);
+		}
 		const words = (i: 1 | 2) => kinds.map((k) => (k.id === "glasses" && look.glasses === "none" ? ["", "no glasses", "안경 없음"][i] : `${[k.en, k.ko][i - 1]} ${nameOf(k, look[k.id])[i]}`)).join(", ");
 		return both(`Your character: ${words(1)}`, `지금 캐릭터: ${words(2)}`);
 	}
@@ -99,7 +131,14 @@ export function makeMaker(pane: HTMLElement, { both, save, remove, go }: Tools) 
 	/** Whether the screen is out: a drawing needs its width. */
 	const out = () => root.isConnected && root.getClientRects().length > 0;
 	function draw() {
-		const turn = ++drawing, bare = tab === "brow" && COVERS_BROWS.includes(look.hair), crop = CROP[tab];
+		const turn = ++drawing, bare = tab === "brow" && COVERS_BROWS.includes(look.hair), crop = CROP[tab], original = mode === "original";
+		// Nothing about an original is on the page of someone who has none.
+		if (!worn) { switcher.remove(); wardrobe.remove(); }
+		else if (!switcher.isConnected) { root.querySelector(".mk-head")!.append(switcher); panel.after(wardrobe); }
+		tabs.hidden = panel.hidden = original;
+		wardrobe.hidden = !original;
+		root.classList.toggle("is-original", original);
+		for (const input of root.querySelectorAll<HTMLInputElement>(".mk-sides input, .mk-wardrobe input")) input.checked = [mode, worn?.kit, worn?.band ? "on" : "off"].includes(input.value);
 		for (const b of tabs.children as HTMLCollectionOf<HTMLElement>) {
 			const on = b.dataset.kind === tab;
 			b.setAttribute("aria-selected", String(on));
@@ -109,7 +148,7 @@ export function makeMaker(pane: HTMLElement, { both, save, remove, go }: Tools) 
 		note.hidden = !bare;
 		drawChoices();
 		now.replaceChildren(summary());
-		const done = Boolean(saved) && !unsaved();
+		const done = isSaved();
 		keep.replaceChildren(busy ? both("Saving…", "저장 중…") : done ? both("Saved", "저장됨") : both("Save", "저장"));
 		keep.setAttribute("aria-disabled", String(busy || done));
 		del.hidden = !saved;
@@ -118,8 +157,10 @@ export function makeMaker(pane: HTMLElement, { both, save, remove, go }: Tools) 
 		const failed = () => { if (turn === drawing) tell("Couldn't load the pictures.", "그림을 불러오지 못했어요.", { en: "Try again", ko: "다시 시도", act: () => { quiet(); draw(); } }); };
 		const still = () => turn === drawing;
 		// The character first, then the choices: on a slow connection something shows early.
-		const stage = paint([{ canvas: bust, look, box: BUST, width: 330 }, { canvas: full, look, box: FULL, width: 190 }], still);
-		const choices = () => crop && paint([...grid.querySelectorAll<HTMLElement>(".mk-item")].map((item) => ({ canvas: item.querySelector("canvas")!, box: crop,
+		const stage = paint([{ canvas: bust, look: onScreen(), box: BUST, width: 330 }, { canvas: full, look: onScreen(), box: FULL, width: 190 }], still);
+		const clothes = () => paint([...kits.querySelectorAll<HTMLElement>(".mk-item")].map((item) => ({ canvas: item.querySelector("canvas")!, box: SHIRT,
+			look: { ...worn!, kit: item.querySelector("input")!.value }, width: item.clientWidth || 160 })), still);
+		const choices = () => original ? clothes() : crop && paint([...grid.querySelectorAll<HTMLElement>(".mk-item")].map((item) => ({ canvas: item.querySelector("canvas")!, box: crop,
 			look: { ...look, [tab]: item.querySelector("input")!.value }, width: item.clientWidth || 160, bare })), still);
 		if (stage) stage.then(() => (still() ? choices() : undefined)).catch(failed);
 		else choices()?.catch(failed);
@@ -155,12 +196,18 @@ export function makeMaker(pane: HTMLElement, { both, save, remove, go }: Tools) 
 		draw();
 	}
 	async function keepIt() {
-		if (busy || (saved && !unsaved())) return;
-		const sent = { ...look };
-		await send(() => save(key, sent), () => { saved = sent; tell("Saved.", "저장했어요.", { en: "Back to home", ko: "홈으로", act: () => leave("home") }); }, () => void keepIt());
+		if (busy || isSaved()) return;
+		const at = mode, parts = { ...look }, wear = worn && { ...worn };
+		const keep: Keep = at === "original" ? { original: { kit: wear!.kit, band: wear!.band } } : { look: parts };
+		await send(() => save(key, keep), () => {
+			if (at === "parts") saved = parts;
+			if (theirs) theirs = { ...(at === "original" ? wear! : theirs), shown: at === "original" };
+			// Something else picked meanwhile is still to be saved, and the button says so.
+			if (isSaved()) tell("Saved.", "저장했어요.", { en: "Back to home", ko: "홈으로", act: () => leave("home") });
+		}, () => { mode = at; quiet(); draw(); void keepIt(); }); // the side that wasn't saved, also when the other one is on screen by now
 	}
 	/** Something else picked while the delete was on its way stays on screen. */
-	const removeIt = () => { const at = look; return send(() => remove(key), () => { saved = null; if (look === at) look = { ...first }; tell("Your character is deleted.", "내 캐릭터를 지웠어요."); }, () => void removeIt()); };
+	const removeIt = () => { const at = look; return send(() => remove(key), () => { saved = null; if (theirs) theirs = { ...theirs, shown: true }; if (sameLook(look, at)) { look = { ...first }; mode = savedMode(); } tell("Your character is deleted.", "내 캐릭터를 지웠어요."); }, () => void removeIt()); };
 	del.addEventListener("click", () => {
 		if (busy) return;
 		if (!armed) { armed = true; draw(); return; }
@@ -169,7 +216,7 @@ export function makeMaker(pane: HTMLElement, { both, save, remove, go }: Tools) 
 	/** Leaving with something not saved asks. `back` = the phone's Back button: pressed again after being asked, it leaves. True = left. */
 	function leave(to: string, back = false) {
 		if (unsaved() && !busy && !(back && asking)) {
-			tell("This look isn't saved yet.", "아직 저장하지 않았어요.", { en: "Leave anyway", ko: "저장하지 않고 나가기", act: () => { look = { ...(saved ?? first) }; quiet(); go(to); } });
+			tell("This look isn't saved yet.", "아직 저장하지 않았어요.", { en: "Leave anyway", ko: "저장하지 않고 나가기", act: () => { if (mode === "original") worn = theirs && { ...theirs }; else look = { ...(saved ?? first) }; mode = savedMode(); quiet(); go(to); } });
 			asking = true;
 			return false;
 		}
@@ -202,12 +249,15 @@ export function makeMaker(pane: HTMLElement, { both, save, remove, go }: Tools) 
 
 	return {
 		/** What the server has now. The same person's unsaved look stays; another person's never does. */
-		set(data: { key: string; look: Look | null }) {
-			const touched = key === data.key && unsaved();
-			if (key !== data.key) { tab = "face"; armed = false; quiet(); }
+		set(data: { key: string; look: Look | null; original?: Original & { shown: boolean } }) {
+			const same = key === data.key, mine = { look: same && otherLook(), worn: same && otherWorn(), mode: same && mode !== savedMode() };
+			if (!same) { tab = "face"; armed = false; quiet(); }
 			key = data.key;
 			saved = data.look && { ...data.look };
-			if (!touched) look = { ...(saved ?? first) };
+			theirs = data.original ? { ...data.original } : null;
+			if (!mine.look) look = { ...(saved ?? first) };
+			if (!mine.worn || !theirs) worn = theirs && { drawing: theirs.drawing, kit: theirs.kit, band: theirs.band };
+			if (!mine.mode || !theirs) mode = savedMode();
 		},
 		/** The screen is shown (or shown again): put it in place and draw it. `moved` = the person came here, so its heading gets the focus. */
 		show(moved = false) {

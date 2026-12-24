@@ -213,9 +213,11 @@ const JOIN_MEMBER_FILES = [
 	"tests/my-settle.browser.mjs",
 	// 내 캐릭터 만들기: the parts a member picked, theirs alone.
 	"migrations-members/0020_member_characters.sql",
+	"migrations-members/0021_member_originals.sql",
 	"src/lib/my-character.js",
 	"src/styles/character.css",
 	"scripts/make_character_parts.mjs",
+	"scripts/make_character_original.mjs",
 	"tests/my-character.browser.mjs",
 	"docs/finance.md", // the treasurer's runbook line on members' 송금했어요
 ];
@@ -621,8 +623,8 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 	const allowed = new Set([...recruitFiles, "src/layouts/BaseLayout.astro", "AGENTS.md",
 		// The same query as in functions/api/league.js, which is on the list: the two change together.
 		"d1/public_snapshot.sql", "tests/application-forms.test.mjs", "tests/application-isolation.test.mjs", "tests/application.browser.mjs"]);
-	// 내 캐릭터 만들기's own code and part pictures (one file per part).
-	const character = /^src\/(lib|assets)\/character\/[\w-]+\.(js|ts|json|webp)$/;
+	// 내 캐릭터 만들기's own code, part pictures (one file per part) and the layers of a hand-drawn original.
+	const character = /^src\/(lib\/character|assets\/character(-originals)?)\/[\w-]+\.(js|ts|json|webp)$/;
 	for (const f of [...all, ...untracked]) assert.ok(allowed.has(f) || character.test(f), `outside the approved files: ${f}`);
 	assert.deepEqual(deleted.filter((f) => !B2_REMOVED.includes(f)), [], "no other file removed");
 });

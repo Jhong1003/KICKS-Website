@@ -509,7 +509,7 @@ keeps the original `done_at`/`done_by` and records the reapply in the audit log)
   semester's usable presidents (`usableH`; 0 = recovery's grant_h). A .sql export is run
   under SQLite's authorizer (no ATTACH, DETACH, load_extension, other PRAGMAs) after a text
   scan that also refuses VACUUM; paths and database errors are never printed.
-  `verify_restore.py` checks the members tables and all 33 triggers.
+  `verify_restore.py` checks the members tables and all 34 triggers.
   Tests: `node --test tests/members-restore.test.mjs`.
 - Local test D1 only: [wrangler.members-test.jsonc](wrangler.members-test.jsonc)
   (placeholder id, `MEMBERS_DB` only), checked by `d1/local_guard.mjs`
@@ -593,6 +593,10 @@ looked at); asking to join and the members' own sign-in stay shut for them too.
   `…/remove`; the last save wins; a write carries the `key` of the screen it was made on, so a look
   made before someone else signed in there is refused (409 `changed`), and a save checks inside its SQL that the member is active this semester (and, under `preview`,
   still president or vice president). Deleting removes the row; so does a purge (trigger, and `memberStatements` after a restore).
+  **A hand-drawn original** (`member_originals`, [migrations-members/0021_member_originals.sql](migrations-members/0021_member_originals.sql); [src/lib/character/originals.js](src/lib/character/originals.js)): one member has one besides the parts. Rows are put in by hand with SQL (never in this repo who);
+  the site can only change one, so nobody else sees the choice or can save it. That member switches between 원본 and 조합형 and picks the uniform and the captain's armband on the original; the one saved last is shown,
+  the other stays, and deleting the parts shows the original again. **Uniform colours are changed only in `KITS` there** (two per uniform: cloth, and letters / stripes / collar / cuffs; from the club's design draft, not final):
+  the shirt is coloured when drawn, from layers made by `node scripts/make_character_original.mjs <code> <folder>` (`src/assets/character-originals/`). Shorts and socks are the drawing's own.
   The parts, their codes, order and both names: [src/lib/character/parts.js](src/lib/character/parts.js) — a code never changes meaning, and one taken off the list falls back to the
   first look's. The six skin tones are recoloured in the browser ([src/lib/character/skin.js](src/lib/character/skin.js)), drawing in `draw.ts`, the screen in `maker.ts` + `src/styles/character.css`
   (loaded only when opened). Pictures: `src/assets/character/*.webp` + `src/lib/character/pack.json`, made from the confirmed PNG parts by

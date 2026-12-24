@@ -137,8 +137,8 @@ const errors = {
 	import perks from "../data/perks.json";
 	import { formatShortDate, weekLabel } from "../lib/i18n";
 	import { drawApp, payKey, type AppData, type PayItem } from "../lib/my-app";
-	import type { Look } from "../lib/character/draw";
-	import type { Answer as MakerAnswer, makeMaker } from "../lib/character/maker";
+	import type { Look, Original } from "../lib/character/draw";
+	import type { Answer as MakerAnswer, Keep, makeMaker } from "../lib/character/maker";
 
 	const root = document.getElementById("my")!;
 	let mine: AppData | null = null; // the member's screens, once loaded
@@ -233,8 +233,10 @@ const errors = {
 				return void load(false, false);
 			}
 			if (shownFor !== key) signal?.postMessage({ my: key });
+			// Their character couldn't be read this time: the one already here stays, with what they are picking.
+			const kept = shownFor === key ? mine?.character ?? null : null;
 			shownFor = key;
-			mine = { record, match: match.match, why: match.why, upcoming: match.upcoming ?? [], calendar: match.calendar ?? [], perks, settle, character, today: new Date() };
+			mine = { record, match: match.match, why: match.why, upcoming: match.upcoming ?? [], calendar: match.calendar ?? [], perks, settle, character: character ?? kept, today: new Date() };
 			draw();
 		} catch (e) {
 			if (turn !== asked) return;
@@ -307,21 +309,26 @@ const errors = {
 	// ----- 내 캐릭터: the screen and its drawing load only when they are needed -----
 	let maker: ReturnType<typeof makeMaker> | null = null;
 	/** The member's own character, or null when it can't be read (the rest of the page still shows). */
-	const readCharacter = () => get("/api/my/character").then((b): AppData["character"] => ({ key: b.key, look: b.look }), () => null);
-	const face = (canvas: HTMLCanvasElement, look: Look) => {
-		import("../lib/character/draw").then(({ paint, HEAD }) => paint([{ canvas, look, box: HEAD, width: 84 }])).catch(() => {});
+	const readCharacter = () => get("/api/my/character").then((b): AppData["character"] => ({ key: b.key, look: b.look, ...(b.original && { original: b.original }) }), () => null);
+	const face = (canvas: HTMLCanvasElement, look: Look | Original) => {
+		import("../lib/character/draw").then(({ paint, HELLO }) => paint([{ canvas, look, box: HELLO, width: 84 }])).catch(() => {});
 	};
 	/** Not saved or deleted. The maker says so; already on another screen, the page does. */
 	const missed = (key: string): MakerAnswer => { if (mine && shownFor === key && tab !== "character") appError("character"); return "failed"; };
-	async function writeCharacter(path: string, key: string, look: Look | null): Promise<MakerAnswer> {
+	/** `keep` null = the picked parts deleted. */
+	async function writeCharacter(path: string, key: string, keep: Keep | null): Promise<MakerAnswer> {
 		try {
-			const res = await fetch(path, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-Kicks-My": "1" }, body: JSON.stringify(look ? { key, look } : { key }) });
+			const res = await fetch(path, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-Kicks-My": "1" }, body: JSON.stringify({ key, ...keep }) });
 			const answer = await res.json().catch(() => null);
 			if (res.ok && answer?.ok) {
 				wrote++;
 				if (mine?.character?.key === key) {
-					mine.character.look = look;
+					const c = mine.character, worn = keep && "original" in keep ? keep.original : null;
+					if (!worn) c.look = (keep as { look: Look } | null)?.look ?? null;
+					// What was saved last is the one shown; without parts, the original is.
+					if (c.original) c.original = { ...c.original, ...worn, shown: Boolean(worn) || !c.look };
 					if (tab === "home") draw(); // left before the answer came
+					if (c.original) void load(); // the other side may have been changed on another device since
 				}
 				return "ok";
 			}
@@ -344,7 +351,7 @@ const errors = {
 		const code = await import("../lib/character/maker").catch(() => null); // not loaded: no connection
 		if (!code) return cant();
 		maker ??= code.makeMaker(pane, { both, go: move,
-			save: (key, look) => writeCharacter("/api/my/character/save", key, look), remove: (key) => writeCharacter("/api/my/character/remove", key, null) });
+			save: (key, keep) => writeCharacter("/api/my/character/save", key, keep), remove: (key) => writeCharacter("/api/my/character/remove", key, null) });
 		if (tab !== "character" || !mine?.character) return;
 		maker.set(mine.character);
 		maker.show(moved);
@@ -537,8 +544,8 @@ const errors = {
 	.my-pane[hidden] { display: none; }
 	.my-hello { display: grid; gap: 2px; }
 	.my-hello.has-face { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 14px; margin-top: 10px; }
-	.my-face { display: grid; place-items: end center; width: 84px; height: 84px; background: #eef1e6; cursor: pointer; }
-	.my-face canvas { display: block; width: 84px; height: 84px; }
+	.my-face { display: grid; place-items: end center; width: 84px; min-height: 84px; background: #eef1e6; cursor: pointer; }
+	.my-face canvas { display: block; width: 84px; height: 112px; }
 	.my-face svg { width: 56px; height: 56px; align-self: center; fill: none; stroke: var(--k-olive); stroke-width: 1.4; opacity: 0.55; }
 	.my-face-btn { min-height: 36px; margin-top: 2px; padding: 0; border: 0; background: none; font: inherit; font-size: 0.9rem; font-weight: 700; color: var(--k-olive); cursor: pointer; }
 	.my-kicker { margin: 0; font-size: 12px; font-weight: 700; letter-spacing: 0.14em; color: var(--k-olive); }

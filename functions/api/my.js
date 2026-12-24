@@ -40,8 +40,10 @@
 // POST /api/my/settle/withdraw { kind, report }: take my own open report back. 200 · 409
 // GET /api/my/character: 내 캐릭터 — the parts the member picked (src/lib/my-character.js). Only
 //   ever their own; no one else sees it. 200 { ok, key, look: { face, skin, hair, eye, brow, glasses } | null }
-// POST /api/my/character/save { key, look } · /api/my/character/remove { key }: 200 { ok } · 409
-//   changed (the key is another member's: someone else signed in meanwhile) / not_yours
+//   and, only for a member who has a hand-drawn original, original: { drawing, shown, kit, band }
+// POST /api/my/character/save { key, look } or { key, original: { kit, band } } · /api/my/character/remove
+//   { key }: 200 { ok } · 409 changed (the key is another member's: someone else signed in meanwhile) /
+//   not_yours (no longer active; no original of theirs)
 //
 //   401 signed_out · 403 season_pending (not active this semester) · 404 while MEMBER_JOIN
 //   isn't "on" · 503 unavailable. POSTs need same-origin and X-Kicks-My: 1.
@@ -295,7 +297,7 @@ async function memberRoute(path, request, env, { db, season, me, key, now: readA
 		const r = path === "/api/my/settle/report" ? await reportPaid({ ...args, guard: previewGuard(preview ? PREVIEW_ROLES : null) }) : await withdrawReport(args);
 		return r.status === "ok" ? json({ ok: true }) : refuse(WRITE_STATUS[r.status] ?? 503, r.status);
 	}
-	if (path === "/api/my/character") return json({ ok: true, key, look: await readCharacter({ db, me }) });
+	if (path === "/api/my/character") return json({ ok: true, key, ...(await readCharacter({ db, me })) });
 	if (path.startsWith("/api/my/character/")) {
 		const body = await readBody(request);
 		if (!(await stillPreview())) return refuse(404, "not_found");
