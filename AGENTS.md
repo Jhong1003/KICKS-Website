@@ -601,7 +601,7 @@ looked at); asking to join and the members' own sign-in stay shut for them too.
   the site can only change one, so nobody else sees the choice or can save it. That member switches between 원본 and 조합형, each with its own clothes; the one saved last is shown,
   the other stays, and deleting the parts shows the original again.
   **What is worn and every colour of it is changed only in `WEAR`** ([src/lib/character/outfit.js](src/lib/character/outfit.js); two colours per piece: cloth, and stripes / letters / collar / cuffs; the
-  uniforms' are from the club's design draft, not final; no brand marks on the boots). Uniform, socks and boots are coloured when drawn, from layers without a colour of their own, the same ones for the parts and the
+  uniforms' are from the club's design draft, not final; no brand marks on the boots). The shoulder stripes stop at the end of the shoulder, and the Korean flag is on the right sleeve only. Uniform, socks and boots are coloured when drawn, from layers without a colour of their own, the same ones for the parts and the
   original; the number is blocks drawn in code (`numberBlocks`).
   The parts, their codes, order and both names: [src/lib/character/parts.js](src/lib/character/parts.js) — a code never changes meaning, and one taken off the list falls back to the
   first look's. The six skin tones are recoloured in the browser ([src/lib/character/skin.js](src/lib/character/skin.js)), drawing in `draw.ts`, the screen in `maker.ts` + `src/styles/character.css`
