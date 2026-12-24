@@ -914,6 +914,6 @@ test("the character's parts: every code is storable, has a picture and both name
 	const files = readdirSync(new URL("../src/assets/character/", import.meta.url)).map((f) => f.replace(".webp", ""));
 	assert.deepEqual(files.sort(), Object.keys(pack).sort());
 	const wanted = KINDS.flatMap((k) => k.items.map(([c]) => (k.id === "skin" || c === "none" ? null : `${k.id}-${c}`))).filter(Boolean).flatMap((x) => (x === "hair-wolf" ? ["hair-wolf-back", "hair-wolf-front"] : [x]));
-	const clothes = ["uniform", "flag-l", "flag-r", "band", "socks", "boots", "ears-silver", "ears-gold"], drawn = DRAWINGS.flatMap((d) => ["", "-ears-none", "-ears-gold"].map((x) => `original-${d}${x}`));
+	const clothes = ["uniform", "flag", "band", "socks", "boots", "ears-silver", "ears-gold"], drawn = DRAWINGS.flatMap((d) => ["", "-ears-none", "-ears-gold"].map((x) => `original-${d}${x}`));
 	assert.deepEqual([...wanted, ...clothes, ...drawn, "body", "mouth-smile"].sort(), files.sort(), "a picture for each part, and no other picture");
 });

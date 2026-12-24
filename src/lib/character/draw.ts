@@ -33,8 +33,8 @@ function need(names: string[]): Promise<unknown> | null {
 const isOriginal = (l: Look | Original): l is Original => "drawing" in l;
 /** The clothes with a picture of their own; without one (the original's own socks or boots) the body's show. */
 const clothes = (l: Worn) => (["socks", "boots"] as const).filter((n) => colours(n, l).trim);
-/** What is worn, from the back to the front. The armband covers one sleeve's flag. */
-const worn = (l: Worn) => [...clothes(l), "uniform", "flag-l", l.band ? "band" : "flag-r"];
+/** What is worn, from the back to the front. The flag is on the right sleeve only; the armband goes on the left one. */
+const worn = (l: Worn) => [...clothes(l), "uniform", "flag", l.band && "band"];
 /** The parts of one look, from the back to the front. `bare` = without hair. The original is drawn with silver earrings. */
 const layers = (l: Look | Original, bare = false) => (isOriginal(l) ? [`original-${l.drawing}`, l.ears !== "silver" && `original-${l.drawing}-ears-${l.ears}`, ...worn(l)] : [
 	l.hair === "wolf" && !bare && "hair-wolf-back", "body", ...worn(l), `face-${l.face}`, l.ears !== "none" && `ears-${l.ears}`, `eye-${l.eye}`, `brow-${l.brow}`, "mouth-smile",
