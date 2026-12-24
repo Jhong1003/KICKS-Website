@@ -149,7 +149,9 @@ test("the whole way: sign in, name, waiting, approved, signed in, signed out; no
 	assert.equal((await b.state()).state, "pending", "until the next sign-in");
 	assert.equal((await fresh.state()).state, "signed_out", "the browser that asked: settled, so sign in");
 	assert.equal(await b.signIn(who("a")), "/my/");
-	assert.deepEqual(await b.state(), { ok: true, state: "member", season: S, name: "가나다" });
+	const { key, ...stands } = await b.state();
+	assert.deepEqual(stands, { ok: true, state: "member", season: S, name: "가나다" });
+	assert.match(key, /^[0-9a-f]{16}$/, "stands for the member, not their id");
 	assert.equal(b.jar.has(JOIN_COOKIE), false);
 
 	// Not active this semester: known, but nothing opens, with the old session and with a new sign-in.

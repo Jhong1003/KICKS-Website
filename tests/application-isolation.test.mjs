@@ -211,6 +211,12 @@ const JOIN_MEMBER_FILES = [
 	"src/lib/my-settle.js",
 	"tests/my-settle.test.mjs",
 	"tests/my-settle.browser.mjs",
+	// 내 캐릭터 만들기: the parts a member picked, theirs alone.
+	"migrations-members/0020_member_characters.sql",
+	"src/lib/my-character.js",
+	"src/styles/character.css",
+	"scripts/make_character_parts.mjs",
+	"tests/my-character.browser.mjs",
 	"docs/finance.md", // the treasurer's runbook line on members' 송금했어요
 ];
 
@@ -424,9 +430,10 @@ test("the members' page /my/: one way to ask to join, behind its switch; nothing
 	const page = read("src/pages/my.astro");
 	assert.doesNotMatch(page, /localStorage|sessionStorage|console\.|innerHTML|document\.cookie/);
 	// get(path) for the reads; settleWrite(path) only for 정산's report and withdraw.
-	assert.deepEqual([...page.matchAll(/\bfetch\(([^,]+),/g)].map((m) => m[1].trim()), ["API", "path", "path", '"/api/my/rsvp"', "API", '"/auth/logout"']);
+	assert.deepEqual([...page.matchAll(/\bfetch\(([^,]+),/g)].map((m) => m[1].trim()), ["API", "path", "path", "path", '"/api/my/rsvp"', "API", '"/auth/logout"']);
 	assert.deepEqual([...page.matchAll(/settleWrite\("([^"]+)"/g)].map((m) => m[1]), ["/api/my/settle/report", "/api/my/settle/withdraw"]);
-	assert.doesNotMatch(read("src/lib/my-app.ts"), /innerHTML|outerHTML|insertAdjacentHTML|localStorage|sessionStorage|fetch\(/, "drawn as text, asks nothing itself");
+	assert.deepEqual([...page.matchAll(/writeCharacter\("([^"]+)"/g)].map((m) => m[1]), ["/api/my/character/save", "/api/my/character/remove"]);
+	for (const f of ["src/lib/my-app.ts", "src/lib/character/maker.ts", "src/lib/character/draw.ts"]) assert.doesNotMatch(read(f), /innerHTML|outerHTML|insertAdjacentHTML|localStorage|sessionStorage|fetch\(/, `${f}: drawn as text, asks nothing itself`);
 	assert.match(page, /noindex analytics=\{false\}/);
 	for (const f of ["src/components/Header.astro", "src/components/Footer.astro", "src/pages/sitemap.xml.ts"]) assert.doesNotMatch(read(f), /["'`]\/my\//, `${f}: not linked yet`);
 });
@@ -614,6 +621,8 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 	const allowed = new Set([...recruitFiles, "src/layouts/BaseLayout.astro", "AGENTS.md",
 		// The same query as in functions/api/league.js, which is on the list: the two change together.
 		"d1/public_snapshot.sql", "tests/application-forms.test.mjs", "tests/application-isolation.test.mjs", "tests/application.browser.mjs"]);
-	for (const f of [...all, ...untracked]) assert.ok(allowed.has(f), `outside the approved files: ${f}`);
+	// 내 캐릭터 만들기's own code and part pictures (one file per part).
+	const character = /^src\/(lib|assets)\/character\/[\w-]+\.(js|ts|json|webp)$/;
+	for (const f of [...all, ...untracked]) assert.ok(allowed.has(f) || character.test(f), `outside the approved files: ${f}`);
 	assert.deepEqual(deleted.filter((f) => !B2_REMOVED.includes(f)), [], "no other file removed");
 });

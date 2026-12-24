@@ -27,7 +27,7 @@
 // staff sign-in, and 404, as when switched off, to anyone else.
 import {
 	loginEnabled, logRefusal, startLogin, readAttempt, googleIdentity, openSession, signedInMember, endSession,
-	cookieValue, clearCookie, sessionCookie, cookie, randomToken, sha256hex, rows, LOGIN_COOKIE, SESSION_COOKIE,
+	cookieValue, clearCookie, sessionCookie, cookie, randomToken, sha256hex, screenKey, rows, LOGIN_COOKIE, SESSION_COOKIE,
 	memberJoinOpen, myOpenTo, previewMember, safeNext, MEMBER_NEXT, MEMBER_STATE,
 } from "../../src/lib/members/login.js";
 import { loadActorById } from "../../src/lib/members/authz.js";
@@ -144,7 +144,7 @@ async function handleJoin(request, env, url, now) {
 			const actor = await loadActorById(rows(db), who.memberId, season);
 			if (!actor?.active) return json({ ok: true, state: "season_pending", season });
 			const member = await db.prepare("SELECT display_name FROM members WHERE member_id = ?1").bind(who.memberId).first();
-			return json({ ok: true, state: "member", season, name: member?.display_name ?? null });
+			return json({ ok: true, state: "member", season, name: member?.display_name ?? null, key: await screenKey(who.memberId) });
 		}
 		if (WAITING.includes(held)) return json({ ok: true, state: held, season });
 		const mine = await ticketState(db, held, now);
@@ -253,7 +253,7 @@ export async function handleAuth(request, env, deps = {}) {
 		if (!who) return json({ ok: false, code: "not_found" }, 404);
 		try {
 			const row = await db.prepare("SELECT display_name FROM members WHERE member_id = ?1").bind(who.memberId).first();
-			return json({ ok: true, state: "member", season: env.KICKS_CURRENT_SEASON, name: row?.display_name ?? null });
+			return json({ ok: true, state: "member", season: env.KICKS_CURRENT_SEASON, name: row?.display_name ?? null, key: await screenKey(who.memberId) });
 		} catch {
 			return json({ ok: false, code: "unavailable" }, 503);
 		}

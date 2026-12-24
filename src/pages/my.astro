@@ -2,7 +2,7 @@
 // /my — the members' own page (My KICKS): signing in with Google and asking to be registered,
 // then, for a confirmed member, 홈 · 경기 날 (the next league week and "are you coming?") ·
 // 내 시즌 (their own record) and a link to the member benefits, which fill in the card by
-// themselves. The QR on the general meeting's slides and the link sent to anyone who missed
+// themselves; 내 캐릭터 만들기 (#character, from 홈) is src/lib/character/. The QR on the general meeting's slides and the link sent to anyone who missed
 // it both open this one address. Everything a member sees comes from /api/my/* (functions/
 // api/my.js), decided by the session alone.
 //
@@ -127,6 +127,7 @@ const errors = {
 			<div class="my-pane" data-pane="match" hidden></div>
 			<div class="my-pane" data-pane="season" hidden></div>
 			<div class="my-pane" data-pane="pay" hidden></div>
+			<div class="my-pane" data-pane="character" hidden></div>
 			<p class="my-error" data-app-error hidden></p>
 		</section>
 	</main>
@@ -136,9 +137,13 @@ const errors = {
 	import perks from "../data/perks.json";
 	import { formatShortDate, weekLabel } from "../lib/i18n";
 	import { drawApp, payKey, type AppData, type PayItem } from "../lib/my-app";
+	import type { Look } from "../lib/character/draw";
+	import type { Answer as MakerAnswer, makeMaker } from "../lib/character/maker";
 
 	const root = document.getElementById("my")!;
 	let mine: AppData | null = null; // the member's screens, once loaded
+	// Tells the other tabs, the staff page included (src/pages/staff/index.astro), that someone signed out or in here.
+	const signal = "BroadcastChannel" in window ? new BroadcastChannel("kicks-staff") : null;
 	let armed: string | null = null, paying = false; // 정산: the line waiting for its second tap; a request on its way
 	const all = (sel: string) => [...root.querySelectorAll<HTMLElement>(sel)];
 	const API = "/api/auth/join";
@@ -154,7 +159,7 @@ const errors = {
 	const app = /KAKAOTALK/i.test(ua) ? "kakao"
 		: /Instagram|FBAN|FBAV|FB_IAB|\bLine\/|NAVER\(inapp|everytimeApp|; wv\)/i.test(ua) ? "other" : null;
 
-	type Answer = { ok: boolean; state: string; code?: string; season?: string; name?: string | null; email?: string; form?: string };
+	type Answer = { ok: boolean; state: string; code?: string; season?: string; name?: string | null; email?: string; form?: string; key?: string };
 	let drawnFor: string | undefined; // the name form's ticket, by its id
 	/** `moved`: the person did something here, so the new screen's heading gets the focus. */
 	function show(state: string, a: Partial<Answer> = {}, moved = false) {
@@ -179,7 +184,7 @@ const errors = {
 	}
 
 	let asked = 0;
-	async function load(moved = false) {
+	async function load(moved = false, again = true) {
 		const turn = ++asked;
 		let res: Response, a: Answer | null = null;
 		try {
@@ -192,8 +197,10 @@ const errors = {
 		if (turn !== asked) return; // a newer look is on its way
 		if (res.status === 404) return show("closed");
 		if (!res.ok || !a?.ok) return show("failed");
+		// Someone else than the member drawn here: nothing of the last one's stays, not even while theirs loads.
+		if (a.state === "member" && a.key !== shownFor) clearApp();
 		show(a.state, a, moved);
-		if (a.state === "member") loadApp();
+		if (a.state === "member") loadApp(a.key, again);
 	}
 
 	// ---------- the member's screens ----------
@@ -203,16 +210,36 @@ const errors = {
 		if (!res.ok || !body?.ok) throw Object.assign(new Error("my"), { status: res.status });
 		return body;
 	};
-	async function loadApp() {
-		const turn = asked;
+	let shownFor: string | undefined; // whose screens these are (a key, never an id)
+	let wrote = 0; // answered writes: what was being read meanwhile may be from before them
+	function clearApp() {
+		mine = null; shownFor = undefined; armed = null; sends.clear();
+		maker = null;
+		appError(null);
+		for (const p of all("[data-pane]")) p.replaceChildren();
+		root.querySelector(".my-app")!.classList.remove("is-making");
+	}
+	async function loadApp(key: string | undefined, again = true) {
+		const turn = asked, before = wrote;
 		try {
-			const [record, match, settle] = await Promise.all([get("/api/my/record"), get("/api/my/match"), readSettle()]);
+			const [record, match, settle, character] = await Promise.all([get("/api/my/record"), get("/api/my/match"), readSettle(), readCharacter()]);
 			if (turn !== asked) return;
-			mine = { record, match: match.match, why: match.why, upcoming: match.upcoming ?? [], calendar: match.calendar ?? [], perks, settle, today: new Date() };
+			// Something was saved here meanwhile: these may be from before it.
+			if (before !== wrote) return void load(false, again);
+			// Someone else signed in here while these were on their way: none of it is shown, and it is asked again once.
+			if ([record, match, settle, character].some((x) => x && x.key !== key)) {
+				clearApp();
+				if (!again) throw new Error("mixed");
+				return void load(false, false);
+			}
+			if (shownFor !== key) signal?.postMessage({ my: key });
+			shownFor = key;
+			mine = { record, match: match.match, why: match.why, upcoming: match.upcoming ?? [], calendar: match.calendar ?? [], perks, settle, character, today: new Date() };
 			draw();
 		} catch (e) {
 			if (turn !== asked) return;
-			if ((e as { status?: number }).status === 401 || (e as { status?: number }).status === 403) return load();
+			if (again && [401, 403].includes((e as { status?: number }).status ?? 0)) return void load(false, false);
+			if (!again) clearApp();
 			appError("load");
 		}
 	}
@@ -221,6 +248,7 @@ const errors = {
 		p.hidden = !code;
 		p.replaceChildren(code === "closed" ? both("Answers for this week are closed.", "이번 주 응답은 마감됐어요.")
 			: code === "pay" ? both("Couldn't send it. Please tap again.", "보내지 못했어요. 다시 눌러 주세요.")
+			: code === "character" ? both("Your character wasn't changed. Open it and try again.", "내 캐릭터가 바뀌지 않았어요. 다시 열어서 한 번 더 눌러 주세요.")
 			: code === "pay_moved" ? both("It changed in the meantime: here is how it stands now.", "그사이 바뀌었어요. 지금 상태로 새로 불러왔어요.")
 			: code === "rsvp" ? both("Couldn't save your answer. Please try again.", "응답을 저장하지 못했어요. 다시 눌러 주세요.")
 			: both("Couldn't load your page. Pull down to try again.", "불러오지 못했어요. 새로고침해 주세요."));
@@ -238,45 +266,116 @@ const errors = {
 		return f;
 	}
 
-	let tab = ["match", "season", "pay"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "home";
-	function draw() {
+	const fromAddress = () => (["match", "season", "pay", "character"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "home");
+	let tab = fromAddress();
+	function draw(moved = false) {
 		if (!mine) return;
-		drawApp(root, mine, { tab, both, formatShortDate, weekLabel, go, rsvp, pay, unpay, armed, busy: paying });
+		drawApp(root, mine, { tab, both, formatShortDate, weekLabel, go, face, rsvp, pay, unpay, armed, busy: paying });
 		for (const b of all("[data-tab]")) {
 			if (b.dataset.tab === tab) b.setAttribute("aria-current", "page");
 			else b.removeAttribute("aria-current");
 		}
 		for (const p of all("[data-pane]")) p.hidden = p.dataset.pane !== tab;
+		root.querySelector(".my-app")!.classList.toggle("is-making", tab === "character");
+		if (tab === "character") void showMaker(moved);
 	}
 	function go(to: string) {
-		tab = to;
-		history.replaceState(null, "", to === "home" ? "/my/" : `/my/#${to}`);
-		draw();
-		window.scrollTo(0, 0);
+		// A character not saved yet asks before it is left.
+		if (tab === "character" && to !== tab && maker) return void maker.leave(to);
+		move(to);
 	}
+	function move(to: string) {
+		// The character screen fills a phone: its Back button returns to the screen before it.
+		history[to === "character" && tab !== to ? "pushState" : "replaceState"](null, "", to === "home" ? "/my/" : `/my/#${to}`);
+		tab = to;
+		if (to === "character") appError(null);
+		window.scrollTo(0, 0);
+		draw(true);
+	}
+	window.addEventListener("popstate", () => {
+		const to = fromAddress();
+		// The phone's Back button asks too when a character isn't saved; a second one in a row leaves (the look stays until the page is closed).
+		if (tab === "character" && to !== tab && maker) {
+			if (!maker.leave(to, true)) history.pushState(null, "", "/my/#character");
+			return;
+		}
+		tab = to;
+		draw();
+	});
 	for (const b of all("[data-tab]")) b.addEventListener("click", () => go(b.dataset.tab!));
+
+	// ----- 내 캐릭터: the screen and its drawing load only when they are needed -----
+	let maker: ReturnType<typeof makeMaker> | null = null;
+	/** The member's own character, or null when it can't be read (the rest of the page still shows). */
+	const readCharacter = () => get("/api/my/character").then((b): AppData["character"] => ({ key: b.key, look: b.look }), () => null);
+	const face = (canvas: HTMLCanvasElement, look: Look) => {
+		import("../lib/character/draw").then(({ paint, HEAD }) => paint([{ canvas, look, box: HEAD, width: 84 }])).catch(() => {});
+	};
+	/** Not saved or deleted. The maker says so; already on another screen, the page does. */
+	const missed = (key: string): MakerAnswer => { if (mine && shownFor === key && tab !== "character") appError("character"); return "failed"; };
+	async function writeCharacter(path: string, key: string, look: Look | null): Promise<MakerAnswer> {
+		try {
+			const res = await fetch(path, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-Kicks-My": "1" }, body: JSON.stringify(look ? { key, look } : { key }) });
+			const answer = await res.json().catch(() => null);
+			if (res.ok && answer?.ok) {
+				wrote++;
+				if (mine?.character?.key === key) {
+					mine.character.look = look;
+					if (tab === "home") draw(); // left before the answer came
+				}
+				return "ok";
+			}
+			if (res.status >= 500 || !answer) return missed(key);
+		} catch {
+			return missed(key);
+		}
+		void load(); // signed out, no longer active, or someone else by now: asked again
+		return "changed";
+	}
+	async function showMaker(moved: boolean) {
+		const pane = root.querySelector<HTMLElement>('[data-pane="character"]')!;
+		const cant = () => {
+			const p = document.createElement("p");
+			p.append(both("Couldn't load your character. Please refresh.", "내 캐릭터를 불러오지 못했어요. 새로고침해 주세요."));
+			pane.replaceChildren(p);
+			root.querySelector(".my-app")!.classList.remove("is-making"); // the menu is the way out
+		};
+		if (!mine?.character) return cant();
+		const code = await import("../lib/character/maker").catch(() => null); // not loaded: no connection
+		if (!code) return cant();
+		maker ??= code.makeMaker(pane, { both, go: move,
+			save: (key, look) => writeCharacter("/api/my/character/save", key, look), remove: (key) => writeCharacter("/api/my/character/remove", key, null) });
+		if (tab !== "character" || !mine?.character) return;
+		maker.set(mine.character);
+		maker.show(moved);
+	}
 
 	// ----- 정산: 송금했어요 (two taps) and taking it back -----
 	/** The 정산 lists, or null when they can't be read (the rest of the page still shows). */
-	const readSettle = () => get("/api/my/settle").then((b) => ({ club: b.club, personal: b.personal }), () => null);
+	const readSettle = () => get("/api/my/settle").then((b) => ({ key: b.key, club: b.club, personal: b.personal }), () => null);
 	// One request id per line until the server answers it, so pressing again after a lost answer is the same request.
 	const sends = new Map<string, string>();
 	const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
 	async function settleWrite(path: string, body: Record<string, unknown>, key: string) {
 		if (paying || !mine) return;
+		const who = shownFor, error = (code: string) => { if (shownFor === who) appError(code); }; // never on someone else's screen
 		paying = true;
 		appError(null);
 		draw(); // the buttons wait while it is on its way
 		try {
 			const res = await fetch(path, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-Kicks-My": "1" }, body: JSON.stringify(body) });
 			const answer = await res.json().catch(() => null);
-			if (res.status >= 500 || !answer) { appError("pay"); return; } // not answered: the same request goes again
+			if (res.status >= 500 || !answer) { error("pay"); return; } // not answered: the same request goes again
 			sends.delete(key);
-			if (!answer.ok) appError(res.status === 409 ? "pay_moved" : "pay");
+			wrote++;
+			if (!answer.ok) error(res.status === 409 ? "pay_moved" : "pay");
 			// Answered: what shows now must come from the server. Unread = no buttons, "please refresh".
-			if (mine) mine.settle = await readSettle();
+			const now = await readSettle();
+			if (shownFor !== who) return;
+			if (now && now.key !== who) return void load(); // someone else signed in here meanwhile
+			if (mine) mine.settle = now;
 		} catch {
-			appError("pay");
+			error("pay");
 		} finally {
 			paying = false;
 			draw();
@@ -301,22 +400,22 @@ const errors = {
 		if (sending || !mine?.match) return;
 		sending = true;
 		appError(null);
-		const was = mine.match.answer;
-		mine.match.answer = answer; // shown at once; put back if the server says no
+		const match = mine.match, was = match.answer, who = shownFor;
+		const failed = (code: string) => { match.answer = was; if (shownFor === who) appError(code); };
+		match.answer = answer; // shown at once; put back if the server says no
 		draw();
 		try {
 			const res = await fetch("/api/my/rsvp", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-Kicks-My": "1" },
-				body: JSON.stringify({ league: mine.match.league, week: mine.match.week, answer }) });
+				body: JSON.stringify({ key: who, league: match.league, week: match.week, answer }) });
 			const body = await res.json().catch(() => null);
-			if (!res.ok || !body?.ok) {
-				mine.match.answer = was;
-				appError(body?.code === "closed" ? "closed" : "rsvp");
-			}
+			if (body?.code === "changed") return void load(); // someone else signed in here: not theirs to answer
+			if (!res.ok || !body?.ok) failed(body?.code === "closed" ? "closed" : "rsvp");
+			wrote++;
 			const fresh = await get("/api/my/match").catch(() => null);
-			if (fresh && mine) { mine.match = fresh.match; mine.why = fresh.why; mine.upcoming = fresh.upcoming ?? mine.upcoming; }
+			if (fresh && shownFor === who && fresh.key !== who) return void load();
+			if (fresh && mine && shownFor === who) { mine.match = fresh.match; mine.why = fresh.why; mine.upcoming = fresh.upcoming ?? mine.upcoming; }
 		} catch {
-			mine.match.answer = was;
-			appError("rsvp");
+			failed("rsvp");
 		} finally {
 			sending = false;
 			draw();
@@ -360,7 +459,7 @@ const errors = {
 			const res = await fetch("/auth/logout", { method: "POST", credentials: "same-origin", headers: { "X-Kicks-Auth": "1" } });
 			if (res.ok) {
 				// A staff page open in another tab starts over too (src/pages/staff/index.astro).
-				if ("BroadcastChannel" in window) new BroadcastChannel("kicks-staff").postMessage({ out: true });
+				signal?.postMessage({ out: true });
 				await load(true);
 			}
 			else showError("sign_out");
@@ -389,6 +488,13 @@ const errors = {
 	document.addEventListener("visibilitychange", () => {
 		if (document.hidden) root.classList.add("my-away");
 		else load();
+	});
+	// The same for two windows side by side, where nothing is hidden: another tab says someone signed out or in.
+	signal?.addEventListener("message", (e) => {
+		const m = e.data as { out?: boolean; member?: string; my?: string } | null;
+		if (document.hidden || !(m?.out || m?.member || (m?.my && m.my !== shownFor))) return;
+		root.classList.add("my-away");
+		load();
 	});
 	window.addEventListener("pageshow", (event) => { if (event.persisted) load(); });
 	load();
@@ -430,6 +536,11 @@ const errors = {
 	.my-pane { display: grid; gap: 14px; align-content: start; }
 	.my-pane[hidden] { display: none; }
 	.my-hello { display: grid; gap: 2px; }
+	.my-hello.has-face { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 14px; margin-top: 10px; }
+	.my-face { display: grid; place-items: end center; width: 84px; height: 84px; background: #eef1e6; cursor: pointer; }
+	.my-face canvas { display: block; width: 84px; height: 84px; }
+	.my-face svg { width: 56px; height: 56px; align-self: center; fill: none; stroke: var(--k-olive); stroke-width: 1.4; opacity: 0.55; }
+	.my-face-btn { min-height: 36px; margin-top: 2px; padding: 0; border: 0; background: none; font: inherit; font-size: 0.9rem; font-weight: 700; color: var(--k-olive); cursor: pointer; }
 	.my-kicker { margin: 0; font-size: 12px; font-weight: 700; letter-spacing: 0.14em; color: var(--k-olive); }
 	.my-h1 { margin: 0; font-size: 1.4rem; font-weight: 800; line-height: 1.3; }
 	.my-box { display: grid; gap: 10px; padding: 16px; border: 1px solid var(--k-line); background: #fff; }
@@ -532,5 +643,9 @@ const errors = {
 		.my-tabs > * { flex-direction: column; justify-content: center; gap: 3px; min-height: 62px; padding: 6px 0; border-bottom: 0; margin: 0; font-size: 12px; }
 		.my-tabs svg { width: 22px; height: 22px; }
 		.my-app { padding-bottom: 84px; }
+		/* Making a character needs the whole screen: its own way back, and its buttons where the tabs were. */
+		.my-app.is-making { padding-bottom: 0; }
+		.my-app.is-making :is(.my-head, .my-tabs) { display: none; }
+		.my:has(.is-making) > .k-h1 { display: none; }
 	}
 </style>

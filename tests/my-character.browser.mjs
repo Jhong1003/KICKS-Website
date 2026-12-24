@@ -1,0 +1,372 @@
+// 내 캐릭터 만들기 on My KICKS (/my/#character) end to end on this computer: astro dev on
+// 127.0.0.1:4321 behind the local recruitment Worker (127.0.0.1:8798), wrangler's local D1 and
+// the made-up people of d1/local_members.mjs.
+//
+//   PLAYWRIGHT_MODULE=<playwright index.mjs> node tests/my-character.browser.mjs
+//
+// Starts d1/recruit_dev.mjs itself; the local test database is wiped before and after.
+// SHOTS=<folder> also saves screenshots there.
+import assert from "node:assert/strict";
+import { spawn, execFileSync } from "node:child_process";
+import { mkdirSync } from "node:fs";
+import { checkLocalOnly, RECRUIT_TARGET } from "../d1/local_guard.mjs";
+import { KINDS, FIRST } from "../src/lib/character/parts.js";
+
+checkLocalOnly(process.argv.slice(2), RECRUIT_TARGET);
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright-core");
+const BASE = "http://127.0.0.1:8798", MY = `${BASE}/my/`, SHOTS = process.env.SHOTS;
+if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+const up = async (url) => { try { return (await fetch(url)).ok; } catch { return false; } };
+for (const url of ["http://127.0.0.1:4321/", MY]) if (await up(url)) { console.error("stop the other local server first"); process.exit(1); }
+const reset = () => execFileSync(process.execPath, ["d1/recruit_dev.mjs", "reset"], { stdio: "ignore" });
+reset();
+const dev = spawn(process.execPath, ["d1/recruit_dev.mjs"], { stdio: ["ignore", "ignore", "inherit"] });
+const ok = (name) => console.log(`ok - ${name}`);
+const errors = [], outside = [];
+let browser;
+
+async function open(options = {}) {
+	const context = await browser.newContext({ viewport: { width: 375, height: 760 }, locale: "ko-KR", reducedMotion: "reduce", ...options });
+	await context.route("**/*", (route) => {
+		const url = route.request().url();
+		if (/^(https?|wss?):\/\/127\.0\.0\.1(:\d+)?\//.test(url)) return route.continue();
+		outside.push(url);
+		return route.abort();
+	});
+	context.setDefaultTimeout(8000);
+	// astro dev's own toolbar sits over the bottom of the page; the built site has none.
+	await context.addInitScript(() => document.addEventListener("DOMContentLoaded", () => {
+		const style = document.createElement("style");
+		style.textContent = "astro-dev-toolbar { display: none !important; }";
+		document.head.append(style);
+	}));
+	const page = await context.newPage();
+	page.on("pageerror", (e) => errors.push(String(e)));
+	page.on("console", (m) => { if (m.type() === "error" && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
+	await page.goto(MY);
+	return page;
+}
+const signIn = async (page, account) => {
+	await page.locator('[data-state="signed_out"]').waitFor();
+	await page.locator('[data-state]:visible a[href^="/auth/login"]').first().click();
+	await page.getByRole("link", { name: account, exact: true }).click();
+	await page.waitForURL(/\/my\//);
+	await page.locator('[data-state="member"]').waitFor();
+};
+async function signedIn(account, options) {
+	const page = await open(options);
+	await signIn(page, account);
+	await page.locator('[data-pane="home"] > *').first().waitFor();
+	return page;
+}
+const shot = async (page, name, fullPage = false) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage }); };
+const fits = (page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+/** What a canvas shows, as a short text: the same picture gives the same one; "" while nothing is drawn in its middle. */
+const drawn = (page, sel) => page.locator(sel).evaluate((c) => {
+	const { data } = c.width && c.height ? c.getContext("2d").getImageData(0, 0, c.width, c.height) : { data: [] };
+	let hash = 7;
+	for (const v of data) hash = (Math.imul(hash, 31) + v) | 0;
+	return data[(c.width * (c.height >> 1) + (c.width >> 1)) * 4 + 3] ? `${c.width}x${c.height}:${hash}` : "";
+});
+/** Until the drawing at `sel` is there, and not `was`. */
+async function newly(page, sel, was = "") {
+	for (let i = 0; i < 100; i++) { const d = await drawn(page, sel); if (d && d !== was) return d; await page.waitForTimeout(50); }
+	throw new Error(`${sel}: the drawing didn't change`);
+}
+const maker = async (page) => {
+	await page.locator(".my-face-btn").click();
+	await page.locator(".mk").waitFor();
+	return newly(page, ".mk-bust");
+};
+const kindTab = (page, id) => page.locator(`#mk-tab-${id}`).click();
+const choose = (page, id, code) => page.locator(`.mk-grid[data-kind="${id}"] input[value="${code}"]`).check();
+const stored = (page) => page.evaluate(() => fetch("/api/my/character").then((r) => r.json()));
+const say = (page) => page.locator(".mk-say p");
+
+try {
+	for (let i = 0; i < 240 && !(await up(MY) && await up(`${BASE}/api/auth/join`)); i++) await new Promise((r) => setTimeout(r, 500));
+	browser = await chromium.launch({ channel: "chrome", headless: true });
+
+	const page = await signedIn("m2@example.test");
+	assert.match(await page.locator(".my-face-btn").innerText(), /내 캐릭터 만들기/);
+	assert.equal(await page.locator(".my-face canvas").count(), 0, "none made yet");
+	assert.equal((await stored(page)).look, null);
+	await shot(page, "1-home-none");
+	let face = await maker(page);
+	assert.match(page.url(), /#character$/);
+	assert.equal(await page.locator(".my-tabs").isVisible(), false, "a phone gives it the whole screen");
+	assert.deepEqual(await page.locator(".mk-tabs button").allInnerTexts(), KINDS.map((k) => k.ko));
+	assert.ok(await fits(page));
+	await shot(page, "2-face");
+	ok("home: the way in; the screen opens on a phone");
+
+	// Every part of every kind can be picked, and picking one changes the character.
+	let picks = 0;
+	for (const kind of KINDS) {
+		await kindTab(page, kind.id);
+		await page.locator(`.mk-grid[data-kind="${kind.id}"]`).waitFor();
+		assert.deepEqual((await page.locator(".mk-grid b").allInnerTexts()).map((x) => x.trim()), kind.items.map((i) => i[2]), kind.id);
+		assert.equal(await page.locator(".mk-grid input:checked").inputValue(), FIRST[kind.id]);
+		for (const [code] of kind.items) {
+			if (code === FIRST[kind.id]) continue;
+			await choose(page, kind.id, code);
+			face = await newly(page, ".mk-bust", face);
+			picks++;
+		}
+		await choose(page, kind.id, FIRST[kind.id]);
+		face = await newly(page, ".mk-bust", face);
+		assert.ok(await fits(page), kind.id);
+	}
+	assert.equal(picks, KINDS.reduce((n, k) => n + k.items.length - 1, 0));
+	await choose(page, "glasses", "horn-1"); await kindTab(page, "hair"); await choose(page, "hair", "curly"); await kindTab(page, "brow");
+	assert.equal(await page.locator(".mk-note").isVisible(), true, "hair that hides the eyebrows: said, and shown without it");
+	await shot(page, "3-brow-note");
+	await kindTab(page, "skin"); await choose(page, "skin", "5");
+	face = await newly(page, ".mk-bust", face);
+	await shot(page, "4-skin");
+	ok(`all ${KINDS.length} kinds, ${picks} other parts picked one by one, each changes the character`);
+
+	// Not saved yet: leaving asks, and "leave anyway" goes back to nothing made.
+	await page.locator(".mk-back").click();
+	assert.match(await say(page).innerText(), /아직 저장하지 않았어요/);
+	assert.equal(await page.locator(".mk").isVisible(), true, "still here");
+	// The phone's Back button asks as well; pressed again, it leaves, and the look is still there on coming back.
+	await page.locator('.mk-grid input[value="4"]').check(); await page.locator('.mk-grid input[value="5"]').check();
+	assert.equal(await page.locator(".mk-say").isVisible(), false);
+	await page.goBack();
+	await say(page).filter({ hasText: "아직 저장하지 않았어요" }).waitFor();
+	assert.match(page.url(), /#character$/);
+	await page.goBack();
+	await page.locator(".my-face-btn").waitFor();
+	assert.doesNotMatch(page.url(), /#/);
+	await maker(page);
+	assert.equal(await page.locator(".mk-grid input:checked").inputValue(), "5", "kept until the page is closed");
+	await page.locator(".mk-back").click();
+	await shot(page, "5-leave");
+
+	// Surprise me and Start over can be undone.
+	const mine = { ...FIRST, glasses: "horn-1", hair: "curly", skin: "5" };
+	const before = await newly(page, ".mk-bust");
+	await page.getByRole("button", { name: "처음으로" }).click();
+	await newly(page, ".mk-bust", before);
+	await page.getByRole("button", { name: "되돌리기" }).click();
+	for (let i = 0; i < 40 && await drawn(page, ".mk-bust") !== before; i++) await page.waitForTimeout(50);
+	assert.equal(await drawn(page, ".mk-bust"), before, "undone");
+	await page.getByRole("button", { name: "무작위로" }).click();
+	await newly(page, ".mk-bust", before);
+	await page.getByRole("button", { name: "되돌리기" }).click();
+
+	// Back from another tab: the same person's unsaved look is still there.
+	const again = page.waitForResponse("**/api/my/character");
+	await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+	await again;
+	await page.locator(".mk").waitFor();
+	await page.waitForTimeout(200);
+	assert.equal(await page.locator(".mk-grid input:checked").inputValue(), "5", "what was picked stays");
+	ok("unsaved: leaving asks, undo works, coming back to the tab keeps it");
+
+	// Saving: a failure says so and can be tried again; then it is kept, and home shows it.
+	await page.route("**/api/my/character/save", (route) => route.fulfill({ status: 503, json: { ok: false, code: "unavailable" } }));
+	await page.locator(".mk-btn.is-main").click();
+	await say(page).filter({ hasText: "처리하지 못했어요" }).waitFor();
+	assert.equal((await stored(page)).look, null);
+	await page.unroute("**/api/my/character/save");
+	await page.locator(".mk-say button").click();
+	await say(page).filter({ hasText: "저장했어요" }).waitFor();
+	assert.match(await page.locator(".mk-btn.is-main").innerText(), /저장됨/);
+	assert.deepEqual((await stored(page)).look, mine);
+	await shot(page, "6-saved");
+	await page.locator(".mk-say button").click(); // 홈으로
+	await page.locator(".my-face canvas").waitFor();
+	const small = await newly(page, ".my-face canvas");
+	assert.match(await page.locator(".my-face-btn").innerText(), /내 캐릭터 바꾸기/);
+	assert.equal(await page.locator(".my-tabs").isVisible(), true);
+	await shot(page, "7-home");
+	await page.reload();
+	await page.locator(".my-face canvas").waitFor();
+	assert.equal(await newly(page, ".my-face canvas"), small, "the same after a reload");
+	ok("saved: a failed try says so, then kept; home shows it, also after a reload");
+
+	// The phone's Back button leaves the screen, not the page.
+	await maker(page);
+	await page.goBack();
+	await page.locator(".my-face-btn").waitFor();
+	assert.equal(new URL(page.url()).pathname, "/my/");
+	await maker(page);
+	assert.match(await page.locator(".mk-btn.is-main").innerText(), /저장됨/, "opens on what was saved");
+	assert.equal(await page.evaluate(() => Object.keys(localStorage).concat(Object.keys(sessionStorage)).filter((k) => /my|char|mk/i.test(k)).length), 0, "nothing kept in the browser");
+
+	// Left while the save is still on its way: home shows it once it is in; one that fails says so there.
+	let letGo;
+	const held = () => new Promise((r) => { letGo = r; });
+	const wait = async (path, end) => { const on = held(); await page.route(path, async (route) => { await on; await end(route); }); };
+	await kindTab(page, "hair"); await choose(page, "hair", "short");
+	await wait("**/api/my/character/save", (route) => route.continue());
+	await page.locator(".mk-btn.is-main").click();
+	await page.locator(".mk-back").click();
+	const old = await newly(page, ".my-face canvas");
+	letGo();
+	await newly(page, ".my-face canvas", old);
+	await page.unroute("**/api/my/character/save");
+	await maker(page);
+	await kindTab(page, "hair"); await choose(page, "hair", "curly");
+	await wait("**/api/my/character/save", (route) => route.fulfill({ status: 503, json: { ok: false } }));
+	await page.locator(".mk-btn.is-main").click();
+	await page.locator(".mk-back").click();
+	await page.locator(".my-face-btn").waitFor();
+	letGo();
+	await page.locator("[data-app-error]").filter({ hasText: "캐릭터가 바뀌지 않았어요" }).waitFor();
+	await page.unroute("**/api/my/character/save");
+	await maker(page);
+	assert.equal(await page.locator("[data-app-error]").isVisible(), false);
+	await page.locator(".mk-btn.is-main").click();
+	await say(page).filter({ hasText: "저장했어요" }).waitFor();
+	assert.deepEqual((await stored(page)).look, mine);
+	// The character can't be read: the menu stays, so there is a way out, and the rest of the page works.
+	const bare = await page.context().newPage();
+	await bare.route("**/api/my/character", (route) => route.fulfill({ status: 503, json: { ok: false } }));
+	await bare.goto(`${MY}#character`);
+	await bare.getByText("내 캐릭터를 불러오지 못했어요").waitFor();
+	await bare.locator('.my-tabs [data-tab="home"]').click();
+	await bare.locator('[data-pane="home"] > *').first().waitFor();
+	await bare.close();
+	ok("leaving before the answer, a character that can't be read: home and the menu still right");
+
+	// Someone else signs in in another tab: this one never shows or saves the last person's look.
+	// (This one is a browser without the signal between tabs, so it only finds out when it asks.)
+	await page.addInitScript(() => { delete window.BroadcastChannel; });
+	await page.reload(); // still at #character
+	await newly(page, ".mk-bust");
+	await kindTab(page, "eye"); await choose(page, "eye", "happy");
+	const second = await page.context().newPage(), beside = await page.context().newPage();
+	for (const p of [second, beside]) { await p.goto(MY); await p.locator(".my-face canvas").waitFor(); }
+	await second.locator(".my-out[data-out]").click();
+	await beside.locator('[data-state="signed_out"]').waitFor(); // the window beside it knows at once
+	assert.equal(await beside.locator(".my-face canvas").isVisible(), false);
+	await signIn(second, "m4@example.test"); // a member who isn't a player
+	await beside.locator("[data-name]").filter({ hasText: "민신입" }).waitFor();
+	await beside.locator(".my-face-btn").waitFor();
+	assert.equal(await beside.locator(".my-face canvas").count(), 0, "the new person's screen, by itself");
+	await beside.close();
+	assert.match(await second.locator(".my-face-btn").innerText(), /내 캐릭터 만들기/, "their own: none yet, and no player link needed");
+	// A tab left on the last person's home: with the new person's answers late or lost, nothing of the last one's shows.
+	const third = await page.context().newPage();
+	await third.goto(MY);
+	await third.locator(".my-face-btn").waitFor();
+	const wrong = "0123456789abcdef";
+	await third.route("**/api/my/character", (route) => route.fulfill({ json: { ok: true, key: wrong, look: { ...FIRST, hair: "wolf" } } }));
+	await third.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+	await third.locator("[data-app-error]").filter({ hasText: "불러오지 못했어요" }).waitFor();
+	assert.equal(await third.locator(".my-face-btn").count(), 0, "two people's answers are never drawn together");
+	await third.unroute("**/api/my/character");
+	await third.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+	await third.locator(".my-face-btn").waitFor();
+	assert.equal(await third.locator(".my-face canvas").count(), 0);
+	await third.close();
+	const refused = page.waitForResponse("**/api/my/character/save");
+	await page.locator(".mk-btn.is-main").click();
+	assert.equal((await refused).status(), 409);
+	await page.locator("[data-name]").filter({ hasText: "민신입" }).waitFor({ state: "attached" });
+	await page.locator(".mk").waitFor();
+	await page.locator("#mk-tab-face[aria-selected=true]").waitFor();
+	assert.equal((await stored(second)).look, null, "not saved as theirs");
+	await kindTab(page, "eye");
+	assert.equal(await page.locator(".mk-grid input:checked").inputValue(), FIRST.eye, "the last person's look is gone");
+	ok("another account in another tab: the old look is neither saved as theirs nor shown");
+
+	// Theirs, saved with nothing changed; deleting takes two taps.
+	await page.locator(".mk-btn.is-main").click();
+	await say(page).filter({ hasText: "저장했어요" }).waitFor();
+	assert.deepEqual((await stored(page)).look, { ...FIRST });
+	await page.locator(".mk-del").click();
+	assert.match(await page.locator(".mk-del").innerText(), /한 번 더/);
+	assert.deepEqual((await stored(page)).look, { ...FIRST }, "one tap deletes nothing");
+	await page.locator(".mk-del").click();
+	await say(page).filter({ hasText: "지웠어요" }).waitFor();
+	assert.equal((await stored(page)).look, null);
+	// Something picked while a delete is on its way stays on screen.
+	await page.locator(".mk-btn.is-main").click();
+	await kindTab(page, "hair"); await choose(page, "hair", "dandy");
+	await page.locator(".mk-btn.is-main").click();
+	await say(page).filter({ hasText: "저장했어요" }).waitFor();
+	await wait("**/api/my/character/remove", (route) => route.continue());
+	await page.locator(".mk-del").click(); await page.locator(".mk-del").click();
+	await choose(page, "hair", "blunt");
+	letGo();
+	await say(page).filter({ hasText: "지웠어요" }).waitFor();
+	assert.equal(await page.locator(".mk-grid input:checked").inputValue(), "blunt");
+	await page.locator(".mk-back").click();
+	await page.locator(".mk-say button").click(); // leave anyway
+	assert.equal(await page.locator(".my-face canvas").count(), 0);
+	await second.close();
+	const back = await signedIn("m2@example.test");
+	assert.deepEqual((await stored(back)).look, mine, "the first member's is untouched");
+	ok("deleting: two taps, only their own");
+
+	// An attendance answer whose reading back is still on its way when someone else signs in: never on their screen.
+	const early = await signedIn("m2@example.test");
+	await early.evaluate(() => { location.hash = "match"; });
+	await early.locator('[data-pane="match"] > *').first().waitFor();
+	let late, held1 = 0;
+	const done = new Promise((r) => { late = r; });
+	await early.route("**/api/my/match", async (route) => {
+		if (held1++) return route.continue();
+		const old = await route.fetch(); // read as the first member
+		await done;
+		await route.fulfill({ response: old });
+	});
+	await early.locator('[data-pane="match"] .my-rsvp button').first().click();
+	while (!held1) await early.waitForTimeout(50);
+	const other = await early.context().newPage();
+	await other.goto(MY);
+	await other.locator(".my-face canvas").waitFor();
+	await other.locator(".my-out[data-out]").click();
+	await signIn(other, "m4@example.test");
+	await early.locator("[data-name]").filter({ hasText: "민신입" }).waitFor({ state: "attached" });
+	await other.locator('.my-tabs [data-tab="match"]').click();
+	await other.locator('[data-pane="match"] > *').first().waitFor();
+	const own = await other.locator('[data-pane="match"]').innerText();
+	late();
+	await early.waitForTimeout(500);
+	assert.equal(await early.locator('[data-pane="match"]').innerText(), own, "only the second member's match day");
+	await early.context().close();
+	ok("two windows side by side: a sign-out shows in both, and a late answer never lands on the next person's screen");
+
+	// Desktop and English; the address opens it directly; small phones and tablets fit.
+	const wide = await signedIn("m2@example.test", { viewport: { width: 1280, height: 860 }, locale: "en-US" });
+	await wide.goto(`${MY}#character`);
+	await wide.locator(".mk").waitFor();
+	await newly(wide, ".mk-full");
+	assert.deepEqual(await wide.locator(".mk-tabs button").allInnerTexts(), KINDS.map((k) => k.en));
+	assert.equal(await wide.locator(".my-tabs").isVisible(), true);
+	for (const kind of KINDS) {
+		await kindTab(wide, kind.id);
+		assert.deepEqual((await wide.locator(".mk-grid b").allInnerTexts()).map((x) => x.trim()), kind.items.map((i) => i[1]), kind.id);
+		assert.ok(await fits(wide), kind.id);
+	}
+	await wide.waitForTimeout(300);
+	await kindTab(wide, "hair");
+	await wide.waitForTimeout(500);
+	await shot(wide, "8-desktop");
+	await wide.locator('.my-tabs [data-tab="season"]').click();
+	await wide.locator('[data-pane="season"] > *').first().waitFor();
+	assert.equal(await wide.locator(".mk").isVisible(), false);
+	for (const [width, height] of [[320, 568], [768, 1024], [740, 360]]) {
+		const p = await signedIn("m2@example.test", { viewport: { width, height } });
+		await maker(p);
+		for (const kind of KINDS) { await kindTab(p, kind.id); assert.ok(await fits(p), `${width}: ${kind.id}`); }
+		await p.waitForTimeout(300);
+		await shot(p, `9-${width}`);
+		await p.context().close();
+	}
+	ok("desktop, English, small phone, tablet, a phone on its side");
+
+	assert.deepEqual(errors, [], "no page error");
+	assert.deepEqual(outside, [], "nothing sent outside this computer");
+	ok("no page error, nothing sent outside this computer");
+} finally {
+	await browser?.close();
+	dev.kill("SIGINT");
+	await new Promise((r) => dev.once("exit", r));
+	reset();
+}

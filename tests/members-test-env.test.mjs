@@ -276,9 +276,9 @@ function migrated() {
 }
 const TRIGGER = readFileSync("migrations-members/0007_recovery.sql", "utf8").match(/CREATE TRIGGER IF NOT EXISTS recovery_state_fixed[\s\S]*?END;/)[0];
 
-test("schema: a database made by the migrations matches them; 32 triggers", () => {
+test("schema: a database made by the migrations matches them; 33 triggers", () => {
 	const expected = migrationSchema();
-	assert.equal([...expected.keys()].filter((k) => k.startsWith("trigger ")).length, 32);
+	assert.equal([...expected.keys()].filter((k) => k.startsWith("trigger ")).length, 33);
 	const r = compareSchema(schemaObjects(migrated()), expected);
 	assert.equal(r.ok, true);
 	assert.equal(r.same, expected.size);

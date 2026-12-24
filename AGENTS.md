@@ -509,7 +509,7 @@ keeps the original `done_at`/`done_by` and records the reapply in the audit log)
   semester's usable presidents (`usableH`; 0 = recovery's grant_h). A .sql export is run
   under SQLite's authorizer (no ATTACH, DETACH, load_extension, other PRAGMAs) after a text
   scan that also refuses VACUUM; paths and database errors are never printed.
-  `verify_restore.py` checks the members tables and all 32 triggers.
+  `verify_restore.py` checks the members tables and all 33 triggers.
   Tests: `node --test tests/members-restore.test.mjs`.
 - Local test D1 only: [wrangler.members-test.jsonc](wrangler.members-test.jsonc)
   (placeholder id, `MEMBERS_DB` only), checked by `d1/local_guard.mjs`
@@ -580,6 +580,24 @@ looked at); asking to join and the members' own sign-in stay shut for them too.
   (a player), m3 (another team) or m4 (no player) on `http://127.0.0.1:8798/my/` — a made-up SP27
   league (`localMyData` in d1/local_members.mjs). Browser test:
   `PLAYWRIGHT_MODULE=<playwright index.mjs> node tests/members-my.browser.mjs` (wipes its state).
+- **One person's answers only**: `GET /api/auth/join` (member) and every /api/my/* answer the page draws carry `key`
+  (`screenKey` in login.js: stands for the member, never their id). Another key than the one on screen empties the
+  screens before anything new shows; answers with different keys are never drawn together (asked again once), and an
+  attendance answer or a character is refused (409 `changed`) with another member's key. A sign-out or sign-in in another tab
+  (BroadcastChannel `kicks-staff`) hides the page until it has asked again.
+- **내 캐릭터 만들기** (`/my/#character`, opened from the greeting on 홈): a member picks six parts — face, skin, hair, eyes,
+  eyebrows, glasses — of a pixel character. Only the six part codes are kept (`member_characters`,
+  [migrations-members/0020_member_characters.sql](migrations-members/0020_member_characters.sql), one row per member), never a picture; no player link needed. **Seen by the
+  member alone, on /my/**: never on a public page, a list, a link card or a staff screen (that needs the operator's decision and
+  the member's own on/off first). Rules [src/lib/my-character.js](src/lib/my-character.js): `GET /api/my/character`, `POST …/save` and
+  `…/remove`; the last save wins; a write carries the `key` of the screen it was made on, so a look
+  made before someone else signed in there is refused (409 `changed`), and a save checks inside its SQL that the member is active this semester (and, under `preview`,
+  still president or vice president). Deleting removes the row; so does a purge (trigger, and `memberStatements` after a restore).
+  The parts, their codes, order and both names: [src/lib/character/parts.js](src/lib/character/parts.js) — a code never changes meaning, and one taken off the list falls back to the
+  first look's. The six skin tones are recoloured in the browser ([src/lib/character/skin.js](src/lib/character/skin.js)), drawing in `draw.ts`, the screen in `maker.ts` + `src/styles/character.css`
+  (loaded only when opened). Pictures: `src/assets/character/*.webp` + `src/lib/character/pack.json`, made from the confirmed PNG parts by
+  `node scripts/make_character_parts.mjs <folder>` (lossless; never edit by hand). Only the white kit until the real uniforms are settled.
+  Tests: `node --test tests/members-record.test.mjs`; `PLAYWRIGHT_MODULE=<playwright index.mjs> node tests/my-character.browser.mjs` (wipes its state).
 - Own rate limit `JOIN_LIMIT` (150 a minute per address, about 3 a person): a meeting may share
   one Wi-Fi address. The staff's `LOGIN_LIMIT` isn't touched by it.
 - Try it: `node d1/recruit_dev.mjs`, then `http://127.0.0.1:8798/my/` (a made-up Google account
@@ -619,7 +637,7 @@ looked at); asking to join and the members' own sign-in stay shut for them too.
 - A purge deletes the player links (history too) and anything waiting under that account or address:
   a trigger, and again in `memberStatements` after a restore. The last restore file clears every
   waiting request and ticket of the copy (one may have been refused since; people ask again), and
-  `check`, run right after, fails while any is left. A copy from before 0010 needs the migrations applied before the lists.
+  `check`, run right after, fails while any is left. A copy from before the newest migration needs the migrations applied before the lists. What members changed on their own since the copy (an answer, a character saved or deleted) comes back as the copy has it.
 - Tests: `node --test tests/members-join.test.mjs`.
 
 ### Staff sign-in with Google (own sign-in, step 1)
