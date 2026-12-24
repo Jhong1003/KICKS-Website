@@ -49,7 +49,7 @@ const league = JSON.parse(fs.readFileSync(new URL("../src/data/leagues.json", im
 const PAGES = [
 	"/", "/about/", "/league/", `/league/${league}/`, firstUnder(`league/${league}/team`), "/players/", firstUnder("players"),
 	"/schedule/", "/hall-of-fame/", "/gallery/", firstUnder("gallery"), "/full-matches/", "/partners/", "/benefits/",
-	"/join/", "/app/", "/privacy/", "/dream-team/", "/games/", "/7v7/", "/keeper/", "/freekick/", "/staff/",
+	"/join/", "/app/", "/privacy/", "/dream-team/", "/games/", "/7v7/", "/keeper/", "/freekick/", "/staff/", "/my/",
 ];
 
 let browser;
@@ -84,6 +84,37 @@ try {
 		}
 		await context.close();
 	}
+	// The menu, in both languages: one row that fits from the narrowest desktop width on; on a small phone
+	// it folds away, and opened every link can be reached.
+	for (const locale of ["en-US", "ko-KR"]) {
+		const context = await browser.newContext({ locale, viewport: { width: 861, height: 700 } });
+		await context.route("**/*", (route) => (route.request().url().startsWith(origin) ? route.continue() : route.abort()));
+		const page = await context.newPage();
+		await page.goto(origin);
+		for (const width of [861, 1000, 1280]) {
+			await page.setViewportSize({ width, height: 700 });
+			const links = await page.locator(".k-nav-list a").evaluateAll((all) => all.map((a) => a.getBoundingClientRect()).map((r) => [r.top, r.left, r.right]));
+			assert.ok(new Set(links.map(([top]) => top)).size === 1 && links[0][1] >= 0 && links.at(-1)[2] <= width, `menu in one row at ${width}px, ${locale}`);
+			assert.ok(links.every(([, left], i) => !i || left - links[i - 1][2] >= 16), `menu links apart at ${width}px, ${locale}`);
+		}
+		await page.setViewportSize({ width: 320, height: 568 });
+		assert.equal(await page.locator(".k-nav").isVisible(), false);
+		await page.locator(".k-menu-toggle").click();
+		for (const link of await page.locator("#k-menu a").all()) {
+			await link.scrollIntoViewIfNeeded();
+			const box = await link.boundingBox();
+			assert.ok(box.x >= 0 && box.x + box.width <= 320 && box.y >= 0 && box.y + box.height <= 568, `${await link.textContent()} in reach on a small phone, ${locale}`);
+		}
+		await context.close();
+		console.log(`ok - menu at every width, ${locale}`);
+	}
+	// Without the Worker's answer (as for anyone My KICKS isn't open to): coming soon, and nothing of a member's screens.
+	const soon = await browser.newPage({ locale: "ko-KR" });
+	await soon.goto(`${origin}/my/`);
+	await soon.getByRole("heading", { name: "현재 준비 중입니다" }).waitFor();
+	assert.equal(await soon.locator("[data-state]:visible").count(), 1);
+	await soon.close();
+	console.log("ok - My KICKS says it is coming soon");
 	// A missing page gets the site's own 404 page.
 	const page = await browser.newPage();
 	const res = await page.goto(`${origin}/no-such-page/`);
@@ -98,4 +129,4 @@ if (failures.length) {
 	console.error(`${failures.length} page(s) failed:\n${failures.join("\n")}`);
 	process.exit(1);
 }
-console.log(`${PAGES.length * 2 + 1} checks passed`);
+console.log(`${PAGES.length * 2 + 4} checks passed`);

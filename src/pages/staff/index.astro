@@ -178,9 +178,28 @@ import { TOOLS } from "../../lib/staff/app";
 	// over too, so nothing it had open stays.
 	const signOuts = "BroadcastChannel" in window ? new BroadcastChannel("kicks-staff") : null;
 	signOuts?.addEventListener("message", (e) => {
-		const m = e.data as { out?: boolean; member?: string } | null;
+		const m = e.data as { out?: boolean; member?: string; my?: string; none?: boolean } | null;
 		if (m?.out || (m?.member && board && m.member !== board.me.memberId)) location.reload();
+		// /my/ was opened, perhaps by someone who signed in there: only another person starts this over.
+		else if (m?.my || m?.none) void sameOne();
 	});
+	let asks = 0; // only the newest answer counts
+	async function sameOne() {
+		if (!board) return location.reload(); // still being read, perhaps for the last person
+		const turn = ++asks;
+		try {
+			const me = await (await fetch("/api/auth/me", { credentials: "same-origin", cache: "no-store" })).json();
+			if (turn !== asks) return;
+			if (!me.ok) throw new Error("me");
+			if (me.memberId !== board.me.memberId) return location.reload();
+			document.body.style.visibility = "";
+		} catch {
+			if (turn !== asks) return;
+			// Not known who this is now: out of sight, with what is being typed kept, until it is.
+			document.body.style.visibility = "hidden";
+			setTimeout(() => { if (turn === asks) void sameOne(); }, 3000);
+		}
+	}
 	// Back on this tab (or back from the browser's cache) on an admin screen: it shows again only
 	// once the board says the same person is still signed in with that right. Other screens are
 	// left as they are, with anything being typed in them.

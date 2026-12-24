@@ -524,14 +524,18 @@ to join: `MEMBER_JOIN` in wrangler.jsonc, only `"on"` opens it (write `"off"` to
 `keep_vars` would keep a removed value). It goes on after a try with a real Google account, by the owner's decision.
 Since 2026-12-22 it is `"preview"` (operator's decision): still shut for everyone, except that
 this semester's president and vice president (`PREVIEW_ROLES`, `previewMember` in login.js),
-signed in at /staff/ first, see /my/ as a member would. Every /api/my/* route and `GET
+signed in at /staff/ or /my/, see /my/ as a member would. Every /api/my/* route and `GET
 /api/auth/join` answer anyone else exactly as when switched off (404, before anything else is
-looked at); asking to join and the members' own sign-in stay shut for them too.
+looked at); asking to join stays shut for them too. Since 2026-12-24 My KICKS is in the menu
+(Header.astro) and everyone else reads "현재 준비 중입니다" there, with a small 운영진 로그인
+link: `/auth/login?next=/my/` is then the staff sign-in, by the staff rules alone
+(`finishMember` without `join`), that comes back to /my/. Whoever it refuses gets no session, no
+ticket and no reason, and reads the same words again.
 
 - The person's page: [/my/](src/pages/my.astro) (one address for the QR and the link; noindex,
-  no analytics, not linked). Every state is in the HTML, hidden; `GET /api/auth/join` names the
-  one to show: signed_out, name, pending, season_pending, member (404 = switched off = "not
-  open yet"). In another app's browser (KakaoTalk, Instagram …), where Google refuses to sign
+  no analytics; in the menu since 2026-12-24, not in the sitemap). Every state is in the HTML, hidden; `GET /api/auth/join` names the
+  one to show: signed_out, name, pending, season_pending, member (404 = switched off = "coming
+  soon"). In another app's browser (KakaoTalk, Instagram …), where Google refuses to sign
   anyone in, it offers to open Safari or Chrome instead.
 - Server: [functions/api/auth.js](functions/api/auth.js). `/auth/login?next=/my/` is the same
   Google sign-in; its state ends in `.my`, so even without its cookie a failed one returns to
@@ -584,7 +588,8 @@ looked at); asking to join and the members' own sign-in stay shut for them too.
   (`screenKey` in login.js: stands for the member, never their id). Another key than the one on screen empties the
   screens before anything new shows; answers with different keys are never drawn together (asked again once), and an
   attendance answer or a character is refused (409 `changed`) with another member's key. A sign-out or sign-in in another tab
-  (BroadcastChannel `kicks-staff`) hides the page until it has asked again.
+  (BroadcastChannel `kicks-staff`) hides the page until it has asked again; /my/ opened in another tab (perhaps by
+  someone who just signed in there) makes a member's /my/ and an open staff page ask who this is now, once.
 - **내 캐릭터 만들기** (`/my/#character`, opened from the greeting on 홈): a member picks six parts — face, skin, hair, eyes,
   eyebrows, glasses — of a pixel character, and what it wears: uniform, socks, boots, earrings, a number 0–99 (belly and shorts). Only
   the codes and the number are kept (`member_characters`, [migrations-members/0020_member_characters.sql](migrations-members/0020_member_characters.sql) and

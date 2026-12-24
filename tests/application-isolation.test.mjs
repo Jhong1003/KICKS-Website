@@ -192,6 +192,8 @@ const JOIN_MEMBER_FILES = [
 	"d1/local_members.mjs",
 	"tests/members-tab.browser.mjs",
 	"src/pages/my.astro",
+	"src/components/Header.astro", // My KICKS in the menu
+	"tests/pages-smoke.browser.mjs",
 	"tests/members-signup.test.mjs",
 	"tests/members-signup.browser.mjs",
 	"functions/api/my.js",
@@ -437,7 +439,9 @@ test("the members' page /my/: one way to ask to join, behind its switch; nothing
 	assert.deepEqual([...page.matchAll(/writeCharacter\("([^"]+)"/g)].map((m) => m[1]), ["/api/my/character/save", "/api/my/character/remove"]);
 	for (const f of ["src/lib/my-app.ts", "src/lib/character/maker.ts", "src/lib/character/draw.ts"]) assert.doesNotMatch(read(f), /innerHTML|outerHTML|insertAdjacentHTML|localStorage|sessionStorage|fetch\(/, `${f}: drawn as text, asks nothing itself`);
 	assert.match(page, /noindex analytics=\{false\}/);
-	for (const f of ["src/components/Header.astro", "src/components/Footer.astro", "src/pages/sitemap.xml.ts"]) assert.doesNotMatch(read(f), /["'`]\/my\//, `${f}: not linked yet`);
+	// In the menu, where anyone it isn't open to reads "coming soon"; never in the sitemap.
+	assert.equal(read("src/components/Header.astro").match(/href: "\/my"/g)?.length, 1);
+	for (const f of ["src/components/Footer.astro", "src/pages/sitemap.xml.ts"]) assert.doesNotMatch(read(f), /["'`]\/my\b/, f);
 });
 
 test("the recovery page and API: built without the local switches, its own API only, closed by default, no role opens it", () => {

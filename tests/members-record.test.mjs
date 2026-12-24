@@ -78,7 +78,7 @@ function browser(env) {
 		cookies,
 		async signIn(k, email = `${k}@gmail.com`, hd) {
 			const to = new URL((await auth("/auth/login?next=/my/")).headers.get("Location"));
-			await auth(`/auth/callback?${new URLSearchParams({ code: "c", state: to.searchParams.get("state") })}`, {},
+			return auth(`/auth/callback?${new URLSearchParams({ code: "c", state: to.searchParams.get("state") })}`, {},
 				{ fetch: async () => Response.json({ id_token: "t" }), verifyIdToken: async () => ({ email_verified: true, nonce: to.searchParams.get("nonce"), sub: `sub-${k}`, email, hd }) });
 		},
 		async ask(name) {
@@ -562,7 +562,7 @@ test("preview: /my/ answers only this semester's president and vice president; n
 	const pv = { ...env, MEMBER_JOIN: "preview" };
 	const staff = async (k) => {
 		const b = browser(pv);
-		await b.signIn(k, `${k}@example.test`, "example.test"); // the staff sign-in: next=/my/ isn't a member sign-in now
+		await b.signIn(k, `${k}@example.test`, "example.test"); // from /my/, by the staff rules
 		return b;
 	};
 	const [h, v, md, old, out] = [await staff("h"), await staff("v"), await staff("md"), await staff("old"), browser(pv)];
@@ -592,12 +592,68 @@ test("preview: /my/ answers only this semester's president and vice president; n
 	for (const value of ["Preview", "PREVIEW", " preview", "", undefined, "off"]) {
 		assert.equal((await h.record({ e: { ...pv, MEMBER_JOIN: value } }))[0], 404, String(value));
 	}
-	// The members' sign-in stays shut: a sign-in from /my/ is a staff sign-in, and someone unknown gets no session and no ticket.
-	const tried = browser(pv);
-	const start = await handleAuth(new Request(`${HOST}/auth/login?next=/my/`), pv);
-	assert.doesNotMatch(new URL(start.headers.get("Location")).searchParams.get("state"), /\.my$/);
-	await tried.signIn("stranger", "stranger@gmail.com");
-	assert.equal(tried.cookies(), "");
+	// A sign-in from /my/ goes by the staff rules and comes back there. Whoever it refuses, for whatever reason, gets the
+	// same answer: no session, no ticket, no reason, and the session that browser had is over.
+	const off = "M_X000000000000000", gone = "M_G000000000000000";
+	for (const [id, k] of [[off, "off"], [gone, "gone"]]) await db.run(createMember({ memberId: id, displayName: `Test ${k}`, email: `${k}@example.test`, season: S, by: "setup", at: AT, writeId: wid() }));
+	db.raw.prepare("UPDATE member_terms SET status = 'inactive', changed_at = ?, changed_by = ? WHERE member_id = ?").run(AT, H, off);
+	await db.run(purgeMember({ memberId: gone, reasonCode: "request", season: S, by: H, at: AT, writeId: wid() }));
+	const sessions = () => db.raw.prepare("SELECT COUNT(*) AS n FROM login_sessions WHERE ended_at IS NULL").get().n;
+	const live = sessions(), refused = new Set();
+	for (const [k, email, hd] of [["stranger", "stranger@gmail.com"], ["other-h", "h@example.test", "example.test"], ["not-google", "md@example.test"],
+		["off", "off@example.test", "example.test"], ["gone", "gone@example.test", "example.test"]]) {
+		const tried = browser(pv), res = await tried.signIn(k, email, hd);
+		refused.add(JSON.stringify([res.status, res.headers.get("Location"), res.headers.getSetCookie(), await res.text(), tried.cookies(), await join(tried)]));
+	}
+	assert.deepEqual([...refused].map((x) => JSON.parse(x)), [[303, "/my/", ["__Host-kicks-login", "__Host-kicks-session", "__Host-kicks-join"].map((c) => `${c}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0`), "", "", [404, { ok: false, code: "not_found" }]]]);
+	assert.equal(sessions(), live);
+	const shared = await staff("md");
+	assert.equal(sessions(), live + 1);
+	await shared.signIn("stranger", "stranger@gmail.com");
+	assert.deepEqual([shared.cookies(), sessions()], ["", live], "someone else signed in there: the last session ended");
+	for (const k of ["h", "md"]) {
+		const res = await browser(pv).signIn(k, `${k}@example.test`, "example.test");
+		assert.deepEqual([res.status, res.headers.get("Location")], [303, "/my/"], "who it is shows on the page, not in the way back");
+	}
+	// Only /my/ itself; the staff sign-in is as before.
+	for (const [next, to] of [["/my/x", "/staff/"], ["/my", "/staff/"], ["//evil.example/my/", "/staff/"], ["/staff/", "/staff/"], ["/admin/", "/admin/"]]) {
+		const start = await handleAuth(new Request(`${HOST}/auth/login?next=${encodeURIComponent(next)}`), pv);
+		assert.doesNotMatch(new URL(start.headers.get("Location")).searchParams.get("state"), /\.my$/, next);
+		assert.equal(JSON.parse(Buffer.from(/=([^;]+)/.exec(start.headers.get("Set-Cookie"))[1], "base64url")).r, to);
+	}
+	// A state from /my/ on a staff attempt, or the other way round, is no sign-in.
+	for (const [next, change] of [["/staff/", (s) => `${s}.my`], ["/my/", (s) => s.replace(/\.my$/, "")]]) {
+		const start = await handleAuth(new Request(`${HOST}/auth/login?next=${next}`), pv);
+		const state = change(new URL(start.headers.get("Location")).searchParams.get("state"));
+		const res = await handleAuth(new Request(`${HOST}/auth/callback?code=c&state=${state}`, { headers: { Cookie: start.headers.get("Set-Cookie").split(";")[0] } }), pv,
+			{ fetch: async () => { throw Error("Google must not be asked"); } });
+		assert.ok(next === "/my/" ? res.status === 400 : res.headers.get("Location") === "/my/?e=bad_request", next);
+	}
+	// Two sign-ins at once: the older one's answer, whichever it is, is refused and leaves the newer one's cookie alone.
+	for (const [first, second] of [["/staff/", "/my/"], ["/my/", "/staff/"]]) {
+		const begin = async (next) => (await handleAuth(new Request(`${HOST}/auth/login?next=${next}`), pv));
+		const older = new URL((await begin(first)).headers.get("Location")), newer = await begin(second);
+		const res = await handleAuth(new Request(`${HOST}/auth/callback?code=c&state=${older.searchParams.get("state")}`, { headers: { Cookie: newer.headers.get("Set-Cookie").split(";")[0] } }), pv);
+		assert.deepEqual([res.headers.getSetCookie(), res.headers.get("Location")], [[], first === "/my/" ? "/my/?e=bad_request" : null], `${first} then ${second}`);
+	}
+	// The switch turned between leaving for Google and coming back: what it says now holds.
+	for (const [now, status, location, tickets] of [["off", 400, null, 0], ["on", 303, "/my/", 1]]) {
+		const start = await handleAuth(new Request(`${HOST}/auth/login?next=/my/`), pv), to = new URL(start.headers.get("Location"));
+		const res = await handleAuth(new Request(`${HOST}/auth/callback?code=c&state=${to.searchParams.get("state")}`, { headers: { Cookie: start.headers.get("Set-Cookie").split(";")[0] } }), { ...pv, MEMBER_JOIN: now },
+			{ fetch: async () => Response.json({ id_token: "t" }), verifyIdToken: async () => ({ email_verified: true, nonce: to.searchParams.get("nonce"), sub: "sub-late", email: "late@gmail.com" }) });
+		assert.deepEqual([res.status, res.headers.get("Location"), db.raw.prepare("SELECT COUNT(*) AS n FROM join_tickets").get().n], [status, location, tickets], now);
+	}
+	db.raw.prepare("DELETE FROM join_tickets").run();
+	// The limit is the members' one: people trying the link never use up the staff's.
+	const spent = { limit: async () => ({ success: false }) }, asked = async (next, e) => (await handleAuth(new Request(`${HOST}/auth/login?next=${next}`), { ...pv, ...e })).headers.get("Location");
+	assert.equal(await asked("/my/", { JOIN_LIMIT: spent }), "/my/?e=rate_limited");
+	assert.equal(await asked("/my/", { JOIN_LIMIT: undefined }), "/my/?e=unavailable");
+	assert.match(await asked("/my/", { LOGIN_LIMIT: spent }), /^https:\/\/accounts\.google\.com\//);
+	assert.match(await asked("/staff/", { JOIN_LIMIT: spent }), /^https:\/\/accounts\.google\.com\//);
+	const answered = async (state, e) => (await handleAuth(new Request(`${HOST}/auth/callback?code=c&state=${state}`), { ...pv, ...e }));
+	assert.equal((await answered("x.my", { JOIN_LIMIT: spent })).headers.get("Location"), "/my/?e=rate_limited");
+	assert.equal((await answered("x.my", { LOGIN_LIMIT: spent })).headers.get("Location"), "/my/?e=expired");
+	assert.deepEqual([(await answered("x", { LOGIN_LIMIT: spent })).status, (await answered("x", { JOIN_LIMIT: spent })).status], [429, 400]);
 	assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM join_requests").get().n, 0);
 	assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM join_tickets").get().n, 0);
 	// The vice president's role taken back: the switched-off answer at once.

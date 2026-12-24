@@ -114,6 +114,7 @@ try {
 	await state(page, "signed_out");
 	await page.waitForFunction(() => document.activeElement?.textContent.includes("회원 로그인"));
 	assert.deepEqual((await page.context().cookies()).map((c) => c.name).filter((c) => /session|join/.test(c)), []);
+	assert.equal(await page.locator("[data-pane] *").count(), 0, "the member's screens are gone from the page, not only hidden");
 	ok("signing out leaves nothing behind");
 
 	const one = await phone();
@@ -177,12 +178,119 @@ try {
 	await tidy(english);
 	await english.route("**/api/auth/join", (route) => route.fulfill({ status: 404, json: { ok: false, code: "not_found" } }));
 	await english.reload();
-	await english.getByText("Not open yet").waitFor();
+	await english.getByRole("heading", { name: "Coming soon" }).waitFor();
+	await english.getByText("A space for KICKS members is opening soon. See you in SP27!").waitFor();
 	await english.unroute("**/api/auth/join");
 	await english.route("**/api/auth/join", (route) => route.abort());
 	await english.reload();
 	await english.getByText("Couldn't load this page").waitFor();
-	ok("in English; switched off says not open yet; no connection says so");
+	ok("in English; switched off says coming soon; no connection says so");
+	await english.context().close();
+
+	// As the live site has it now (MEMBER_JOIN "preview"): the menu leads here, and anyone but the
+	// president and vice president reads the same words, signed in or not.
+	const early = await phone();
+	await state(early, "signed_out"); // its first look, with the switch still on, is over
+	await early.context().addCookies([{ name: "kicks-local-join", value: "preview", url: BASE }]);
+	const answers = [];
+	early.on("response", (r) => { if (/\/api\/(my|auth)\//.test(r.url())) answers.push([new URL(r.url()).pathname, r.status()]); });
+	const soon = async () => {
+		await state(early, "closed");
+		await early.getByRole("heading", { name: "현재 준비 중입니다" }).waitFor();
+		await tidy(early);
+		assert.equal((await early.locator('[data-state="closed"]').innerText()).replace(/\s+/g, " ").trim(),
+			"현재 준비 중입니다 KICKS 멤버를 위한 공간이 곧 열려요. SP27에 만나요! 운영진 로그인");
+		assert.equal(await early.locator("[data-pane] *").count(), 0, "no member screen in the page");
+		assert.deepEqual([...new Set(answers.map(String))], ["/api/auth/join,404"], "told nothing");
+	};
+	await early.goto(`${BASE}/about/`);
+	await early.locator(".k-menu-toggle").click();
+	await early.locator("#k-menu").getByRole("link", { name: "My KICKS", exact: true }).click();
+	await early.waitForURL(MY);
+	// /about/ has the site's analytics (blocked here); /my/ has none, which the check at the end sees.
+	for (const url of outside.splice(0)) assert.match(url, /^https:\/\/www\.googletagmanager\.com\/gtag\/js/);
+	await soon();
+	const staffIn = async (account) => {
+		await early.getByRole("link", { name: "운영진 로그인" }).click();
+		await early.getByRole("link", { name: account, exact: true }).click();
+		await early.waitForURL(/\/my\//);
+		assert.equal(early.url(), MY);
+	};
+	for (const account of ["new.member@example.test", "md@example.test", "member@example.test"]) {
+		await staffIn(account);
+		await soon();
+	}
+	answers.length = 0;
+	await staffIn("h@example.test");
+	await state(early, "member");
+	await early.locator('[data-pane="home"] *').first().waitFor();
+	assert.equal(await early.locator("#k-menu a[aria-current]").textContent().then((t) => t.includes("My KICKS")), true);
+	// A second window, in sight all along, where someone else signs in: an account this isn't open to, a stranger's.
+	for (const account of ["md@example.test", "new.member@example.test"]) {
+		const other = await early.context().newPage();
+		await other.goto(MY);
+		await state(other, "member");
+		assert.equal(await early.evaluate(() => document.hidden), false, "still in sight");
+		await other.locator(".my-out").waitFor();
+		await other.goto(`${BASE}/auth/login?next=/my/`);
+		await other.getByRole("link", { name: account, exact: true }).click();
+		await state(other, "closed");
+		await state(early, "closed");
+		assert.equal(await early.locator("[data-pane] *").count(), 0, `${account}: the president's screens are gone from the first window`);
+		await other.close();
+		await staffIn("h@example.test");
+		await state(early, "member");
+		await early.locator('[data-pane="home"] *').first().waitFor();
+	}
+	// The same while the first window is still loading, its answers from before the change; and with the new window
+	// unable to learn who it is.
+	for (const [slow, cut] of [[true, false], [false, true]]) {
+		let release;
+		const held = new Promise((r) => { release = r; });
+		if (slow) {
+			await early.route("**/api/my/record", async (route) => { const response = await route.fetch(); await held; await route.fulfill({ response }).catch(() => {}); });
+			const got = early.waitForRequest("**/api/my/record");
+			await early.reload();
+			await got;
+		}
+		const other = await early.context().newPage();
+		if (cut) await other.route("**/api/auth/join", (route) => route.abort());
+		await other.goto(`${BASE}/auth/login?next=/my/`);
+		await other.getByRole("link", { name: "new.member@example.test", exact: true }).click();
+		await state(other, cut ? "failed" : "closed");
+		await state(early, "closed");
+		release();
+		await early.waitForTimeout(300);
+		await state(early, "closed");
+		assert.equal(await early.locator("[data-pane] *").count(), 0, slow ? "a late answer isn't drawn" : "told, though the other window knows nothing");
+		await early.unroute("**/api/my/record");
+		await other.close();
+		await staffIn("h@example.test");
+		await early.locator('[data-pane="home"] *').first().waitFor();
+	}
+	// The server can't say who this is: nothing of the member's stays, and it comes back by itself.
+	const lookAgain = () => early.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+	await early.route("**/api/auth/join", (route) => route.abort());
+	await lookAgain();
+	await state(early, "failed");
+	assert.equal(await early.locator("[data-pane] *").count(), 0);
+	await early.unroute("**/api/auth/join");
+	await lookAgain();
+	await early.locator('[data-pane="home"] *').first().waitFor();
+	answers.length = 0;
+	await early.locator(".my-out").click();
+	await soon();
+	await early.context().close();
+	const talk = await phone({ userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 KAKAOTALK 11.0.0" });
+	await talk.context().addCookies([{ name: "kicks-local-join", value: "preview", url: BASE }]);
+	await talk.reload();
+	await state(talk, "closed");
+	await talk.getByRole("link", { name: "운영진 로그인" }).click();
+	await talk.getByText("Safari나 Chrome에서 열어 주세요").waitFor();
+	assert.equal(talk.url(), MY, "not sent to a sign-in that can't work there");
+	await tidy(talk);
+	await talk.context().close();
+	ok("preview: from the menu, \"coming soon\" for everyone, a stranger, a manager and a member who signed in too; the president gets in");
 
 	assert.deepEqual(errors, []);
 	assert.deepEqual(outside, []);

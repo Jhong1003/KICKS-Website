@@ -547,6 +547,48 @@ try {
 		const tr = await signedIn("tr@example.test");
 		await tr.locator("#st-main h1", { hasText: "재무장" }).waitFor();
 		assert.deepEqual(await tr.locator("#st-side .side-tools a").allInnerTexts(), ["모집 관리", "회계"]);
+		// /my/ in another tab: the same person there changes nothing here; someone else signing in there starts this tab over.
+		const my = await tr.context().newPage();
+		await tr.evaluate(() => { window.__before = 1; });
+		const asked = tr.waitForResponse("**/api/auth/me");
+		await my.goto(`${BASE}/my/`);
+		await asked;
+		await tr.waitForTimeout(300);
+		assert.equal(await tr.evaluate(() => window.__before), 1);
+		// Not known who it is now: out of sight until it is, and nothing starts over.
+		// An older check's answer, late, doesn't bring it back.
+		let first = true, late;
+		const older = new Promise((r) => { late = r; });
+		await tr.route("**/api/auth/me", async (route) => {
+			if (!first) return route.abort();
+			first = false;
+			const response = await route.fetch();
+			await older;
+			await route.fulfill({ response });
+		});
+		const sent = tr.waitForRequest("**/api/auth/me");
+		await my.reload();
+		await sent;
+		await my.reload();
+		await tr.waitForFunction(() => document.body.style.visibility === "hidden");
+		late();
+		await tr.waitForTimeout(300);
+		assert.equal(await tr.evaluate(() => document.body.style.visibility), "hidden");
+		await tr.unroute("**/api/auth/me");
+		await tr.locator("#st-main h1", { hasText: "재무장" }).waitFor();
+		assert.equal(await tr.evaluate(() => window.__before), 1);
+		// Someone else signs in while the board is still being read: the late answer isn't drawn.
+		let release;
+		const held = new Promise((r) => { release = r; });
+		await tr.route("**/api/staff/board", async (route) => { const response = await route.fetch(); await held; await route.fulfill({ response }).catch(() => {}); });
+		const reading = tr.waitForRequest("**/api/staff/board");
+		await tr.reload();
+		await reading;
+		await my.goto(`${BASE}/auth/login?next=/my/`);
+		await my.getByRole("link", { name: "new.member@example.test", exact: true }).click();
+		release();
+		await tr.locator("#st-in").waitFor({ state: "visible" });
+		assert.equal(await tr.locator("#st-main h1", { hasText: "재무장" }).count(), 0);
 		await tr.context().close();
 
 		const mm = await signedIn("ev@example.test", PHONE);
