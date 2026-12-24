@@ -31,6 +31,8 @@ export async function seedLocalMembers(db, season, { memberId, email }, now = Da
 	for (const [name, playerId] of [["서가정", "P913"], ["신모형", "P914"], ["권임시", "P915"], ["민신입", null]]) {
 		await approveRequest(db, { requestId: await ask(name, noon - 60 * MIN), playerId }, { ...ctx, now: noon - 30 * MIN });
 	}
+	// 권임시 also has a hand-drawn original (내 캐릭터): only they get to pick it.
+	await db.prepare("INSERT INTO member_originals (member_id, drawing, updated_at) SELECT member_id, '1', ?1 FROM member_players WHERE player_id = 'P915'").bind(new Date(noon).toISOString()).run();
 	await ask("한시범", noon);
 	await ask("문신입", noon + 12 * MIN);
 	for (const [i, name] of ["김시험", "이가상", "박연습", "최견본", "정보기", "강모의", "조예시", "윤테스트"].entries()) await ask(name, evening + (i + 2) * MIN);
@@ -54,7 +56,8 @@ export function localMyData(now = Date.now(), league = "SP27-L1") {
 	const day = (n) => new Date(now + n * 86400_000).toLocaleDateString("en-CA", { timeZone: "America/Chicago" });
 	// Week 3 on the first Saturday at least three days ahead, so its answers are still open.
 	const ahead = [3, 4, 5, 6, 7, 8, 9].find((n) => new Date(now + n * 86400_000).toLocaleDateString("en-US", { timeZone: "America/Chicago", weekday: "short" }) === "Sat");
-	const weekDay = (week) => day(ahead + (week - 3) * 7);
+	// Weeks 1 and 2 are played: from a Thursday to a Saturday, one week further back, or week 2 would be still to come.
+	const weekDay = (week) => day(ahead + (week - 3) * 7 - (week < 3 && ahead >= 7 ? 7 : 0));
 	const teams = [["T1", "블루 웨이브", "#1f6fd1"], ["T2", "레드 폭스", "#e03131"], ["T3", "골드 러시", "#f08c00"]].map(([team_id, name, color]) => ({ team_id, name, color }));
 	const teamOf = (i) => teams[i % 3].team_id;
 	const players = LOCAL_PLAYERS.filter((p) => p.status === "active");
@@ -85,5 +88,7 @@ export function localMyData(now = Date.now(), league = "SP27-L1") {
 		time_ko: "오후 3:30~6:00", location: "예시 체육관 · 코트 2" }))
 		.concat([{ date: day(9), title: "Board meeting", title_ko: "운영진 회의", type: "event" }]);
 	const table = [["T1", 1, 9], ["T2", 2, 7], ["T3", 3, 5]].map(([team_id, rank, points]) => ({ league, rank, team_id, played: 12, points }));
-	return { profiles, leagues, matches, schedule, table };
+	// 서가정 (m1) is a captain: only they, and 권임시 with an original, may put the armband on their character.
+	const teamInfo = { [league]: { [teamOf(players.findIndex((p) => p.name === "서가정"))]: { captain: "서가정" } } };
+	return { profiles, leagues, matches, schedule, table, teamInfo };
 }

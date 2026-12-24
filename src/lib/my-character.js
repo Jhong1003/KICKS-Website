@@ -1,37 +1,69 @@
 // My KICKS 내 캐릭터: a member's own drawn character, kept as the parts they picked
-// (src/lib/character/parts.js) in member_characters (migrations-members/0020_member_characters.sql).
+// (src/lib/character/parts.js) and what it wears (src/lib/character/outfit.js) in member_characters
+// (migrations-members/0020_member_characters.sql, 0022_character_outfit.sql).
 // Only the member sees it. A write answers { status }: "ok", or a code for the API.
+//
+// A member with a hand-drawn original (member_originals, migrations-members/0021_member_originals.sql)
+// can show that instead, in the clothes they pick. Rows there are put in by hand: nothing here adds one,
+// so saving an original without one is refused. Whichever was saved last is the one shown, and the
+// other stays, with its own clothes.
+//
+// The armband: only for the captain of a team in the current league (`captain` = their player_id, worked
+// out from the league's data by functions/api/my.js, else null) and for a member with an original. Anyone
+// else's save with it on is refused, also when the member's player link changed on the way, and it is off
+// in what they read, so it goes by itself once someone is captain no more.
 //
 // `key` stands for the member in the browser (screenKey in login.js): the screen sends back the one it
 // was drawn with, so a look made before someone else signed in there is never saved as theirs.
 // Saving the same look again is harmless; the last one saved counts.
 import { KINDS, isLook, toLook } from "./character/parts.js";
+import { DRAWINGS, FIRST_WORN, isWorn, toWorn } from "./character/outfit.js";
 
-const COLUMNS = KINDS.map((k) => k.id);
+const PARTS = KINDS.map((k) => k.id), WORN = Object.keys(FIRST_WORN);
+const values = (x, columns) => columns.map((c) => (c === "band" ? Number(x.band) : x[c]));
 
-/** The look, or null while none is saved. */
-export async function readCharacter({ db, me }) {
-	const row = await db.prepare(`SELECT ${COLUMNS.join(", ")} FROM member_characters WHERE member_id = ?1`).bind(me.member_id).first();
-	return row ? toLook(row) : null;
+/**
+ * { look, armband }: look null while none is saved; armband = this member may wear it. With `original`
+ * ({ drawing, shown, and what it wears }) only for a member who has one there are pictures of.
+ */
+export async function readCharacter({ db, me, captain }) {
+	const [looks, originals] = await db.batch([
+		db.prepare(`SELECT ${[...PARTS, ...WORN].join(", ")} FROM member_characters WHERE member_id = ?1`).bind(me.member_id),
+		db.prepare(`SELECT drawing, shown, ${WORN.join(", ")} FROM member_originals WHERE member_id = ?1`).bind(me.member_id),
+	]);
+	const row = looks.results[0], own = originals.results[0], armband = Boolean(captain || own);
+	return { look: row ? toLook(row, armband) : null, armband,
+		...(own && DRAWINGS.includes(own.drawing) && { original: { drawing: own.drawing, shown: own.shown === 1, ...toWorn(own, armband) } }) };
 }
 
-/** `guard` = previewGuard(...) of the route; it and the member's place are checked in the same statement. */
-export async function saveCharacter({ db, season, me, key, body: b, now, guard = "1" }) {
-	if (!b || typeof b.key !== "string" || !isLook(b.look)) return { status: "bad_request" };
+/** body: { key, look } or { key, original: what it wears }. `guard` = previewGuard(...) of the route; it, the member's place and the armband are checked in the same statement. */
+export async function saveCharacter({ db, season, me, key, body: b, now, captain, guard = "1" }) {
+	if (!b || typeof b.key !== "string") return { status: "bad_request" };
+	const drawn = Object.hasOwn(b, "original");
+	if (drawn ? Object.hasOwn(b, "look") || !isWorn(b.original) : !isLook(b.look)) return { status: "bad_request" };
 	if (b.key !== key) return { status: "changed" };
-	const r = await db.prepare(`INSERT INTO member_characters (member_id, ${COLUMNS.join(", ")}, updated_at)
-		SELECT ?1, ${COLUMNS.map((_, i) => `?${i + 4}`).join(", ")}, ?3
-		WHERE EXISTS (SELECT 1 FROM members m JOIN member_terms t ON t.member_id = m.member_id AND t.season = ?2 AND t.status = 'active'
-			WHERE m.member_id = ?1 AND m.purged_at IS NULL) AND ${guard}
-		ON CONFLICT (member_id) DO UPDATE SET ${COLUMNS.map((c) => `${c} = excluded.${c}`).join(", ")}, updated_at = excluded.updated_at`)
-		.bind(me.member_id, season, new Date(now).toISOString(), ...COLUMNS.map((c) => b.look[c])).run();
+	const at = new Date(now).toISOString(), still = `EXISTS (SELECT 1 FROM members m JOIN member_terms t ON t.member_id = m.member_id AND t.season = ?2 AND t.status = 'active'
+			WHERE m.member_id = ?1 AND m.purged_at IS NULL) AND ${guard}`;
+	const columns = drawn ? WORN : [...PARTS, ...WORN], armband = b.look?.band ? `(EXISTS (SELECT 1 FROM member_originals WHERE member_id = ?1)
+			OR EXISTS (SELECT 1 FROM member_players WHERE member_id = ?1 AND unlinked_at IS NULL AND player_id = ?${columns.length + 4}))` : "1";
+	const [r] = await db.batch(drawn
+		? [db.prepare(`UPDATE member_originals SET shown = 1, ${columns.map((c, i) => `${c} = ?${i + 4}`).join(", ")}, updated_at = ?3 WHERE member_id = ?1 AND ${still}`)
+			.bind(me.member_id, season, at, ...values(b.original, columns))]
+		: [db.prepare(`INSERT INTO member_characters (member_id, ${columns.join(", ")}, updated_at)
+			SELECT ?1, ${columns.map((_, i) => `?${i + 4}`).join(", ")}, ?3 WHERE ${still} AND ${armband}
+			ON CONFLICT (member_id) DO UPDATE SET ${columns.map((c) => `${c} = excluded.${c}`).join(", ")}, updated_at = excluded.updated_at`)
+			.bind(me.member_id, season, at, ...values(b.look, columns), ...(b.look.band ? [captain ?? null] : [])),
+		db.prepare(`UPDATE member_originals SET shown = 0, updated_at = ?3 WHERE member_id = ?1 AND shown = 1 AND ${still}`).bind(me.member_id, season, at)]);
 	return { status: r.meta?.changes ? "ok" : "not_yours" };
 }
 
-/** Gone from the table, not hidden. Nothing there already: "ok". */
-export async function removeCharacter({ db, me, key, body: b }) {
+/** The picked parts: gone from the table, not hidden. An original isn't the member's to delete here; it is the one shown then. Nothing there already: "ok". */
+export async function removeCharacter({ db, me, key, body: b, now }) {
 	if (!b || typeof b.key !== "string") return { status: "bad_request" };
 	if (b.key !== key) return { status: "changed" };
-	await db.prepare("DELETE FROM member_characters WHERE member_id = ?1").bind(me.member_id).run();
+	await db.batch([
+		db.prepare("DELETE FROM member_characters WHERE member_id = ?1").bind(me.member_id),
+		db.prepare("UPDATE member_originals SET shown = 1, updated_at = ?2 WHERE member_id = ?1 AND shown = 0").bind(me.member_id, new Date(now).toISOString()),
+	]);
 	return { status: "ok" };
 }

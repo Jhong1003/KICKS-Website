@@ -2,7 +2,9 @@
 // (maker.ts) and the server (src/lib/my-character.js), so nothing else can be saved.
 // A code is what gets stored: never reuse or rename one. The pictures are in src/assets/character/
 // (made by scripts/make_character_parts.mjs); a skin tone has no picture, the drawing is recoloured (skin.js).
-/** { id, en, ko, items: [code, en, ko] } */
+import { FIRST_WORN, isWorn, sameWorn, toWorn } from "./outfit.js";
+
+/** The parts of the head: { id, en, ko, items: [code, en, ko] }. What is worn is in outfit.js. */
 export const KINDS = Object.freeze([
 	{ id: "face", en: "Face", ko: "얼굴형", items: [
 		["01", "Slim 1", "갸름 1"], ["02", "Slim 2", "갸름 2"], ["03", "Oval 1", "계란 1"], ["04", "Oval 2", "계란 2"], ["05", "Oval 3", "계란 3"],
@@ -22,13 +24,13 @@ export const KINDS = Object.freeze([
 		["horn-1", "Horn-rimmed 1", "뿔테 1"], ["horn-2", "Horn-rimmed 2", "뿔테 2"], ["horn-3", "Horn-rimmed 3", "뿔테 3"]] },
 ]);
 /** How the screen starts, and what stands in for a saved part that is no longer offered. */
-export const FIRST = Object.freeze({ face: "05", skin: "3", hair: "short", eye: "default", brow: "default", glasses: "none" });
+export const FIRST = Object.freeze({ face: "05", skin: "3", hair: "short", eye: "default", brow: "default", glasses: "none", ...FIRST_WORN });
 /** Hair that hides the eyebrows: the eyebrow choices are shown without it. */
 export const COVERS_BROWS = Object.freeze(["shaggy", "curly"]);
 
 const offered = (kind, code) => typeof code === "string" && kind.items.some(([c]) => c === code);
-/** A whole look, every part one that is offered and nothing else in it. */
-export const isLook = (x) => Boolean(x) && typeof x === "object" && !Array.isArray(x) && Object.keys(x).length === KINDS.length && KINDS.every((k) => Object.hasOwn(x, k.id) && offered(k, x[k.id]));
-/** A stored row as a look that can be drawn. */
-export const toLook = (row) => Object.fromEntries(KINDS.map((k) => [k.id, offered(k, row[k.id]) ? row[k.id] : FIRST[k.id]]));
-export const sameLook = (a, b) => KINDS.every((k) => a[k.id] === b[k.id]);
+/** A whole look: every part and everything worn is one that is offered, and nothing else is in it. */
+export const isLook = (x) => isWorn(x, KINDS.map((k) => k.id)) && KINDS.every((k) => offered(k, x[k.id]));
+/** A stored row as a look that can be drawn. `captain` = may wear the armband now. */
+export const toLook = (row, captain) => ({ ...Object.fromEntries(KINDS.map((k) => [k.id, offered(k, row[k.id]) ? row[k.id] : FIRST[k.id]])), ...toWorn(row, captain) });
+export const sameLook = (a, b) => KINDS.every((k) => a[k.id] === b[k.id]) && sameWorn(a, b);
