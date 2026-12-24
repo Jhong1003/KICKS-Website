@@ -38,12 +38,13 @@
 // POST /api/my/settle/report { kind: dues | charge | share, id, cents, clientId }: 송금했어요, at
 //   the amount on screen. Never money. 200 { ok } · 409 not_yours / changed / already / conflict
 // POST /api/my/settle/withdraw { kind, report }: take my own open report back. 200 · 409
-// GET /api/my/character: 내 캐릭터 — the parts the member picked (src/lib/my-character.js). Only
-//   ever their own; no one else sees it. 200 { ok, key, look: { face, skin, hair, eye, brow, glasses } | null }
-//   and, only for a member who has a hand-drawn original, original: { drawing, shown, kit, band }
-// POST /api/my/character/save { key, look } or { key, original: { kit, band } } · /api/my/character/remove
+// GET /api/my/character: 내 캐릭터 — the parts the member picked and what they wear (src/lib/my-character.js).
+//   Only ever their own; no one else sees it. worn = kit, socks, boots, ears, number, band.
+//   200 { ok, key, look: { face, skin, hair, eye, brow, glasses, ...worn } | null, armband: may wear it }
+//   and, only for a member who has a hand-drawn original, original: { drawing, shown, ...worn }
+// POST /api/my/character/save { key, look } or { key, original: worn } · /api/my/character/remove
 //   { key }: 200 { ok } · 409 changed (the key is another member's: someone else signed in meanwhile) /
-//   not_yours (no longer active; no original of theirs)
+//   not_yours (no longer active; no original of theirs; the armband on someone who isn't a captain)
 //
 //   401 signed_out · 403 season_pending (not active this semester) · 404 while MEMBER_JOIN
 //   isn't "on" · 503 unavailable. POSTs need same-origin and X-Kicks-My: 1.
@@ -55,6 +56,7 @@ import matches from "../../src/data/matches.json" with { type: "json" };
 import table from "../../src/data/league_table.json" with { type: "json" };
 import schedule from "../../src/data/schedule.json" with { type: "json" };
 import perks from "../../src/data/perks.json" with { type: "json" };
+import teamInfo from "../../src/data/team-info.json" with { type: "json" };
 import { chicagoDate } from "./visits.js";
 import { findPerk, perkIsOpen, REPEAT_WINDOW_MS, recentSQL, onceSQL } from "./perks.js";
 import { loginEnabled, myOpenTo, previewMember, PREVIEW_ROLES, signedInMember, screenKey, rows } from "../../src/lib/members/login.js";
@@ -147,6 +149,16 @@ const teamOf = (data, league, id) => {
 };
 const section = (data, playerId, league) => data.profiles.find((p) => p.player_id === playerId)?.leagues.find((s) => s.league === league) ?? null;
 
+/**
+ * Whether this player is the captain of their team now: in the newest league that has players in it, by the
+ * name team-info.json gives. So last league's captains are captains until the next league's teams are in.
+ */
+export function isCaptain(data, playerId) {
+	const league = data.leagues.findLast((l) => data.profiles.some((p) => p.leagues.some((s) => s.league === l.id)));
+	const mine = playerId && league ? section(data, playerId, league.id) : null;
+	return Boolean(mine) && data.teamInfo[league.id]?.[mine.current_team_id]?.captain === data.profiles.find((p) => p.player_id === playerId).name;
+}
+
 /** The 경기 날 screen's week, as the member may see it. */
 async function readMatch(db, season, me, now, data) {
 	const e = nextWeek(season, now, data);
@@ -196,7 +208,7 @@ const ROUTES = { "/api/my/record": "GET", "/api/my/match": "GET", "/api/my/rsvp"
 const WRITE_STATUS = { bad_request: 400, not_yours: 409, changed: 409, already: 409, conflict: 409, unavailable: 503 };
 
 /**
- * deps: { hosts?, allowHttp?, now?, profiles?, leagues?, matches?, schedule?, perks?, table?, visits? } — stand-ins for
+ * deps: { hosts?, allowHttp?, now?, profiles?, leagues?, matches?, schedule?, perks?, teamInfo?, table?, visits? } — stand-ins for
  * tests and the local preview. `now` is a time or a function giving one (read again after a POST body has arrived).
  */
 export async function handleMy(request, env, deps = {}) {
@@ -224,7 +236,7 @@ export async function handleMy(request, env, deps = {}) {
 			WHERE m.member_id = ?1 AND m.purged_at IS NULL`).bind(who.memberId).first();
 		if (!me) return refuse(401, "signed_out");
 		const now = clock(), key = await screenKey(me.member_id);
-		const data = { profiles: deps.profiles ?? profiles, leagues: deps.leagues ?? leagues, matches: deps.matches ?? matches, schedule: deps.schedule ?? schedule, perks: deps.perks ?? perks };
+		const data = { profiles: deps.profiles ?? profiles, leagues: deps.leagues ?? leagues, matches: deps.matches ?? matches, schedule: deps.schedule ?? schedule, perks: deps.perks ?? perks, teamInfo: deps.teamInfo ?? teamInfo };
 		if (url.pathname !== "/api/my/record") return await memberRoute(url.pathname, request, env, { db, season, me, key, now, clock, data, visits: deps.visits ?? env.VISITS_DB, preview: open === "preview" });
 		const base = { ok: true, key, season, name: me.display_name };
 		if (!me.player_id) return json({ ...base, player: null, leagues: [], dues: null });
@@ -297,12 +309,13 @@ async function memberRoute(path, request, env, { db, season, me, key, now: readA
 		const r = path === "/api/my/settle/report" ? await reportPaid({ ...args, guard: previewGuard(preview ? PREVIEW_ROLES : null) }) : await withdrawReport(args);
 		return r.status === "ok" ? json({ ok: true }) : refuse(WRITE_STATUS[r.status] ?? 503, r.status);
 	}
-	if (path === "/api/my/character") return json({ ok: true, key, ...(await readCharacter({ db, me })) });
+	const captain = path.startsWith("/api/my/character") && isCaptain(data, me.player_id) ? me.player_id : null; // whose armband it is: asked again inside the save
+	if (path === "/api/my/character") return json({ ok: true, key, ...(await readCharacter({ db, me, captain })) });
 	if (path.startsWith("/api/my/character/")) {
 		const body = await readBody(request);
 		if (!(await stillPreview())) return refuse(404, "not_found");
 		const args = { db, season, me, key, body, now: clock() };
-		const r = path === "/api/my/character/save" ? await saveCharacter({ ...args, guard: previewGuard(preview ? PREVIEW_ROLES : null) }) : await removeCharacter(args);
+		const r = path === "/api/my/character/save" ? await saveCharacter({ ...args, captain, guard: previewGuard(preview ? PREVIEW_ROLES : null) }) : await removeCharacter(args);
 		return r.status === "ok" ? json({ ok: true }) : refuse(WRITE_STATUS[r.status] ?? 503, r.status);
 	}
 	const profile = me.player_id ? data.profiles.find((p) => p.player_id === me.player_id) : null;

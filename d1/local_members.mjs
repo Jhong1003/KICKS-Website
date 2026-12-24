@@ -88,5 +88,7 @@ export function localMyData(now = Date.now(), league = "SP27-L1") {
 		time_ko: "오후 3:30~6:00", location: "예시 체육관 · 코트 2" }))
 		.concat([{ date: day(9), title: "Board meeting", title_ko: "운영진 회의", type: "event" }]);
 	const table = [["T1", 1, 9], ["T2", 2, 7], ["T3", 3, 5]].map(([team_id, rank, points]) => ({ league, rank, team_id, played: 12, points }));
-	return { profiles, leagues, matches, schedule, table };
+	// 서가정 (m1) is a captain: only they, and 권임시 with an original, may put the armband on their character.
+	const teamInfo = { [league]: { [teamOf(players.findIndex((p) => p.name === "서가정"))]: { captain: "서가정" } } };
+	return { profiles, leagues, matches, schedule, table, teamInfo };
 }

@@ -11,7 +11,7 @@
 .mk-stage canvas { display: block; }
 .mk-bust { align-self: end; justify-self: center; height: 232px; }
 .mk-full { align-self: center; height: 208px; margin: 12px 14px 12px 0; }
-/* Only for a member with a hand-drawn original: which one to show, and what is worn on it. */
+/* Only for a member with a hand-drawn original: which one to show. */
 .mk-sides { display: grid; grid-template-columns: 1fr 1fr; width: min(100%, 340px); border: 1px solid var(--k-line); }
 .mk-head > div { width: 100%; margin-top: 10px; }
 .mk-side { position: relative; cursor: pointer; }
@@ -19,9 +19,16 @@
 .mk-side b { display: grid; place-items: center; min-height: 44px; padding: 4px 8px; font-size: 0.95rem; font-weight: 600; }
 .mk-side input:checked + span b { background: var(--k-olive); color: #fff; font-weight: 700; }
 .mk-side input:focus-visible + span b { outline: 3px solid var(--k-olive); outline-offset: 2px; }
-.mk-wardrobe h2 { margin: 0 0 10px; font-size: 1rem; }
-.mk-wardrobe .mk-grid + h2 { margin-top: 18px; }
-.mk-wardrobe .mk-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: 460px; }
+/* 얼굴 | 옷: which tabs are under it. */
+.mk-groups { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 0 8px 8px; background: #eef1e6; }
+.mk-groups b { display: grid; place-items: center; min-height: 40px; font-size: 0.95rem; font-weight: 600; color: var(--k-ink); }
+.mk-groups .mk-side input:checked + span b { background: #fff; color: var(--k-olive); }
+.mk-number label { display: block; margin-bottom: 8px; font-weight: 700; }
+.mk-number > div { display: flex; gap: 8px; }
+.mk-number input { width: 110px; min-height: 52px; padding: 0 8px; border: 1px solid var(--k-ink); border-radius: 0; background: #fff; font-family: var(--k-font-display); font-size: 1.6rem; font-weight: 700; text-align: center; color: var(--k-ink); }
+.mk-number .mk-btn { padding: 0 18px; }
+.mk-number .mk-btn[aria-pressed="true"] { border-color: var(--k-olive); background: var(--k-olive); color: #fff; }
+.mk-number p { margin: 10px 0 0; font-size: 0.9rem; }
 .is-original .is-parts { display: none; }
 .mk.is-original .mk-buttons { grid-template-columns: 1fr; }
 .mk-tabs { display: flex; border-bottom: 1px solid var(--k-line); }
@@ -50,7 +57,7 @@
 .mk-btn { min-height: 48px; padding: 0 8px; border: 1px solid var(--k-line); background: #fff; font-family: var(--k-font-display); font-size: 0.95rem; font-weight: 700; color: var(--k-ink); cursor: pointer; }
 .mk-btn:hover { border-color: var(--k-ink); }
 .mk-btn.is-main { border-color: var(--k-olive); background: var(--k-olive); color: #fff; }
-.mk-btn.is-main:hover { background: var(--k-olive-dark); }
+.mk-btn.is-main:not([aria-disabled="true"]):hover { background: var(--k-olive-dark); }
 .mk-btn[aria-disabled="true"] { border-color: var(--k-line); background: #f1f1ec; color: #555; cursor: default; }
 .mk-say { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; font-size: 0.9rem; line-height: 1.45; }
 .mk-say p { flex: 1; margin: 0; }
@@ -61,15 +68,15 @@
 @media (min-width: 640px) { .mk-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } .mk-grid.is-wide { grid-template-columns: repeat(3, minmax(0, 1fr)); } .mk-grid[data-kind="skin"] { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
 @media (min-width: 900px) {
 	.mk { max-width: 1128px; }
-	.mk-body { display: grid; grid-template-columns: 480px minmax(0, 1fr); grid-template-rows: auto 1fr; gap: 0 32px; align-items: start; }
+	.mk-body { display: grid; grid-template-columns: 480px minmax(0, 1fr); grid-template-rows: auto auto 1fr; gap: 0 32px; align-items: start; }
 	.mk-top { display: contents; }
-	.mk-stage { position: sticky; top: 20px; grid-column: 1; grid-row: 1 / span 2; }
+	.mk-stage { position: sticky; top: 20px; grid-column: 1; grid-row: 1 / span 3; }
 	.mk-bust { height: 310px; }
 	.mk-full { height: 400px; margin: 20px 20px 20px 0; }
-	.mk-tabs { grid-column: 2; grid-row: 1; gap: 28px; }
+	.mk-groups { grid-column: 2; grid-row: 1; width: 260px; padding: 6px; }
+	.mk-tabs { grid-column: 2; grid-row: 2; gap: 28px; }
 	.mk-tabs button { flex: none; }
-	.mk-pane { grid-column: 2; grid-row: 2; }
-	.mk-wardrobe { grid-row: 1 / span 2; padding-top: 0; }
+	.mk-pane { grid-column: 2; grid-row: 3; }
 	.mk-buttons { grid-template-columns: 1fr 150px 150px 200px; }
 	.mk-buttons::before { content: ""; }
 	.mk.is-original .mk-buttons { grid-template-columns: 1fr 200px; }

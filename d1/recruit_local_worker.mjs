@@ -76,7 +76,7 @@ function localRecoveryUntil(request) {
 }
 
 /** Made-up Google accounts: the first two are new, then one waiting, two members linked to players and one not (d1/local_members.mjs). */
-const ACCOUNTS = [["local-new1", "new.member@example.test"], ["local-new2", "second.new@example.test"], ["local-m6", "m6@example.test"], ["local-m2", "m2@example.test"], ["local-m3", "m3@example.test"], ["local-m4", "m4@example.test"],
+const ACCOUNTS = [["local-new1", "new.member@example.test"], ["local-new2", "second.new@example.test"], ["local-m6", "m6@example.test"], ["local-m1", "m1@example.test"], ["local-m2", "m2@example.test"], ["local-m3", "m3@example.test"], ["local-m4", "m4@example.test"],
 	// The made-up staff of d1/recruit_dev.mjs, for the staff page (/staff/): signed in as a made-up
 	// Workspace account of example.test (`hd`), which the staff sign-in needs (googleOwnsAddress).
 	...["h", "v", "md", "tr", "pr", "ev", "member"].map((k) => [`local-${k}`, `${k}@example.test`, "example.test"])];

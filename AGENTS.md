@@ -577,7 +577,7 @@ looked at); asking to join and the members' own sign-in stay shut for them too.
   there). **An answer is a plan, never attendance**: table `rsvp` (migrations-members/0011_rsvp.sql,
   one row per member and league week, deleted with a purge and again by the restore tool), never
   read by the league records. Try it: `node d1/recruit_dev.mjs`, then sign in as m2@example.test
-  (a player), m3 (another team) or m4 (no player) on `http://127.0.0.1:8798/my/` — a made-up SP27
+  (a player), m1 (a captain), m3 (another team, with a made-up original) or m4 (no player) on `http://127.0.0.1:8798/my/` — a made-up SP27
   league (`localMyData` in d1/local_members.mjs). Browser test:
   `PLAYWRIGHT_MODULE=<playwright index.mjs> node tests/members-my.browser.mjs` (wipes its state).
 - **One person's answers only**: `GET /api/auth/join` (member) and every /api/my/* answer the page draws carry `key`
@@ -586,21 +586,27 @@ looked at); asking to join and the members' own sign-in stay shut for them too.
   attendance answer or a character is refused (409 `changed`) with another member's key. A sign-out or sign-in in another tab
   (BroadcastChannel `kicks-staff`) hides the page until it has asked again.
 - **내 캐릭터 만들기** (`/my/#character`, opened from the greeting on 홈): a member picks six parts — face, skin, hair, eyes,
-  eyebrows, glasses — of a pixel character. Only the six part codes are kept (`member_characters`,
-  [migrations-members/0020_member_characters.sql](migrations-members/0020_member_characters.sql), one row per member), never a picture; no player link needed. **Seen by the
+  eyebrows, glasses — of a pixel character, and what it wears: uniform, socks, boots, earrings, a number 0–99 (belly and shorts). Only
+  the codes and the number are kept (`member_characters`, [migrations-members/0020_member_characters.sql](migrations-members/0020_member_characters.sql) and
+  [0022](migrations-members/0022_character_outfit.sql), one row per member), never a picture; no player link needed. **Seen by the
   member alone, on /my/**: never on a public page, a list, a link card or a staff screen (that needs the operator's decision and
   the member's own on/off first). Rules [src/lib/my-character.js](src/lib/my-character.js): `GET /api/my/character`, `POST …/save` and
   `…/remove`; the last save wins; a write carries the `key` of the screen it was made on, so a look
   made before someone else signed in there is refused (409 `changed`), and a save checks inside its SQL that the member is active this semester (and, under `preview`,
   still president or vice president). Deleting removes the row; so does a purge (trigger, and `memberStatements` after a restore).
-  **A hand-drawn original** (`member_originals`, [migrations-members/0021_member_originals.sql](migrations-members/0021_member_originals.sql); [src/lib/character/originals.js](src/lib/character/originals.js)): one member has one besides the parts. Rows are put in by hand with SQL (never in this repo who);
-  the site can only change one, so nobody else sees the choice or can save it. That member switches between 원본 and 조합형 and picks the uniform and the captain's armband on the original; the one saved last is shown,
-  the other stays, and deleting the parts shows the original again. **Uniform colours are changed only in `KITS` there** (two per uniform: cloth, and letters / stripes / collar / cuffs; from the club's design draft, not final):
-  the shirt is coloured when drawn, from layers made by `node scripts/make_character_original.mjs <code> <folder>` (`src/assets/character-originals/`). Shorts and socks are the drawing's own.
+  **The captain's armband** is only for the captain of a team now (`isCaptain` in functions/api/my.js: the member's linked player, in the newest league that has
+  players, by team-info.json's `captain`) and for a member with an original: only they get its tab, anyone else's save with it on is refused inside the SQL, and once
+  someone is captain no more it is off in what they read.
+  **A hand-drawn original** (`member_originals`, [migrations-members/0021_member_originals.sql](migrations-members/0021_member_originals.sql)): one member has one besides the parts. Rows are put in by hand with SQL (never in this repo who);
+  the site can only change one, so nobody else sees the choice or can save it. That member switches between 원본 and 조합형, each with its own clothes; the one saved last is shown,
+  the other stays, and deleting the parts shows the original again.
+  **What is worn and every colour of it is changed only in `WEAR`** ([src/lib/character/outfit.js](src/lib/character/outfit.js); two colours per piece: cloth, and stripes / letters / collar / cuffs; the
+  uniforms' are from the club's design draft, not final; no brand marks on the boots). Uniform, socks and boots are coloured when drawn, from layers without a colour of their own, the same ones for the parts and the
+  original; the number is blocks drawn in code (`numberBlocks`).
   The parts, their codes, order and both names: [src/lib/character/parts.js](src/lib/character/parts.js) — a code never changes meaning, and one taken off the list falls back to the
   first look's. The six skin tones are recoloured in the browser ([src/lib/character/skin.js](src/lib/character/skin.js)), drawing in `draw.ts`, the screen in `maker.ts` + `src/styles/character.css`
   (loaded only when opened). Pictures: `src/assets/character/*.webp` + `src/lib/character/pack.json`, made from the confirmed PNG parts by
-  `node scripts/make_character_parts.mjs <folder>` (lossless; never edit by hand). Only the white kit until the real uniforms are settled.
+  `node scripts/make_character_parts.mjs <parts folder> <clothes folder>` (a later folder's file wins; lossless; never edit by hand).
   Tests: `node --test tests/members-record.test.mjs`; `PLAYWRIGHT_MODULE=<playwright index.mjs> node tests/my-character.browser.mjs` (wipes its state).
 - Own rate limit `JOIN_LIMIT` (150 a minute per address, about 3 a person): a meeting may share
   one Wi-Fi address. The staff's `LOGIN_LIMIT` isn't touched by it.

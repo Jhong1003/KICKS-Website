@@ -30,8 +30,8 @@ export type AppData = {
 	upcoming: { date: string; type: string; league: string | null; week: number | null; title: string; titleKo: string | null }[];
 	perks: { active: boolean; valid_until?: string }[];
 	settle: Settle | null; // null: couldn't be read
-	/** The member's own character: look null = not made yet; null = couldn't be read. `original` only for a member who has a hand-drawn one; shown = that one is on 홈. */
-	character: { key: string; look: Look | null; original?: Original & { shown: boolean } } | null;
+	/** The member's own character: look null = not made yet; null = couldn't be read. armband = may wear the captain's. `original` only for a member who has a hand-drawn one; shown = that one is on 홈. */
+	character: { key: string; look: Look | null; armband: boolean; original?: Original & { shown: boolean } } | null;
 	today: Date;
 };
 type Tools = {

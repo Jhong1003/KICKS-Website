@@ -1,17 +1,18 @@
 // Drawing 내 캐릭터 in the browser: loads the part pictures a look needs (src/assets/character/,
 // each cut to its own edges, put back at pack.json's place on a 963 x 1632 sheet) and paints them
-// from the back to the front. Skin tones are recoloured here (skin.js). A member's hand-drawn original
-// (originals.js) is put together the same way, its shirt coloured here too.
+// from the back to the front. Skin tones are recoloured here (skin.js), and so are the clothes (outfit.js).
+// A member's hand-drawn original wears the same clothes: it is the same body, a little higher on the sheet.
 import pack from "./pack.json";
-import places from "./originals.json";
 import { FRAMES, SKINS, SKIN_PARTS, tint } from "./skin.js";
-import { wear } from "./originals.js";
+import { colours, numberBlocks, wear } from "./outfit.js";
 
-export type Look = Record<"face" | "skin" | "hair" | "eye" | "brow" | "glasses", string>;
-export type Original = { drawing: string; kit: string; band: boolean };
+/** What is worn; number null = none. The codes are in outfit.js. */
+export type Worn = Record<"kit" | "socks" | "boots" | "ears", string> & { number: number | null; band: boolean };
+export type Look = Record<"face" | "skin" | "hair" | "eye" | "brow" | "glasses", string> & Worn;
+export type Original = { drawing: string } & Worn;
 type Box = readonly [x: number, y: number, w: number, h: number];
-const PLACE = { ...pack, ...places } as unknown as Record<string, [number, number]>;
-const URLS = Object.fromEntries(Object.entries(import.meta.glob<string>(["../../assets/character/*.webp", "../../assets/character-originals/*.webp"], { eager: true, query: "?url", import: "default" }))
+const PLACE = pack as unknown as Record<string, [number, number]>;
+const URLS = Object.fromEntries(Object.entries(import.meta.glob<string>("../../assets/character/*.webp", { eager: true, query: "?url", import: "default" }))
 	.map(([path, url]) => [path.split("/").at(-1)!.slice(0, -5), url]));
 
 const pictures = new Map<string, HTMLImageElement>(), coming = new Map<string, Promise<void>>();
@@ -30,16 +31,20 @@ function need(names: string[]): Promise<unknown> | null {
 }
 
 const isOriginal = (l: Look | Original): l is Original => "drawing" in l;
-/** The parts of one look, from the back to the front. `bare` = without hair. The armband covers one sleeve's flag. */
-const layers = (l: Look | Original, bare = false) => (isOriginal(l) ? ["base", "uniform", "flag-l", l.band ? "band" : "flag-r"].map((n) => `${l.drawing}-${n}`) : [
-	l.hair === "wolf" && !bare && "hair-wolf-back", "body", `face-${l.face}`, `eye-${l.eye}`, `brow-${l.brow}`, "mouth-smile",
+/** The clothes with a picture of their own; without one (the original's own socks or boots) the body's show. */
+const clothes = (l: Worn) => (["socks", "boots"] as const).filter((n) => colours(n, l).trim);
+/** What is worn, from the back to the front. The armband covers one sleeve's flag. */
+const worn = (l: Worn) => [...clothes(l), "uniform", "flag-l", l.band ? "band" : "flag-r"];
+/** The parts of one look, from the back to the front. `bare` = without hair. The original is drawn with silver earrings. */
+const layers = (l: Look | Original, bare = false) => (isOriginal(l) ? [`original-${l.drawing}`, l.ears !== "silver" && `original-${l.drawing}-ears-${l.ears}`, ...worn(l)] : [
+	l.hair === "wolf" && !bare && "hair-wolf-back", "body", ...worn(l), `face-${l.face}`, l.ears !== "none" && `ears-${l.ears}`, `eye-${l.eye}`, `brow-${l.brow}`, "mouth-smile",
 	l.glasses !== "none" && `glasses-${l.glasses}`, !bare && (l.hair === "wolf" ? "hair-wolf-front" : `hair-${l.hair}`),
 ]).filter((n): n is string => Boolean(n));
 
 let sheet: HTMLCanvasElement | null = null;
 // Recoloured parts of one tone at a time: a phone's memory for canvases is small.
 let toned = new Map<string, HTMLCanvasElement>(), tonedAs = "";
-const shirts = new Map<string, HTMLCanvasElement>(); // one per uniform: they are shown side by side
+const dyed = new Map<string, HTMLCanvasElement>(); // clothes, one per colour: they are shown side by side
 /** A copy of the picture with its pixels changed by `paint`. */
 function changed(image: HTMLImageElement, paint: (data: Uint8ClampedArray, width: number) => void) {
 	const c = document.createElement("canvas");
@@ -53,12 +58,12 @@ function changed(image: HTMLImageElement, paint: (data: Uint8ClampedArray, width
 }
 function picture(name: string, look: Look | Original): CanvasImageSource {
 	const image = pictures.get(name)!, skins = SKINS as Record<string, unknown>, frames = FRAMES as Record<string, Record<string, string>>;
-	if (isOriginal(look)) {
-		if (!name.endsWith("-uniform")) return image;
-		const id = `${name} ${look.kit}`;
-		if (!shirts.has(id)) shirts.set(id, changed(image, (data) => wear(data, look.kit)));
-		return shirts.get(id)!;
+	if (name === "uniform" || name === "socks" || name === "boots") {
+		const pair = colours(name === "uniform" ? "kit" : name, look), id = `${name} ${pair.cloth} ${pair.trim}`;
+		if (!dyed.has(id)) dyed.set(id, changed(image, (data) => wear(data, pair, name === "boots" ? 200 : 255)));
+		return dyed.get(id)!;
 	}
+	if (isOriginal(look)) return image;
 	const tone = look.skin;
 	if (!skins[tone] || !(SKIN_PARTS.test(name) || frames[name]?.[tone])) return image;
 	if (tonedAs !== tone) { toned = new Map(); tonedAs = tone; }
@@ -74,7 +79,11 @@ function paintNow({ canvas, look, box: [x, y, w, h], width, bare }: Picture) {
 	canvas.width = Math.round(w * scale); canvas.height = Math.round(h * scale);
 	ink.clearRect(x, y, w, h);
 	ink.save(); ink.beginPath(); ink.rect(x, y, w, h); ink.clip();
-	for (const n of layers(look, bare)) ink.drawImage(picture(n, look), PLACE[n][0], PLACE[n][1]);
+	for (const n of layers(look, bare)) {
+		const up = isOriginal(look) && !n.startsWith("original-"), dx = up ? -1 : 0, dy = up ? -10 : 0;
+		ink.drawImage(picture(n, look), PLACE[n][0] + dx, PLACE[n][1] + dy);
+		if (n === "uniform") for (const [bx, by, size, colour] of numberBlocks(look)) { ink.fillStyle = colour; ink.fillRect(bx + dx, by + dy, size, size); }
+	}
 	ink.restore();
 	const c = canvas.getContext("2d")!;
 	c.imageSmoothingQuality = "high";

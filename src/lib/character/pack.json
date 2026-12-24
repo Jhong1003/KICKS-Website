@@ -1,11 +1,15 @@
 {
-	"body": [173,631],
+	"band": [629,818],
+	"body": [1,631],
+	"boots": [226,1488],
 	"brow-arch": [326,387],
 	"brow-default": [329,393],
 	"brow-soft": [326,388],
 	"brow-straight": [326,396],
 	"brow-thick": [318,383],
 	"brow-thin": [326,401],
+	"ears-gold": [287,543],
+	"ears-silver": [287,543],
 	"eye-default": [326,440],
 	"eye-double": [326,427],
 	"eye-droopy": [326,438],
@@ -24,6 +28,8 @@
 	"face-08": [224,140],
 	"face-09": [224,140],
 	"face-10": [224,140],
+	"flag-l": [252,838],
+	"flag-r": [660,838],
 	"glasses-horn-1": [286,418],
 	"glasses-horn-2": [286,418],
 	"glasses-horn-3": [286,418],
@@ -41,5 +47,10 @@
 	"hair-short": [196,64],
 	"hair-wolf-back": [254,435],
 	"hair-wolf-front": [163,58],
-	"mouth-smile": [430,569]
+	"mouth-smile": [430,569],
+	"original-1-ears-gold": [286,541],
+	"original-1-ears-none": [284,539],
+	"original-1": [0,15],
+	"socks": [301,1339],
+	"uniform": [206,694]
 }

@@ -309,7 +309,7 @@ const errors = {
 	// ----- 내 캐릭터: the screen and its drawing load only when they are needed -----
 	let maker: ReturnType<typeof makeMaker> | null = null;
 	/** The member's own character, or null when it can't be read (the rest of the page still shows). */
-	const readCharacter = () => get("/api/my/character").then((b): AppData["character"] => ({ key: b.key, look: b.look, ...(b.original && { original: b.original }) }), () => null);
+	const readCharacter = () => get("/api/my/character").then((b): AppData["character"] => ({ key: b.key, look: b.look, armband: b.armband, ...(b.original && { original: b.original }) }), () => null);
 	const face = (canvas: HTMLCanvasElement, look: Look | Original) => {
 		import("../lib/character/draw").then(({ paint, HELLO }) => paint([{ canvas, look, box: HELLO, width: 84 }])).catch(() => {});
 	};

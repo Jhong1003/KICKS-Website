@@ -4,26 +4,31 @@
 // src/assets/character/<part>.webp; where it goes back on the sheet is kept in
 // src/lib/character/pack.json. Run it only when a part is added or redrawn:
 //
-//   node scripts/make_character_parts.mjs <folder with the PNG parts>
+//   node scripts/make_character_parts.mjs <folder with the PNG parts> [<another folder> ...]
 //
-// Which parts a member can pick, and their names: src/lib/character/parts.js.
+// The same name in a later folder replaces the earlier one. Which parts a member can pick, and their
+// names: src/lib/character/parts.js; what is worn, and its colours: src/lib/character/outfit.js.
+// `uniform`, `socks` and `boots` hold no colours but how light, trim or outline each pixel is (`wear`
+// there). original-<drawing> is a hand-drawn original, in silver earrings; -ears-none and -ears-gold are
+// the few pixels that differ. It stands a little higher on the sheet than the parts (draw.ts).
 import sharp from "sharp";
 import { readdirSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url)), out = join(root, "src/assets/character"), SHEET = [963, 1632];
-const from = process.argv[2];
-if (!from) { console.error("node scripts/make_character_parts.mjs <folder with the PNG parts>"); process.exit(1); }
-// Kept back: uniforms other than the white one (their colours aren't decided).
-const files = readdirSync(from).filter((f) => f.endsWith(".png") && !f.startsWith("kit-")).sort();
-if (!files.includes("body.png")) { console.error("no body.png there: not the parts folder"); process.exit(1); }
+const folders = process.argv.slice(2);
+if (!folders.length) { console.error("node scripts/make_character_parts.mjs <folder with the PNG parts> [<another folder> ...]"); process.exit(1); }
+// Left out: the first uniforms' drafts.
+const where = new Map(folders.flatMap((from) => readdirSync(from).filter((f) => f.endsWith(".png") && !f.startsWith("kit-")).map((f) => [f, join(from, f)])));
+const files = [...where.keys()].sort();
+if (!where.has("body.png")) { console.error("no body.png there: not the parts folder"); process.exit(1); }
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 const pack = {};
 let bytes = 0;
 for (const f of files) {
-	const { data, info } = await sharp(join(from, f)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+	const { data, info } = await sharp(where.get(f)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
 	if (info.width !== SHEET[0] || info.height !== SHEET[1]) throw new Error(`${f}: not ${SHEET.join(" x ")}`);
 	let left = info.width, right = 0, top = info.height, bottom = 0;
 	for (let i = 0; i < info.width * info.height; i++) if (data[i * 4 + 3]) {
@@ -32,7 +37,7 @@ for (const f of files) {
 	}
 	// The first hairstyle's drawing has another file name; on the site it is "shaggy".
 	const name = f.slice(0, -4).replace("hair-president", "hair-shaggy");
-	const cut = await sharp(join(from, f)).extract({ left, top, width: right - left + 1, height: bottom - top + 1 }).webp({ lossless: true, effort: 6 }).toBuffer();
+	const cut = await sharp(where.get(f)).extract({ left, top, width: right - left + 1, height: bottom - top + 1 }).webp({ lossless: true, effort: 6 }).toBuffer();
 	writeFileSync(join(out, `${name}.webp`), cut);
 	pack[name] = [left, top];
 	bytes += cut.length;
