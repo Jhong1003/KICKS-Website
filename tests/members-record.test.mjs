@@ -11,6 +11,7 @@ import { handleAuth } from "../functions/api/auth.js";
 import { handleMy, isMyPath, rsvpCloses, rsvpOpen, chicagoClock, nextWeek } from "../functions/api/my.js";
 import { approveRequest, unlinkPlayer, setTerms, endSignIns } from "../src/lib/members/join.js";
 import { createMember, grantRole, purgeMember } from "../src/lib/members/writes.js";
+import { KINDS, FIRST } from "../src/lib/character/parts.js";
 
 const S = "SP27", HOST = "https://kicksuiuc.com", AT = "2026-12-16T12:00:00Z", PATH = "/api/my/record";
 const H = "M_H000000000000000";
@@ -121,7 +122,7 @@ test("a member sees their own leagues and dues, and nothing of anyone else", asy
 	const a = await member(all, "a", "김시험", "P901"), b = await member(all, "b", "이가상", "P902");
 	const [status, mine] = await a.record();
 	assert.equal(status, 200);
-	assert.deepEqual(Object.keys(mine).sort(), ["dues", "leagues", "name", "ok", "player", "season"]);
+	assert.deepEqual(Object.keys(mine).sort(), ["dues", "key", "leagues", "name", "ok", "player", "season"]);
 	assert.deepEqual([mine.season, mine.name, mine.player], [S, "김시험", { id: "aaaa1111", name: "김시험" }]);
 	assert.deepEqual(mine.leagues.map((l) => [l.league, l.totals.goals, l.team.name]), [["ZZ99-L2", 3, "ZZ99-L2 하나"], ["ZZ99-L1", 1, "ZZ99-L1 하나"]], "each league apart, its own team names");
 	assert.deepEqual(mine.leagues[0], { league: "ZZ99-L2", team: { name: "ZZ99-L2 하나", color: "#111111" }, place: null, totals: { goals: 3, assists: 1, weeksAttended: 1, weeksPlayed: 2 },
@@ -176,7 +177,7 @@ test("the link decides: none, taken back, moved to someone else, a player withou
 	line(money, "김시험", "P901");
 	line(money, "박연습", "P903", { waived: 1 });
 	const none = await member(all, "m", "매니저", null);
-	assert.deepEqual((await none.record())[1], { ok: true, season: S, name: "매니저", player: null, leagues: [], dues: null });
+	assert.deepEqual((({ key, ...rest }) => rest)((await none.record())[1]), { ok: true, season: S, name: "매니저", player: null, leagues: [], dues: null });
 	const a = await member(all, "a", "김시험", "P901");
 	assert.equal((await a.record())[1].dues.status, "unpaid");
 	const { link_id: linkId } = db.raw.prepare("SELECT link_id FROM member_players WHERE member_id = ?").get(a.memberId);
@@ -187,7 +188,7 @@ test("the link decides: none, taken back, moved to someone else, a player withou
 	assert.equal((await c.record())[1].player.name, "김시험");
 	assert.equal((await a.record())[1].player, null);
 	const fresh = await member(all, "f", "박연습", "P903");
-	assert.deepEqual((await fresh.record())[1], { ok: true, season: S, name: "박연습", player: { id: null, name: null }, leagues: [], dues: { status: "waived" } });
+	assert.deepEqual((({ key, ...rest }) => rest)((await fresh.record())[1]), { ok: true, season: S, name: "박연습", player: { id: null, name: null }, leagues: [], dues: { status: "waived" } });
 	// Staff signed in from the members' page: the same rules.
 	const h = browser(all.env);
 	await h.signIn("h", "h@example.test", "example.test");
@@ -285,7 +286,8 @@ const inJanuary = (db) => db.raw.prepare("UPDATE login_sessions SET created_at =
 const myPost = (b, path, body, { now = NOW, headers = {}, deps = {} } = {}) => b.record({ path, method: "POST", body: typeof body === "string" ? body : JSON.stringify(body),
 	headers: { Origin: HOST, "X-Kicks-My": "1", "Content-Type": "application/json", ...headers }, deps: { ...SP, now, ...deps } });
 const myGet = (b, path, { now = NOW, deps = {} } = {}) => b.record({ path, deps: { ...SP, now, ...deps } });
-const answer = (b, a, opts) => myPost(b, "/api/my/rsvp", { league: L, week: 1, answer: a }, opts);
+/** With the key of the screen it was tapped on, as the page sends it (nothing for someone who gets no answers). */
+const answer = async (b, a, opts = {}, more = {}) => myPost(b, "/api/my/rsvp", { key: (await myGet(b, "/api/my/match", opts))[1].key, league: L, week: 1, answer: a, ...more }, opts);
 
 test("the next match: the member's own team and matches, closing two days before at 23:59 Chicago", async () => {
 	const all = await setup();
@@ -333,10 +335,13 @@ test("answering: only the offered week, only someone drawn into it, only before 
 	assert.deepEqual((await myGet(none, "/api/my/match"))[1].why, "no_link");
 	assert.equal((await myGet(none, "/api/my/match"))[1].match.open, false);
 	assert.deepEqual((await myGet(other, "/api/my/match"))[1].why, "not_drawn");
-	for (const [who, body] of [[none, { league: L, week: 1, answer: "yes" }], [other, { league: L, week: 1, answer: "yes" }],
-		[a, { league: L, week: 2, answer: "yes" }], [a, { league: "SP27-L2", week: 1, answer: "yes" }]]) {
-		assert.deepEqual(await myPost(who, "/api/my/rsvp", body), [409, { ok: false, code: "not_yours" }]);
+	for (const [who, body] of [[none, {}], [other, {}], [a, { week: 2 }], [a, { league: "SP27-L2" }]]) {
+		assert.deepEqual(await answer(who, "yes", {}, body), [409, { ok: false, code: "not_yours" }]);
 	}
+	// Tapped on a screen drawn for someone else, before another sign-in in that browser: not this member's answer.
+	const theirs = (await myGet(other, "/api/my/match"))[1].key;
+	assert.deepEqual(await answer(a, "yes", {}, { key: theirs }), [409, { ok: false, code: "changed" }]);
+	assert.equal((await answer(a, "yes", {}, { key: undefined }))[0], 400);
 	// Up to and including 23:59 on the Thursday; from Friday 00:00 it is closed.
 	assert.equal((await answer(a, "yes", { now: chicago("2027-01-21T23:59:59") }))[0], 200);
 	assert.equal((await myGet(a, "/api/my/match", { now: chicago("2027-01-21T23:59:59") }))[1].match.open, true);
@@ -435,7 +440,6 @@ async function slowPost(b, env, path, body, meanwhile, deps = {}) {
 }
 
 test("an answer on its way leaves nothing once the member is purged, made inactive or unlinked meanwhile", async () => {
-	const yes = { league: L, week: 1, answer: "yes" };
 	for (const change of ["purge", "inactive", "unlink"]) {
 		const all = await setup(), { db } = all;
 		const a = await member(all, "a", "김시험", "P901");
@@ -451,7 +455,7 @@ test("an answer on its way leaves nothing once the member is purged, made inacti
 				assert.equal((await unlinkPlayer(db, { linkId, memberId: a.memberId }, ctx())).status, "unlinked");
 			}
 		};
-		assert.deepEqual(await slowPost(a, all.env, "/api/my/rsvp", yes, meanwhile), [409, { ok: false, code: "not_yours" }], change);
+		assert.deepEqual(await slowPost(a, all.env, "/api/my/rsvp", { key: (await myGet(a, "/api/my/match"))[1].key, league: L, week: 1, answer: "yes" }, meanwhile), [409, { ok: false, code: "not_yours" }], change);
 		assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM rsvp").get().n, 0, `${change}: nothing written`);
 	}
 	// An earlier answer stays as it was when the second one is refused; a purge removes it.
@@ -467,14 +471,15 @@ test("the deadline is judged when the answer has arrived, not when it started", 
 	const all = await setup(), { db } = all;
 	const a = await member(all, "a", "김시험", "P901");
 	inJanuary(db);
+	const key = await keyOf(a);
 	let t = chicago("2027-01-21T23:59:59");
 	const later = async () => { t = chicago("2027-01-22T00:00:01"); };
-	assert.deepEqual(await slowPost(a, all.env, "/api/my/rsvp", { league: L, week: 1, answer: "yes" }, later, { now: () => t }), [409, { ok: false, code: "closed" }]);
+	assert.deepEqual(await slowPost(a, all.env, "/api/my/rsvp", { key, league: L, week: 1, answer: "yes" }, later, { now: () => t }), [409, { ok: false, code: "closed" }]);
 	assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM rsvp").get().n, 0);
 	// Arrived in time: stored with the time it arrived.
 	t = chicago("2027-01-21T23:58:00");
 	const sooner = async () => { t = chicago("2027-01-21T23:59:00"); };
-	assert.equal((await slowPost(a, all.env, "/api/my/rsvp", { league: L, week: 1, answer: "yes" }, sooner, { now: () => t }))[0], 200);
+	assert.equal((await slowPost(a, all.env, "/api/my/rsvp", { key, league: L, week: 1, answer: "yes" }, sooner, { now: () => t }))[0], 200);
 	assert.equal(db.raw.prepare("SELECT answered_at FROM rsvp").get().answered_at, new Date(chicago("2027-01-21T23:59:00")).toISOString());
 });
 
@@ -574,7 +579,7 @@ test("preview: /my/ answers only this semester's president and vice president; n
 		assert.deepEqual(await join(b), [404, { ok: false, code: "not_found" }], `${who}: /api/auth/join as when switched off`);
 	}
 	for (const [b, name] of [[h, "Test h"], [v, "Test v"]]) {
-		assert.deepEqual(await join(b), [200, { ok: true, state: "member", season: S, name }]);
+		assert.deepEqual(await join(b), [200, { ok: true, state: "member", season: S, name, key: (await b.record({ e: pv }))[1].key }]);
 		const [status, mine] = await b.record({ e: pv });
 		assert.equal(status, 200);
 		assert.deepEqual([mine.name, mine.player, mine.dues], [name, null, null]);
@@ -650,4 +655,119 @@ test("preview: inactive, purged or address-removed presidents and vice president
 	db.raw.prepare("UPDATE role_grants SET revoked_at = NULL, revoked_by = NULL WHERE member_id = ? AND role = 'V'").run(ids.v);
 	assert.equal((await late("/api/my/perk", { perkId: "open" })).status, 404);
 	assert.equal(visits.raw.prepare("SELECT COUNT(*) AS n FROM perk_redemptions").get().n, 0);
+});
+
+// ---------------------------------------------------------------------------
+// My KICKS 내 캐릭터 (src/lib/my-character.js): the parts a member picked, theirs alone.
+// ---------------------------------------------------------------------------
+const CH = "/api/my/character", LOOK = { face: "02", skin: "5", hair: "wolf", eye: "happy", brow: "arch", glasses: "thin-1" };
+const looks = (db) => db.raw.prepare("SELECT * FROM member_characters ORDER BY member_id").all();
+const keyOf = async (b, opts) => (await myGet(b, CH, opts))[1].key;
+const saveLook = async (b, look, opts = {}) => myPost(b, `${CH}/save`, { key: opts.key ?? await keyOf(b), look }, opts);
+
+test("the character: saved, changed and deleted by its own member, seen by no one else; no player link needed", async () => {
+	const all = await setup(), { db } = all;
+	const a = await member(all, "a", "김시험", "P901"), b = await member(all, "b", "이가상");
+	inJanuary(db);
+	const [status, none] = await myGet(a, CH);
+	assert.deepEqual([status, Object.keys(none).sort(), none.look], [200, ["key", "look", "ok"], null]);
+	assert.match(none.key, /^[0-9a-f]{16}$/);
+	assert.notEqual(none.key, await keyOf(b));
+	// Every answer the page draws carries the same key: another person's never fits.
+	for (const path of ["/api/my/record", "/api/my/match", "/api/my/settle"]) assert.equal((await myGet(a, path))[1].key, none.key, path);
+	assert.doesNotMatch(JSON.stringify(none), new RegExp(a.memberId.slice(2)), "not the member id");
+	assert.deepEqual(await saveLook(a, LOOK), [200, { ok: true }]);
+	assert.deepEqual((await myGet(a, CH))[1].look, LOOK);
+	assert.equal((await myGet(b, CH))[1].look, null, "no one else's");
+	for (const path of ["/api/my/record", "/api/my/match", "/api/my/perks"]) assert.doesNotMatch(JSON.stringify((await myGet(b, path))[1]), /wolf|thin-1/, path);
+	// Again (a resend), another look, and someone who isn't a player.
+	assert.equal((await saveLook(a, LOOK))[0], 200);
+	assert.equal((await saveLook(a, { ...LOOK, hair: "short" }, { now: NOW + 60_000 }))[0], 200);
+	assert.equal((await saveLook(b, { ...LOOK, skin: "1" }))[0], 200);
+	assert.deepEqual(looks(db).map((r) => [r.member_id, r.hair, r.skin, r.updated_at]).sort(), [[a.memberId, "short", "5", new Date(NOW + 60_000).toISOString()], [b.memberId, "wolf", "1", new Date(NOW).toISOString()]].sort());
+	// Deleting: gone from the table; nothing there already is fine; the other's stays.
+	for (let i = 0; i < 2; i++) assert.deepEqual(await myPost(a, `${CH}/remove`, { key: await keyOf(a) }), [200, { ok: true }]);
+	assert.equal((await myGet(a, CH))[1].look, null);
+	assert.deepEqual(looks(db).map((r) => r.member_id), [b.memberId]);
+});
+
+test("the character: only offered parts, only with the member's own key, only from this site", async () => {
+	const all = await setup(), { db } = all;
+	const a = await member(all, "a", "김시험", "P901"), b = await member(all, "b", "이가상", "P902");
+	inJanuary(db);
+	const key = await keyOf(a), { hair, ...less } = LOOK;
+	for (const look of [null, "x", [], {}, less, { ...LOOK, hat: "red" }, { ...LOOK, hair: "mohawk" }, { ...LOOK, face: 2 }, { ...LOOK, skin: "7" }, { ...LOOK, glasses: "" }, { ...LOOK, hair: "constructor" },
+		{ ...less, hat: "red" }, { ...LOOK, face: "<img src=x>" }]) assert.deepEqual(await saveLook(a, look, { key }), [400, { ok: false, code: "bad_request" }], JSON.stringify(look));
+	for (const body of ["", "[]", "{", JSON.stringify({ look: LOOK }), JSON.stringify({ key: 1, look: LOOK }), JSON.stringify({ key, look: LOOK, pad: "x".repeat(1000) })]) assert.equal((await myPost(a, `${CH}/save`, body))[0], 400, body.slice(0, 30));
+	assert.equal((await myPost(a, `${CH}/remove`, {}))[0], 400);
+	// Another member's key: a screen drawn before someone else signed in there.
+	assert.equal((await saveLook(b, LOOK))[0], 200);
+	assert.deepEqual(await saveLook(b, { ...LOOK, hair: "short" }, { key }), [409, { ok: false, code: "changed" }]);
+	assert.deepEqual(await myPost(b, `${CH}/remove`, { key }), [409, { ok: false, code: "changed" }]);
+	for (const headers of [{ Origin: "https://evil.example" }, { "Sec-Fetch-Site": "cross-site" }, { "X-Kicks-My": "0" }]) {
+		assert.equal((await saveLook(a, LOOK, { key, headers }))[0], 403);
+		assert.equal((await myPost(b, `${CH}/remove`, { key: await keyOf(b) }, { headers }))[0], 403);
+	}
+	assert.deepEqual(looks(db).map((r) => [r.member_id, r.hair]), [[b.memberId, "wolf"]]);
+	// The switch, the sign-in, the method and the address.
+	assert.equal((await myGet(browser(all.env), CH))[0], 401);
+	for (const path of [CH, `${CH}/save`, `${CH}/remove`]) assert.equal((await a.record({ path, deps: SP, e: { ...all.env, MEMBER_JOIN: "off" } }))[0], 404, path);
+	assert.equal((await myGet(a, `${CH}/save`))[0], 405);
+	assert.equal((await myPost(a, CH, { key, look: LOOK }))[0], 405);
+	assert.equal((await myGet(a, `${CH}?member=${b.memberId}`))[0], 400);
+	assert.equal((await myGet(a, `${CH}/${b.memberId}`))[0], 404);
+	// A part taken off the list later: its place is taken by the first look's.
+	db.raw.prepare("UPDATE member_characters SET hair = 'gone', glasses = 'gone-too' WHERE member_id = ?").run(b.memberId);
+	assert.deepEqual((await myGet(b, CH))[1].look, { ...LOOK, hair: "short", glasses: "none" });
+});
+
+test("the character: nothing written once the member is purged, inactive or without the preview role; a purge removes it", async () => {
+	for (const change of ["purge", "inactive"]) {
+		const all = await setup(), { db } = all, a = await member(all, "a", "김시험", "P901");
+		inJanuary(db);
+		const key = await keyOf(a);
+		const meanwhile = async () => {
+			if (change === "purge") await db.run(purgeMember({ memberId: a.memberId, reasonCode: "request", season: S, by: H, at: AT, writeId: wid() }));
+			else db.raw.prepare("UPDATE member_terms SET status = 'inactive', changed_at = ?, changed_by = ? WHERE member_id = ? AND season = ?").run(AT, H, a.memberId, S);
+		};
+		assert.deepEqual(await slowPost(a, all.env, `${CH}/save`, { key, look: LOOK }, meanwhile), [409, { ok: false, code: "not_yours" }], change);
+		assert.equal(looks(db).length, 0, change);
+	}
+	const all = await setup(), { db, env } = all, a = await member(all, "a", "김시험", "P901");
+	inJanuary(db);
+	assert.equal((await saveLook(a, LOOK))[0], 200);
+	await db.run(purgeMember({ memberId: a.memberId, reasonCode: "request", season: S, by: H, at: AT, writeId: wid() }));
+	assert.equal(looks(db).length, 0, "the purge trigger removes it");
+	// Preview: the president may; an ordinary member gets the switched-off answer; a role taken back mid-request writes nothing.
+	const pv = { ...env, MEMBER_JOIN: "preview" }, h = browser(pv), b = await member(all, "b", "이가상", "P902");
+	await h.signIn("h", "h@example.test", "example.test");
+	inJanuary(db);
+	const preview = (who, path, init = {}) => who.record({ path, e: pv, deps: { ...SP, now: NOW }, ...init });
+	const post = (body) => ({ method: "POST", body: JSON.stringify(body), headers: { Origin: HOST, "X-Kicks-My": "1", "Content-Type": "application/json" } });
+	const [, { key }] = await preview(h, CH);
+	assert.equal((await preview(h, `${CH}/save`, post({ key, look: LOOK })))[0], 200);
+	for (const [path, init] of [[CH], [`${CH}/save`, post({ key: await keyOf(b), look: LOOK })], [`${CH}/remove`, post({ key })]]) assert.deepEqual(await preview(b, path, init), [404, { ok: false, code: "not_found" }], path);
+	const { saveCharacter } = await import("../src/lib/my-character.js"), { previewGuard } = await import("../src/lib/my-settle.js");
+	const again = () => saveCharacter({ db, season: S, me: { member_id: H }, key, body: { key, look: { ...LOOK, hair: "short" } }, now: NOW, guard: previewGuard(["H", "V"]) });
+	db.raw.prepare("UPDATE role_grants SET revoked_at = ?, revoked_by = 'setup' WHERE member_id = ?").run(AT, H);
+	assert.deepEqual(await again(), { status: "not_yours" }, "checked in the same statement");
+	assert.deepEqual(looks(db).map((r) => [r.member_id, r.hair]), [[H, "wolf"]]);
+});
+
+test("the character's parts: every code is storable, has a picture and both names", () => {
+	const codes = new Set();
+	for (const k of KINDS) {
+		assert.ok(k.items.some(([c]) => c === FIRST[k.id]), k.id);
+		for (const [code, en, ko] of k.items) {
+			assert.match(code, /^[a-z0-9-]{1,16}$/);
+			assert.ok(en && /[가-힣]/.test(ko), `${k.id} ${code}`);
+			codes.add(`${k.id}:${code}`);
+		}
+	}
+	assert.equal(codes.size, KINDS.reduce((n, k) => n + k.items.length, 0), "no code twice");
+	const pack = JSON.parse(readFileSync(new URL("../src/lib/character/pack.json", import.meta.url), "utf8"));
+	const files = readdirSync(new URL("../src/assets/character/", import.meta.url)).map((f) => f.replace(".webp", ""));
+	assert.deepEqual(files.sort(), Object.keys(pack).sort());
+	const wanted = KINDS.flatMap((k) => k.items.map(([c]) => (k.id === "skin" || c === "none" ? null : `${k.id}-${c}`))).filter(Boolean).flatMap((x) => (x === "hair-wolf" ? ["hair-wolf-back", "hair-wolf-front"] : [x]));
+	assert.deepEqual([...wanted, "body", "mouth-smile"].sort(), files.sort(), "a picture for each part, and no other picture");
 });

@@ -52,6 +52,9 @@ const fromB64url = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g
 export const randomToken = () => b64url(crypto.getRandomValues(new Uint8Array(32)));
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 export const sha256hex = async (s) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(s)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+/** Stands for one member in their own browser, never their id: every My KICKS answer carries it, so the page never
+ *  puts two people's answers together after someone else signs in there. */
+export const screenKey = async (memberId) => (await sha256hex(`kicks-my:${memberId}`)).slice(0, 16);
 const sha256b64url = async (s) => b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(s))));
 /** Time as stored: ISO, whole seconds, so text order is time order. */
 export const iso = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");

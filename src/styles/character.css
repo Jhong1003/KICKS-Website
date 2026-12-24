@@ -1,0 +1,64 @@
+/* 내 캐릭터 만들기 on /my/ (src/lib/character/maker.ts). Every class starts with mk-. */
+.my-pane .mk { min-width: 0; }
+.mk [hidden] { display: none; }
+.mk :focus-visible { outline: 3px solid var(--k-olive); outline-offset: 2px; }
+.mk-head { display: grid; gap: 2px; justify-items: start; margin-bottom: 14px; }
+.mk-head .my-h1:focus { outline: none; }
+.mk-head p { margin: 0; }
+.mk-back { min-height: 40px; margin: -8px 0 0; padding: 0; border: 0; background: none; font: inherit; font-size: 0.9rem; font-weight: 700; color: var(--k-olive); cursor: pointer; }
+.mk-top { position: sticky; z-index: 5; top: 0; margin: 0 -6px; padding: 0 6px; background: #fff; }
+.mk-stage { display: grid; grid-template-columns: 1fr auto; background: #eef1e6; }
+.mk-stage canvas { display: block; }
+.mk-bust { align-self: end; justify-self: center; height: 232px; }
+.mk-full { align-self: center; height: 208px; margin: 12px 14px 12px 0; }
+.mk-tabs { display: flex; border-bottom: 1px solid var(--k-line); }
+.mk-tabs button { flex: 1; min-height: 48px; padding: 0; border: 0; border-bottom: 3px solid transparent; margin-bottom: -1px; background: none; font: inherit; font-size: 0.98rem; font-weight: 600; color: var(--k-muted); cursor: pointer; }
+.mk-tabs [aria-selected="true"] { color: var(--k-olive); border-bottom-color: var(--k-olive); }
+.mk-tabs button:focus-visible { outline-offset: -3px; }
+.mk-pane { padding: 14px 0 20px; }
+.mk-note { margin: 0 0 12px; padding: 10px 12px; background: #fbf6ea; font-size: 0.875rem; line-height: 1.5; color: #6b5a33; }
+.mk-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.mk-grid.is-wide { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.mk-item { position: relative; display: block; cursor: pointer; }
+.mk-item input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.mk-item > span { display: block; border: 1px solid var(--k-line); }
+.mk-item canvas { display: block; width: 100%; background: #eef1e6; }
+.mk-item i { display: grid; place-items: center; height: 92px; background: #fff; }
+.mk-item i::before { content: ""; width: 60px; height: 60px; border: 1px solid rgb(0 0 0 / 0.18); border-radius: 50%; background: var(--skin); }
+.mk-item b { display: flex; align-items: center; justify-content: center; min-height: 38px; padding: 4px; font-size: 0.875rem; font-weight: 600; line-height: 1.25; text-align: center; word-break: keep-all; }
+.mk-item input:checked + span { border-color: var(--k-olive); box-shadow: 0 0 0 2px var(--k-olive); }
+.mk-item input:checked + span b { background: var(--k-olive); color: #fff; font-weight: 700; }
+.mk-item input:focus-visible + span { outline: 3px solid var(--k-olive); outline-offset: 4px; }
+@media (hover: hover) { .mk-item:hover > span { border-color: var(--k-ink); } .mk-item:hover input:checked + span { border-color: var(--k-olive); } }
+.mk-del { display: block; min-height: 44px; margin: 16px auto 0; padding: 0 12px; border: 0; background: none; font: inherit; font-size: 0.875rem; color: var(--k-muted); text-decoration: underline; cursor: pointer; }
+/* The buttons stay at the bottom of the screen while the choices scroll, and end above the footer. */
+.mk-bar { position: sticky; z-index: 10; bottom: 0; margin: 0 calc(var(--k-gutter) * -1); padding: 10px var(--k-gutter) calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--k-line); background: #fff; }
+.mk-buttons { display: grid; grid-template-columns: 1fr 1fr 1.3fr; gap: 8px; }
+.mk-btn { min-height: 48px; padding: 0 8px; border: 1px solid var(--k-line); background: #fff; font-family: var(--k-font-display); font-size: 0.95rem; font-weight: 700; color: var(--k-ink); cursor: pointer; }
+.mk-btn:hover { border-color: var(--k-ink); }
+.mk-btn.is-main { border-color: var(--k-olive); background: var(--k-olive); color: #fff; }
+.mk-btn.is-main:hover { background: var(--k-olive-dark); }
+.mk-btn[aria-disabled="true"] { border-color: var(--k-line); background: #f1f1ec; color: #555; cursor: default; }
+.mk-say { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; font-size: 0.9rem; line-height: 1.45; }
+.mk-say p { flex: 1; margin: 0; }
+.mk-say button { flex: none; min-height: 44px; padding: 0 4px; border: 0; background: none; font: inherit; font-weight: 700; color: var(--k-olive); text-decoration: underline; cursor: pointer; }
+@media (max-width: 359px) { .mk-tabs button { font-size: 0.9rem; } .mk-bust { height: 200px; } .mk-full { height: 176px; margin-right: 8px; } }
+/* A phone on its side has no room for a fixed character. */
+@media (max-height: 520px) and (max-width: 899px) { .mk-top { position: static; } }
+@media (min-width: 640px) { .mk-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } .mk-grid.is-wide { grid-template-columns: repeat(3, minmax(0, 1fr)); } .mk-grid[data-kind="skin"] { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+@media (min-width: 900px) {
+	.mk { max-width: 1128px; }
+	.mk-body { display: grid; grid-template-columns: 480px minmax(0, 1fr); grid-template-rows: auto 1fr; gap: 0 32px; align-items: start; }
+	.mk-top { display: contents; }
+	.mk-stage { position: sticky; top: 20px; grid-column: 1; grid-row: 1 / span 2; }
+	.mk-bust { height: 310px; }
+	.mk-full { height: 400px; margin: 20px 20px 20px 0; }
+	.mk-tabs { grid-column: 2; grid-row: 1; gap: 28px; }
+	.mk-tabs button { flex: none; }
+	.mk-pane { grid-column: 2; grid-row: 2; }
+	.mk-buttons { grid-template-columns: 1fr 150px 150px 200px; }
+	.mk-buttons::before { content: ""; }
+	.mk-say { justify-content: flex-end; }
+	.mk-say p { flex: none; }
+	.mk-bar { margin: 0; padding-left: 0; padding-right: 0; }
+}

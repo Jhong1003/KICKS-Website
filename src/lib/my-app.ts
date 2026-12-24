@@ -1,6 +1,8 @@
 // The member's screens on /my/ (홈 · 경기 날 · 내 시즌 · 정산), drawn from what /api/my/record,
 // /api/my/match and /api/my/settle answered (functions/api/my.js). Everything is set as text, nothing is parsed as
-// HTML, and every sentence is in both languages, like the rest of the site.
+// HTML, and every sentence is in both languages, like the rest of the site. 내 캐릭터 만들기 is a screen
+// of its own (src/lib/character/maker.ts); here only its picture and the way there, on 홈.
+import type { Look } from "./character/draw";
 type Lang = "en" | "ko";
 type Team = { name: string; color: string } | null;
 export type Match = {
@@ -28,6 +30,8 @@ export type AppData = {
 	upcoming: { date: string; type: string; league: string | null; week: number | null; title: string; titleKo: string | null }[];
 	perks: { active: boolean; valid_until?: string }[];
 	settle: Settle | null; // null: couldn't be read
+	/** The member's own character: look null = not made yet; null = couldn't be read. */
+	character: { key: string; look: Look | null } | null;
 	today: Date;
 };
 type Tools = {
@@ -36,6 +40,8 @@ type Tools = {
 	formatShortDate: (iso: string, lang: Lang) => string;
 	weekLabel: (week: number, lang: Lang) => string;
 	go: (tab: string) => void;
+	/** Paints the character's head into a canvas, once its pictures are here. */
+	face: (canvas: HTMLCanvasElement, look: Look) => void;
 	rsvp: (answer: "yes" | "no") => void;
 	/** 송금했어요 (a second tap while `armed` is the item's key) and taking it back. */
 	pay: (item: PayItem) => void;
@@ -122,10 +128,17 @@ export function drawApp(root: HTMLElement, a: AppData, t: Tools) {
 			el("span", { class: "my-todo-mark" }),
 			el("span", {}, el("b", { html: t.both(`Are you coming to week ${m.week}?`, `${m.week}주차 참석 여부 알려 주기`) }), el("small", { html: closesText(m) }))));
 	}
+	// Their own character by the greeting; the picture opens the same screen as the button next to it.
+	const look = a.character?.look, toMaker = () => t.go("character");
+	const face = look ? el("canvas", { width: "84", height: "84" }) as HTMLCanvasElement : icon(["M5 21v-2a7 7 0 0 1 14 0v2"], { cx: 12, cy: 8, r: 4 });
+	if (look) t.face(face as HTMLCanvasElement, look);
 	home.replaceChildren(
-		el("div", { class: "my-hello" },
-			el("p", { class: "my-kicker" }, cur ? league(cur.league) : a.record.season),
-			el("h1", { class: "my-h1", html: t.both("Hi, ", "안녕하세요, ") }, el("span", {}, a.record.name), T("", "님"))),
+		el("div", { class: `my-hello${a.character ? " has-face" : ""}` },
+			a.character ? el("div", { class: "my-face", "aria-hidden": "true", onclick: toMaker }, face) : null,
+			el("div", {},
+				el("p", { class: "my-kicker" }, cur ? league(cur.league) : a.record.season),
+				el("h1", { class: "my-h1", html: t.both("Hi, ", "안녕하세요, ") }, el("span", {}, a.record.name), T("", "님")),
+				a.character ? el("button", { type: "button", class: "my-face-btn", onclick: toMaker }, look ? T("Edit my character", "내 캐릭터 바꾸기") : T("Make my character", "내 캐릭터 만들기"), el("span", { "aria-hidden": "true" }, " ›")) : null)),
 		m ? el("div", { class: "my-hero" },
 			el("div", { class: "my-hero-top" }, el("span", { class: "my-hero-label", html: t.both(`Next match · ${t.weekLabel(m.week, "en")}`, `다음 경기 · ${t.weekLabel(m.week, "ko")}`) }), pill()),
 			el("div", { class: "my-hero-when" }, el("strong", { html: day(m.date) }), m.time ? el("span", {}, ` ${m.time}`) : null),

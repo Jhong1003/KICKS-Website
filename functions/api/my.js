@@ -25,8 +25,8 @@
 //   200 { ok, match: null | { league, week, date, time, location, closes, open, team,
 //         fixtures, answer, teams: [{ name, color, yes: [names], no: [names] }] },
 //         why: null | "no_link" | "not_drawn" | "no_week" }
-// POST /api/my/rsvp { league, week, answer: "yes" | "no" }: only for that next week, while open.
-//   200 { ok, answer } · 409 closed / not_yours
+// POST /api/my/rsvp { key, league, week, answer: "yes" | "no" }: only for that next week, while open.
+//   200 { ok, answer } · 409 closed / not_yours / changed (the key is another member's)
 // GET /api/my/perks: the member card (name, team) and the partner offers.
 // POST /api/my/perk { perkId }: opening a coupon, logged like /api/perks/redeem (by player
 //   id, or member id for a member who isn't a player), without the shared member code.
@@ -38,6 +38,10 @@
 // POST /api/my/settle/report { kind: dues | charge | share, id, cents, clientId }: 송금했어요, at
 //   the amount on screen. Never money. 200 { ok } · 409 not_yours / changed / already / conflict
 // POST /api/my/settle/withdraw { kind, report }: take my own open report back. 200 · 409
+// GET /api/my/character: 내 캐릭터 — the parts the member picked (src/lib/my-character.js). Only
+//   ever their own; no one else sees it. 200 { ok, key, look: { face, skin, hair, eye, brow, glasses } | null }
+// POST /api/my/character/save { key, look } · /api/my/character/remove { key }: 200 { ok } · 409
+//   changed (the key is another member's: someone else signed in meanwhile) / not_yours
 //
 //   401 signed_out · 403 season_pending (not active this semester) · 404 while MEMBER_JOIN
 //   isn't "on" · 503 unavailable. POSTs need same-origin and X-Kicks-My: 1.
@@ -51,10 +55,11 @@ import schedule from "../../src/data/schedule.json" with { type: "json" };
 import perks from "../../src/data/perks.json" with { type: "json" };
 import { chicagoDate } from "./visits.js";
 import { findPerk, perkIsOpen, REPEAT_WINDOW_MS, recentSQL, onceSQL } from "./perks.js";
-import { loginEnabled, myOpenTo, previewMember, PREVIEW_ROLES, signedInMember, rows } from "../../src/lib/members/login.js";
+import { loginEnabled, myOpenTo, previewMember, PREVIEW_ROLES, signedInMember, screenKey, rows } from "../../src/lib/members/login.js";
 import { loadActorById } from "../../src/lib/members/authz.js";
 import { LOGIN_HOSTS } from "./auth.js";
 import { readMySettle, reportPaid, withdrawReport, previewGuard, owns } from "../../src/lib/my-settle.js";
+import { readCharacter, saveCharacter, removeCharacter } from "../../src/lib/my-character.js";
 
 const HEADERS = {
 	"Cache-Control": "private, no-store",
@@ -184,8 +189,9 @@ async function readBody(request) {
 }
 
 const ROUTES = { "/api/my/record": "GET", "/api/my/match": "GET", "/api/my/rsvp": "POST", "/api/my/perks": "GET", "/api/my/perk": "POST",
-	"/api/my/settle": "GET", "/api/my/settle/report": "POST", "/api/my/settle/withdraw": "POST" };
-const SETTLE_STATUS = { bad_request: 400, not_yours: 409, changed: 409, already: 409, conflict: 409, unavailable: 503 };
+	"/api/my/settle": "GET", "/api/my/settle/report": "POST", "/api/my/settle/withdraw": "POST",
+	"/api/my/character": "GET", "/api/my/character/save": "POST", "/api/my/character/remove": "POST" };
+const WRITE_STATUS = { bad_request: 400, not_yours: 409, changed: 409, already: 409, conflict: 409, unavailable: 503 };
 
 /**
  * deps: { hosts?, allowHttp?, now?, profiles?, leagues?, matches?, schedule?, perks?, table?, visits? } — stand-ins for
@@ -215,10 +221,10 @@ export async function handleMy(request, env, deps = {}) {
 			LEFT JOIN member_players p ON p.member_id = m.member_id AND p.unlinked_at IS NULL
 			WHERE m.member_id = ?1 AND m.purged_at IS NULL`).bind(who.memberId).first();
 		if (!me) return refuse(401, "signed_out");
-		const now = clock();
+		const now = clock(), key = await screenKey(me.member_id);
 		const data = { profiles: deps.profiles ?? profiles, leagues: deps.leagues ?? leagues, matches: deps.matches ?? matches, schedule: deps.schedule ?? schedule, perks: deps.perks ?? perks };
-		if (url.pathname !== "/api/my/record") return await memberRoute(url.pathname, request, env, { db, season, me, now, clock, data, visits: deps.visits ?? env.VISITS_DB, preview: open === "preview" });
-		const base = { ok: true, season, name: me.display_name };
+		if (url.pathname !== "/api/my/record") return await memberRoute(url.pathname, request, env, { db, season, me, key, now, clock, data, visits: deps.visits ?? env.VISITS_DB, preview: open === "preview" });
+		const base = { ok: true, key, season, name: me.display_name };
 		if (!me.player_id) return json({ ...base, player: null, leagues: [], dues: null });
 		// No profile yet: a player drawn into a league whose rosters the site doesn't have.
 		const profile = (deps.profiles ?? profiles).find((p) => p.player_id === me.player_id);
@@ -234,7 +240,7 @@ export async function handleMy(request, env, deps = {}) {
 }
 
 /** The routes after the record: same member, same checks done. */
-async function memberRoute(path, request, env, { db, season, me, now: readAt, clock, data, visits, preview }) {
+async function memberRoute(path, request, env, { db, season, me, key, now: readAt, clock, data, visits, preview }) {
 	// A POST is judged at the time its body has arrived, not when the request started.
 	const now = ROUTES[path] === "POST" ? null : readAt;
 	// Preview: whether this is still a president or vice president is asked again once the body is in.
@@ -247,12 +253,14 @@ async function memberRoute(path, request, env, { db, season, me, now: readAt, cl
 		// This semester's league weeks and their dates, for 내 시즌's week list.
 		const calendar = data.schedule.filter((e) => e.type === "league" && e.league?.startsWith(`${season}-`) && e.date)
 			.map((e) => ({ league: e.league, week: e.week, date: e.date }));
-		return json({ ok: true, ...(await readMatch(db, season, me, now, data)), upcoming, calendar });
+		return json({ ok: true, key, ...(await readMatch(db, season, me, now, data)), upcoming, calendar });
 	}
 	if (path === "/api/my/rsvp") {
 		const b = await readBody(request);
 		if (!(await stillPreview())) return refuse(404, "not_found");
-		if (!b || !["yes", "no"].includes(b.answer) || typeof b.league !== "string" || !Number.isInteger(b.week)) return refuse(400, "bad_request");
+		if (!b || typeof b.key !== "string" || !["yes", "no"].includes(b.answer) || typeof b.league !== "string" || !Number.isInteger(b.week)) return refuse(400, "bad_request");
+		// Drawn for someone else, before another sign-in in that browser: not this member's answer.
+		if (b.key !== key) return refuse(409, "changed");
 		const at = clock();
 		const e = nextWeek(season, at, data);
 		// Only the week the screen offers, only for someone on a team in it, only before it closes.
@@ -279,13 +287,21 @@ async function memberRoute(path, request, env, { db, season, me, now: readAt, cl
 		const finance = env.FINANCE_DB ?? null;
 		if (path === "/api/my/settle") {
 			const { club, personal } = await readMySettle({ finance, members: db, season, me });
-			return json({ ok: true, club, personal });
+			return json({ ok: true, key, club, personal });
 		}
 		const body = await readBody(request);
 		if (!(await stillPreview())) return refuse(404, "not_found");
 		const args = { finance, members: db, season, me, body, now: clock() };
 		const r = path === "/api/my/settle/report" ? await reportPaid({ ...args, guard: previewGuard(preview ? PREVIEW_ROLES : null) }) : await withdrawReport(args);
-		return r.status === "ok" ? json({ ok: true }) : refuse(SETTLE_STATUS[r.status] ?? 503, r.status);
+		return r.status === "ok" ? json({ ok: true }) : refuse(WRITE_STATUS[r.status] ?? 503, r.status);
+	}
+	if (path === "/api/my/character") return json({ ok: true, key, look: await readCharacter({ db, me }) });
+	if (path.startsWith("/api/my/character/")) {
+		const body = await readBody(request);
+		if (!(await stillPreview())) return refuse(404, "not_found");
+		const args = { db, season, me, key, body, now: clock() };
+		const r = path === "/api/my/character/save" ? await saveCharacter({ ...args, guard: previewGuard(preview ? PREVIEW_ROLES : null) }) : await removeCharacter(args);
+		return r.status === "ok" ? json({ ok: true }) : refuse(WRITE_STATUS[r.status] ?? 503, r.status);
 	}
 	const profile = me.player_id ? data.profiles.find((p) => p.player_id === me.player_id) : null;
 	const latest = profile?.leagues[0];

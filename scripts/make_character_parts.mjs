@@ -1,0 +1,41 @@
+#!/usr/bin/env node
+// 내 캐릭터 만들기: turns the drawn parts (PNG, all on the same 963 x 1632 sheet) into the
+// pictures the page loads. Each one is cut to its own edges and saved lossless in
+// src/assets/character/<part>.webp; where it goes back on the sheet is kept in
+// src/lib/character/pack.json. Run it only when a part is added or redrawn:
+//
+//   node scripts/make_character_parts.mjs <folder with the PNG parts>
+//
+// Which parts a member can pick, and their names: src/lib/character/parts.js.
+import sharp from "sharp";
+import { readdirSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("..", import.meta.url)), out = join(root, "src/assets/character"), SHEET = [963, 1632];
+const from = process.argv[2];
+if (!from) { console.error("node scripts/make_character_parts.mjs <folder with the PNG parts>"); process.exit(1); }
+// Kept back: uniforms other than the white one (their colours aren't decided).
+const files = readdirSync(from).filter((f) => f.endsWith(".png") && !f.startsWith("kit-")).sort();
+if (!files.includes("body.png")) { console.error("no body.png there: not the parts folder"); process.exit(1); }
+rmSync(out, { recursive: true, force: true });
+mkdirSync(out, { recursive: true });
+const pack = {};
+let bytes = 0;
+for (const f of files) {
+	const { data, info } = await sharp(join(from, f)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+	if (info.width !== SHEET[0] || info.height !== SHEET[1]) throw new Error(`${f}: not ${SHEET.join(" x ")}`);
+	let left = info.width, right = 0, top = info.height, bottom = 0;
+	for (let i = 0; i < info.width * info.height; i++) if (data[i * 4 + 3]) {
+		const x = i % info.width, y = Math.floor(i / info.width);
+		left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y);
+	}
+	// The first hairstyle's drawing has another file name; on the site it is "shaggy".
+	const name = f.slice(0, -4).replace("hair-president", "hair-shaggy");
+	const cut = await sharp(join(from, f)).extract({ left, top, width: right - left + 1, height: bottom - top + 1 }).webp({ lossless: true, effort: 6 }).toBuffer();
+	writeFileSync(join(out, `${name}.webp`), cut);
+	pack[name] = [left, top];
+	bytes += cut.length;
+}
+writeFileSync(join(root, "src/lib/character/pack.json"), `{\n${Object.entries(pack).map(([k, v]) => `\t${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(",\n")}\n}\n`);
+console.log(`${files.length} parts, ${(bytes / 1e6).toFixed(2)} MB`);

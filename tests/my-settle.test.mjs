@@ -147,7 +147,7 @@ test("a member sees their own dues, club charges and settlement shares, and noth
 	const [sa, sb] = await settlement(db, "고기집", [[a.memberId, 1250], [b.memberId, 1251]]);
 	const [status, got] = await a.record();
 	assert.equal(status, 200);
-	assert.deepEqual(Object.keys(got).sort(), ["club", "ok", "personal"]);
+	assert.deepEqual(Object.keys(got).sort(), ["club", "key", "ok", "personal"]);
 	assert.deepEqual(got.club.map((x) => [x.kind, x.id, x.cents, x.status]), [["dues", mine, 5000, "unpaid"], ["charge", byRef, 2000, "unpaid"], ["charge", byPlayer, 1500, "unpaid"]]);
 	assert.deepEqual(got.club[1], { kind: "charge", id: byRef, title: "종강 회식", due: "2027-01-30", payNote: "Zelle 회계", cents: 2000, status: "unpaid", paidOn: null, refunded: 0, report: null, rejected: null });
 	assert.deepEqual(got.personal, [{ kind: "share", id: sa.share_id, title: "고기집", date: "2026-12-01", payNote: "Venmo @made-up", to: "Test h", cents: 1250, status: "unpaid", paidOn: null, refunded: 0, report: null, rejected: null }]);
