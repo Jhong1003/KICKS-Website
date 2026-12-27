@@ -593,9 +593,14 @@ ticket and no reason, and reads the same words again.
 - **내 캐릭터 만들기** (`/my/#character`, opened from the greeting on 홈): a member picks six parts — face, skin, hair, eyes,
   eyebrows, glasses — of a pixel character, and what it wears: uniform, socks, boots, earrings, a number 0–99 (belly and shorts). Only
   the codes and the number are kept (`member_characters`, [migrations-members/0020_member_characters.sql](migrations-members/0020_member_characters.sql) and
-  [0022](migrations-members/0022_character_outfit.sql), one row per member), never a picture; no player link needed. **Seen by the
-  member alone, on /my/**: never on a public page, a list, a link card or a staff screen (that needs the operator's decision and
-  the member's own on/off first). Rules [src/lib/my-character.js](src/lib/my-character.js): `GET /api/my/character`, `POST …/save` and
+  [0022](migrations-members/0022_character_outfit.sql), one row per member), never a picture; no player link needed to make one. **Once saved it is
+  public** (operator's decision, 2026-12-26): in the circle on /players/ and full-length on /players/<id>/, for a member linked to a league
+  player, always, with no setting to hide it (deleting it takes it off); the save screen and /privacy/ say so. Nowhere else: link cards, team pages and
+  staff screens keep the initials. `GET /api/characters` ([functions/api/characters.js](functions/api/characters.js), `readShown`; open to
+  anyone, never cached, not behind `MEMBER_JOIN`) gives `{ "<id in /players/<id>/>": the codes and number to draw it with }` and
+  nothing else about anyone: no member or league id, name, address or time. The pages stay static and draw it themselves on every load
+  ([src/lib/character/on-page.ts](src/lib/character/on-page.ts)), so a save shows on the next load without a build; without an answer, or a
+  picture, they stay as built (initials, or player-photos.json). Being active this semester isn't asked there. Rules [src/lib/my-character.js](src/lib/my-character.js): `GET /api/my/character`, `POST …/save` and
   `…/remove`; the last save wins; a write carries the `key` of the screen it was made on, so a look
   made before someone else signed in there is refused (409 `changed`), and a save checks inside its SQL that the member is active this semester (and, under `preview`,
   still president or vice president). Deleting removes the row; so does a purge (trigger, and `memberStatements` after a restore).
@@ -1622,7 +1627,8 @@ team-color circle (any page), `portrait` a tall 4:5 photo shown big in place of
 the circle on that player's own page (`portraitPhoto` on `PlayerCard`). Read
 through `getPlayerPhotos` in [src/lib/player-photos.ts](src/lib/player-photos.ts). `figure` is a full-body picture
 (transparent, cropped to the figure) that stands on the left of that player's own page header
-in place of the circle; lists and link previews keep `card`.
+in place of the circle; lists and link previews keep `card`. A character the player saved in My KICKS
+is drawn over all of these on /players/ and their own page (see "내 캐릭터 만들기"), not on link previews.
 
 **Player id vs URL slug**: `player_profiles.json` and
 `player_leaderboard.json` both carry `player_id` (the Sheet's `P001`, the

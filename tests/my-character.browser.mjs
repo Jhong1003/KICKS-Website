@@ -8,7 +8,7 @@
 // SHOTS=<folder> also saves screenshots there.
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { checkLocalOnly, RECRUIT_TARGET } from "../d1/local_guard.mjs";
 import { KINDS, FIRST } from "../src/lib/character/parts.js";
 import { WEAR } from "../src/lib/character/outfit.js";
@@ -90,6 +90,8 @@ const kindTab = async (page, id) => {
 const choose = (page, id, code) => page.locator(`.mk-grid[data-kind="${id}"] input[value="${code}"]`).check();
 const stored = (page) => page.evaluate(() => fetch("/api/my/character").then((r) => r.json()));
 const say = (page) => page.locator(".mk-say p");
+/** What anyone reads: the made-up players' characters, by their page's address (local000 …). */
+const publicly = async () => (await (await fetch(`${BASE}/api/characters`)).json()).characters;
 
 try {
 	for (let i = 0; i < 240 && !(await up(MY) && await up(`${BASE}/api/auth/join`)); i++) await new Promise((r) => setTimeout(r, 500));
@@ -105,6 +107,9 @@ try {
 	assert.equal(await page.locator(".my-tabs").isVisible(), false, "a phone gives it the whole screen");
 	assert.deepEqual(await page.locator(".mk-tabs button").allInnerTexts(), KINDS.map((k) => k.ko));
 	assert.equal(await page.locator(".mk-sides").count(), 0, "no original: nothing about one on the page");
+	assert.match(await page.locator(".mk-head p").innerText(), /^저장하면 선수 페이지에도 보여요\.$/, "said before anyone saves");
+	const before0 = await publicly(); // the made-up member with an original, only
+	assert.deepEqual(Object.values(before0).map((c) => c.drawing), ["1"], "nothing of theirs is public before a save");
 	assert.ok(await fits(page));
 	await shot(page, "2-face");
 	ok("home: the way in; the screen opens on a phone");
@@ -246,6 +251,20 @@ try {
 	assert.match(await page.locator(".mk-btn.is-main").innerText(), /저장됨/);
 	assert.deepEqual((await stored(page)).look, mine);
 	await shot(page, "6-saved");
+	assert.match(await say(page).innerText(), /이제 선수 페이지에도 보여요/);
+	const { [Object.keys(before0)[0]]: untouched, ...added } = await publicly(), [slug] = Object.keys(added);
+	assert.deepEqual([added, untouched], [{ [slug]: mine }, Object.values(before0)[0]], "public at once, and only theirs");
+	// The real player pages, with the made-up player's drawing under a real page's address.
+	const visitor = await browser.newContext({ viewport: { width: 375, height: 760 }, locale: "ko-KR" }), real = JSON.parse(readFileSync(new URL("../src/data/player_profiles.json", import.meta.url), "utf8"))[0].id;
+	await visitor.route("**/*", async (route) => {
+		const url = route.request().url();
+		if (url === `${BASE}/api/characters`) return route.fulfill({ json: { characters: { [real]: (await publicly())[slug] } } });
+		return url.startsWith("http://127.0.0.1") ? route.continue() : route.abort();
+	});
+	const theirPage = await visitor.newPage();
+	await theirPage.goto(`${BASE}/players/${real}/`);
+	const onPage = await newly(theirPage, "canvas.pp-figure");
+	await shot(theirPage, "6-player-page");
 	await page.locator(".mk-say button").click(); // 홈으로
 	await page.locator(".my-face canvas").waitFor();
 	const small = await newly(page, ".my-face canvas");
@@ -278,6 +297,10 @@ try {
 	letGo();
 	await newly(page, ".my-face canvas", old);
 	await page.unroute("**/api/my/character/save");
+	// Another save: on the player's page the next time it is loaded.
+	await theirPage.reload();
+	await newly(theirPage, "canvas.pp-figure", onPage);
+	await visitor.close();
 	await maker(page);
 	await kindTab(page, "hair"); await choose(page, "hair", "curly");
 	await wait("**/api/my/character/save", (route) => route.fulfill({ status: 503, json: { ok: false } }));
@@ -340,6 +363,7 @@ try {
 	await page.locator(".mk").waitFor();
 	await page.locator("#mk-tab-face[aria-selected=true]").waitFor();
 	assert.equal((await stored(second)).look, null, "not saved as theirs");
+	assert.match(await page.locator(".mk-head p").innerText(), /선수와 연결된 뒤부터/, "not linked to a player: said so");
 	await kindTab(page, "eye");
 	assert.equal(await page.locator(".mk-grid input:checked").inputValue(), FIRST.eye, "the last person's look is gone");
 	ok("another account in another tab: the old look is neither saved as theirs nor shown");
@@ -348,6 +372,8 @@ try {
 	await page.locator(".mk-btn.is-main").click();
 	await say(page).filter({ hasText: "저장했어요" }).waitFor();
 	assert.deepEqual((await stored(page)).look, { ...FIRST });
+	assert.equal(await say(page).innerText(), "저장했어요.");
+	assert.deepEqual(Object.keys(await publicly()).sort(), [...Object.keys(before0), slug].sort(), "saved, but not public without a player link");
 	await page.locator(".mk-del").click();
 	assert.match(await page.locator(".mk-del").innerText(), /한 번 더/);
 	assert.deepEqual((await stored(page)).look, { ...FIRST }, "one tap deletes nothing");
@@ -513,7 +539,7 @@ try {
 	await theirs.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
 	await reread; await theirs.waitForTimeout(300);
 	letGo();
-	await say(theirs).filter({ hasText: "지웠어요" }).waitFor();
+	await say(theirs).filter({ hasText: "지웠어요. 이제 원본이 보여요." }).waitFor();
 	assert.equal(await side("original").isChecked(), true);
 	assert.deepEqual(await wears(), [null, red]);
 	await kindTab(theirs, "kit");

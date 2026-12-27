@@ -120,7 +120,8 @@ const careerRows = player.leagues.map((section) => {
 	<main class="k-page pp">
 		<a class="k-link pp-back" href="/players/">← <T en="Players" ko="선수" /></a>
 
-		<header class:list={["pp-head", photos.figure && "has-figure"]} style={`background: color-mix(in srgb, ${headColor} 82%, #000)`}>
+		<header class:list={["pp-head", photos.figure && "has-figure"]} style={`background: color-mix(in srgb, ${headColor} 82%, #000)`} data-character={player.id}>
+			<canvas class="pp-figure" aria-hidden="true" hidden></canvas>
 			{photos.figure ? (
 				<img class="pp-figure" src={photos.figure} alt="" />
 			) : (
@@ -340,6 +341,11 @@ const careerRows = player.leagues.map((section) => {
 </BaseLayout>
 
 <script>
+	import { drawFigure } from "../../lib/character/on-page";
+
+	// The player's own character from My KICKS, as saved now (nobody's until they save one).
+	void drawFigure(document.querySelector<HTMLElement>("[data-character]")!);
+
 	// Phone: badge descriptions are folded; a tap opens or closes one.
 	for (const button of document.querySelectorAll<HTMLButtonElement>("[data-badge-toggle]")) {
 		button.addEventListener("click", () => {
@@ -404,6 +410,12 @@ const careerRows = player.leagues.map((section) => {
 		flex: none;
 		width: auto;
 		height: 240px;
+	}
+	/* As high as with the figure (240px and the padding), while it is being drawn. */
+	.pp-head.is-coming {
+		align-content: center;
+		box-sizing: border-box;
+		min-height: 280px;
 	}
 	.has-figure .pp-head-text {
 		min-width: 0;
@@ -690,6 +702,9 @@ const careerRows = player.leagues.map((section) => {
 		}
 		.pp-figure {
 			height: 210px;
+		}
+		.pp-head.is-coming {
+			min-height: 242px;
 		}
 		.pp-avatar {
 			width: 72px;

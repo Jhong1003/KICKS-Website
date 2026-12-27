@@ -213,7 +213,10 @@ const JOIN_MEMBER_FILES = [
 	"src/lib/my-settle.js",
 	"tests/my-settle.test.mjs",
 	"tests/my-settle.browser.mjs",
-	// 내 캐릭터 만들기: the parts a member picked, theirs alone.
+	// 내 캐릭터 만들기: the parts a member picked; once saved, drawn on the public player pages.
+	"functions/api/characters.js",
+	"src/pages/players.astro",
+	"src/pages/players/[id].astro",
 	"migrations-members/0020_member_characters.sql",
 	"migrations-members/0021_member_originals.sql",
 	"migrations-members/0022_character_outfit.sql",
@@ -438,6 +441,11 @@ test("the members' page /my/: one way to ask to join, behind its switch; nothing
 	assert.deepEqual([...page.matchAll(/settleWrite\("([^"]+)"/g)].map((m) => m[1]), ["/api/my/settle/report", "/api/my/settle/withdraw"]);
 	assert.deepEqual([...page.matchAll(/writeCharacter\("([^"]+)"/g)].map((m) => m[1]), ["/api/my/character/save", "/api/my/character/remove"]);
 	for (const f of ["src/lib/my-app.ts", "src/lib/character/maker.ts", "src/lib/character/draw.ts"]) assert.doesNotMatch(read(f), /innerHTML|outerHTML|insertAdjacentHTML|localStorage|sessionStorage|fetch\(/, `${f}: drawn as text, asks nothing itself`);
+	// The public player pages ask for the drawings and nothing else, without the visitor's cookies; the answer never looks at who is asking.
+	const onPage = read("src/lib/character/on-page.ts");
+	assert.deepEqual([...onPage.matchAll(/\bfetch\(([^)]*)\)/g)].map((m) => m[1]), ['"/api/characters", { credentials: "omit" }']);
+	assert.doesNotMatch(onPage, /innerHTML|outerHTML|insertAdjacentHTML|localStorage|sessionStorage|document\.cookie/);
+	assert.doesNotMatch(read("functions/api/characters.js"), /headers\.get|signedIn|login\.js|member_id|display_name|INSERT|UPDATE|DELETE/);
 	assert.match(page, /noindex analytics=\{false\}/);
 	// In the menu, where anyone it isn't open to reads "coming soon"; never in the sitemap.
 	assert.equal(read("src/components/Header.astro").match(/href: "\/my"/g)?.length, 1);

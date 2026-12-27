@@ -44,6 +44,7 @@ import { handleMembersAdmin, handleWhoami } from "../functions/api/members-admin
 import { handleMembersRecovery, handleClaim } from "../functions/api/members-recovery.js";
 import { LOCAL_PLAYERS, localMyData } from "./local_members.mjs";
 import { handleMy, isMyPath } from "../functions/api/my.js";
+import { handleCharacters } from "../functions/api/characters.js";
 import { handleStaff, isStaffPath } from "../functions/api/staff.js";
 import { handleAuth, isAuthPath } from "../functions/api/auth.js";
 import recruitment from "../src/data/recruitment.json";
@@ -134,6 +135,8 @@ export default {
 		// My KICKS on a made-up league (localMyData): week 3 is always a few days ahead.
 		if (isMyPath(url.pathname)) return handleMy(request, { ...env, GOOGLE_CLIENT_ID: LOCAL_CLIENT, GOOGLE_CLIENT_SECRET: "made-up-local", KICKS_CURRENT_SEASON: recruitment.season, MEMBER_JOIN: localJoin(request) },
 			{ hosts: [...LOOPBACK], allowHttp: true, visits: localVisits, ...localMyData() });
+		// Their characters as anyone reads them, under the made-up league's player addresses.
+		if (url.pathname === "/api/characters") return handleCharacters(request, env, localMyData());
 		// The staff page (/staff/): the same Google stand-in session as /my/.
 		if (isStaffPath(url.pathname)) return handleStaff(request, { ...env, GOOGLE_CLIENT_ID: LOCAL_CLIENT, GOOGLE_CLIENT_SECRET: "made-up-local", KICKS_CURRENT_SEASON: recruitment.season },
 			{ hosts: [...LOOPBACK], allowHttp: true });
