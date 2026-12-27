@@ -29,6 +29,9 @@ const audit = (writeId, at, actor, action, targetType, targetId, table) => [
 	[at, actor, action, targetType, targetId, writeId],
 ];
 
+/** Audit action: an older copy of the database was put back (the restore tool's last file; read by join.js). */
+export const RESTORED = "restore.done";
+
 /** SQL: some member matching `who` (e.g. "= ?1") is a usable president in `season`. */
 export const usableH = (who, season) => `EXISTS (SELECT 1 FROM role_grants uh
 	JOIN members um ON um.member_id = uh.member_id AND um.purged_at IS NULL

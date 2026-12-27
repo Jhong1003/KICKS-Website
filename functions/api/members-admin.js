@@ -5,8 +5,11 @@
 //   GET  /api/members/admin/operations   the operations so far (ids and codes only)
 //   GET  /api/members/admin/audit        the audit log (readAudit in audit.js)
 //   POST /api/members/admin/op           { opId, kind, … }  one operation, one batch
+//                                        (after a registration, `player`: the player they are linked to by now, or null)
 //   GET  /api/members/admin/members      the 회원 tab: waiting requests, members, the league's players
-//   POST /api/members/admin/join/approve       { requestId, playerId }   one request (playerId null = link later)
+//                                        (links members to the player with their name first, autoLinkPlayers)
+//   POST /api/members/admin/join/approve       { requestId, playerId, noLink? }   one request (playerId null = link later;
+//                                        noLink: and never by name alone)
 //   POST /api/members/admin/join/approve-list  { items: [{ requestId, playerId }] }  at most BULK_MAX
 //   POST /api/members/admin/join/reject        { requestId }
 //   POST /api/members/admin/player/link        { memberId, playerId, lastLink }
@@ -54,7 +57,7 @@ import { loadAdminActor, rowsOf } from "../../src/lib/application/admin.js";
 import { decide } from "../../src/lib/members/authz.js";
 import { readAudit } from "../../src/lib/members/audit.js";
 import { SEASON_RE, nextSeason, readStaff, readOperations, runOp } from "../../src/lib/members/ops.js";
-import { approveRequest, approveRequests, leaguePlayers, linkPlayer, listRequests, readMembers, rejectRequest, setTerms, unlinkPlayer, endSignIns } from "../../src/lib/members/join.js";
+import { approveRequest, approveRequests, autoLinkPlayers, leaguePlayers, linkPlayer, linkedPlayer, listRequests, readMembers, rejectRequest, setTerms, unlinkPlayer, endSignIns } from "../../src/lib/members/join.js";
 import { recoveryNeeded, recordSignin } from "../../src/lib/members/recovery.js";
 
 const HEADERS = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
@@ -85,7 +88,7 @@ const JOIN_REFUSED = {
 };
 /** The 회원 tab's POST routes: the keys each takes, and what it runs. */
 const JOIN_POST = {
-	"join/approve": [["requestId", "playerId"], approveRequest],
+	"join/approve": [["requestId", "playerId", "noLink"], approveRequest],
 	"join/approve-list": [["items"], async (db, body, ctx) => ({ results: await approveRequests(db, body.items, ctx) })],
 	"join/reject": [["requestId"], rejectRequest],
 	"player/link": [["memberId", "playerId", "lastLink"], linkPlayer],
@@ -106,6 +109,9 @@ export async function handleWhoami(request, env, deps = {}) {
 	const email = await (deps.signedInEmail ?? recruitAccess)(request, env);
 	return email ? json({ ok: true, email }) : refuse(401, "signed_out");
 }
+
+/** autoLinkPlayers, never in the way of what it follows: when it can't run, the hourly run tries again. */
+const linkByName = async (db, players) => { try { await autoLinkPlayers(db, { players }); } catch { /* later */ } };
 
 /** Routes /api/members/admin/*. deps: { signedInEmail?(request, env), roleSeason?, players? (the local Worker's made-up list) }. */
 export async function handleMembersAdmin(request, env, deps = {}) {
@@ -163,6 +169,7 @@ export async function handleMembersAdmin(request, env, deps = {}) {
 			const players = route === "sign-out" ? [] : deps.players ?? await leaguePlayers(env.LEAGUE_DB);
 			if (route === "members") {
 				const seasons = [current, nextSeason(current)];
+				await linkByName(db, players);
 				const [requests, list] = await Promise.all([listRequests(db, { players }), readMembers(db, { seasons, players })]);
 				return json({ ok: true, seasons, requests, ...list, players });
 			}
@@ -183,7 +190,15 @@ export async function handleMembersAdmin(request, env, deps = {}) {
 		}
 		const result = await runOp(db, body, { actor, actorEmail: email, current });
 		const out = OUTCOME[result.status] ?? [503, "unavailable"];
-		if (out === 200) return json({ ok: true, ...result, result: result.status });
+		if (out === 200) {
+			if (body.kind === "register") {
+				// Saved already: whatever happens here, the answer stays "registered".
+				const players = deps.players ?? await leaguePlayers(env.LEAGUE_DB).catch(() => []);
+				await linkByName(db, players);
+				result.player = await linkedPlayer(db, players, result.memberId).catch(() => null);
+			}
+			return json({ ok: true, ...result, result: result.status });
+		}
 		return refuse(out[0], out[1]);
 	} catch {
 		return refuse(503, "unavailable");

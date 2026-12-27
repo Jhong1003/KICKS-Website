@@ -199,7 +199,7 @@ test("restore: applied to an older copy, as batches or as SQL files run one by o
 		const before = restored(dir, backup, "untouched");
 		const check = await checkRestored(before, lists);
 		assert.equal(check.ok, false, "the older copy has them back");
-		assert.deepEqual(check.problems.sort(), ["applicationRowsLeft", "applicationsLeft", "applicationsNotInLedger", "memberAddressesLeft", "memberRolesLeft", "memberTasksLeft",
+		assert.deepEqual(check.problems.sort(), ["applicationRowsLeft", "applicationsLeft", "applicationsNotInLedger", "copyNotMarked", "memberAddressesLeft", "memberRolesLeft", "memberTasksLeft",
 			"membersNotInLedger", "membersNotPurged", "recordsLeft", "recordsNotInLedger"].sort());
 
 		const a = restored(dir, backup, "batches");

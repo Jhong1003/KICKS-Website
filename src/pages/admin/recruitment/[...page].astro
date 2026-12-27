@@ -1412,7 +1412,8 @@ export function getStaticPaths() {
 	      if (r.body.code === "stale") await load();
 	      return false;
 	    }
-	    say(msgId, r.body.result === "done_before" ? "이미 처리된 작업입니다(같은 작업을 다시 보냄)." : "저장했습니다.", true);
+	    say(msgId, r.body.result === "done_before" ? "이미 처리된 작업입니다(같은 작업을 다시 보냄)."
+	      : r.body.player ? `저장했습니다. 이름이 같은 선수 ${r.body.player} 님과 연결했습니다. 다른 사람이면 회원 탭에서 풀어 주세요.` : "저장했습니다.", true);
 	    await load();
 	    return true;
 	  }

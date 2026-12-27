@@ -16,11 +16,13 @@
 //
 // Every president action is one batch: the president is checked again inside it (op_guards,
 // as in ops.js), then each condition the answer relied on, and a false one rolls all of it
-// back. A request is settled under the write id `join-<request id>`, so it is settled once
+// back. The one change no president presses is autoLinkPlayers: it links a member to the
+// player whose name is exactly theirs, only for people a president let in, and never where
+// a president decided otherwise. A request is settled under the write id `join-<request id>`, so it is settled once
 // and a repeat is answered from that. Audit rows hold ids only, never a player id: it
 // would name someone whose details were removed.
 import { STAFF, normalizeEmail } from "./authz.js";
-import { createMember, addEmail, setTerm, seasonOrderSql, usableH } from "./writes.js";
+import { createMember, addEmail, setTerm, seasonOrderSql, usableH, RESTORED } from "./writes.js";
 import { iso, randomToken, sha256hex } from "./login.js";
 import { newMemberId } from "./ops.js";
 
@@ -143,34 +145,43 @@ export async function submitJoin(db, { ticket, name, now = Date.now() }) {
 
 /**
  * The waiting requests, oldest first, for the president's screen. `players` is the league's
- * list, [{ playerId, name, status }]. Each request carries `playerId` when its name is
+ * list, [{ playerId, name, status, renamed }]. Each request carries `playerId` when its name is
  * exactly one current player's, and `flags`, what to look at before approving:
  *   no_player, several_players, same_name (another request has this name), player_linked
- *   (someone already is that player), address_taken (a member, perhaps staff, has the address).
+ *   (someone already is that player), address_taken (a member, perhaps staff, has the address),
+ *   same_member (a member has this name), unlinked_before (that player's link was taken back once),
+ *   renamed (that player's name was corrected in the league records).
  * `ready` = no flags: the page ticks only these beforehand.
  */
 export async function listRequests(db, { players, now = Date.now() }) {
 	const cutoff = requestCutoff(now);
 	await run(db, [["DELETE FROM join_requests WHERE requested_at <= ?1", [cutoff]], ["DELETE FROM join_tickets WHERE expires_at <= ?1", [iso(now)]]]);
-	const [requests, links] = await Promise.all([
+	const [requests, links, members] = await Promise.all([
 		all(db, `SELECT request_id, name, email, requested_at,
 			EXISTS (SELECT 1 FROM member_emails e WHERE e.email = r.email AND e.removed_at IS NULL) AS taken
 			FROM join_requests r ORDER BY requested_at, request_id`),
-		all(db, "SELECT player_id FROM member_players WHERE unlinked_at IS NULL"),
+		all(db, "SELECT player_id, unlinked_at FROM member_players"),
+		all(db, "SELECT display_name FROM members WHERE purged_at IS NULL"),
 	]);
-	const linked = new Set(links.map((l) => l.player_id));
-	const byName = Map.groupBy(players.filter((p) => p.status !== "inactive"), (p) => cleanName(p.name));
+	const linked = new Set(links.filter((l) => l.unlinked_at === null).map((l) => l.player_id)), before = new Set(links.map((l) => l.player_id));
+	const named = new Set(members.map((m) => cleanName(m.display_name)));
 	const asked = Map.groupBy(requests, (r) => r.name);
 	return requests.map((r) => {
-		const found = byName.get(r.name) ?? [];
+		const found = currentNamed(players, r.name), namesakes = players.filter((p) => cleanName(p.name) === r.name).length;
 		const playerId = found.length === 1 ? found[0].playerId : null;
 		const flags = [
-			!found.length && "no_player", found.length > 1 && "several_players", asked.get(r.name).length > 1 && "same_name",
+			!found.length && "no_player", found.length > 0 && namesakes > 1 && "several_players", asked.get(r.name).length > 1 && "same_name",
 			playerId && linked.has(playerId) && "player_linked", Number(r.taken) && "address_taken",
+			!linked.has(playerId) && named.has(r.name) && "same_member", !linked.has(playerId) && before.has(playerId) && "unlinked_before", found.length === 1 && found[0].renamed && "renamed",
 		].filter(Boolean);
 		return { requestId: r.request_id, name: r.name, email: r.email, requestedAt: r.requested_at, playerId, flags, ready: !flags.length };
 	});
 }
+
+/** The league's current players with exactly this name. */
+const currentNamed = (players, name) => players.filter((p) => p.status !== "inactive" && cleanName(p.name) === cleanName(name));
+/** Audit action: approved without the player that was there to pick. */
+const DECLINED = "player.decline";
 
 const STALE = /constraint failed/i;
 
@@ -221,13 +232,15 @@ const linkRows = (memberId, playerId, w, at, by) => [
  * (who may call it is decided before: authz.js `members.join.manage`).
  *   playerId — the player picked, or null to link one later (a newcomer, a manager)
  *   memberId — give this account to an existing member instead of making one
+ *   noLink   — no player, and autoLinkPlayers never makes that link itself either; also when a
+ *              current player has the request's name and wasn't picked
  * Answers { status: "approved", memberId }, "rejected" (settled before), a reason nothing
  * was done, or "stale" (changed in between: nothing was written, look again).
  */
-export async function approveRequest(db, { requestId, playerId = null, memberId = null }, ctx, { alone = false } = {}) {
+export async function approveRequest(db, { requestId, playerId = null, memberId = null, noLink = false }, ctx, { alone = false } = {}) {
 	const { actor, season, players, now = Date.now() } = ctx;
 	if (!is(SEASON_RE, season) || !is(ID_RE, requestId) || (playerId !== null && !is(PLAYER_RE, playerId))
-		|| (memberId !== null && !is(MEMBER_RE, memberId))) return { status: "invalid" };
+		|| (memberId !== null && !is(MEMBER_RE, memberId)) || typeof noLink !== "boolean" || (noLink && playerId)) return { status: "invalid" };
 	const before = await settled(db, requestId);
 	if (before) return before;
 	const cutoff = requestCutoff(now);
@@ -250,6 +263,7 @@ export async function approveRequest(db, { requestId, playerId = null, memberId 
 		...(alone ? [g.check("only_one", "NOT EXISTS (SELECT 1 FROM join_requests WHERE name = ?2 AND request_id <> ?3 AND requested_at > ?4)", [r.name, requestId, cutoff])] : []),
 	];
 	const id = memberId ?? newMemberId();
+	let hasPlayer = Boolean(playerId);
 	if (memberId) {
 		const m = await first(db, `SELECT (SELECT status FROM member_terms WHERE member_id = ?1 AND season = ?2) AS term,
 			${hasRights("?1", "?2")} AS rights, ${hasAddress("?1")} AS address,
@@ -260,6 +274,7 @@ export async function approveRequest(db, { requestId, playerId = null, memberId 
 		if (Number(m.address)) return { status: "has_account" };
 		if (m.term === "inactive") return { status: "inactive" };
 		if (m.player && playerId) return { status: "member_linked" };
+		hasPlayer ||= Boolean(m.player);
 		list.push(g.check("member", `NOT ${hasRights("?2", "?3")} AND NOT ${hasAddress("?2")}`, [id, season]),
 			...addEmail({ memberId: id, email: r.email, by, at, writeId: newWriteId() }));
 		if (m.term == null) list.push(...setTerm({ memberId: id, season, status: "active", from: null, by, at, writeId: newWriteId() }));
@@ -275,10 +290,9 @@ export async function approveRequest(db, { requestId, playerId = null, memberId 
 		  ON CONFLICT (sub) DO UPDATE SET email_id = excluded.email_id, member_id = excluded.member_id, linked_at = excluded.linked_at, write_id = excluded.write_id`,
 			[r.sub, id, r.email, at, w]],
 	);
-	if (playerId) {
-		const lw = newWriteId();
-		list.push(claim(lw, at), ...linkRows(id, playerId, lw, at, by));
-	}
+	const pw = newWriteId();
+	if (playerId) list.push(claim(pw, at), ...linkRows(id, playerId, pw, at, by));
+	else if (!hasPlayer && (noLink || currentNamed(players, r.name).length)) list.push(claim(pw, at), audit(pw, at, by, DECLINED, "member", id));
 	list.push(
 		["DELETE FROM join_requests WHERE request_id = ?1", [requestId]],
 		["DELETE FROM join_tickets WHERE sub = ?1", [r.sub]],
@@ -406,6 +420,76 @@ export async function unlinkPlayer(db, { linkId, memberId }, ctx) {
 	return { status: "unlinked" };
 }
 
+/** A name for pointing at a likely player only: no brackets, spaces, marks or case, words in any order. */
+const looseNames = (name) => {
+	const words = (name ?? "").normalize("NFKC").toLowerCase().replace(/\(.*?\)/g, " ").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+	return words.length ? [words.join(""), words.sort().join("")] : [];
+};
+
+/**
+ * What a name alone says about every member without a player: Map memberId → { name, playerId, why }.
+ * `why` null = exactly one player has the name and nothing speaks against it (autoLinkPlayers links
+ * them); otherwise what to look at first: several, left (that player left the club), player_linked,
+ * same_member, same_request (someone else with the name), renamed (the league staff corrected that
+ * player's name, and only the president decides who a member is), unlinked_before, declined (a
+ * president decided so), restored (the member is from a backup put back, which may have forgotten
+ * such a decision), similar (only nearly the name). Nobody by that name = not in the map.
+ */
+async function nameMatches(db, players, now) {
+	const [people, links, requests, declined, restored] = await Promise.all([
+		all(db, "SELECT member_id, display_name FROM members WHERE purged_at IS NULL"),
+		all(db, "SELECT member_id, player_id, unlinked_at FROM member_players"),
+		all(db, "SELECT name FROM join_requests WHERE requested_at > ?1", requestCutoff(now)),
+		all(db, "SELECT target_id FROM audit_log WHERE action = ?1", DECLINED),
+		all(db, `SELECT target_id FROM audit_log WHERE action = 'member.create' AND audit_id < (SELECT max(audit_id) FROM audit_log WHERE action = ?1)`, RESTORED),
+	]);
+	const live = links.filter((l) => l.unlinked_at === null), linked = new Set(live.map((l) => l.member_id)), taken = new Set(live.map((l) => l.player_id));
+	const before = new Set(links.flatMap((l) => [l.member_id, l.player_id]));
+	const asking = new Set(requests.map((r) => r.name)), no = new Set(declined.map((d) => d.target_id)), old = new Set(restored.map((d) => d.target_id));
+	const members = Map.groupBy(people, (p) => cleanName(p.display_name)), byName = Map.groupBy(players, (p) => cleanName(p.name));
+	const out = new Map();
+	for (const { member_id: id, display_name } of people) {
+		const name = cleanName(display_name);
+		if (!name || linked.has(id)) continue;
+		const same = byName.get(name) ?? [], loose = looseNames(name);
+		const found = same.length ? same : players.filter((p) => p.status !== "inactive" && !taken.has(p.playerId) && looseNames(p.name).some((n, i) => n === loose[i]));
+		if (!found.length) continue;
+		const playerId = found.length === 1 ? found[0].playerId : null;
+		out.set(id, { name, playerId, why: found.length > 1 ? "several" : !same.length ? "similar" : taken.has(playerId) ? "player_linked"
+			: found[0].status === "inactive" ? "left" : members.get(name).length > 1 ? "same_member" : asking.has(name) ? "same_request"
+			: found[0].renamed ? "renamed" : old.has(id) ? "restored" : before.has(id) || before.has(playerId) ? "unlinked_before" : no.has(id) ? "declined" : null });
+	}
+	return out;
+}
+
+/**
+ * Links every member whose name is exactly one current player's (nameMatches), staff included,
+ * whichever of the two was there first: after a staff registration, when the 회원 tab opens and
+ * every hour (worker/index.js). Members only get in with a president's approval, under the name
+ * the president saw. Written as 'auto' (linked_by, and the audit row's actor); taken back on the
+ * 회원 tab, it stays taken back. Returns the new links, [{ memberId, playerId }].
+ */
+export async function autoLinkPlayers(db, { players, now = Date.now() }) {
+	// Read first: anything changed about a member after this has a newer audit row, and then nothing is written.
+	const seen = Number((await first(db, "SELECT coalesce(max(audit_id), 0) AS n FROM audit_log")).n);
+	const ready = [...(await nameMatches(db, players, now))].filter(([, m]) => !m.why);
+	if (!ready.length) return [];
+	const at = iso(now), list = JSON.stringify(ready.map(([m, { name, playerId }]) => ({ m, p: playerId, n: name, w: newWriteId() })));
+	const field = (k) => `json_extract(j.value, '$.${k}')`;
+	const done = await run(db, [
+		[`INSERT INTO write_claims (write_id, at) SELECT ${field("w")}, ?2 FROM json_each(?1) j
+			WHERE (SELECT coalesce(max(audit_id), 0) FROM audit_log) = ?3
+			AND NOT EXISTS (SELECT 1 FROM join_requests r WHERE r.name = ${field("n")} AND r.requested_at > ?4)
+			AND NOT EXISTS (SELECT 1 FROM recovery_state WHERE needs_recovery_since IS NOT NULL)`, [list, at, seen, requestCutoff(now)]],
+		[`INSERT INTO member_players (member_id, player_id, linked_at, linked_by, write_id) SELECT ${field("m")}, ${field("p")}, ?2, 'auto', ${field("w")}
+			FROM json_each(?1) j WHERE EXISTS (SELECT 1 FROM write_claims c WHERE c.write_id = ${field("w")})`, [list, at]],
+		[`INSERT INTO audit_log (at, actor, action, target_type, target_id, write_id) SELECT ?2, 'auto', 'player.link', 'member', member_id, write_id
+			FROM member_players WHERE write_id IN (SELECT ${field("w")} FROM json_each(?1) j)`, [list, at]],
+		[`SELECT member_id, player_id FROM member_players WHERE write_id IN (SELECT ${field("w")} FROM json_each(?1) j)`, [list]],
+	]);
+	return done[3].results.map((l) => ({ memberId: l.member_id, playerId: l.player_id }));
+}
+
 /**
  * End every Google sign-in of one member, on every device, at once (a lost phone). Roles,
  * addresses and the Google link stay, so they can sign in again. "ended", or "none" when
@@ -433,10 +517,20 @@ export async function endSignIns(db, { memberId }, ctx) {
 
 // ---- The president's list of members ----
 
-/** The league's players, [{ playerId, name, status }]. Read only, from the league database. */
+/**
+ * The league's players, [{ playerId, name, status, renamed }], `renamed` = the name was ever corrected on
+ * the league page (renamePlayer in league-corrections.js). Read only, from the league database.
+ */
 export async function leaguePlayers(leagueDb) {
-	return (await all(leagueDb, "SELECT player_id, name, status FROM players ORDER BY name, player_id"))
-		.map((p) => ({ playerId: p.player_id, name: p.name, status: p.status }));
+	return (await all(leagueDb, `SELECT player_id, name, status, EXISTS (SELECT 1 FROM change_log c WHERE c.table_name = 'players' AND c.row_key = p.player_id) AS renamed
+		FROM players p ORDER BY name, player_id`))
+		.map((p) => ({ playerId: p.player_id, name: p.name, status: p.status, renamed: Boolean(Number(p.renamed)) }));
+}
+
+/** The name of the player a member is linked to now, or null. */
+export async function linkedPlayer(db, players, memberId) {
+	const l = await first(db, "SELECT player_id FROM member_players WHERE member_id = ?1 AND unlinked_at IS NULL", memberId);
+	return players.find((p) => p.playerId === l?.player_id)?.name ?? null;
 }
 
 // SQL: member `m` has a role, a task or a track lead in exactly semester `season`.
@@ -445,16 +539,17 @@ const rightsIn = (m, season) => `(${["role_grants", "assignments", "selection_le
 
 /**
  * { members, lastLink }. Every member not purged, by name: sign-in addresses, the live player link (`linkId` is what
- * unlinkPlayer takes) and, for each of `seasons`, the term ("active", "inactive" or null), its
+ * unlinkPlayer takes, `auto` = made by autoLinkPlayers) or, without one, `match` (nameMatches: { playerId, why }, null = nobody by that name) and, for each of `seasons`, the term ("active", "inactive" or null), its
  * `rev` (what setTerms takes: new on every change, null = no term yet) and whether they hold a role or task then (`staff`: their activity is changed on the staff tab).
  */
-export async function readMembers(db, { seasons, players }) {
+export async function readMembers(db, { seasons, players, now = Date.now() }) {
 	// Read first: a link made while the rest is read is then newer than `lastLink`, never hidden by it.
 	const lastLink = Number((await first(db, "SELECT coalesce(max(link_id), 0) AS n FROM member_players")).n);
-	const [people, emails, links, terms] = await Promise.all([
+	const [people, emails, links, matches, terms] = await Promise.all([
 		all(db, "SELECT member_id, display_name FROM members WHERE purged_at IS NULL ORDER BY display_name, member_id"),
 		all(db, "SELECT member_id, email FROM member_emails WHERE removed_at IS NULL ORDER BY email_id"),
-		all(db, "SELECT link_id, member_id, player_id FROM member_players WHERE unlinked_at IS NULL"),
+		all(db, "SELECT link_id, member_id, player_id, linked_by FROM member_players WHERE unlinked_at IS NULL"),
+		nameMatches(db, players, now),
 		Promise.all(seasons.map((s) => all(db, `SELECT m.member_id, ${rightsIn("m.member_id", "?1")} AS staff,
 			t.status AS term, t.write_id AS rev FROM members m LEFT JOIN member_terms t ON t.member_id = m.member_id AND t.season = ?1
 			WHERE m.purged_at IS NULL`, s))),
@@ -463,10 +558,11 @@ export async function readMembers(db, { seasons, players }) {
 	const mails = Map.groupBy(emails, (e) => e.member_id), link = new Map(links.map((l) => [l.member_id, l]));
 	const at = terms.map((list) => new Map(list.map((t) => [t.member_id, { term: t.term ?? null, rev: t.rev ?? null, staff: Boolean(Number(t.staff)) }])));
 	const members = people.map((p) => {
-		const l = link.get(p.member_id);
+		const l = link.get(p.member_id), m = l ? null : matches.get(p.member_id);
 		return {
 			memberId: p.member_id, name: p.display_name, emails: (mails.get(p.member_id) ?? []).map((e) => e.email),
-			link: l ? { linkId: Number(l.link_id), playerId: l.player_id, name: name.get(l.player_id) ?? null } : null,
+			link: l ? { linkId: Number(l.link_id), playerId: l.player_id, name: name.get(l.player_id) ?? null, auto: l.linked_by === "auto" } : null,
+			match: m ? { playerId: m.playerId, why: m.why } : null,
 			seasons: Object.fromEntries(seasons.map((s, i) => [s, at[i].get(p.member_id) ?? { term: null, rev: null, staff: false }])),
 		};
 	});

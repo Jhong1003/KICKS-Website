@@ -271,7 +271,7 @@ try {
 	const unlinked = await signedIn("m4@example.test");
 	assert.equal(await unlinked.textContent("[data-name]"), "민신입");
 	await tab(unlinked, "match");
-	assert.match(await pane(unlinked, "match").innerText(), /회장이 선수 연결을 마치면 참석 응답을 할 수 있어요/);
+	assert.match(await pane(unlinked, "match").innerText(), /계정이 선수와 연결되어야 참석 응답을 할 수 있어요/);
 	assert.equal(await unlinked.locator(".my-rsvp button:not([disabled])").count(), 0);
 	await tab(unlinked, "season");
 	assert.match(await pane(unlinked, "season").innerText(), /리그 기록 없음|기록이 없어요|아직/);
