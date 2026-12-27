@@ -47,6 +47,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string,
 export function makeMaker(pane: HTMLElement, { both, save, remove, go }: Tools) {
 	let key = "", saved: Look | null = null, look: Look = { ...first }, tab: Tab = "face";
 	let armband = false; // may wear the captain's armband: the server says
+	let linked = false; // to a league player: what is saved shows on their public player page at once
 	// The original, as saved and as on screen; null for everyone who has none.
 	let theirs: (Original & { shown: boolean }) | null = null, worn: Original | null = null, mode: Mode = "parts";
 	let busy = false, drawing = 0, armed = false, asking = false, act: (() => void) | null = null;
@@ -96,8 +97,9 @@ export function makeMaker(pane: HTMLElement, { both, save, remove, go }: Tools) 
 	const back = el("button", { type: "button", class: "mk-back" }, el("span", { "aria-hidden": "true" }, "‹ "), both("My KICKS home", "My KICKS 홈"));
 	back.addEventListener("click", () => leave("home"));
 	const title = el("h1", { class: "my-h1", tabindex: "-1" }, both("Make my character", "내 캐릭터 만들기"));
+	const seen = el("p", { class: "my-muted" }); // where it shows once saved: said before anyone saves
 	const root = el("div", { class: "mk" },
-		el("header", { class: "mk-head" }, back, title, el("p", { class: "my-muted" }, both("Only you can see it for now.", "지금은 나만 볼 수 있어요."))),
+		el("header", { class: "mk-head" }, back, title, seen),
 		el("div", { class: "mk-body" },
 			el("div", { class: "mk-top" },
 				el("div", { class: "mk-stage", role: "img", "aria-labelledby": "mk-now" }, bust, full), now,
@@ -181,6 +183,8 @@ export function makeMaker(pane: HTMLElement, { both, save, remove, go }: Tools) 
 		note.hidden = !bare;
 		drawChoices();
 		now.replaceChildren(summary());
+		seen.replaceChildren(linked ? both("Once saved, it shows on the player pages too.", "저장하면 선수 페이지에도 보여요.")
+			: both("Once saved, it shows on the player pages too, as soon as your account is linked to your player.", "저장하면, 계정이 선수와 연결된 뒤부터 선수 페이지에도 보여요."));
 		const done = isSaved();
 		keep.replaceChildren(busy ? both("Saving…", "저장 중…") : done ? both("Saved", "저장됨") : both("Save", "저장"));
 		keep.setAttribute("aria-disabled", String(busy || done));
@@ -235,11 +239,11 @@ export function makeMaker(pane: HTMLElement, { both, save, remove, go }: Tools) 
 			if (at === "parts") saved = parts;
 			if (theirs) theirs = { ...(at === "original" ? wear! : theirs), shown: at === "original" };
 			// Something else picked meanwhile is still to be saved, and the button says so.
-			if (isSaved()) tell("Saved.", "저장했어요.", { en: "Back to home", ko: "홈으로", act: () => leave("home") });
+			if (isSaved()) tell(...(linked ? ["Saved. It is on your player page now.", "저장했어요. 이제 선수 페이지에도 보여요."] : ["Saved.", "저장했어요."]) as [string, string], { en: "Back to home", ko: "홈으로", act: () => leave("home") });
 		}, () => { mode = at; quiet(); draw(); void keepIt(); }); // the side that wasn't saved, also when the other one is on screen by now
 	}
 	/** Something else picked while the delete was on its way stays on screen. */
-	const removeIt = () => { const at = look; return send(() => remove(key), () => { saved = null; if (theirs) theirs = { ...theirs, shown: true }; if (sameLook(look, at)) { look = { ...first }; mode = savedMode(); } tell("Your character is deleted.", "내 캐릭터를 지웠어요."); }, () => void removeIt()); };
+	const removeIt = () => { const at = look; return send(() => remove(key), () => { saved = null; if (theirs) theirs = { ...theirs, shown: true }; if (sameLook(look, at)) { look = { ...first }; mode = savedMode(); } tell(...(theirs ? ["Deleted. The drawing made for you is shown again.", "지웠어요. 이제 원본이 보여요."] : ["Your character is deleted.", "내 캐릭터를 지웠어요."]) as [string, string]); }, () => void removeIt()); };
 	del.addEventListener("click", () => {
 		if (busy) return;
 		if (!armed) { armed = true; draw(); return; }
@@ -282,11 +286,12 @@ export function makeMaker(pane: HTMLElement, { both, save, remove, go }: Tools) 
 
 	return {
 		/** What the server has now. The same person's unsaved look stays; another person's never does. */
-		set(data: { key: string; look: Look | null; armband: boolean; original?: Original & { shown: boolean } }) {
+		set(data: { key: string; linked: boolean; look: Look | null; armband: boolean; original?: Original & { shown: boolean } }) {
 			const same = key === data.key, mine = { look: same && otherLook(), worn: same && otherWorn(), mode: same && mode !== savedMode() };
 			if (!same) { tab = last.face = "face"; last.wear = "kit"; armed = false; digits.value = ""; quiet(); }
 			key = data.key;
 			armband = data.armband;
+			linked = data.linked;
 			saved = data.look && { ...data.look };
 			theirs = data.original ? { ...data.original } : null;
 			if (!mine.look) look = { ...(saved ?? first) };

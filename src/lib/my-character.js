@@ -1,7 +1,9 @@
 // My KICKS 내 캐릭터: a member's own drawn character, kept as the parts they picked
 // (src/lib/character/parts.js) and what it wears (src/lib/character/outfit.js) in member_characters
 // (migrations-members/0020_member_characters.sql, 0022_character_outfit.sql).
-// Only the member sees it. A write answers { status }: "ok", or a code for the API.
+// Once saved it is public: drawn on the member's own player page and in the circle on /players/, as soon as
+// they are linked to a league player (readShown, functions/api/characters.js). There is no switch to hide
+// it; deleting it takes it off. A write answers { status }: "ok", or a code for the API.
 //
 // A member with a hand-drawn original (member_originals, migrations-members/0021_member_originals.sql)
 // can show that instead, in the clothes they pick. Rows there are put in by hand: nothing here adds one,
@@ -34,6 +36,24 @@ export async function readCharacter({ db, me, captain }) {
 	const row = looks.results[0], own = originals.results[0], armband = Boolean(captain || own);
 	return { look: row ? toLook(row, armband) : null, armband,
 		...(own && DRAWINGS.includes(own.drawing) && { original: { drawing: own.drawing, shown: own.shown === 1, ...toWorn(own, armband) } }) };
+}
+
+/**
+ * What the public player pages draw: [{ player_id, character }], one per live player link of a member who has
+ * saved a character and isn't purged. character = the codes to draw it with and nothing else: a look, or
+ * { drawing, ...what it wears }. Being active this semester isn't asked: a player's page stays, and so does
+ * who is on it. The armband by the same rule as in My KICKS, asked again on every read.
+ */
+export async function readShown({ db, isCaptain }) {
+	const theirs = `JOIN member_players p ON p.member_id = x.member_id AND p.unlinked_at IS NULL JOIN members m ON m.member_id = x.member_id AND m.purged_at IS NULL ORDER BY p.player_id`;
+	const [looks, originals] = await db.batch([
+		db.prepare(`SELECT p.player_id, ${[...PARTS, ...WORN].map((c) => `x.${c}`).join(", ")} FROM member_characters x ${theirs}`),
+		db.prepare(`SELECT p.player_id, x.drawing, x.shown, ${WORN.map((c) => `x.${c}`).join(", ")} FROM member_originals x ${theirs}`),
+	]);
+	const own = new Map(originals.results.map((r) => [r.player_id, r])), out = new Map();
+	for (const r of looks.results) out.set(r.player_id, toLook(r, own.has(r.player_id) || isCaptain(r.player_id)));
+	for (const [id, r] of own) if (r.shown === 1 && DRAWINGS.includes(r.drawing)) out.set(id, { drawing: r.drawing, ...toWorn(r, true) });
+	return [...out].map(([player_id, character]) => ({ player_id, character }));
 }
 
 /** body: { key, look } or { key, original: what it wears }. `guard` = previewGuard(...) of the route; it, the member's place and the armband are checked in the same statement. */

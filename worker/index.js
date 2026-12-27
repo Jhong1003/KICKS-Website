@@ -10,6 +10,7 @@ import { onRequest as finance } from '../functions/api/finance.js';
 import { handleMembers, isMembersPath } from './members.js';
 import { handleAuth, isAuthPath } from '../functions/api/auth.js';
 import { handleMy, isMyPath } from '../functions/api/my.js';
+import { handleCharacters } from '../functions/api/characters.js';
 import { handleStaff, isStaffPath } from '../functions/api/staff.js';
 
 export default {
@@ -42,6 +43,9 @@ export default {
     }
     if (isMyPath(pathname)) {
       return handleMy(request, env);
+    }
+    if (pathname === '/api/characters') {
+      return handleCharacters(request, env);
     }
     if (isStaffPath(pathname)) {
       return handleStaff(request, env);

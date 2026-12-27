@@ -39,8 +39,9 @@
 //   the amount on screen. Never money. 200 { ok } · 409 not_yours / changed / already / conflict
 // POST /api/my/settle/withdraw { kind, report }: take my own open report back. 200 · 409
 // GET /api/my/character: 내 캐릭터 — the parts the member picked and what they wear (src/lib/my-character.js).
-//   Only ever their own; no one else sees it. worn = kit, socks, boots, ears, number, band.
-//   200 { ok, key, look: { face, skin, hair, eye, brow, glasses, ...worn } | null, armband: may wear it }
+//   Only ever their own here. Saved, it is also drawn on their public player page once they are linked to a
+//   player (functions/api/characters.js); linked says whether they are. worn = kit, socks, boots, ears, number, band.
+//   200 { ok, key, linked, look: { face, skin, hair, eye, brow, glasses, ...worn } | null, armband: may wear it }
 //   and, only for a member who has a hand-drawn original, original: { drawing, shown, ...worn }
 // POST /api/my/character/save { key, look } or { key, original: worn } · /api/my/character/remove
 //   { key }: 200 { ok } · 409 changed (the key is another member's: someone else signed in meanwhile) /
@@ -310,7 +311,7 @@ async function memberRoute(path, request, env, { db, season, me, key, now: readA
 		return r.status === "ok" ? json({ ok: true }) : refuse(WRITE_STATUS[r.status] ?? 503, r.status);
 	}
 	const captain = path.startsWith("/api/my/character") && isCaptain(data, me.player_id) ? me.player_id : null; // whose armband it is: asked again inside the save
-	if (path === "/api/my/character") return json({ ok: true, key, ...(await readCharacter({ db, me, captain })) });
+	if (path === "/api/my/character") return json({ ok: true, key, linked: Boolean(me.player_id), ...(await readCharacter({ db, me, captain })) });
 	if (path.startsWith("/api/my/character/")) {
 		const body = await readBody(request);
 		if (!(await stillPreview())) return refuse(404, "not_found");
