@@ -8,12 +8,18 @@ import { onRequest as ratings } from '../functions/api/ratings.js';
 import { onRequest as league } from '../functions/api/league.js';
 import { onRequest as finance } from '../functions/api/finance.js';
 import { handleMembers, isMembersPath } from './members.js';
+import { autoLinkPlayers, leaguePlayers } from '../src/lib/members/join.js';
 import { handleAuth, isAuthPath } from '../functions/api/auth.js';
 import { handleMy, isMyPath } from '../functions/api/my.js';
 import { handleCharacters } from '../functions/api/characters.js';
 import { handleStaff, isStaffPath } from '../functions/api/staff.js';
 
 export default {
+  // Every hour (wrangler.jsonc, triggers): members are linked to the player with their name,
+  // so one approved before their player was entered needs nobody to press anything.
+  async scheduled(_controller, env) {
+    await autoLinkPlayers(env.MEMBERS_DB, { players: await leaguePlayers(env.LEAGUE_DB) });
+  },
   fetch(request, env, ctx) {
     const { pathname } = new URL(request.url);
     if (pathname === '/api/visits') {

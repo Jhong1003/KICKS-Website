@@ -22,7 +22,7 @@
 // twice as it is: when one stopped partway, render the lists again (new write ids) and
 // run every new file. The audit row a stopped file did not reach is then written once,
 // under the write id that file left on its rows. d1/members_restore.mjs is the command line.
-import { LEDGER_EXPORT_SQL, usableH } from "./writes.js";
+import { LEDGER_EXPORT_SQL, RESTORED, usableH } from "./writes.js";
 import { deletionReapplyStatements, exportDeletions } from "../application/submit.js";
 import { recordReapplyStatements, exportRecordDeletions } from "../application/intake.js";
 
@@ -144,11 +144,27 @@ export function memberStatements(m, { by, at, writeId: w }) {
 	];
 }
 
+/** SQL: the copy is marked, and nobody was let in after the mark (an older mark the copy brought may not cover everyone). */
+const COPY_MARKED = `EXISTS (SELECT 1 FROM audit_log WHERE action = '${RESTORED}'
+	AND audit_id > (SELECT coalesce(max(audit_id), 0) FROM audit_log WHERE action = 'member.create'))`;
+// Links made by name alone (join.js) that the copy brought, or that were made before it was marked.
+const COPY_AUTO_LINKS = `SELECT p.link_id FROM member_players p JOIN audit_log l ON l.write_id = p.write_id WHERE p.linked_by = 'auto' AND p.unlinked_at IS NULL
+	AND l.audit_id < (SELECT max(audit_id) FROM audit_log WHERE action = '${RESTORED}')`;
+
 /**
  * The last step after the lists: every join request and ticket of the copy goes (0010). One
  * may have been refused since the copy was made, and no list says which; people ask again.
+ * And the copy is marked, so autoLinkPlayers leaves everyone in it to the president, and the
+ * links it had made itself are taken back: the president may have undone one since the copy.
  */
-const JOIN_CLEAR = [{ sql: "DELETE FROM join_requests", params: [] }, { sql: "DELETE FROM join_tickets", params: [] }];
+const joinClear = ({ by, at, writeId }) => [
+	// The mark comes first. Once is enough until someone else is let in, so running the files again changes nothing.
+	{ sql: `INSERT INTO audit_log (at, actor, action, target_type, target_id, write_id) SELECT ?1, ?2, '${RESTORED}', 'members', 'copy', ?3
+		WHERE NOT ${COPY_MARKED}`, params: [at, by, writeId] },
+	{ sql: `UPDATE member_players SET unlinked_at = ?1, unlinked_by = ?2, write_id = ?3 || '-' || link_id WHERE link_id IN (${COPY_AUTO_LINKS})`, params: [at, by, `${writeId}-u`] },
+	{ sql: `INSERT INTO audit_log (at, actor, action, target_type, target_id, write_id) SELECT ?1, ?2, 'player.unlink', 'member', p.member_id, p.write_id
+		FROM member_players p WHERE p.unlinked_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.write_id = p.write_id)`, params: [at, by] },
+	{ sql: "DELETE FROM join_requests", params: [] }, { sql: "DELETE FROM join_tickets", params: [] }];
 
 /** A stand-in for D1 that records each prepared statement as { sql, params }. */
 const RECORDER = { prepare: (sql) => ({ bind: (...params) => ({ sql, params }) }) };
@@ -180,7 +196,7 @@ export async function reapplyLists(db, lists, { by, at = new Date().toISOString(
 		// A write-id claim alone is not a change.
 		if (results.some((r, i) => !e.statements[i].sql.startsWith("INSERT INTO write_claims") && (r.meta?.changes ?? 0) > 0)) counts[e.list]++;
 	}
-	await db.batch(JOIN_CLEAR.map(({ sql, params }) => db.prepare(sql).bind(...params)));
+	await db.batch(joinClear({ by, at, writeId: newWriteId() }).map(({ sql, params }) => db.prepare(sql).bind(...params)));
 	return counts;
 }
 
@@ -221,7 +237,7 @@ export function renderStatement({ sql, params }) {
 /**
  * The lists as SQL files for the president to run with wrangler, one per entry, named so
  * that sorting them gives the order to run them in. Returns [{ name, sql }]. No file
- * contains anything but ids, times, codes and the statements. The last file is JOIN_CLEAR.
+ * contains anything but ids, times, codes and the statements. The last file is joinClear.
  */
 export function renderSqlFiles(lists, { by, at, newWriteId }) {
 	const entries = entryStatements(lists, { by, at, newWriteId });
@@ -232,7 +248,7 @@ export function renderSqlFiles(lists, { by, at, newWriteId }) {
 	}));
 	files.push({
 		name: `${String(files.length + 1).padStart(5, "0")}-4-joins-clear.sql`,
-		sql: `-- KICKS members restore: join requests and tickets of the copy are cleared; people ask again.\n${JOIN_CLEAR.map(renderStatement).join("\n")}\n`,
+		sql: `-- KICKS members restore: join requests and tickets of the copy are cleared; people ask again. Links made by name alone are taken back for the president to look at.\n${joinClear({ by, at, writeId: newWriteId() }).map(renderStatement).join("\n")}\n`,
 	});
 	return files;
 }
@@ -255,7 +271,7 @@ export async function checkRestored(db, lists, { season } = {}) {
 		membersNotPurged: 0, memberAddressesLeft: 0, memberReasonsLeft: 0, memberRolesLeft: 0, memberTasksLeft: 0, memberPlayersLeft: 0, memberRsvpLeft: 0, memberCharactersLeft: 0, memberOriginalsLeft: 0,
 		membersNotInLedger: 0, ledgerDiffers: 0, memberAuditMissing: 0,
 		applicationsLeft: 0, applicationRowsLeft: 0, applicationsNotInLedger: 0,
-		recordsLeft: 0, recordsNotInLedger: 0, recordLedgerMissing: 0, recordLedgerDiffers: 0, recordAuditMissing: 0, orphanRows: 0, joinRowsLeft: 0,
+		recordsLeft: 0, recordsNotInLedger: 0, recordLedgerMissing: 0, recordLedgerDiffers: 0, recordAuditMissing: 0, orphanRows: 0, joinRowsLeft: 0, copyNotMarked: 0, autoLinksLeft: 0,
 	};
 	for (const m of l.members) {
 		const id = m.subject_id;
@@ -306,8 +322,10 @@ export async function checkRestored(db, lists, { season } = {}) {
 	// Scores and corrections whose evaluation is gone (the rows that point at nothing).
 	counts.orphanRows = await n(`SELECT (SELECT COUNT(*) FROM evaluation_scores WHERE evaluation_id NOT IN (SELECT evaluation_id FROM evaluations))
 		+ (SELECT COUNT(*) FROM evaluation_corrections WHERE evaluation_id NOT IN (SELECT evaluation_id FROM evaluations)) AS n`);
-	// Right after a restore nothing may wait here (JOIN_CLEAR).
+	// Right after a restore nothing may wait here (joinClear).
 	counts.joinRowsLeft = await n("SELECT (SELECT COUNT(*) FROM join_requests) + (SELECT COUNT(*) FROM join_tickets) AS n");
+	counts.copyNotMarked = await n(`SELECT 1 - ${COPY_MARKED} AS n`);
+	counts.autoLinksLeft = await n(`SELECT COUNT(*) AS n FROM (${COPY_AUTO_LINKS})`);
 	const presidents = season === undefined ? null
 		: await n(`SELECT COUNT(*) AS n FROM members pm WHERE ${usableH("= pm.member_id", "?1")}`, season);
 	const problems = Object.entries(counts).filter(([, v]) => v !== 0).map(([k]) => k);

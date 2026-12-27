@@ -101,7 +101,7 @@ export function drawApp(root: HTMLElement, a: AppData, t: Tools) {
 		return m.open ? T("Not answered", "응답 전", "span", "my-pill is-todo") : T("Closed", "마감", "span", "my-pill");
 	};
 	const why = () => a.why === "no_link"
-		? T("You can answer once the president links you to your player.", "회장이 선수 연결을 마치면 참석 응답을 할 수 있어요.", "p", "my-muted")
+		? T("Your account has to be linked to your player before you can answer.", "계정이 선수와 연결되어야 참석 응답을 할 수 있어요.", "p", "my-muted")
 		: a.why === "not_drawn" ? T("You're not on a team in this league yet.", "이번 리그 팀에 아직 들어가 있지 않아요.", "p", "my-muted") : null;
 	const answerButton = (answer: "yes" | "no", en: string, ko: string) => {
 		const b = el("button", { type: "button", class: `is-${answer}${m?.answer === answer ? " is-on" : ""}`, "aria-pressed": String(m?.answer === answer), onclick: () => t.rsvp(answer) }, T(en, ko));
@@ -209,7 +209,7 @@ export function drawApp(root: HTMLElement, a: AppData, t: Tools) {
 	const tile = (en: string, ko: string, value: Node | string) => el("div", { class: "my-tile" }, T(en, ko, "small"), el("b", {}, value));
 	season.replaceChildren(
 		el("div", { class: "my-hello" }, el("p", { class: "my-kicker" }, cur ? league(cur.league) : a.record.season), T("My season", "내 시즌 기록", "h1", "my-h1")),
-		!a.record.player ? el("div", { class: "my-box" }, T("No league record yet: the president links you to your player.", "리그 기록이 아직 없어요. 회장이 선수 연결을 마치면 여기에 보여요.", "p", "my-muted"))
+		!a.record.player ? el("div", { class: "my-box" }, T("Your account isn't linked to a player yet. Once it is, that player's record shows here.", "아직 계정이 선수와 연결되지 않았어요. 연결되면 그 선수의 기록이 여기에 보여요.", "p", "my-muted"))
 			: !cur ? el("div", { class: "my-box" }, T("No record in this semester's leagues yet.", "이번 학기 리그 기록이 아직 없어요.", "p", "my-muted"))
 			: el("div", { class: "my-season" },
 				el("div", { class: "my-box my-team-line" }, dot(cur.team), el("b", {}, cur.team?.name ?? ""),

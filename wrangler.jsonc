@@ -19,6 +19,8 @@
     "not_found_handling": "404-page",
     "run_worker_first": ["/api/finance", "/api/finance/*", "/api/visits", "/api/perks/*", "/api/reactions", "/api/seven", "/api/keeper", "/api/freekick", "/api/ratings", "/api/league", "/api/league/*", "/api/members/*", "/api/recruit/*", "/auth/*", "/api/auth/*", "/api/my", "/api/my/*", "/api/characters", "/api/staff/*"]
   },
+  // Hourly, UTC: links members to the player with exactly their name (scheduled in worker/index.js).
+  "triggers": { "crons": ["7 * * * *"] },
   // Staff sign in with Google only (functions/api/auth.js). The Access values are empty on
   // purpose, so no API accepts an Access token: with keep_vars, a value only taken out of
   // this file would stay on the live Worker.

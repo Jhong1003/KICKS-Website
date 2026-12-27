@@ -103,6 +103,43 @@ try {
 	assert.match(await member(page, "배신입").textContent(), /선수 연결 없음/);
 	ok("a newcomer linked to a player later, and the link taken back");
 
+	// Linked by name alone when staff are registered; a doubt is left for the president, with the reason.
+	const register = async (name, email) => {
+		await page.click("#ra-tab-staffops");
+		await page.waitForFunction(() => !document.getElementById("so-register").disabled);
+		await page.fill("#so-name", name);
+		await page.fill("#so-email", email);
+		await page.locator("#so-reg-roles").locator('input[value="CL"]').check();
+		await page.check("#so-identity");
+		await page.click("#so-register");
+		await page.waitForFunction((n) => document.getElementById("so-reg-msg").textContent.startsWith("저장했습니다.") && document.getElementById("so-list").textContent.includes(n), name);
+		const text = await page.textContent("#so-reg-msg");
+		await page.click("#ra-tab-members");
+		await member(page, name).waitFor();
+		return text;
+	};
+	assert.equal(await register("오연출", "staff1@example.test"), "저장했습니다.");
+	assert.match(await member(page, "오연출").textContent(), /선수 연결 확인 필요: 이름이 같은 선수가 있지만 전에 연결을 푼 적이 있습니다\./);
+	assert.equal(await register("임가짜", "staff2@example.test"), "저장했습니다.");
+	assert.match(await member(page, "임가짜").textContent(), /이름이 같은 가입 요청이 기다리고 있습니다/);
+	assert.match(await page.textContent("#mt-look"), /선수 연결 확인 필요 \(2명\)/);
+	await page.selectOption("#mt-show", "look");
+	assert.deepEqual(await page.locator("[data-member]").evaluateAll((l) => l.map((x) => x.dataset.member).sort()), ["오연출", "임가짜"]);
+	if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/members-look.png` });
+	await page.click("#mt-req-title");
+	await request(page, "임가짜").getByRole("button", { name: "거절" }).click();
+	await request(page, "임가짜").getByRole("button", { name: "한 번 더" }).click();
+	await said(page, "거절했습니다");
+	await page.click("#mt-mem-title");
+	await page.selectOption("#mt-show", "");
+	assert.match(await member(page, "임가짜").textContent(), /선수 연결: 임가짜 \(자동\)/, "nothing in the way any more: linked by itself");
+	await member(page, "임가짜").locator("summary").click();
+	await member(page, "임가짜").getByRole("button", { name: "선수 연결 해제" }).click();
+	await member(page, "임가짜").getByRole("button", { name: "한 번 더" }).click();
+	await said(page, "풀었습니다");
+	assert.match(await member(page, "임가짜").textContent(), /전에 연결을 푼 적이 있습니다/, "taken back, it stays so");
+	ok("linked by name: by itself when clear, a reason to look when not, never again once taken back");
+
 	await page.selectOption("#mt-season", { index: 1 });
 	await page.selectOption("#mt-show", "unchecked");
 	const waiting = await page.locator("[data-member]").count();
@@ -115,6 +152,7 @@ try {
 
 	await page.click("#ra-tab-staffops");
 	await page.waitForFunction(() => /쓸 수 있는 회장/.test(document.getElementById("so-presidents").textContent));
+	await page.locator("#so-list", { hasText: "Test MD" }).waitFor();
 	assert.equal(await page.locator("#so-list", { hasText: "김시험" }).count(), 0, "the staff tab lists staff only");
 	assert.equal(await page.locator("#so-list", { hasText: "Test MD" }).count(), 1);
 	await page.selectOption("#so-member", { label: "김시험 · m7@example.test" });

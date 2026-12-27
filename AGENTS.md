@@ -503,7 +503,9 @@ keeps the original `done_at`/`done_by` and records the reapply in the audit log)
   with wrangler themself. D1 does not document a whole file as one transaction, so every
   step of every file can be repeated on its own: if one stops partway, run `sql` again into
   a new folder (fresh write ids) and run every new file; the audit row a stopped file missed
-  is then written once, under the write id that file left. Member files use their own
+  is then written once, under the write id that file left. The last file also marks the copy (`restore.done`): links made by
+  name alone (`auto`) are taken back and nobody in the copy gets one again, since the president may have undone one after the copy was
+  made; the president links those people on the 회원 tab. Until that file has run, register no staff and keep the 회원 tab closed. Member files use their own
   repeat-safe steps (`memberStatements`), not `reapplyEntry`. A reapply never skips an
   approved removal, even of the copy's last president: `check --season SP27` prints the
   semester's usable presidents (`usableH`; 0 = recovery's grant_h). A .sql export is run
@@ -637,6 +639,19 @@ ticket and no reason, and reads the same words again.
   stay, one `login.end` audit row. A phone still signed in to that Google account can sign in again.
 - The 운영진 tab lists only people who ever held a role, task or lead (`staff` in `readStaff`);
   an ordinary member gets a first role from "일반 회원에게 역할 주기" there.
+- **Linked by name, nobody pressing** (`autoLinkPlayers` in join.js; staff included): a member whose name is
+  exactly one player's (current, `cleanName` on both sides) is linked, whichever was entered first. Runs after a staff
+  registration (its answer carries `player`; the league database being away never fails the registration), when the
+  회원 tab opens, and every hour (`scheduled` in worker/index.js, `triggers.crons` in wrangler.jsonc, minute 7 UTC).
+  Only for people a president let in: a request is still approved first. `nameMatches` is the one rule, also what the tab
+  shows: with any doubt nothing is linked and the row says 선수 연결 확인 필요 and why (filter in 보기) — several players or
+  a left one by that name, that player already someone's, another member or a waiting request with the name, a player whose name
+  was ever corrected on /admin/ (V and MD may do that; who a member is stays the president's call), a link of either side
+  ever taken back, approved without the player that was offered (`noLink`, audit `player.decline`), a member from a backup put
+  back (audit `restore.done`), or only nearly the name (`similar`: brackets, spaces, case, word order). `listRequests` flags the
+  same doubts, so they aren't ticked beforehand. Nobody by that name = no link, no flag (a manager who doesn't play).
+  Written as `auto` (`linked_by`, and the audit row's actor); one batch that writes nothing if any audit row is newer
+  than its look, a request with the name came in, or recovery is needed.
 - Try it: `node d1/recruit_dev.mjs` adds made-up players, members and requests
   ([d1/local_members.mjs](d1/local_members.mjs)). Browser test:
   `PLAYWRIGHT_MODULE=<playwright index.mjs> node tests/members-tab.browser.mjs` (wipes its state).
