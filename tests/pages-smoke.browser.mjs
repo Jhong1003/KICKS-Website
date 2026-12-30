@@ -19,7 +19,7 @@ if (!fs.existsSync(path.join(root, "index.html"))) throw new Error("no dist/: ru
 
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".webp": "image/webp", ".png": "image/png", ".jpg": "image/jpeg", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".xml": "application/xml", ".webmanifest": "application/manifest+json", ".ico": "image/x-icon", ".txt": "text/plain" };
 /** Members' own characters, written into the player pages here as the Worker does it. */
-let shown = {}, vest = null; // vest: another number on every vest than the page was built with
+let shown = {}, built = (html) => html; // built: a change to the page as it was built
 const server = http.createServer((req, res) => {
 	const { pathname } = new URL(req.url, "http://localhost");
 	let file = path.join(root, decodeURIComponent(pathname));
@@ -30,7 +30,7 @@ const server = http.createServer((req, res) => {
 		return res.end(fs.readFileSync(path.join(root, "404.html")));
 	}
 	res.setHeader("Content-Type", TYPES[path.extname(file)] ?? "application/octet-stream");
-	res.end(isPlayersPath(pathname) ? mark(vest ? fs.readFileSync(file, "utf8").replace(/ data-vest="\d+"/g, ` data-vest="${vest}"`) : fs.readFileSync(file, "utf8"), shown) : fs.readFileSync(file));
+	res.end(isPlayersPath(pathname) ? mark(built(fs.readFileSync(file, "utf8")), shown) : fs.readFileSync(file));
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const origin = `http://127.0.0.1:${server.address().port}`;
@@ -169,16 +169,23 @@ try {
 		}
 		// In what their team in that league wears, from the page as built (src/data/team-kits.json).
 		const kit = await circle(mine).getAttribute("data-kit"), wears = KITS[kit], cloth = [1, 3, 5].map((i) => parseInt((wears.vest ?? wears.cloth ?? wears.trim).slice(i, i + 2), 16));
-		const share = await circle(mine).locator("canvas").evaluate((c, want) => {
+		// How much of the circle is that colour, against the same character in another uniform. Only the collar's end is in it.
+		const share = () => circle(mine).locator("canvas").evaluate((c, want) => {
 			const { data } = c.getContext("2d").getImageData(0, 0, c.width, c.height); let n = 0;
 			for (let i = 0; i < data.length; i += 4) if (data[i + 3] === 255 && want.every((v, j) => Math.abs(v - data[i + j]) < 24)) n++;
 			return n / (c.width * c.height);
 		}, cloth);
-		assert.ok(share > (wears.vest || wears.cloth ? 0.01 : 0.002), `their team's ${kit} shows in the circle: ${share}`);
+		const inTheirs = await share(), another = kit === "burgundy" ? "blue" : "burgundy";
+		built = (html) => html.replaceAll(` data-kit="${kit}"`, ` data-kit="${another}"`);
+		await open("/players/"); await circle(mine).locator("canvas").waitFor();
+		const inAnother = await share();
+		built = (html) => html;
+		await open("/players/"); await circle(mine).locator("canvas").waitFor();
+		assert.ok(inTheirs > 0.002 && inTheirs > 4 * inAnother, `their team's ${kit} shows in the circle: ${inTheirs}, in ${another} ${inAnother}`);
 		const profiles = JSON.parse(fs.readFileSync(new URL("../src/data/player_profiles.json", import.meta.url))), kits = JSON.parse(fs.readFileSync(new URL("../src/data/team-kits.json", import.meta.url)));
 		for (const el of await view.locator("[data-league-panel] [data-character]").evaluateAll((all) => all.map((c) => [c.closest("[data-league-panel]").dataset.leaguePanel, c.dataset.character, c.dataset.kit, c.dataset.vest ?? null]))) {
-			const [league, id, ...built] = el, p = profiles.find((x) => x.id === id), { kit: want, vest } = wornIn(kits, league, p.leagues.find((x) => x.league === league).current_team_id, p.player_id);
-			assert.deepEqual(built, [want, vest === null ? null : String(vest)], `${league} ${id}`);
+			const [league, id, ...has] = el, p = profiles.find((x) => x.id === id), { kit: want, vest } = wornIn(kits, league, p.leagues.find((x) => x.league === league).current_team_id, p.player_id);
+			assert.deepEqual(has, [want, vest === null ? null : String(vest)], `${league} ${id}`);
 		}
 		// Everyone with one, on a phone: a team's whole row is drawn as it comes near, the cards to swipe to included; another league's once it is opened.
 		shown = Object.fromEntries(ids.map((id, i) => [id, { ...look, number: i }]));
@@ -221,9 +228,9 @@ try {
 			shown = { [vested.id]: look };
 			const as = await picture();
 			assert.equal(await head.getAttribute("data-vest"), String(last(vested).vest));
-			vest = last(vested).vest === 8 ? 1 : 8;
+			built = (html) => html.replaceAll(/ data-vest="\d+"/g, ` data-vest="${last(vested).vest === 8 ? 1 : 8}"`);
 			assert.notEqual(await picture(), as, "the vest's number is drawn");
-			vest = null; shown = { [mine]: look };
+			built = (html) => html; shown = { [mine]: look };
 		}
 		pictures = false;
 		await open("/players/");
