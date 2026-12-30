@@ -8,7 +8,7 @@
 // SHOTS=<folder> also saves screenshots there.
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { checkLocalOnly, RECRUIT_TARGET } from "../d1/local_guard.mjs";
 import { KINDS, FIRST } from "../src/lib/character/parts.js";
 import { WEAR } from "../src/lib/character/outfit.js";
@@ -90,8 +90,9 @@ const kindTab = async (page, id) => {
 const choose = (page, id, code) => page.locator(`.mk-grid[data-kind="${id}"] input[value="${code}"]`).check();
 const stored = (page) => page.evaluate(() => fetch("/api/my/character").then((r) => r.json()));
 const say = (page) => page.locator(".mk-say p");
-/** What anyone reads: the made-up players' characters, by their page's address (local000 …). */
-const publicly = async () => (await (await fetch(`${BASE}/api/characters`)).json()).characters;
+/** What anyone reads on the player list: the made-up players' characters, by their page's address (d1/recruit_local_worker.mjs). */
+const publicly = async () => Object.fromEntries([...(await (await fetch(`${BASE}/players/`)).text()).matchAll(/ data-character="([^"]+)" data-look="([^"]+)"/g)]
+	.map(([, id, look]) => [id, JSON.parse(look.replace(/&#(\d+);/g, (_, n) => String.fromCharCode(n)))]));
 
 try {
 	for (let i = 0; i < 240 && !(await up(MY) && await up(`${BASE}/api/auth/join`)); i++) await new Promise((r) => setTimeout(r, 500));
@@ -254,16 +255,13 @@ try {
 	assert.match(await say(page).innerText(), /이제 선수 페이지에도 보여요/);
 	const { [Object.keys(before0)[0]]: untouched, ...added } = await publicly(), [slug] = Object.keys(added);
 	assert.deepEqual([added, untouched], [{ [slug]: mine }, Object.values(before0)[0]], "public at once, and only theirs");
-	// The real player pages, with the made-up player's drawing under a real page's address.
-	const visitor = await browser.newContext({ viewport: { width: 375, height: 760 }, locale: "ko-KR" }), real = JSON.parse(readFileSync(new URL("../src/data/player_profiles.json", import.meta.url), "utf8"))[0].id;
-	await visitor.route("**/*", async (route) => {
-		const url = route.request().url();
-		if (url === `${BASE}/api/characters`) return route.fulfill({ json: { characters: { [real]: (await publicly())[slug] } } });
-		return url.startsWith("http://127.0.0.1") ? route.continue() : route.abort();
-	});
+	// Their player page, to someone who isn't signed in.
+	const visitor = await browser.newContext({ viewport: { width: 375, height: 760 }, locale: "ko-KR" });
+	await visitor.route("**/*", (route) => (route.request().url().startsWith("http://127.0.0.1") ? route.continue() : route.abort()));
 	const theirPage = await visitor.newPage();
-	await theirPage.goto(`${BASE}/players/${real}/`);
-	const onPage = await newly(theirPage, "canvas.pp-figure");
+	await theirPage.goto(`${BASE}/players/${slug}/`);
+	await theirPage.locator(".pp-slot canvas").waitFor();
+	const onPage = await newly(theirPage, ".pp-slot canvas");
 	await shot(theirPage, "6-player-page");
 	await page.locator(".mk-say button").click(); // 홈으로
 	await page.locator(".my-face canvas").waitFor();
@@ -299,7 +297,8 @@ try {
 	await page.unroute("**/api/my/character/save");
 	// Another save: on the player's page the next time it is loaded.
 	await theirPage.reload();
-	await newly(theirPage, "canvas.pp-figure", onPage);
+	await theirPage.locator(".pp-slot canvas").waitFor();
+	await newly(theirPage, ".pp-slot canvas", onPage);
 	await visitor.close();
 	await maker(page);
 	await kindTab(page, "hair"); await choose(page, "hair", "curly");

@@ -44,10 +44,11 @@ import { handleMembersAdmin, handleWhoami } from "../functions/api/members-admin
 import { handleMembersRecovery, handleClaim } from "../functions/api/members-recovery.js";
 import { LOCAL_PLAYERS, localMyData } from "./local_members.mjs";
 import { handleMy, isMyPath } from "../functions/api/my.js";
-import { handleCharacters } from "../functions/api/characters.js";
+import { handlePlayers, isPlayersPath } from "../functions/players.js";
 import { handleStaff, isStaffPath } from "../functions/api/staff.js";
 import { handleAuth, isAuthPath } from "../functions/api/auth.js";
 import recruitment from "../src/data/recruitment.json";
+import profiles from "../src/data/player_profiles.json";
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 /** The Astro dev server on this computer (`astro dev --host 127.0.0.1 --port 4321`). */
@@ -126,6 +127,22 @@ const localVisits = {
 	}),
 };
 
+/** A page from the Astro dev server. */
+async function page(request) {
+	const url = new URL(request.url);
+	try {
+		return await fetch(`${PAGES}${url.pathname}${url.search}`, { method: request.method, headers: request.headers, redirect: "manual" });
+	} catch {
+		return new Response("The Astro dev server is not running on 127.0.0.1", { status: 502 });
+	}
+}
+
+/** The made-up league, its players at the page addresses of real ones: the pages here are built from the real data. */
+function localPlayerPages() {
+	const made = localMyData(), pages = profiles.filter((p) => p.status === "active");
+	return { ...made, profiles: made.profiles.map((p, i) => ({ ...p, id: pages[i].id })) };
+}
+
 export default {
 	async fetch(request, env) {
 		const url = new URL(request.url);
@@ -135,8 +152,6 @@ export default {
 		// My KICKS on a made-up league (localMyData): week 3 is always a few days ahead.
 		if (isMyPath(url.pathname)) return handleMy(request, { ...env, GOOGLE_CLIENT_ID: LOCAL_CLIENT, GOOGLE_CLIENT_SECRET: "made-up-local", KICKS_CURRENT_SEASON: recruitment.season, MEMBER_JOIN: localJoin(request) },
 			{ hosts: [...LOOPBACK], allowHttp: true, visits: localVisits, ...localMyData() });
-		// Their characters as anyone reads them, under the made-up league's player addresses.
-		if (url.pathname === "/api/characters") return handleCharacters(request, env, localMyData());
 		// The staff page (/staff/): the same Google stand-in session as /my/.
 		if (isStaffPath(url.pathname)) return handleStaff(request, { ...env, GOOGLE_CLIENT_ID: LOCAL_CLIENT, GOOGLE_CLIENT_SECRET: "made-up-local", KICKS_CURRENT_SEASON: recruitment.season },
 			{ hosts: [...LOOPBACK], allowHttp: true });
@@ -149,10 +164,8 @@ export default {
 		if (url.pathname.startsWith("/api/recruit/admin/")) return handleRecruitAdmin(request, env, { signedInEmail: localSignIn, roleSeason: recruitment.season });
 		if (url.pathname.startsWith("/api/recruit/")) return handleRecruit(request, env, { verifyTurnstile: standInTurnstile });
 		if (request.method !== "GET" && request.method !== "HEAD") return new Response("not here", { status: 405 });
-		try {
-			return await fetch(`${PAGES}${url.pathname}${url.search}`, { method: request.method, headers: request.headers, redirect: "manual" });
-		} catch {
-			return new Response("The Astro dev server is not running on 127.0.0.1", { status: 502 });
-		}
+		// The player pages, with the made-up members' characters on them as anyone reads them.
+		if (isPlayersPath(url.pathname)) return handlePlayers(request, { ...env, ASSETS: { fetch: page } }, localPlayerPages());
+		return page(request);
 	},
 };

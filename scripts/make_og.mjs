@@ -125,7 +125,7 @@ function playerCard(p) {
 	const team = teamOf(s.league, s.current_team_id);
 	const t = s.season_totals;
 	const photoEntry = photos[p.id];
-	const photoPath = typeof photoEntry === "string" ? photoEntry : photoEntry?.card;
+	const photoPath = typeof photoEntry === "string" ? photoEntry : photoEntry?.preview ?? photoEntry?.card;
 	const photoFile = photoPath && join(ROOT, "public", photoPath);
 	const avatar = photoFile && existsSync(photoFile)
 		? `<img class="avatar" style="background:${team.color}" src="${dataUrl(photoFile, imageMime(photoFile))}" alt="">`

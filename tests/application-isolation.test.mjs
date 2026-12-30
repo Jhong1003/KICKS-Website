@@ -28,6 +28,8 @@ const APP_FILES = [
 const B2_FILES = ["d1/recruit_dev.mjs", "tests/application-client.test.mjs", "tests/application-b2.browser.mjs"];
 /** Files B-2 removes: the per-question component (the browser draws the questions now). */
 const B2_REMOVED = ["src/components/application/ApplicationQuestion.astro"];
+/** The members' characters as an API of their own: written into the player pages now (functions/players.js). */
+const JOIN_MEMBER_REMOVED = ["functions/api/characters.js"];
 
 /** Recruitment Admin-1: the admin API and page (local only) and the two new permission actions. */
 const ADMIN1_FILES = [
@@ -214,7 +216,10 @@ const JOIN_MEMBER_FILES = [
 	"tests/my-settle.test.mjs",
 	"tests/my-settle.browser.mjs",
 	// 내 캐릭터 만들기: the parts a member picked; once saved, drawn on the public player pages.
-	"functions/api/characters.js",
+	"functions/players.js",
+	"src/data/player-photos.json", // the older drawing: for link previews only
+	"src/lib/player-photos.ts",
+	"scripts/make_og.mjs",
 	"src/pages/players.astro",
 	"src/pages/players/[id].astro",
 	"migrations-members/0020_member_characters.sql",
@@ -441,11 +446,9 @@ test("the members' page /my/: one way to ask to join, behind its switch; nothing
 	assert.deepEqual([...page.matchAll(/settleWrite\("([^"]+)"/g)].map((m) => m[1]), ["/api/my/settle/report", "/api/my/settle/withdraw"]);
 	assert.deepEqual([...page.matchAll(/writeCharacter\("([^"]+)"/g)].map((m) => m[1]), ["/api/my/character/save", "/api/my/character/remove"]);
 	for (const f of ["src/lib/my-app.ts", "src/lib/character/maker.ts", "src/lib/character/draw.ts"]) assert.doesNotMatch(read(f), /innerHTML|outerHTML|insertAdjacentHTML|localStorage|sessionStorage|fetch\(/, `${f}: drawn as text, asks nothing itself`);
-	// The public player pages ask for the drawings and nothing else, without the visitor's cookies; the answer never looks at who is asking.
-	const onPage = read("src/lib/character/on-page.ts");
-	assert.deepEqual([...onPage.matchAll(/\bfetch\(([^)]*)\)/g)].map((m) => m[1]), ['"/api/characters", { credentials: "omit" }']);
-	assert.doesNotMatch(onPage, /innerHTML|outerHTML|insertAdjacentHTML|localStorage|sessionStorage|document\.cookie/);
-	assert.doesNotMatch(read("functions/api/characters.js"), /headers\.get|signedIn|login\.js|member_id|display_name|INSERT|UPDATE|DELETE/);
+	// The public player pages draw what they came with and ask for nothing; what is written into them never depends on who is asking.
+	assert.doesNotMatch(read("src/lib/character/on-page.ts"), /\bfetch\(|innerHTML|outerHTML|insertAdjacentHTML|localStorage|sessionStorage|document\.cookie/);
+	assert.doesNotMatch(read("functions/players.js"), /request\.headers\.get|[Cc]ookie|signedIn|login\.js|member_id|display_name|INSERT|UPDATE|DELETE/);
 	assert.match(page, /noindex analytics=\{false\}/);
 	// In the menu, where anyone it isn't open to reads "coming soon"; never in the sitemap.
 	assert.equal(read("src/components/Header.astro").match(/href: "\/my"/g)?.length, 1);
@@ -560,7 +563,7 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 	// restore tool adds restore.js under src/lib/members (imported by nothing on the site). The
 	// test environment adds test-build.js there (a flag that is false in the live build) and
 	// hides the local stand-in switches in the two admin screens in its build.
-	const excluded = [...LIVE_CONNECT_FILES, ...LOGIN_FILES.filter((f) => !f.startsWith("tests/")), ...RECEIPT_FILES.filter((f) => !f.startsWith("tests/")), ...JOIN_MEMBER_FILES.filter((f) => !f.startsWith("tests/")), ...STAFF_BOARD_FILES.filter((f) => !f.startsWith("tests/")), "src/lib/members/restore.js", "src/lib/members/test-build.js", "src/pages/admin/recovery/[...page].astro", ...RECORDS_FILES.filter((f) => !f.startsWith("tests/")), ...STAFF_OPS_FILES.filter((f) => !f.startsWith("tests/")), ...RECOVERY_FILES.filter((f) => !f.startsWith("tests/")), "functions/api/recruit.js", "migrations-members/0002_recruitment.sql", "migrations-members/0003_selection.sql", "migrations-members/0004_intake.sql", "functions/api/recruit-admin.js",
+	const excluded = [...LIVE_CONNECT_FILES, ...JOIN_MEMBER_REMOVED, ...LOGIN_FILES.filter((f) => !f.startsWith("tests/")), ...RECEIPT_FILES.filter((f) => !f.startsWith("tests/")), ...JOIN_MEMBER_FILES.filter((f) => !f.startsWith("tests/")), ...STAFF_BOARD_FILES.filter((f) => !f.startsWith("tests/")), "src/lib/members/restore.js", "src/lib/members/test-build.js", "src/pages/admin/recovery/[...page].astro", ...RECORDS_FILES.filter((f) => !f.startsWith("tests/")), ...STAFF_OPS_FILES.filter((f) => !f.startsWith("tests/")), ...RECOVERY_FILES.filter((f) => !f.startsWith("tests/")), "functions/api/recruit.js", "migrations-members/0002_recruitment.sql", "migrations-members/0003_selection.sql", "migrations-members/0004_intake.sql", "functions/api/recruit-admin.js",
 		"src/pages/admin/recruitment/[...page].astro", "src/lib/members/authz.js",
 		// The league records entry screen (/admin/) is league work, not recruiting: its look may change.
 		"src/pages/admin/index.astro",
@@ -607,7 +610,7 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 	const deleted = execFileSync("git", ["diff", "--name-only", "--diff-filter=D", base], { cwd: root, encoding: "utf8" }).trim().split("\n").filter(Boolean);
 	// The approved-files list holds only for a branch that changes the recruiting code itself
 	// (its tests alone don't count): other work, such as fixing an unrelated test, is not bound by it.
-	const recruitFiles = [...LIVE_CONNECT_FILES, ...APP_FILES, ...B1_FILES, ...B2_FILES, ...B2_REMOVED, ...ADMIN1_FILES, ...ADMIN2_FILES, ...ADMIN3_FILES, ...STAFF_OPS_FILES, ...RECOVERY_FILES, ...RECORDS_FILES, ...RESTORE_FILES, ...TEST_ENV_FILES, ...RECEIPT_FILES, ...LOGIN_FILES, ...JOIN_MEMBER_FILES, ...STAFF_BOARD_FILES, ...STAFF_TOOLS_FILES];
+	const recruitFiles = [...LIVE_CONNECT_FILES, ...APP_FILES, ...B1_FILES, ...B2_FILES, ...B2_REMOVED, ...ADMIN1_FILES, ...ADMIN2_FILES, ...ADMIN3_FILES, ...STAFF_OPS_FILES, ...RECOVERY_FILES, ...RECORDS_FILES, ...RESTORE_FILES, ...TEST_ENV_FILES, ...RECEIPT_FILES, ...LOGIN_FILES, ...JOIN_MEMBER_FILES, ...JOIN_MEMBER_REMOVED, ...STAFF_BOARD_FILES, ...STAFF_TOOLS_FILES];
 	// The league's own API and page are on the list for their sign-in, but changing only those is league work.
 	// Recognize only this exact routing addition. Any other Worker/config change
 	// still activates the complete recruiting file restrictions.
@@ -638,5 +641,5 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 	// 내 캐릭터 만들기's own code, part pictures (one file per part) and the layers of a hand-drawn original.
 	const character = /^src\/(lib\/character|assets\/character)\/[\w-]+\.(js|ts|json|webp)$/;
 	for (const f of [...all, ...untracked]) assert.ok(allowed.has(f) || character.test(f), `outside the approved files: ${f}`);
-	assert.deepEqual(deleted.filter((f) => !B2_REMOVED.includes(f)), [], "no other file removed");
+	assert.deepEqual(deleted.filter((f) => ![...B2_REMOVED, ...JOIN_MEMBER_REMOVED].includes(f)), [], "no other file removed");
 });

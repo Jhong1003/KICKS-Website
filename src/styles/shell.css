@@ -1150,3 +1150,41 @@ html[data-embed] .k-header,
 html[data-embed] .k-notice,
 html[data-embed] .k-footer,
 html[data-embed] .easter-egg-overlay { display: none !important; }
+
+/* Where a member's own character comes (data-look, functions/players.js): what the page was built with waits
+   unseen, so nothing else shows first. It shows when the drawing fails, or isn't there in 10 seconds, or
+   without scripts. .is-later: far down the page, its turn to be drawn hasn't come (src/lib/character/on-page.ts). */
+[data-look] .k-stand-in {
+
+	visibility: hidden;
+	animation: k-stand-in 0s 10s forwards;
+
+}
+
+[data-look].is-later .k-stand-in {
+
+	animation: none;
+
+}
+
+[data-look].is-failed .k-stand-in {
+
+	visibility: visible;
+
+}
+
+@media (scripting: none) {
+
+	[data-look] .k-stand-in {
+
+		visibility: visible;
+
+	}
+
+}
+
+@keyframes k-stand-in {
+
+	to { visibility: visible; }
+
+}

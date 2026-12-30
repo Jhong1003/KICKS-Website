@@ -78,7 +78,7 @@ const newestLeague = newest ? getLeague(newest.league) : undefined;
 const headColor = newest ? getTeamColor(newest.current_team_id, newestLeague) : "#3f5128";
 const headTeam = newest ? getTeamName(newest.current_team_id, newestLeague) : "";
 const isCaptain = (leagueId: string, teamId: string | null) => Boolean(teamId && captainName(leagueId, teamId) === player.name);
-const photos = getPlayerPhotos(player.id);
+const photo = getPlayerPhotos(player.id).card;
 const wrappedLeague = newest && isLeagueFinished(newest.league) && isShownInLeague(player, newest.league) ? newest.league : null;
 const shortLeague = (id: string) => `${leagueParts(id).season} L${leagueParts(id).number ?? ""}`;
 const fullLeague = (id: string) => `${leagueParts(id).season} ${leagueParts(id).name}`;
@@ -120,39 +120,33 @@ const careerRows = player.leagues.map((section) => {
 	<main class="k-page pp">
 		<a class="k-link pp-back" href="/players/">← <T en="Players" ko="선수" /></a>
 
-		<header class:list={["pp-head", photos.figure && "has-figure"]} style={`background: color-mix(in srgb, ${headColor} 82%, #000)`} data-character={player.id}>
-			<canvas class="pp-figure" aria-hidden="true" hidden></canvas>
-			{photos.figure ? (
-				<img class="pp-figure" src={photos.figure} alt="" />
-			) : (
-				<span class="pp-avatar" style={`background: ${headColor}; color: ${getContrastingTextColor(headColor)}`}>
-					{photos.card ? <img src={photos.card} alt="" /> : player.avatar_initials}
+		<header class="pp-head" style={`background: color-mix(in srgb, ${headColor} 82%, #000)`} data-character={player.id}>
+			<span class="pp-slot">
+				<span class="pp-avatar k-stand-in" style={`background: ${headColor}; color: ${getContrastingTextColor(headColor)}`}>
+					{photo ? <img src={photo} alt="" /> : player.avatar_initials}
 				</span>
-			)}
+			</span>
 			<div class="pp-head-text">
-				<h1 class="pp-name">{player.name}</h1>
-				{newest && (
-					<p class="pp-team">
-						{newest.current_team_id ? (
-							<a href={`/league/${newest.league}/team/${newest.current_team_id}/`}>{headTeam} ›</a>
-						) : (
-							headTeam
-						)}
-						{isCaptain(newest.league, newest.current_team_id) && <span class="pp-c">C</span>}
-						<span class="pp-team-league">{fullLeague(newest.league)}</span>
-					</p>
-				)}
-				{photos.figure && wrappedLeague && (
+				<div class="pp-who">
+					<h1 class="pp-name">{player.name}</h1>
+					{newest && (
+						<p class="pp-team">
+							{newest.current_team_id ? (
+								<a href={`/league/${newest.league}/team/${newest.current_team_id}/`}>{headTeam} ›</a>
+							) : (
+								headTeam
+							)}
+							{isCaptain(newest.league, newest.current_team_id) && <span class="pp-c">C</span>}
+							<span class="pp-team-league">{fullLeague(newest.league)}</span>
+						</p>
+					)}
+				</div>
+				{wrappedLeague && (
 					<a class="pp-wrapped" href={`/wrapped/${wrappedLeague}/${player.id}/`}>
 						<T en={`${leagueParts(wrappedLeague).name} Wrapped`} ko={`${leagueParts(wrappedLeague).name} Wrapped`} /> →
 					</a>
 				)}
 			</div>
-			{!photos.figure && wrappedLeague && (
-				<a class="pp-wrapped" href={`/wrapped/${wrappedLeague}/${player.id}/`}>
-					<T en={`${leagueParts(wrappedLeague).name} Wrapped`} ko={`${leagueParts(wrappedLeague).name} Wrapped`} /> →
-				</a>
-			)}
 		</header>
 
 		<div class="pp-switch" role="group" aria-label="League or career">
@@ -344,7 +338,7 @@ const careerRows = player.leagues.map((section) => {
 	import { drawFigure } from "../../lib/character/on-page";
 
 	// The player's own character from My KICKS, as saved now (nobody's until they save one).
-	void drawFigure(document.querySelector<HTMLElement>("[data-character]")!);
+	drawFigure(document.querySelector<HTMLElement>("[data-character]")!);
 
 	// Phone: badge descriptions are folded; a tap opens or closes one.
 	for (const button of document.querySelectorAll<HTMLButtonElement>("[data-badge-toggle]")) {
@@ -400,33 +394,43 @@ const careerRows = player.leagues.map((section) => {
 		height: 100%;
 		object-fit: cover;
 	}
-	/* A full-body picture instead of the circle: always beside the name, the Wrapped button under it. */
-	.pp-head.has-figure {
+	.pp-slot,
+	.pp-head-text {
+		display: contents;
+	}
+	.pp-who {
+		flex: 1;
+		min-width: 200px;
+	}
+	/* With a character (data-look, functions/players.js), from the first moment: its whole figure instead of
+	   the circle, always beside the name, the Wrapped button under it. The slot has the drawing's shape (FIGURE
+	   in on-page.ts), so nothing moves when it is there, nor when the circle has to stand in for it. */
+	.pp-head[data-look] {
 		flex-wrap: nowrap;
 		gap: 40px;
 		padding: 20px 48px;
 	}
-	.pp-figure {
+	[data-look] .pp-slot {
+		display: grid;
 		flex: none;
-		width: auto;
+		place-items: center;
 		height: 240px;
+		aspect-ratio: 647 / 1579;
 	}
-	/* As high as with the figure (240px and the padding), while it is being drawn. */
-	.pp-head.is-coming {
-		align-content: center;
-		box-sizing: border-box;
-		min-height: 280px;
+	.pp-slot :global(canvas) {
+		width: 100%;
+		height: 100%;
 	}
-	.has-figure .pp-head-text {
+	[data-look] .pp-head-text {
+		display: block;
+		flex: 1;
+	}
+	[data-look] :is(.pp-head-text, .pp-who) {
 		min-width: 0;
 	}
-	.has-figure .pp-wrapped {
+	[data-look] .pp-wrapped {
 		display: inline-block;
 		margin-top: 18px;
-	}
-	.pp-head-text {
-		flex: 1;
-		min-width: 200px;
 	}
 	.pp-name {
 		margin: 0;
@@ -696,15 +700,12 @@ const careerRows = player.leagues.map((section) => {
 		.pp-head {
 			padding: 20px;
 		}
-		.pp-head.has-figure {
+		.pp-head[data-look] {
 			gap: 18px;
 			padding: 16px 18px;
 		}
-		.pp-figure {
+		[data-look] .pp-slot {
 			height: 210px;
-		}
-		.pp-head.is-coming {
-			min-height: 242px;
 		}
 		.pp-avatar {
 			width: 72px;

@@ -9,14 +9,18 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isPlayersPath, mark } from "../functions/players.js";
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright-core");
 const root = fileURLToPath(new URL("../dist/", import.meta.url));
 if (!fs.existsSync(path.join(root, "index.html"))) throw new Error("no dist/: run npm run build first");
 
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".webp": "image/webp", ".png": "image/png", ".jpg": "image/jpeg", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".xml": "application/xml", ".webmanifest": "application/manifest+json", ".ico": "image/x-icon", ".txt": "text/plain" };
+/** Members' own characters, written into the player pages here as the Worker does it. */
+let shown = {};
 const server = http.createServer((req, res) => {
-	let file = path.join(root, decodeURIComponent(new URL(req.url, "http://localhost").pathname));
+	const { pathname } = new URL(req.url, "http://localhost");
+	let file = path.join(root, decodeURIComponent(pathname));
 	if (!file.startsWith(root)) return res.writeHead(403).end();
 	if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, "index.html");
 	if (!fs.existsSync(file)) {
@@ -24,7 +28,7 @@ const server = http.createServer((req, res) => {
 		return res.end(fs.readFileSync(path.join(root, "404.html")));
 	}
 	res.setHeader("Content-Type", TYPES[path.extname(file)] ?? "application/octet-stream");
-	res.end(fs.readFileSync(file));
+	res.end(isPlayersPath(pathname) ? mark(fs.readFileSync(file, "utf8"), shown) : fs.readFileSync(file));
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const origin = `http://127.0.0.1:${server.address().port}`;
@@ -115,42 +119,59 @@ try {
 	assert.equal(await soon.locator("[data-state]:visible").count(), 1);
 	await soon.close();
 	console.log("ok - My KICKS says it is coming soon");
-	// Members' own characters (GET /api/characters, a stand-in here): drawn on the player list and the player's page;
-	// anyone not in the answer, and everyone when it or a picture can't be read, stays as the page was built.
+	// Members' own characters on the player list and the player's page: in their place from the first moment, with
+	// nothing else shown before, and nothing moving when the drawing is there. Anyone without one is as built.
 	{
 		const look = { face: "05", skin: "5", hair: "wolf", eye: "happy", brow: "arch", glasses: "horn-1", kit: "blue", socks: "match", boots: "volt", ears: "gold", number: 10, band: false };
-		const photos = JSON.parse(fs.readFileSync(new URL("../src/data/player-photos.json", import.meta.url)));
 		const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: "ko-KR" });
-		let answer = { status: 200, json: { characters: {} } }, pictures = true;
+		let pictures = true; // false = they don't load, a promise = not before it
+		const isPart = (url) => /\/_astro\/.*\.webp$/.test(url), asked = [];
 		await context.route("**/*", async (route) => {
 			const url = route.request().url();
-			if (typeof pictures === "object" && /\/_astro\/.*\.webp$/.test(url)) await pictures;
-			if (url === `${origin}/api/characters`) return route.fulfill(answer);
-			return url.startsWith(origin) && (pictures || !/\/_astro\/.*\.webp$/.test(url)) ? route.continue() : route.abort();
+			asked.push(url);
+			if (isPart(url)) await pictures;
+			return url.startsWith(origin) && (pictures || !isPart(url)) ? route.continue() : route.abort();
 		});
 		const view = await context.newPage(), errors = [];
 		view.on("pageerror", (e) => errors.push(e.message));
-		/** Opens a page and waits until its drawings are done (or were tried). */
 		const open = async (at) => { await view.goto(origin + at, { waitUntil: "networkidle" }); await view.waitForTimeout(150); };
-		const circle = (id) => view.locator(`[data-league-panel]:not([hidden]) [data-character="${id}"]`);
+		/** Opens a page with its pictures held back; the returned function lets them go. */
+		const held = async (at) => {
+			let letGo; pictures = new Promise((r) => { letGo = r; });
+			await view.goto(origin + at, { waitUntil: "domcontentloaded" }); // "load" waits for the pictures
+			await view.evaluate(() => document.fonts.ready);
+			await view.waitForTimeout(300);
+			return () => { letGo(true); pictures = true; };
+		};
+		const card = (id) => view.locator(`[data-league-panel]:not([hidden]) .pl-card:has([data-character="${id}"])`), circle = (id) => card(id).locator("[data-character]");
+		const head = view.locator(".pp-head"), standIn = (within) => within.locator(".k-stand-in");
 		/** One pixel of a canvas, by its place from 0 to 1. */
 		const at = (canvas, x, y) => canvas.evaluate((c, [px, py]) => [...c.getContext("2d").getImageData(Math.round(c.width * px), Math.round(c.height * py), 1, 1).data], [x, y]);
+		/** Where everything around the picture is. */
+		const places = (within, ...parts) => within.evaluate((el, all) => all.map((q) => { const r = (q ? el.querySelector(q) : el)?.getBoundingClientRect(); return r && [r.x, r.y, r.width, r.height]; }), ["", ...parts]);
 		await open("/players/");
-		const ids = await view.locator("[data-league-panel]:not([hidden]) [data-character]").evaluateAll((all) => all.map((c) => c.dataset.character));
-		const [mine, other] = ids.filter((id) => !photos[id]), built = await circle(other).innerHTML(), initials = await circle(mine).innerHTML();
-		assert.ok(mine && other && initials.trim(), "two players shown by their initials");
-		answer = { status: 200, json: { characters: { [mine]: look, "not-a-page": look, [other]: { ...look, skin: "9" } } } };
-		await open("/players/");
-		await circle(mine).locator("canvas").waitFor();
-		assert.deepEqual([await view.locator("[data-character] canvas").count(), (await circle(mine).innerText()).trim(), await circle(other).innerHTML()], [1, "", built], "that player's circle alone");
+		const ids = await view.locator("[data-league-panel]:not([hidden]) [data-character]").evaluateAll((all) => all.map((c) => c.dataset.character)), [mine, other] = ids;
+		assert.equal(await view.locator("[data-league-panel]:not([hidden]) .k-stand-in:visible").count(), ids.length, "nobody has one: everyone as built");
+		assert.equal(await view.locator("canvas").count(), 0);
+		shown = { [mine]: look, "not-a-page": look };
+		for (const width of [1280, 390]) {
+			await view.setViewportSize({ width, height: 900 });
+			const letGo = await held("/players/"), where = () => places(card(mine), ".pl-avatar", ".pl-name", ".pl-badges"), before = await where();
+			assert.deepEqual([await standIn(circle(mine)).isVisible(), await circle(mine).locator("canvas").count(), await standIn(circle(other)).isVisible()], [false, 0, true], "its place is empty, not the initials");
+			letGo();
+			await circle(mine).locator("canvas").waitFor();
+			assert.deepEqual(await where(), before, `nothing in the card moves at ${width}px`);
+			assert.deepEqual([await view.locator("[data-character] canvas").count(), await standIn(circle(mine)).count(), await standIn(circle(other)).isVisible()], [1, 0, true], "that player's circle alone");
+			const box = await circle(mine).locator("canvas").boundingBox(), around = await circle(mine).boundingBox();
+			assert.deepEqual([box.width, box.height], [around.width, around.height]);
+		}
 		const [r, g, b, a] = await at(circle(mine).locator("canvas"), 0.36, 0.95);
 		assert.ok(a === 255 && b > 120 && b > r + 60 && b > g, `the uniform shows in the circle: ${[r, g, b, a]}`);
-		const box = await circle(mine).locator("canvas").boundingBox(), around = await circle(mine).boundingBox();
-		assert.deepEqual([box.width, box.height], [around.width, around.height]);
 		// Everyone with one, on a phone: a team's whole row is drawn as it comes near, the cards to swipe to included; another league's once it is opened.
-		answer = { status: 200, json: { characters: Object.fromEntries(ids.map((id, i) => [id, { ...look, number: i }])) } };
+		shown = Object.fromEntries(ids.map((id, i) => [id, { ...look, number: i }]));
 		await view.setViewportSize({ width: 390, height: 800 });
 		await open("/players/");
+		assert.equal(await view.locator("[data-character] .k-stand-in:visible").count(), 0, "no initials anywhere on the page, far down it neither");
 		const rows = view.locator("[data-league-panel]:not([hidden]) .pl-grid"), left = (row) => row.locator("[data-character]:not(:has(canvas))").count();
 		for (const row of await rows.all()) {
 			await row.scrollIntoViewIfNeeded();
@@ -158,54 +179,56 @@ try {
 			assert.equal(await left(row), 0, "a team's whole row");
 		}
 		assert.equal(await view.locator("[data-league-panel][hidden] canvas").count(), 0, "not the leagues out of sight");
-		await view.setViewportSize({ width: 1280, height: 900 });
-		answer = { status: 200, json: { characters: { [mine]: look, [other]: { ...look, skin: "9" } } } };
-		// Their own page: the whole figure in place of the circle, on a computer and a small phone.
-		for (const width of [1280, 320]) {
+		// Their own page: the whole figure in place of the circle, on a computer and small phones.
+		shown = { [mine]: look };
+		const around = [".pp-slot", ".pp-name", ".pp-team", ".pp-wrapped"];
+		for (const width of [1280, 390, 320]) {
 			await view.setViewportSize({ width, height: 800 });
-			await open(`/players/${mine}/`);
-			const head = view.locator(".pp-head"), figure = head.locator("canvas.pp-figure");
-			assert.deepEqual([await figure.isVisible(), await head.locator(".pp-avatar").isVisible(), await head.evaluate((h) => h.classList.contains("has-figure"))], [true, false, true]);
-			const f = await figure.boundingBox(), name = await head.locator(".pp-name").boundingBox();
-			assert.ok(Math.abs(f.width / f.height - 647 / 1579) < 0.01 && f.height >= 200 && name.x > f.x + f.width, `beside the name at ${width}px`);
+			const letGo = await held(`/players/${mine}/`), where = async () => [await places(head, ...around), await places(view.locator(".pp-switch"))], before = await where();
+			assert.deepEqual([await standIn(head).isVisible(), await head.locator("canvas").count()], [false, 0], "its place is empty, not the circle");
+			letGo();
+			const figure = head.locator("canvas");
+			await figure.waitFor();
+			assert.deepEqual(await where(), before, `nothing moves at ${width}px`);
+			const f = await figure.boundingBox(), [, slot, name] = before[0];
+			assert.ok(Math.abs(f.width / f.height - 647 / 1579) < 0.01 && f.height >= 200 && Math.abs(f.width - slot[2]) < 0.1 && name[0] > f.x + f.width, `beside the name at ${width}px`);
+			assert.ok(Math.abs(await figure.evaluate((c) => c.width / c.height) - 647 / 1579) < 0.005, "not stretched");
 			assert.ok((await at(figure, 0.5, 0.5))[3] === 255 && (await at(figure, 0.02, 0.9))[3] === 0);
 			assert.ok(await view.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `fits at ${width}px`);
-			for (const link of await head.locator(".pp-wrapped").all()) assert.equal(await link.evaluate((l) => l.parentElement.className), "pp-head-text");
+			// Pictures that don't load: the circle stands in, in the same place.
+			pictures = false;
+			await open(`/players/${mine}/`);
+			assert.deepEqual([await standIn(head).isVisible(), await head.locator("canvas").count(), await where()], [true, 0, before], `the circle stands in at ${width}px`);
+			pictures = true;
 		}
-		// Someone whose codes this page doesn't know; no answer; an answer that is no JSON; a picture that doesn't load: as built.
-		const asBuilt = async (id, why) => {
-			await open(`/players/${id}/`);
-			assert.deepEqual([await view.locator("canvas.pp-figure").isVisible(), await view.locator(".pp-avatar").isVisible(), await view.locator(".pp-head").evaluate((h) => h.classList.contains("has-figure"))], [false, true, false], why);
-		};
-		await asBuilt(other, "codes not known here");
-		pictures = false; await asBuilt(mine, "no pictures");
-		// Pictures that are slow, or never come: the circle stays, in a header already as high as it will be; then the figure.
-		for (const width of [1280, 320]) {
-			await view.setViewportSize({ width, height: 800 });
-			let letGo; pictures = new Promise((r) => { letGo = r; });
-			await view.goto(`${origin}/players/${mine}/`);
-			await view.locator(".pp-head.is-coming").waitFor();
-			assert.deepEqual([await view.locator("canvas.pp-figure").isVisible(), await view.locator(".pp-avatar").isVisible()], [false, true], "still the circle");
-			const high = () => view.locator(".pp-head").evaluate((h) => h.offsetHeight), before = await high();
-			letGo();
-			await view.locator("canvas.pp-figure").waitFor();
-			assert.deepEqual([await view.locator(".pp-avatar").isVisible(), await high()], [false, before], `nothing below moves again at ${width}px`);
-		}
-		await view.setViewportSize({ width: 1280, height: 800 });
 		pictures = false;
 		await open("/players/");
-		assert.equal(await circle(mine).innerHTML(), initials);
-		pictures = true;
-		for (answer of [{ status: 200, json: { characters: { [mine]: { ...look, extra: 1 }, [other]: null } } }, { status: 503, json: { unavailable: true } }, { status: 200, body: "<html>" }, { status: 200, json: {} }]) await asBuilt(mine, JSON.stringify(answer));
-		// A picture the page was built with (player-photos.json) stays until the saved one is drawn over it.
-		for (const [id, photo] of Object.entries(photos).filter(([, p]) => p.figure)) {
-			await open(`/players/${id}/`);
-			assert.equal(await view.locator("img.pp-figure").isVisible(), true, photo.figure);
-			answer = { status: 200, json: { characters: { [id]: look } } };
-			await open(`/players/${id}/`);
-			assert.deepEqual([await view.locator("img.pp-figure").isVisible(), await view.locator("canvas.pp-figure").isVisible()], [false, true]);
+		assert.deepEqual([await standIn(circle(mine)).isVisible(), await view.locator("canvas").count()], [true, 0], "the initials stand in");
+		// Pictures that never come, or a page whose scripts don't run: the same after a while, by the stylesheet alone.
+		for (const [at, within] of [["/players/", circle(mine)], [`/players/${mine}/`, head]]) {
+			const letGo = await held(at);
+			assert.deepEqual(await standIn(within).evaluate((el) => {
+				const [wait] = el.getAnimations(), now = () => getComputedStyle(el).visibility, seen = [wait.effect.getTiming().delay, now()];
+				wait.currentTime = 9_900; seen.push(now()); wait.currentTime = 10_100; seen.push(now());
+				return seen;
+			}), [10_000, "hidden", "hidden", "visible"]);
+			letGo();
+			await within.locator("canvas").waitFor();
 		}
+		// Someone without one: the circle, the name beside it, as before there were any.
+		await open(`/players/${other}/`);
+		assert.deepEqual([await standIn(head).isVisible(), await head.locator("canvas").count()], [true, 0]);
+		// The older drawing in player-photos.json is for link previews: no page shows or loads it.
+		const photos = JSON.parse(fs.readFileSync(new URL("../src/data/player-photos.json", import.meta.url)));
+		for (const [id, { preview }] of Object.entries(photos).filter(([, p]) => p.preview)) {
+			for (shown of [{}, { [id]: look }]) for (const at of ["/players/", `/players/${id}/`]) {
+				await open(at);
+				assert.doesNotMatch(await view.locator("main").innerHTML(), new RegExp(preview.replaceAll(".", "\\.")), at);
+			}
+		}
+		assert.deepEqual(asked.filter((url) => /\/players\/[^/]+\.\w+$/.test(new URL(url).pathname) && Object.values(photos).some((p) => p.preview && url.endsWith(p.preview))), []);
 		assert.deepEqual(errors, []);
+		shown = {};
 		await context.close();
 		console.log("ok - members' own characters on the player list and the player's page");
 	}

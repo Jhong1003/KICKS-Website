@@ -33,6 +33,6 @@ const offered = (kind, code) => typeof code === "string" && kind.items.some(([c]
 export const isLook = (x) => isWorn(x, KINDS.map((k) => k.id)) && KINDS.every((k) => offered(k, x[k.id]));
 /** A stored row as a look that can be drawn. `captain` = may wear the armband now. */
 export const toLook = (row, captain) => ({ ...Object.fromEntries(KINDS.map((k) => [k.id, offered(k, row[k.id]) ? row[k.id] : FIRST[k.id]])), ...toWorn(row, captain) });
-/** What the public answer holds (functions/api/characters.js): a look, or a hand-drawn original and what it wears. */
+/** What is written into the public player pages (functions/players.js): a look, or a hand-drawn original and what it wears. */
 export const isCharacter = (x) => (x && Object.hasOwn(x, "drawing") ? DRAWINGS.includes(x.drawing) && isWorn(x, ["drawing"]) : isLook(x));
 export const sameLook = (a, b) => KINDS.every((k) => a[k.id] === b[k.id]) && sameWorn(a, b);
