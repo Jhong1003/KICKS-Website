@@ -20,6 +20,7 @@ if (!fs.existsSync(path.join(root, "index.html"))) throw new Error("no dist/: ru
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".webp": "image/webp", ".png": "image/png", ".jpg": "image/jpeg", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".xml": "application/xml", ".webmanifest": "application/manifest+json", ".ico": "image/x-icon", ".txt": "text/plain" };
 /** Members' own characters, written into the player pages here as the Worker does it. */
 let shown = {}, built = (html) => html; // built: a change to the page as it was built
+let rest = null; // a promise: a player page is sent as far as its header, the rest once it is kept
 const server = http.createServer((req, res) => {
 	const { pathname } = new URL(req.url, "http://localhost");
 	let file = path.join(root, decodeURIComponent(pathname));
@@ -30,7 +31,11 @@ const server = http.createServer((req, res) => {
 		return res.end(fs.readFileSync(path.join(root, "404.html")));
 	}
 	res.setHeader("Content-Type", TYPES[path.extname(file)] ?? "application/octet-stream");
-	res.end(isPlayersPath(pathname) ? mark(built(fs.readFileSync(file, "utf8")), shown) : fs.readFileSync(file));
+	if (!isPlayersPath(pathname)) return res.end(fs.readFileSync(file));
+	const html = mark(built(fs.readFileSync(file, "utf8")), shown), cut = html.indexOf('<div class="pp-switch"');
+	if (!rest || cut < 0) return res.end(html);
+	res.write(html.slice(0, cut));
+	rest.then(() => res.end(html.slice(cut)));
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const origin = `http://127.0.0.1:${server.address().port}`;
@@ -146,7 +151,7 @@ try {
 			return () => { letGo(true); pictures = true; };
 		};
 		const card = (id) => view.locator(`[data-league-panel]:not([hidden]) .pl-card:has([data-character="${id}"])`), circle = (id) => card(id).locator("[data-character]");
-		const head = view.locator(".pp-head"), standIn = (within) => within.locator(".k-stand-in");
+		const head = view.locator(".pp-head"), slot = view.locator(".pp-slot:visible"), standIn = (within) => within.locator(".k-stand-in");
 		/** One pixel of a canvas, by its place from 0 to 1. */
 		const at = (canvas, x, y) => canvas.evaluate((c, [px, py]) => [...c.getContext("2d").getImageData(Math.round(c.width * px), Math.round(c.height * py), 1, 1).data], [x, y]);
 		/** Where everything around the picture is. */
@@ -205,38 +210,123 @@ try {
 		for (const width of [1280, 390, 320]) {
 			await view.setViewportSize({ width, height: 800 });
 			const letGo = await held(`/players/${mine}/`), where = async () => [await places(head, ...around), await places(view.locator(".pp-switch"))], before = await where();
-			assert.deepEqual([await standIn(head).isVisible(), await head.locator("canvas").count()], [false, 0], "its place is empty, not the circle");
+			assert.deepEqual([await standIn(slot).isVisible(), await head.locator("canvas").count()], [false, 0], "its place is empty, not the circle");
 			letGo();
-			const figure = head.locator("canvas");
+			const figure = slot.locator("canvas");
 			await figure.waitFor();
 			assert.deepEqual(await where(), before, `nothing moves at ${width}px`);
-			const f = await figure.boundingBox(), [, slot, name] = before[0];
-			assert.ok(Math.abs(f.width / f.height - 647 / 1579) < 0.01 && f.height >= 200 && Math.abs(f.width - slot[2]) < 0.1 && name[0] > f.x + f.width, `beside the name at ${width}px`);
+			const f = await figure.boundingBox(), [, place, name] = before[0];
+			assert.ok(Math.abs(f.width / f.height - 647 / 1579) < 0.01 && f.height >= 200 && Math.abs(f.width - place[2]) < 0.1 && name[0] > f.x + f.width, `beside the name at ${width}px`);
 			assert.ok(Math.abs(await figure.evaluate((c) => c.width / c.height) - 647 / 1579) < 0.005, "not stretched");
 			assert.ok((await at(figure, 0.5, 0.5))[3] === 255 && (await at(figure, 0.02, 0.9))[3] === 0);
 			assert.ok(await view.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `fits at ${width}px`);
 			// Pictures that don't load: the circle stands in, in the same place.
 			pictures = false;
 			await open(`/players/${mine}/`);
-			assert.deepEqual([await standIn(head).isVisible(), await head.locator("canvas").count(), await where()], [true, 0, before], `the circle stands in at ${width}px`);
+			assert.deepEqual([await standIn(slot).isVisible(), await head.locator("canvas").count(), await where()], [true, 0, before], `the circle stands in at ${width}px`);
 			pictures = true;
 		}
 		// A vest's number is on the figure of someone whose last team wears one: another number, another picture.
 		const last = (p) => wornIn(kits, p.leagues[0].league, p.leagues[0].current_team_id, p.player_id), vested = profiles.find((p) => p.leagues.length && last(p).vest !== null);
 		if (vested) {
-			const picture = async () => { await open(`/players/${vested.id}/`); await head.locator("canvas").waitFor(); return head.locator("canvas").evaluate((c) => c.toDataURL()); };
+			const picture = async () => { await open(`/players/${vested.id}/`); await slot.locator("canvas").waitFor(); return slot.locator("canvas").evaluate((c) => c.toDataURL()); };
 			shown = { [vested.id]: look };
 			const as = await picture();
-			assert.equal(await head.getAttribute("data-vest"), String(last(vested).vest));
+			assert.equal(await slot.getAttribute("data-vest"), String(last(vested).vest));
 			built = (html) => html.replaceAll(/ data-vest="\d+"/g, ` data-vest="${last(vested).vest === 8 ? 1 : 8}"`);
 			assert.notEqual(await picture(), as, "the vest's number is drawn");
 			built = (html) => html; shown = { [mine]: look };
+		}
+		// Another league on a player's page: the header is that league's too, by its button and by the address alike.
+		{
+			const leagues = JSON.parse(fs.readFileSync(new URL("../src/data/leagues.json", import.meta.url))), team = (s) => leagues.find((l) => l.id === s.league).teams.find((t) => t.team_id === s.current_team_id);
+			const captains = JSON.parse(fs.readFileSync(new URL("../src/data/team-info.json", import.meta.url)));
+			const different = (p) => new Set(p.leagues.map((s) => team(s)?.color)).size > 1, captain = (p) => p.leagues.map((s) => captains[s.league]?.[s.current_team_id]?.captain === p.name);
+			const several = profiles.filter((p) => p.leagues.length > 1 && p.leagues.every(team) && different(p)), who = several.find((p) => new Set(captain(p)).size > 1) ?? several[0] ?? profiles.find((p) => p.leagues.length > 1 && p.leagues.every(team));
+			assert.ok(who, "someone who played in more than one league");
+			/** What the header shows, and what it should for one league (the newest one for the career). */
+			const shows = () => view.evaluate(() => {
+				const seen = (q) => [...document.querySelectorAll(q)].filter((el) => el.getClientRects().length), all = (q, f) => seen(q).map(f), probe = document.querySelector(".pp-head").appendChild(document.createElement("i"));
+				const colour = (css) => { probe.style.background = css; return getComputedStyle(probe).backgroundColor; }, head = getComputedStyle(document.querySelector(".pp-head")).backgroundColor, circle = [...document.querySelectorAll(".pp-slot")].find((el) => getComputedStyle(el).display !== "none").querySelector(".k-stand-in"), avatar = circle && getComputedStyle(circle).backgroundColor; // none once the figure is drawn
+				const colours = Object.fromEntries((window.teamColours ?? []).map((c) => [c, [colour(`color-mix(in srgb, ${c} 82%, #000)`), colour(c)]]));
+				probe.remove();
+				return {
+					colour: Object.keys(colours).filter((c) => colours[c][0] === head && (!avatar || colours[c][1] === avatar)),
+					team: all(".pp-team", (el) => [el.querySelector("a").getAttribute("href"), el.querySelector("a").innerText, Boolean(el.querySelector(".pp-c")), el.querySelector(".pp-team-league").innerText]),
+					wears: [...document.querySelectorAll(".pp-slot")].filter((el) => getComputedStyle(el).display !== "none").map((el) => [el.dataset.kit, el.dataset.vest ?? null]),
+					wrapped: all(".pp-wrapped", (el) => el.getAttribute("href")),
+					button: all("[data-league-button]", (el) => el).filter((el) => getComputedStyle(el).backgroundColor !== "rgb(255, 255, 255)" && getComputedStyle(el).color === "rgb(255, 255, 255)").map((el) => el.dataset.leagueButton),
+					panel: all("[data-league-panel]", (el) => el.dataset.leaguePanel),
+				};
+			});
+			const should = (p, id) => {
+				const s = p.leagues.find((x) => x.league === id) ?? p.leagues[0], { kit, vest } = wornIn(kits, s.league, s.current_team_id, p.player_id), [season, n] = s.league.split("-L"), to = `/wrapped/${s.league}/${p.id}/`;
+				return { colour: [team(s).color], team: [[`/league/${s.league}/team/${s.current_team_id}/`, `${team(s).name} ›`, captains[s.league]?.[s.current_team_id]?.captain === p.name, `${season} League ${n}`]],
+					wears: [[kit, vest === null ? null : String(vest)]], wrapped: fs.existsSync(path.join(root, to, "index.html")) ? [to] : [], button: [id], panel: [id] };
+			};
+			await view.addInitScript((c) => { window.teamColours = c; }, [...new Set(leagues.flatMap((l) => l.teams.map((t) => t.color)))]);
+			const isScript = (url) => /\/_astro\/.*\.js$/.test(url.pathname);
+			for (const has of [true, false]) {
+				shown = has ? { [who.id]: look } : {};
+				const ids = [...who.leagues.map((s) => s.league), "career"], at = `/players/${who.id}/`;
+				await view.setViewportSize({ width: 390, height: 800 });
+				await open(at);
+				assert.deepEqual(await shows(), should(who, ids[0]), "opens on the newest league");
+				const drawings = {};
+				for (const id of [...ids.slice(1), ids[0]]) {
+					await view.locator(`[data-league-button="${id}"]`).click();
+					assert.deepEqual(await shows(), should(who, id), `${id} by its button`);
+					assert.deepEqual([await view.locator("[data-league-button][aria-pressed=true]").evaluateAll((all) => all.map((b) => b.dataset.leagueButton)), new URL(view.url()).searchParams.get("league")], [[id], id]);
+					if (has) drawings[id] = await slot.locator("canvas").evaluate((c) => c.toDataURL()); // there already
+					else assert.equal(await standIn(slot).isVisible(), true, "the circle, in that league's colour");
+				}
+				if (has) {
+					assert.equal(drawings.career, drawings[ids[0]]);
+					for (const [i, a] of ids.slice(0, -1).entries()) for (const b of ids.slice(i + 1, -1)) if (String(should(who, a).wears) !== String(should(who, b).wears)) assert.notEqual(drawings[a], drawings[b], `${a} and ${b}: not in the same clothes`);
+				}
+				// By its address: right before any of the page's scripts has run, so nothing of another league is seen first.
+				await context.route(isScript, (route) => route.abort());
+				for (const id of ids) {
+					await view.goto(`${origin}${at}?league=${id}`, { waitUntil: "networkidle" });
+					assert.deepEqual(await shows(), should(who, id), `${id} by its address`);
+				}
+				// And with the header alone sent so far: already that league's, the place for the figure empty.
+				for (const id of ids) {
+					let letGo; rest = new Promise((r) => { letGo = r; });
+					await view.goto(`${origin}${at}?league=${id}`, { waitUntil: "commit" });
+					await view.locator(".pp-team:visible").waitFor();
+					assert.deepEqual([await shows(), await standIn(slot).isVisible()], [{ ...should(who, id), button: [], panel: [] }, !has], `${id}: the header by itself`);
+					letGo(); rest = null;
+					await view.waitForLoadState("networkidle");
+					assert.deepEqual([await shows(), await view.locator("[data-league-button][aria-pressed=true]").evaluateAll((all) => all.map((b) => b.dataset.leagueButton))], [should(who, id), [id]], "the same with the rest, the button too");
+				}
+				await context.unroute(isScript);
+				// One league's figure that can't be drawn: its circle alone stands in, the other league's figure is there.
+				if (has) {
+					built = (html) => ids.slice(0, -1).reduce((all, id, i) => all.replace(new RegExp(`(data-in="${id}[^"]*" data-kit=")[^"]+`), i ? "$1vest-red" : "$1white"), html);
+					const isUniform = /\/_astro\/uniform\.[^/]*\.webp$/;
+					await context.route(isUniform, (route) => route.abort());
+					await view.goto(origin + at, { waitUntil: "networkidle" });
+					await view.locator(".pp-slot.is-failed").waitFor();
+					assert.deepEqual([await standIn(slot).isVisible(), await slot.locator("canvas").count()], [true, 0], "the circle stands in for it");
+					await view.locator(`[data-league-button="${ids[1]}"]`).click();
+					await slot.locator("canvas").waitFor();
+					assert.equal(await view.locator(".pp-slot.is-failed").count(), 1, "only there");
+					await context.unroute(isUniform); built = (html) => html;
+				}
+				await open(`${at}?league=${ids[1]}`);
+				assert.deepEqual([await shows(), await view.locator("[data-league-button][aria-pressed=true]").getAttribute("data-league-button")], [should(who, ids[1]), ids[1]]);
+				if (has) await slot.locator("canvas").waitFor();
+				await open(`${at}?league=nothing`);
+				assert.deepEqual(await shows(), should(who, ids[0]), "a league they weren't in: the newest");
+			}
+			shown = { [mine]: look };
 		}
 		pictures = false;
 		await open("/players/");
 		assert.deepEqual([await standIn(circle(mine)).isVisible(), await view.locator("canvas").count()], [true, 0], "the initials stand in");
 		// Pictures that never come, or a page whose scripts don't run: the same after a while, by the stylesheet alone.
-		for (const [at, within] of [["/players/", circle(mine)], [`/players/${mine}/`, head]]) {
+		for (const [at, within] of [["/players/", circle(mine)], [`/players/${mine}/`, slot]]) {
 			const letGo = await held(at);
 			assert.deepEqual(await standIn(within).evaluate((el) => {
 				const [wait] = el.getAnimations(), now = () => getComputedStyle(el).visibility, seen = [wait.effect.getTiming().delay, now()];
@@ -248,7 +338,7 @@ try {
 		}
 		// Someone without one: the circle, the name beside it, as before there were any.
 		await open(`/players/${other}/`);
-		assert.deepEqual([await standIn(head).isVisible(), await head.locator("canvas").count()], [true, 0]);
+		assert.deepEqual([await standIn(slot).isVisible(), await head.locator("canvas").count()], [true, 0]);
 		// The older drawing in player-photos.json is for link previews: no page shows or loads it.
 		const photos = JSON.parse(fs.readFileSync(new URL("../src/data/player-photos.json", import.meta.url)));
 		for (const [id, { preview }] of Object.entries(photos).filter(([, p]) => p.preview)) {

@@ -15,14 +15,14 @@ const CIRCLE: Box = [78, 30, 800, 800];
 /** Head to boots, cut close: the same frame for everyone. .pp-slot on the player's page has its shape. */
 const FIGURE: Box = [154, 48, 647, 1579];
 
-/** `el` carries the look; the drawing takes the place of all there is in `slot`. */
+/** `el` carries the look, `slot` what is worn; the drawing takes the place of all there is in `slot`. */
 async function draw(el: HTMLElement, slot: HTMLElement, box: Box, width: number) {
 	try {
 		const canvas = document.createElement("canvas");
-		await (await import("./draw")).paint([{ canvas, look: dress(JSON.parse(el.dataset.look!), { kit: el.dataset.kit, vest: Number(el.dataset.vest) }), box, width }]);
+		await (await import("./draw")).paint([{ canvas, look: dress(JSON.parse(el.dataset.look!), { kit: slot.dataset.kit, vest: Number(slot.dataset.vest) }), box, width }]);
 		slot.replaceChildren(canvas);
 	} catch {
-		el.classList.add("is-failed");
+		slot.classList.add("is-failed");
 	}
 }
 
@@ -50,7 +50,14 @@ export function drawCircles(circles: HTMLElement[]) {
 	new Set(circles.map((c) => c.closest("ul")!)).forEach((list) => near.observe(list));
 }
 
-/** The header of a player's own page. */
-export function drawFigure(head: HTMLElement) {
-	if (head.dataset.look) void draw(head, head.querySelector<HTMLElement>(".pp-slot")!, FIGURE, 110);
+/**
+ * The header of a player's own page: a figure for every league, in what their team there wore. The one in sight
+ * first, the others right after it, so another league's is there when its button is pressed.
+ */
+export async function drawFigures(head: HTMLElement) {
+	if (!head.dataset.look) return;
+	const slots = [...head.querySelectorAll<HTMLElement>(".pp-slot")], shown = (slot: HTMLElement) => Number(slot.getClientRects().length > 0);
+	// The stylesheet's 10 seconds start over in a slot that comes into sight: here they count from the page.
+	setTimeout(() => slots.forEach((slot) => slot.classList.add("is-failed")), 10_000);
+	for (const slot of [...slots].sort((a, b) => shown(b) - shown(a))) await draw(head, slot, FIGURE, 110);
 }
