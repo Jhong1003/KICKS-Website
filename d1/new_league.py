@@ -170,6 +170,10 @@ def main() -> int:
     if rules["matches_per_week"] != len(fixtures_for(spec).get(1, [])):
         print(f"Note: league-config.json expects {rules['matches_per_week']} matches a week, week 1 here has "
               f"{len(fixtures_for(spec).get(1, []))}.")
+    kits = json.loads((s2d.DATA / "team-kits.json").read_text(encoding="utf-8"))["kits"].get(spec["league"], {})
+    bare = [t["id"] for t in spec["teams"] if t["id"] not in kits]
+    if bare:
+        print(f"Note: team-kits.json has no uniform for {', '.join(bare)} of {spec['league']}: their players' characters wear white until it does.")
     return 0
 
 

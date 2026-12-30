@@ -32,7 +32,7 @@
 .is-original .is-parts { display: none; }
 .mk.is-original .mk-buttons { grid-template-columns: 1fr; }
 .mk-tabs { display: flex; border-bottom: 1px solid var(--k-line); }
-.mk-tabs button { flex: 1; min-height: 48px; padding: 0; border: 0; border-bottom: 3px solid transparent; margin-bottom: -1px; background: none; font: inherit; font-size: 0.98rem; font-weight: 600; color: var(--k-muted); cursor: pointer; }
+.mk-tabs button { flex: 1 1 auto; min-height: 48px; padding: 0; border: 0; border-bottom: 3px solid transparent; margin-bottom: -1px; background: none; font: inherit; font-size: 0.98rem; font-weight: 600; color: var(--k-muted); cursor: pointer; }
 .mk-tabs [aria-selected="true"] { color: var(--k-olive); border-bottom-color: var(--k-olive); }
 .mk-tabs button:focus-visible { outline-offset: -3px; }
 .mk-pane { padding: 14px 0 20px; }
@@ -44,7 +44,19 @@
 .mk-item > span { display: block; border: 1px solid var(--k-line); }
 .mk-item canvas { display: block; width: 100%; background: #eef1e6; }
 .mk-item i { display: grid; place-items: center; height: 92px; background: #fff; }
-.mk-item i::before { content: ""; width: 60px; height: 60px; border: 1px solid rgb(0 0 0 / 0.18); border-radius: 50%; background: var(--skin); }
+.mk-item i::before { content: ""; width: 60px; height: 60px; border: 1px solid rgb(0 0 0 / 0.18); border-radius: 50%; background: var(--swatch); }
+/* The hair colours, above the hair: five in a row, on a phone too. */
+.mk-dyes { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; max-width: 480px; margin-bottom: 14px; }
+.mk-dyes i { height: 48px; }
+.mk-dyes i::before { width: 30px; height: 30px; }
+.mk-dyes b { min-height: 40px; padding: 2px; font-size: 0.8rem; }
+/* Three characters to start from: only until one is saved. */
+.mk-starts { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.mk-starts > span { margin-right: 4px; font-size: 0.9rem; font-weight: 700; }
+.mk-starts button { display: flex; align-items: center; gap: 6px; min-height: 52px; padding: 0 10px 0 4px; border: 1px solid var(--k-line); background: #fff; font: inherit; color: var(--k-ink); cursor: pointer; }
+.mk-starts canvas { display: block; width: 46px; aspect-ratio: 700 / 690; }
+.mk-starts [aria-pressed="true"] { border-color: var(--k-olive); box-shadow: 0 0 0 2px var(--k-olive); }
+.mk-team { margin: 0 0 12px; font-size: 0.875rem; line-height: 1.5; color: var(--k-muted); }
 .mk-item b { display: flex; align-items: center; justify-content: center; min-height: 38px; padding: 4px; font-size: 0.875rem; font-weight: 600; line-height: 1.25; text-align: center; word-break: keep-all; }
 .mk-item input:checked + span { border-color: var(--k-olive); box-shadow: 0 0 0 2px var(--k-olive); }
 .mk-item input:checked + span b { background: var(--k-olive); color: #fff; font-weight: 700; }
@@ -62,7 +74,7 @@
 .mk-say { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; font-size: 0.9rem; line-height: 1.45; }
 .mk-say p { flex: 1; margin: 0; }
 .mk-say button { flex: none; min-height: 44px; padding: 0 4px; border: 0; background: none; font: inherit; font-weight: 700; color: var(--k-olive); text-decoration: underline; cursor: pointer; }
-@media (max-width: 359px) { .mk-tabs button { font-size: 0.9rem; } .mk-bust { height: 200px; } .mk-full { height: 176px; margin-right: 8px; } }
+@media (max-width: 359px) { .mk-tabs button { font-size: 0.86rem; } .mk-starts > span { display: none; } .mk-bust { height: 200px; } .mk-full { height: 176px; margin-right: 8px; } }
 /* A phone on its side has no room for a fixed character. */
 @media (max-height: 520px) and (max-width: 899px) { .mk-top { position: static; } }
 @media (min-width: 640px) { .mk-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } .mk-grid.is-wide { grid-template-columns: repeat(3, minmax(0, 1fr)); } .mk-grid[data-kind="skin"] { grid-template-columns: repeat(6, minmax(0, 1fr)); } }

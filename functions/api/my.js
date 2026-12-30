@@ -40,9 +40,9 @@
 // POST /api/my/settle/withdraw { kind, report }: take my own open report back. 200 · 409
 // GET /api/my/character: 내 캐릭터 — the parts the member picked and what they wear (src/lib/my-character.js).
 //   Only ever their own here. Saved, it is also drawn on their public player page once they are linked to a
-//   player (functions/players.js); linked says whether they are. worn = kit, socks, boots, ears, number, band.
-//   200 { ok, key, linked, look: { face, skin, hair, eye, brow, glasses, ...worn } | null, armband: may wear it }
-//   and, only for a member who has a hand-drawn original, original: { drawing, shown, ...worn }
+//   player (functions/players.js); linked says whether they are. worn = socks, boots, ears, number, band.
+//   200 { ok, key, linked, uniform: { kit, vest, team } of their team now (uniformNow), armband: may wear it,
+//   look: { face, skin, hair, dye, eye, brow, mouth, glasses, ...worn } | null } and, only for a member who has a hand-drawn original, original: { drawing, shown, ...worn }
 // POST /api/my/character/save { key, look } or { key, original: worn } · /api/my/character/remove
 //   { key }: 200 { ok } · 409 changed (the key is another member's: someone else signed in meanwhile) /
 //   not_yours (no longer active; no original of theirs; the armband on someone who isn't a captain)
@@ -58,6 +58,7 @@ import table from "../../src/data/league_table.json" with { type: "json" };
 import schedule from "../../src/data/schedule.json" with { type: "json" };
 import perks from "../../src/data/perks.json" with { type: "json" };
 import teamInfo from "../../src/data/team-info.json" with { type: "json" };
+import teamKits from "../../src/data/team-kits.json" with { type: "json" };
 import { chicagoDate } from "./visits.js";
 import { findPerk, perkIsOpen, REPEAT_WINDOW_MS, recentSQL, onceSQL } from "./perks.js";
 import { loginEnabled, myOpenTo, previewMember, PREVIEW_ROLES, signedInMember, screenKey, rows } from "../../src/lib/members/login.js";
@@ -65,6 +66,7 @@ import { loadActorById } from "../../src/lib/members/authz.js";
 import { LOGIN_HOSTS } from "./auth.js";
 import { readMySettle, reportPaid, withdrawReport, previewGuard, owns } from "../../src/lib/my-settle.js";
 import { readCharacter, saveCharacter, removeCharacter } from "../../src/lib/my-character.js";
+import { wornIn } from "../../src/lib/character/team-kit.js";
 
 const HEADERS = {
 	"Cache-Control": "private, no-store",
@@ -160,6 +162,15 @@ export function isCaptain(data, playerId) {
 	return Boolean(mine) && data.teamInfo[league.id]?.[mine.current_team_id]?.captain === data.profiles.find((p) => p.player_id === playerId).name;
 }
 
+/**
+ * What this player wears now: the uniform or vest of the team they last played for (their newest league), so it
+ * changes by itself with a new league's rosters. { kit, vest, team }: team null = no team ever, or not a player.
+ */
+export function uniformNow(data, playerId) {
+	const last = playerId ? data.profiles.find((p) => p.player_id === playerId)?.leagues[0] : null;
+	return { ...wornIn(data.teamKits, last?.league, last?.current_team_id, playerId), team: last ? teamOf(data, last.league, last.current_team_id)?.name ?? null : null };
+}
+
 /** The 경기 날 screen's week, as the member may see it. */
 async function readMatch(db, season, me, now, data) {
 	const e = nextWeek(season, now, data);
@@ -209,7 +220,7 @@ const ROUTES = { "/api/my/record": "GET", "/api/my/match": "GET", "/api/my/rsvp"
 const WRITE_STATUS = { bad_request: 400, not_yours: 409, changed: 409, already: 409, conflict: 409, unavailable: 503 };
 
 /**
- * deps: { hosts?, allowHttp?, now?, profiles?, leagues?, matches?, schedule?, perks?, teamInfo?, table?, visits? } — stand-ins for
+ * deps: { hosts?, allowHttp?, now?, profiles?, leagues?, matches?, schedule?, perks?, teamInfo?, teamKits?, table?, visits? } — stand-ins for
  * tests and the local preview. `now` is a time or a function giving one (read again after a POST body has arrived).
  */
 export async function handleMy(request, env, deps = {}) {
@@ -237,7 +248,7 @@ export async function handleMy(request, env, deps = {}) {
 			WHERE m.member_id = ?1 AND m.purged_at IS NULL`).bind(who.memberId).first();
 		if (!me) return refuse(401, "signed_out");
 		const now = clock(), key = await screenKey(me.member_id);
-		const data = { profiles: deps.profiles ?? profiles, leagues: deps.leagues ?? leagues, matches: deps.matches ?? matches, schedule: deps.schedule ?? schedule, perks: deps.perks ?? perks, teamInfo: deps.teamInfo ?? teamInfo };
+		const data = { profiles: deps.profiles ?? profiles, leagues: deps.leagues ?? leagues, matches: deps.matches ?? matches, schedule: deps.schedule ?? schedule, perks: deps.perks ?? perks, teamInfo: deps.teamInfo ?? teamInfo, teamKits: deps.teamKits ?? teamKits };
 		if (url.pathname !== "/api/my/record") return await memberRoute(url.pathname, request, env, { db, season, me, key, now, clock, data, visits: deps.visits ?? env.VISITS_DB, preview: open === "preview" });
 		const base = { ok: true, key, season, name: me.display_name };
 		if (!me.player_id) return json({ ...base, player: null, leagues: [], dues: null });
@@ -311,7 +322,7 @@ async function memberRoute(path, request, env, { db, season, me, key, now: readA
 		return r.status === "ok" ? json({ ok: true }) : refuse(WRITE_STATUS[r.status] ?? 503, r.status);
 	}
 	const captain = path.startsWith("/api/my/character") && isCaptain(data, me.player_id) ? me.player_id : null; // whose armband it is: asked again inside the save
-	if (path === "/api/my/character") return json({ ok: true, key, linked: Boolean(me.player_id), ...(await readCharacter({ db, me, captain })) });
+	if (path === "/api/my/character") return json({ ok: true, key, linked: Boolean(me.player_id), uniform: uniformNow(data, me.player_id), ...(await readCharacter({ db, me, captain })) });
 	if (path.startsWith("/api/my/character/")) {
 		const body = await readBody(request);
 		if (!(await stillPreview())) return refuse(404, "not_found");

@@ -142,6 +142,7 @@ const errors = {
 	import perks from "../data/perks.json";
 	import { formatShortDate, weekLabel } from "../lib/i18n";
 	import { drawApp, payKey, type AppData, type PayItem } from "../lib/my-app";
+	import { dress } from "../lib/character/outfit.js";
 	import type { Look, Original } from "../lib/character/draw";
 	import type { Answer as MakerAnswer, Keep, makeMaker } from "../lib/character/maker";
 
@@ -334,9 +335,10 @@ const errors = {
 	// ----- 내 캐릭터: the screen and its drawing load only when they are needed -----
 	let maker: ReturnType<typeof makeMaker> | null = null;
 	/** The member's own character, or null when it can't be read (the rest of the page still shows). */
-	const readCharacter = () => get("/api/my/character").then((b): AppData["character"] => ({ key: b.key, linked: b.linked, look: b.look, armband: b.armband, ...(b.original && { original: b.original }) }), () => null);
+	const readCharacter = () => get("/api/my/character").then((b): AppData["character"] => ({ key: b.key, linked: b.linked, uniform: b.uniform, look: b.look, armband: b.armband, ...(b.original && { original: b.original }) }), () => null);
 	const face = (canvas: HTMLCanvasElement, look: Look | Original) => {
-		import("../lib/character/draw").then(({ paint, HELLO }) => paint([{ canvas, look, box: HELLO, width: 84 }])).catch(() => {});
+		const dressed = dress(look, mine!.character!.uniform);
+		import("../lib/character/draw").then(({ paint, HELLO }) => paint([{ canvas, look: dressed, box: HELLO, width: 84 }])).catch(() => {});
 	};
 	/** Not saved or deleted. The maker says so; already on another screen, the page does. */
 	const missed = (key: string): MakerAnswer => { if (mine && shownFor === key && tab !== "character") appError("character"); return "failed"; };

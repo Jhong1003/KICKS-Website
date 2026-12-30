@@ -166,6 +166,10 @@ the numbers live in `src/data/league-config.json`, not in code):
    `team_id`별로 `{ "captain": "이름" }`(players 탭과 똑같은 이름), 원하면 `motto`/`motto_en`,
    팀 사진 `photo`(public/ 아래 경로), 팀 소개 릴스 `reel`(인스타에서 복사한 링크를 그대로 붙여도 됨)을 넣습니다. 비워 둬도 팀 페이지는 정상으로 나옵니다.
 
+6-2. **팀 유니폼** — `src/data/team-kits.json`의 `kits`에 리그 id 아래 `team_id`별로 유니폼을 적습니다
+   (`white`, `blue`, `burgundy`). 선수 캐릭터가 자기 팀 유니폼을 자동으로 입습니다. 안 적은 팀은 흰색을 입고,
+   `d1/new_league.py`가 빠진 팀을 알려 줍니다.
+
 **B. 이적 배너**
 
 7. **`src/data/transfer-news.json`의 `league` 정리** — 새 리그가 시작되면 배너는

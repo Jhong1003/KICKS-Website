@@ -1,11 +1,13 @@
 // Members' own characters (My KICKS) on the public player pages: the circle on /players/ and the whole figure
 // on /players/<id>/. The page comes with a data-look on everyone who has one (functions/players.js), read when
 // it was sent, so a saved change is there on the next load without a new build. Its place is free and already as
-// big as the drawing; this draws it (draw.ts, loaded only when someone on the page has one).
+// big as the drawing; this draws it (draw.ts, loaded only when someone on the page has one), in what the
+// player's team there wears: the page is built with it (data-kit, and data-vest, the number on a vest; team-kit.js).
 //
 // What the page was built with (.k-stand-in: initials, or a photo from player-photos.json) stays unseen there,
 // and shows only when the drawing fails (.is-failed), takes too long or scripts don't run (shell.css).
 import type { Picture } from "./draw";
+import { dress } from "./outfit.js";
 
 type Box = Picture["box"];
 /** Face, collar and shoulders, so another uniform shows in the small circle too. */
@@ -17,7 +19,7 @@ const FIGURE: Box = [154, 48, 647, 1579];
 async function draw(el: HTMLElement, slot: HTMLElement, box: Box, width: number) {
 	try {
 		const canvas = document.createElement("canvas");
-		await (await import("./draw")).paint([{ canvas, look: JSON.parse(el.dataset.look!), box, width }]);
+		await (await import("./draw")).paint([{ canvas, look: dress(JSON.parse(el.dataset.look!), { kit: el.dataset.kit, vest: Number(el.dataset.vest) }), box, width }]);
 		slot.replaceChildren(canvas);
 	} catch {
 		el.classList.add("is-failed");

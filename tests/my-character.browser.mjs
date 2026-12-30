@@ -10,8 +10,8 @@ import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { checkLocalOnly, RECRUIT_TARGET } from "../d1/local_guard.mjs";
-import { KINDS, FIRST } from "../src/lib/character/parts.js";
-import { WEAR } from "../src/lib/character/outfit.js";
+import { KINDS, FIRST, STARTS } from "../src/lib/character/parts.js";
+import { KITS, WEAR, isVest } from "../src/lib/character/outfit.js";
 
 checkLocalOnly(process.argv.slice(2), RECRUIT_TARGET);
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright-core");
@@ -80,13 +80,14 @@ const maker = async (page) => {
 	await page.locator(".mk").waitFor();
 	return newly(page, ".mk-bust");
 };
-const FACE = KINDS.map((k) => k.id);
+const TABS = KINDS.filter((k) => k.id !== "dye"), DYES = KINDS.find((k) => k.id === "dye").items, FACE = TABS.map((k) => k.id); // the hair colours are above the hair
 /** Opens a tab, in its group first (얼굴 | 옷; an original has only the second, without the switch). */
 const kindTab = async (page, id) => {
 	const group = page.locator(`.mk-groups input[value="${FACE.includes(id) ? "face" : "wear"}"]`);
 	if (await group.isVisible() && !await group.isChecked()) await group.check();
 	await page.locator(`#mk-tab-${id}`).click();
 };
+const dye = (page, code) => page.locator(`.mk-dyes input[value="${code}"]`).check();
 const choose = (page, id, code) => page.locator(`.mk-grid[data-kind="${id}"] input[value="${code}"]`).check();
 const stored = (page) => page.evaluate(() => fetch("/api/my/character").then((r) => r.json()));
 const say = (page) => page.locator(".mk-say p");
@@ -106,7 +107,7 @@ try {
 	let face = await maker(page);
 	assert.match(page.url(), /#character$/);
 	assert.equal(await page.locator(".my-tabs").isVisible(), false, "a phone gives it the whole screen");
-	assert.deepEqual(await page.locator(".mk-tabs button").allInnerTexts(), KINDS.map((k) => k.ko));
+	assert.deepEqual(await page.locator(".mk-tabs button").allInnerTexts(), TABS.map((k) => k.ko));
 	assert.equal(await page.locator(".mk-sides").count(), 0, "no original: nothing about one on the page");
 	assert.match(await page.locator(".mk-head p").innerText(), /^저장하면 선수 페이지에도 보여요\.$/, "said before anyone saves");
 	const before0 = await publicly(); // the made-up member with an original, only
@@ -117,7 +118,7 @@ try {
 
 	// Every part of every kind can be picked, and picking one changes the character.
 	let picks = 0;
-	for (const kind of KINDS) {
+	for (const kind of TABS) {
 		await kindTab(page, kind.id);
 		await page.locator(`.mk-grid[data-kind="${kind.id}"]`).waitFor();
 		assert.deepEqual((await page.locator(".mk-grid b").allInnerTexts()).map((x) => x.trim()), kind.items.map((i) => i[2]), kind.id);
@@ -131,8 +132,37 @@ try {
 		await choose(page, kind.id, FIRST[kind.id]);
 		face = await newly(page, ".mk-bust", face);
 		assert.ok(await fits(page), kind.id);
+		if (SHOTS) { await page.waitForTimeout(300); await shot(page, `3-${kind.id}`, true); }
 	}
-	assert.equal(picks, KINDS.reduce((n, k) => n + k.items.length - 1, 0));
+	assert.equal(picks, TABS.reduce((n, k) => n + k.items.length - 1, 0));
+	// The hair colours, above the hair and nowhere else.
+	assert.equal(await page.locator(".mk-dyes").isVisible(), false);
+	await kindTab(page, "hair");
+	assert.deepEqual((await page.locator(".mk-dyes b").allInnerTexts()).map((x) => x.trim()), DYES.map((i) => i[2]));
+	const colours = new Set([await newly(page, ".mk-bust")]);
+	for (const [code] of DYES.slice(1)) { await dye(page, code); colours.add(await newly(page, ".mk-bust", [...colours].at(-1))); await shot(page, `3-hair-${code}`); }
+	assert.equal(colours.size, DYES.length);
+	assert.match(await page.locator("#mk-now").innerText(), /머리 색 밝은 금발/);
+	await dye(page, "black"); await newly(page, ".mk-bust", [...colours].at(-1));
+	assert.ok(await fits(page));
+	ok("hair colours: five, each its own picture");
+	// Three characters to start from, in the head of the screen; the one on screen is marked.
+	const starts = page.locator(".mk-starts button"), pressed = () => starts.evaluateAll((all) => all.map((b) => b.getAttribute("aria-pressed")));
+	assert.deepEqual([await starts.count(), await pressed()], [3, ["true", "false", "false"]]);
+	const three = new Set();
+	for (let i = 0; i < 3; i++) three.add(await newly(page, `.mk-starts button:nth-of-type(${i + 1}) canvas`));
+	assert.equal(three.size, 3);
+	for (const i of [1, 2]) {
+		await starts.nth(i).click();
+		assert.equal((await pressed()).indexOf("true"), i);
+		for (const kind of ["face", "eye", "mouth"]) { await kindTab(page, kind); assert.equal(await page.locator(".mk-grid input:checked").inputValue(), STARTS[i][kind]); }
+		await newly(page, ".mk-bust"); await shot(page, `3-start-${i}`);
+	}
+	await page.getByRole("button", { name: "되돌리기" }).click(); // back to the one before
+	assert.equal((await pressed()).indexOf("true"), 1);
+	await starts.first().click();
+	assert.equal((await pressed()).indexOf("true"), 0);
+	ok("three characters to start from");
 	// The outfit: the same; the number is typed; no armband for someone who isn't a captain.
 	await page.locator('.mk-groups input[value="wear"]').check();
 	assert.deepEqual(await page.locator(".mk-tabs button").allInnerTexts(), [...WEAR.map((k) => k.ko), "등번호"]);
@@ -144,7 +174,7 @@ try {
 		assert.deepEqual((await page.locator(".mk-grid b").allInnerTexts()).map((x) => x.trim()), kind.items.map((i) => i[2]), kind.id);
 		assert.equal(await page.locator(".mk-grid input:checked").inputValue(), FIRST[kind.id]);
 		for (const [code] of kind.items) {
-			if (code === FIRST[kind.id] || (kind.id === "socks" && code === "white")) continue; // white socks are what matches the white uniform
+			if (code === FIRST[kind.id]) continue;
 			await choose(page, kind.id, code);
 			face = await newly(page, ".mk-bust", face);
 			worn++;
@@ -154,7 +184,11 @@ try {
 		await shot(page, `3-${kind.id}`);
 		assert.ok(await fits(page), kind.id);
 	}
-	assert.equal(worn, WEAR.reduce((n, k) => n + k.items.length - 1, 0) - 1);
+	assert.equal(worn, WEAR.reduce((n, k) => n + k.items.length - 1, 0));
+	// The uniform is their team's, said so and not offered.
+	assert.match(await page.locator(".mk-team").innerText(), /^레드 폭스 유니폼을 입고 있어요\. 팀이 바뀌면 옷도 바뀌어요\.$/);
+	assert.equal(await page.getByRole("tab", { name: "유니폼" }).count(), 0);
+	assert.match(await page.locator("#mk-now").innerText(), /버건디 유니폼/);
 	await kindTab(page, "number");
 	const number = page.locator("#mk-number"), none = page.getByRole("button", { name: "번호 없음" });
 	assert.deepEqual([await number.inputValue(), await none.getAttribute("aria-pressed"), await page.locator(".mk-grid").isVisible()], ["", "true", false]);
@@ -173,25 +207,23 @@ try {
 	assert.deepEqual([await number.inputValue(), await drawn(page, ".mk-bust")], ["", blank]);
 	await number.fill("23");
 	await shot(page, "3-number");
-	// Socks that match change with the uniform; each group opens on the tab it was left on.
-	await kindTab(page, "socks"); face = await newly(page, ".mk-bust");
-	await kindTab(page, "kit"); await choose(page, "kit", "burgundy");
-	await kindTab(page, "socks"); await newly(page, ".mk-bust", face);
-	assert.equal(await page.locator(".mk-grid input:checked").inputValue(), "match");
-	await page.locator('.mk-groups input[value="face"]').check(); await page.locator("#mk-tab-glasses[aria-selected=true]").waitFor();
-	await page.locator('.mk-groups input[value="wear"]').check(); await page.locator("#mk-tab-socks[aria-selected=true]").waitFor();
+	assert.match(await page.locator(".mk-where").innerText(), /상의와 바지에 들어가요/);
+	// Each group opens on the tab it was left on.
+	await kindTab(page, "boots");
+	await page.locator('.mk-groups input[value="face"]').check(); await page.locator("#mk-tab-mouth[aria-selected=true]").waitFor();
+	await page.locator('.mk-groups input[value="wear"]').check(); await page.locator("#mk-tab-boots[aria-selected=true]").waitFor();
 	// The tabs by keyboard: around the end and back.
-	await page.locator("#mk-tab-socks").press("ArrowLeft"); await page.locator("#mk-tab-kit[aria-selected=true]:focus").waitFor();
-	await page.locator("#mk-tab-kit").press("ArrowLeft"); await page.locator("#mk-tab-number[aria-selected=true]:focus").waitFor();
+	await page.locator("#mk-tab-boots").press("ArrowLeft"); await page.locator("#mk-tab-socks[aria-selected=true]:focus").waitFor();
+	await page.locator("#mk-tab-socks").press("ArrowLeft"); await page.locator("#mk-tab-number[aria-selected=true]:focus").waitFor();
 	assert.equal(await number.inputValue(), "23");
-	ok(`the outfit: ${worn} other pieces picked one by one, a number typed, matching socks, no armband`);
-	await kindTab(page, "glasses"); await choose(page, "glasses", "horn-1"); await kindTab(page, "hair"); await choose(page, "hair", "curly"); await kindTab(page, "brow");
+	ok(`the outfit: ${worn} other pieces picked one by one, a number typed, the team's uniform, no armband`);
+	await kindTab(page, "glasses"); await choose(page, "glasses", "horn-1"); await kindTab(page, "hair"); await choose(page, "hair", "curly"); await dye(page, "ash"); await kindTab(page, "brow");
 	assert.equal(await page.locator(".mk-note").isVisible(), true, "hair that hides the eyebrows: said, and shown without it");
 	await shot(page, "3-brow-note");
 	await kindTab(page, "skin"); await choose(page, "skin", "5");
 	face = await newly(page, ".mk-bust", face);
 	await shot(page, "4-skin");
-	ok(`the face: all ${KINDS.length} kinds, ${picks} other parts picked one by one, each changes the character`);
+	ok(`the face: all ${TABS.length} kinds, ${picks} other parts picked one by one, each changes the character`);
 
 	// Not saved yet: leaving asks, and "leave anyway" goes back to nothing made.
 	await page.locator(".mk-back").click();
@@ -212,7 +244,7 @@ try {
 	await shot(page, "5-leave");
 
 	// Surprise me and Start over can be undone.
-	const mine = { ...FIRST, glasses: "horn-1", hair: "curly", skin: "5", kit: "burgundy", number: 23 };
+	const mine = { ...FIRST, glasses: "horn-1", hair: "curly", dye: "ash", skin: "5", number: 23 };
 	const before = await newly(page, ".mk-bust");
 	await page.getByRole("button", { name: "처음으로" }).click();
 	await newly(page, ".mk-bust", before);
@@ -221,7 +253,7 @@ try {
 	assert.equal(await drawn(page, ".mk-bust"), before, "undone");
 	await page.getByRole("button", { name: "무작위로" }).click();
 	await newly(page, ".mk-bust", before);
-	assert.match(await page.locator("#mk-now").innerText(), /양말 유니폼에 맞춤.*등번호 23$/, "the number stays theirs, the socks match");
+	assert.match(await page.locator("#mk-now").innerText(), /버건디 유니폼.*등번호 23$/, "the number stays theirs, and the uniform their team's");
 	await page.getByRole("button", { name: "되돌리기" }).click();
 
 	// Back from another tab: the same person's unsaved look is still there.
@@ -251,6 +283,7 @@ try {
 	await say(page).filter({ hasText: "저장했어요" }).waitFor();
 	assert.match(await page.locator(".mk-btn.is-main").innerText(), /저장됨/);
 	assert.deepEqual((await stored(page)).look, mine);
+	assert.equal(await page.locator(".mk-starts").isVisible(), false, "nothing to start from once there is one");
 	await shot(page, "6-saved");
 	assert.match(await say(page).innerText(), /이제 선수 페이지에도 보여요/);
 	const { [Object.keys(before0)[0]]: untouched, ...added } = await publicly(), [slug] = Object.keys(added);
@@ -346,7 +379,7 @@ try {
 	await third.goto(MY);
 	await third.locator(".my-face-btn").waitFor();
 	const wrong = "0123456789abcdef";
-	await third.route("**/api/my/character", (route) => route.fulfill({ json: { ok: true, key: wrong, look: { ...FIRST, hair: "wolf" } } }));
+	await third.route("**/api/my/character", (route) => route.fulfill({ json: { ok: true, key: wrong, uniform: { kit: "white", vest: null, team: null }, look: { ...FIRST, hair: "wolf" } } }));
 	await third.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
 	await third.locator("[data-app-error]").filter({ hasText: "불러오지 못했어요" }).waitFor();
 	assert.equal(await third.locator(".my-face-btn").count(), 0, "two people's answers are never drawn together");
@@ -381,7 +414,7 @@ try {
 	assert.equal((await stored(page)).look, null);
 	// Something picked while a delete is on its way stays on screen.
 	await page.locator(".mk-btn.is-main").click();
-	await kindTab(page, "hair"); await choose(page, "hair", "dandy");
+	await kindTab(page, "hair"); await choose(page, "hair", "short");
 	await page.locator(".mk-btn.is-main").click();
 	await say(page).filter({ hasText: "저장했어요" }).waitFor();
 	await wait("**/api/my/character/remove", (route) => route.continue());
@@ -403,27 +436,38 @@ try {
 	await maker(cap);
 	await kindTab(cap, "band");
 	assert.deepEqual([await cap.locator(".mk-tabs button").last().innerText(), await cap.locator(".mk-grid input:checked").inputValue()], ["완장", "off"]);
-	const without = await newly(cap, ".mk-bust");
+	const without = await newly(cap, ".mk-bust"), whole = await newly(cap, ".mk-full");
 	await choose(cap, "band", "on");
 	await newly(cap, ".mk-bust", without);
-	assert.match(await cap.locator("#mk-now").innerText(), /등번호 없음, 주장 완장 있음$/);
+	assert.match(await cap.locator("#mk-now").innerText(), /파란 조끼 5번, .*유니폼 등번호 없음, 주장 완장 있음$/);
 	await cap.locator(".mk-btn.is-main").click();
 	await say(cap).filter({ hasText: "저장했어요" }).waitFor();
-	const { key: capKey, look: led, armband } = await stored(cap);
+	const { key: capKey, look: led, armband, uniform } = await stored(cap);
 	assert.deepEqual([led, armband], [{ ...FIRST, band: true }, true]);
+	assert.deepEqual(uniform, { kit: "vest-blue", vest: 5, team: "블루 웨이브" });
 	await shot(cap, "9-captain");
+	// Their team wears a vest with a number of its own: the picked one is only for a uniform, and shown on one here.
+	await kindTab(cap, "number");
+	assert.match(await cap.locator(".mk-where").innerText(), /지금 입은 조끼의 번호는 정해져 있어요/);
+	assert.match(await cap.locator(".mk-team").innerText(), /^블루 웨이브 조끼를 입고 있어요/);
+	const plain = await newly(cap, ".mk-bust"), vest = await newly(cap, ".mk-full");
+	await cap.locator("#mk-number").fill("10");
+	await newly(cap, ".mk-bust", plain);
+	assert.equal(await drawn(cap, ".mk-full"), vest, "the vest's number stays");
+	await shot(cap, "9-vest-number");
+	await cap.getByRole("button", { name: "번호 없음" }).click(); await kindTab(cap, "band");
 	// A captain no more while the screen is open: the tab goes, and undoing something doesn't bring the armband back.
 	const main1 = cap.locator(".mk-btn.is-main");
 	await cap.getByRole("button", { name: "처음으로" }).click();
 	await main1.filter({ hasText: /저장$/ }).waitFor();
-	await cap.route("**/api/my/character", (route) => route.fulfill({ json: { ok: true, key: capKey, look: { ...FIRST }, armband: false } }));
+	await cap.route("**/api/my/character", (route) => route.fulfill({ json: { ok: true, key: capKey, uniform, look: { ...FIRST }, armband: false } }));
 	const told = cap.waitForResponse("**/api/my/character");
 	await cap.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
 	await told;
 	await cap.locator("#mk-tab-band").waitFor({ state: "detached" });
 	await cap.getByRole("button", { name: "되돌리기" }).click();
 	await main1.filter({ hasText: "저장됨" }).waitFor();
-	assert.equal(await newly(cap, ".mk-bust"), without);
+	assert.equal(await newly(cap, ".mk-full"), whole);
 	await cap.unroute("**/api/my/character");
 	await cap.context().close();
 	const refusal = await back.evaluate(async () => {
@@ -437,7 +481,7 @@ try {
 
 	// A member with a hand-drawn original: on home from the start; what it wears; the parts beside it.
 	const theirs = await signedIn("m3@example.test"), side = (v) => theirs.locator(`.mk-sides input[value="${v}"]`), main = theirs.locator(".mk-btn.is-main");
-	const drawnAs = (x = {}) => ({ drawing: "1", shown: true, kit: "white", socks: "match", boots: "lines", ears: "silver", number: 7, band: true, ...x });
+	const drawnAs = (x = {}) => ({ drawing: "1", shown: true, socks: "white", boots: "lines", ears: "silver", number: 7, band: true, ...x });
 	const wears = async () => { const { look, original } = await stored(theirs); return [look, original]; }, wear = async (id, code, p = theirs) => { await kindTab(p, id); await choose(p, id, code); }, on = () => theirs.locator(".mk-grid input:checked").inputValue();
 	const kept = () => say(theirs).filter({ hasText: "저장했어요" }).waitFor();
 	assert.deepEqual(await wears(), [null, drawnAs()]);
@@ -459,24 +503,22 @@ try {
 		assert.ok(await fits(theirs));
 		await shot(theirs, `12-${id}-${code}`);
 	};
-	for (const [id, code] of [["band", "off"], ["kit", "blue"], ["band", "on"], ["kit", "burgundy"], ["band", "off"]]) await step(id, code);
-	assert.equal(full.size, 2 * WEAR[0].items.length, "every uniform, with and without the armband, is a picture of its own");
-	for (const [id, code] of [["ears", "none"], ["ears", "gold"], ["boots", "volt"], ["socks", "navy"]]) await step(id, code);
+	for (const [id, code] of [["band", "off"], ["ears", "none"], ["ears", "gold"], ["boots", "volt"], ["socks", "navy"]]) await step(id, code);
 	await kindTab(theirs, "number");
 	assert.equal(await theirs.locator("#mk-number").inputValue(), "7", "the drawing's own number to start with");
-	now = await drawn(theirs, ".mk-full");
-	await theirs.locator("#mk-number").fill("10"); full.add(await newly(theirs, ".mk-full", now));
-	assert.equal(full.size, 2 * WEAR[0].items.length + 5, "each piece and the number change it too");
+	now = await newly(theirs, ".mk-bust");
+	await theirs.locator("#mk-number").fill("10"); await newly(theirs, ".mk-bust", now);
+	assert.equal(full.size, 6, "each piece changes it");
 	await shot(theirs, "12-number-10");
-	assert.match(await theirs.locator("#mk-now").innerText(), /원본, 유니폼 버건디, 양말 남색.*축구화 형광 연두, 귀걸이 금색, 등번호 10, 주장 완장 없음/);
+	assert.match(await theirs.locator("#mk-now").innerText(), /원본, 노란 조끼 5번, 양말 남색.*축구화 형광 연두, 귀걸이 금색, 유니폼 등번호 10, 주장 완장 없음/);
 	await theirs.locator(".mk-back").click();
 	assert.match(await say(theirs).innerText(), /아직 저장하지 않았어요/);
 	await main.click(); await kept();
-	const red = drawnAs({ kit: "burgundy", socks: "navy", boots: "volt", ears: "gold", number: 10, band: false });
+	const red = drawnAs({ socks: "navy", boots: "volt", ears: "gold", number: 10, band: false });
 	assert.deepEqual(await wears(), [null, red]);
 	await theirs.locator(".mk-say button").click();
 	const homeRed = await newly(theirs, ".my-face canvas", homeWhite);
-	await shot(theirs, "13-original-home-burgundy");
+	await shot(theirs, "13-original-home-changed");
 	await theirs.reload();
 	await theirs.locator(".my-face canvas").waitFor();
 	assert.equal(await newly(theirs, ".my-face canvas"), homeRed, "the same after a reload");
@@ -484,14 +526,14 @@ try {
 	now = await maker(theirs);
 	await side("parts").check();
 	now = await newly(theirs, ".mk-bust", now);
-	assert.deepEqual([await theirs.locator(".mk-groups").isVisible(), await theirs.locator(".mk-tabs button").count(), await on()], [true, 6, "white"], "the same tab, with what the parts wear");
+	assert.deepEqual([await theirs.locator(".mk-groups").isVisible(), await theirs.locator(".mk-tabs button").count(), await on()], [true, 5, "white"], "the same tab, with what the parts wear");
 	await kindTab(theirs, "face"); await newly(theirs, ".mk-bust", now);
 	await shot(theirs, "14-parts");
 	now = await drawn(theirs, ".mk-bust");
 	await kindTab(theirs, "hair"); await choose(theirs, "hair", "curly");
 	await newly(theirs, ".mk-bust", now);
 	// Looking at the other side and back loses nothing.
-	await side("original").check(); assert.match(await main.innerText(), /저장됨/, "nothing to save on this side"); assert.equal(await on(), "burgundy");
+	await side("original").check(); assert.match(await main.innerText(), /저장됨/, "nothing to save on this side"); assert.equal(await on(), "navy");
 	await side("parts").check(); await kindTab(theirs, "hair"); assert.equal(await on(), "curly");
 	await main.click(); await kept();
 	const curly = { ...FIRST, hair: "curly" };
@@ -504,29 +546,29 @@ try {
 	await side("original").check(); await main.click(); await kept();
 	assert.deepEqual(await wears(), [curly, red]);
 	// A save that failed while the other side was opened: trying again saves the one that failed.
-	await wear("kit", "blue");
+	await wear("socks", "blue");
 	await wait("**/api/my/character/save", (route) => route.fulfill({ status: 503, json: { ok: false } }), theirs);
 	await main.click(); await side("parts").check(); letGo();
 	await say(theirs).filter({ hasText: "처리하지 못했어요" }).waitFor();
 	await theirs.unroute("**/api/my/character/save");
 	await theirs.locator(".mk-say button").click(); await kept();
 	assert.equal(await side("original").isChecked(), true);
-	assert.deepEqual(await wears(), [curly, { ...red, kit: "blue" }]);
+	assert.deepEqual(await wears(), [curly, { ...red, socks: "blue" }]);
 	// Something else picked before the answer: kept on screen, and not called saved.
-	await wear("kit", "white");
+	await wear("socks", "black");
 	await wait("**/api/my/character/save", (route) => route.continue(), theirs);
-	await main.click(); await wear("kit", "burgundy"); letGo();
+	await main.click(); await wear("socks", "navy"); letGo();
 	await main.filter({ hasText: /저장$/ }).waitFor();
 	await theirs.unroute("**/api/my/character/save");
 	assert.equal(await theirs.locator(".mk-say").isVisible(), false);
-	assert.deepEqual([await on(), (await wears())[1].kit], ["burgundy", "white"]);
-	await wear("kit", "white"); // nothing left unsaved on this side: what comes next is the other device's
+	assert.deepEqual([await on(), (await wears())[1].socks], ["navy", "black"]);
+	await wear("socks", "black"); // nothing left unsaved on this side: what comes next is the other device's
 	// Deleting the parts while they are the ones shown leaves the original, as it was last changed: here, on another device.
 	await side("parts").check(); await main.click(); await kept();
 	assert.equal((await wears())[1].shown, false);
 	const phone = await signedIn("m3@example.test");
 	await maker(phone);
-	await phone.locator('.mk-sides input[value="original"]').check(); await wear("kit", "burgundy", phone);
+	await phone.locator('.mk-sides input[value="original"]').check(); await wear("socks", "navy", phone);
 	await phone.locator(".mk-btn.is-main").click(); await say(phone).filter({ hasText: "저장했어요" }).waitFor();
 	await phone.locator('.mk-sides input[value="parts"]').check(); await phone.locator(".mk-btn.is-main").click(); await say(phone).filter({ hasText: "저장했어요" }).waitFor();
 	await phone.context().close();
@@ -541,8 +583,8 @@ try {
 	await say(theirs).filter({ hasText: "지웠어요. 이제 원본이 보여요." }).waitFor();
 	assert.equal(await side("original").isChecked(), true);
 	assert.deepEqual(await wears(), [null, red]);
-	await kindTab(theirs, "kit");
-	await theirs.waitForFunction(() => document.querySelector('.mk-grid input[value="burgundy"]').checked);
+	await kindTab(theirs, "socks");
+	await theirs.waitForFunction(() => document.querySelector('.mk-grid input[value="navy"]').checked);
 	await theirs.locator(".mk-back").click();
 	assert.equal(await newly(theirs, ".my-face canvas"), homeRed);
 	// Someone else on the same browser: no switch, nothing of the original.
@@ -556,10 +598,30 @@ try {
 	assert.deepEqual(["original" in next, next.armband], [false, false]);
 	await maker(theirs);
 	assert.equal(await theirs.locator(".mk-sides").count(), 0);
-	assert.deepEqual(await theirs.locator(".mk-tabs button").allInnerTexts(), KINDS.map((k) => k.ko));
-	await kindTab(theirs, "kit");
-	assert.deepEqual([await on(), await theirs.locator(".mk-tabs button").count()], ["white", 5], "their own first clothes, no armband");
+	assert.deepEqual(await theirs.locator(".mk-tabs button").allInnerTexts(), TABS.map((k) => k.ko));
+	await kindTab(theirs, "socks");
+	assert.deepEqual([await on(), await theirs.locator(".mk-tabs button").count()], ["white", 4], "their own first clothes, no armband");
 	await theirs.context().close();
+	// Every uniform and vest a team can have, on the original and on the parts: each a picture of its own.
+	const dressed = await open(), dressing = new Set();
+	let as = {};
+	await dressed.route("**/api/my/character", async (route) => { const res = await route.fetch(), body = await res.json(); await route.fulfill({ response: res, json: { ...body, uniform: as } }); });
+	as = { kit: "white", vest: null, team: null };
+	await signIn(dressed, "m3@example.test");
+	// One vest twice, with another number: the number given is what makes the difference.
+	const outfits = [...Object.keys(KITS).map((kit) => [kit, isVest(kit) ? 12 : null]), ["vest-blue", 5]];
+	for (const [kit, vest] of outfits) {
+		as = { kit, vest, team: "하나" };
+		await dressed.goto(`${MY}?${kit}${vest ?? ""}`); await maker(dressed);
+		for (const v of ["original", "parts"]) {
+			await dressed.locator(`.mk-sides input[value="${v}"]`).check();
+			await dressed.waitForTimeout(150);
+			dressing.add(await newly(dressed, ".mk-full"));
+			await shot(dressed, `12-${v}-${kit}${vest === 5 ? "-5" : ""}`);
+		}
+	}
+	assert.equal(dressing.size, 2 * outfits.length);
+	await dressed.context().close();
 	const big = await signedIn("m3@example.test", { viewport: { width: 1280, height: 860 }, locale: "en-US" });
 	await maker(big);
 	await big.waitForTimeout(500);
@@ -602,9 +664,9 @@ try {
 	await wide.goto(`${MY}#character`);
 	await wide.locator(".mk").waitFor();
 	await newly(wide, ".mk-full");
-	assert.deepEqual(await wide.locator(".mk-tabs button").allInnerTexts(), KINDS.map((k) => k.en));
+	assert.deepEqual(await wide.locator(".mk-tabs button").allInnerTexts(), TABS.map((k) => k.en));
 	assert.equal(await wide.locator(".my-tabs").isVisible(), true);
-	for (const kind of [...KINDS, ...WEAR]) {
+	for (const kind of [...TABS, ...WEAR]) {
 		await kindTab(wide, kind.id);
 		assert.deepEqual((await wide.locator(".mk-grid b").allInnerTexts()).map((x) => x.trim()), kind.items.map((i) => i[1]), kind.id);
 		assert.ok(await fits(wide), kind.id);
@@ -619,7 +681,7 @@ try {
 	for (const [width, height] of [[320, 568], [768, 1024], [740, 360]]) {
 		const p = await signedIn("m2@example.test", { viewport: { width, height } });
 		await maker(p);
-		for (const { id } of [...KINDS, ...WEAR, { id: "number" }]) { await kindTab(p, id); assert.ok(await fits(p), `${width}: ${id}`); }
+		for (const { id } of [...TABS, ...WEAR, { id: "number" }]) { await kindTab(p, id); assert.ok(await fits(p), `${width}: ${id}`); }
 		await p.waitForTimeout(300);
 		await shot(p, `9-${width}`);
 		await p.context().close();

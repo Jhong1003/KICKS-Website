@@ -1,8 +1,9 @@
 // The public player pages, /players/ and /players/<id>/, with the characters members made in My KICKS written
 // in as they are sent. The pages are built without them (Astro); here every data-character="<the id in
 // /players/<id>/>" of a player who has one gets a data-look with what is needed to draw it:
-//   { face, skin, hair, eye, brow, glasses, ...worn } or, for a hand-drawn original, { drawing, ...worn }
-//   worn = kit, socks, boots, ears, number, band
+//   { face, skin, hair, dye, eye, brow, mouth, glasses, ...worn } or, for a hand-drawn original, { drawing, ...worn }
+//   worn = socks, boots, ears, number, band
+// The uniform isn't in it: the page is built with what each player's team wears (data-kit, src/lib/character/team-kit.js).
 // So the page knows from its first moment who has one: it keeps that place free, at its final size, and the
 // browser draws it there (src/lib/character/on-page.ts). Nobody sees something else first.
 //

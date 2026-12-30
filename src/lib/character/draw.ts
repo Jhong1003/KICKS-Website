@@ -1,15 +1,20 @@
 // Drawing 내 캐릭터 in the browser: loads the part pictures a look needs (src/assets/character/,
 // each cut to its own edges, put back at pack.json's place on a 963 x 1632 sheet) and paints them
-// from the back to the front. Skin tones are recoloured here (skin.js), and so are the clothes (outfit.js).
+// from the back to the front. Skin tones are recoloured here (skin.js), and so are hair (hair.js) and the
+// clothes (outfit.js). Everyone is drawn in their team's uniform or vest (`dress`).
 // A member's hand-drawn original wears the same clothes: it is the same body, a little higher on the sheet.
 import pack from "./pack.json";
 import { FRAMES, SKINS, SKIN_PARTS, tint } from "./skin.js";
-import { colours, numberBlocks, wear } from "./outfit.js";
+import { DYED, DYES, dye } from "./hair.js";
+import { colours, isVest, numberBlocks, wear } from "./outfit.js";
 
-/** What is worn; number null = none. The codes are in outfit.js. */
-export type Worn = Record<"kit" | "socks" | "boots" | "ears", string> & { number: number | null; band: boolean };
-export type Look = Record<"face" | "skin" | "hair" | "eye" | "brow" | "glasses", string> & Worn;
+/** What a member picks to wear; number null = none. The codes are in outfit.js. */
+export type Worn = Record<"socks" | "boots" | "ears", string> & { number: number | null; band: boolean };
+export type Look = Record<"face" | "skin" | "hair" | "dye" | "eye" | "brow" | "mouth" | "glasses", string> & Worn;
 export type Original = { drawing: string } & Worn;
+/** What the team wears (team-kit.js), and a character with it on (`dress` in outfit.js): what can be drawn. */
+export type Uniform = { kit: string; vest: number | null };
+export type Dressed = (Look | Original) & Uniform;
 type Box = readonly [x: number, y: number, w: number, h: number];
 const PLACE = pack as unknown as Record<string, [number, number]>;
 const URLS = Object.fromEntries(Object.entries(import.meta.glob<string>("../../assets/character/*.webp", { eager: true, query: "?url", import: "default" }))
@@ -30,20 +35,20 @@ function need(names: string[]): Promise<unknown> | null {
 	})) : null;
 }
 
-const isOriginal = (l: Look | Original): l is Original => "drawing" in l;
+const isOriginal = (l: Dressed): l is Original & Uniform => "drawing" in l;
 /** The clothes with a picture of their own; without one (the original's own socks or boots) the body's show. */
-const clothes = (l: Worn) => (["socks", "boots"] as const).filter((n) => colours(n, l).trim);
-/** What is worn, from the back to the front. The flag is on the right sleeve only; the armband goes on the left one. */
-const worn = (l: Worn) => [...clothes(l), "uniform", "flag", l.band && "band"];
+const clothes = (l: Dressed) => (["socks", "boots"] as const).filter((n) => colours(n, l).trim);
+/** What is worn, from the back to the front. The flag is on a uniform's right sleeve only; the armband goes on the left one. */
+const worn = (l: Dressed) => [...clothes(l), ...(isVest(l.kit) ? ["shirt", "vest"] : ["uniform", "flag"]), l.band && "band"];
 /** The parts of one look, from the back to the front. `bare` = without hair. The original is drawn with silver earrings. */
-const layers = (l: Look | Original, bare = false) => (isOriginal(l) ? [`original-${l.drawing}`, l.ears !== "silver" && `original-${l.drawing}-ears-${l.ears}`, ...worn(l)] : [
-	l.hair === "wolf" && !bare && "hair-wolf-back", "body", ...worn(l), `face-${l.face}`, l.ears !== "none" && `ears-${l.ears}`, `eye-${l.eye}`, `brow-${l.brow}`, "mouth-smile",
-	l.glasses !== "none" && `glasses-${l.glasses}`, !bare && (l.hair === "wolf" ? "hair-wolf-front" : `hair-${l.hair}`),
+const layers = (l: Dressed, bare = false) => (isOriginal(l) ? [`original-${l.drawing}`, l.ears !== "silver" && `original-${l.drawing}-ears-${l.ears}`, ...worn(l)] : [
+	!bare && `back-${l.hair}`, "body", ...worn(l), `face-${l.face}`, !bare && `shade-${l.hair}`, l.ears !== "none" && `ears-${l.ears}`, `eye-${l.eye}`, `brow-${l.brow}`, `mouth-${l.mouth}`,
+	l.glasses !== "none" && `glasses-${l.glasses}`, !bare && `hair-${l.hair}`,
 ]).filter((n): n is string => Boolean(n));
 
 let sheet: HTMLCanvasElement | null = null;
-// Recoloured parts of one tone at a time: a phone's memory for canvases is small.
-let toned = new Map<string, HTMLCanvasElement>(), tonedAs = "";
+// Recoloured parts of one skin tone and of one hair colour at a time: a phone's memory for canvases is small.
+let toned = new Map<string, HTMLCanvasElement>(), tonedAs = "", haired = new Map<string, HTMLCanvasElement>(), hairedAs = "";
 const dyed = new Map<string, HTMLCanvasElement>(); // clothes, one per colour: they are shown side by side
 /** A copy of the picture with its pixels changed by `paint`. */
 function changed(image: HTMLImageElement, paint: (data: Uint8ClampedArray, width: number) => void) {
@@ -56,14 +61,20 @@ function changed(image: HTMLImageElement, paint: (data: Uint8ClampedArray, width
 	x.putImageData(data, 0, 0);
 	return c;
 }
-function picture(name: string, look: Look | Original): CanvasImageSource {
+function picture(name: string, look: Dressed): CanvasImageSource {
 	const image = pictures.get(name)!, skins = SKINS as Record<string, unknown>, frames = FRAMES as Record<string, Record<string, string>>;
-	if (name === "uniform" || name === "socks" || name === "boots") {
-		const pair = colours(name === "uniform" ? "kit" : name, look), id = `${name} ${pair.cloth} ${pair.trim}`;
+	if (["uniform", "shirt", "vest", "socks", "boots"].includes(name)) {
+		const pair = colours(name, look), id = `${name} ${pair.cloth} ${pair.trim}`;
 		if (!dyed.has(id)) dyed.set(id, changed(image, (data) => wear(data, pair, name === "boots" ? 200 : 255)));
 		return dyed.get(id)!;
 	}
 	if (isOriginal(look)) return image;
+	if (DYED.test(name)) {
+		if (!Object.hasOwn(DYES, look.dye)) return image;
+		if (hairedAs !== look.dye) { haired = new Map(); hairedAs = look.dye; }
+		if (!haired.has(name)) haired.set(name, changed(image, (data, width) => dye(data, width, look.dye)));
+		return haired.get(name)!;
+	}
 	const tone = look.skin;
 	if (!skins[tone] || !(SKIN_PARTS.test(name) || frames[name]?.[tone])) return image;
 	if (tonedAs !== tone) { toned = new Map(); tonedAs = tone; }
@@ -71,7 +82,7 @@ function picture(name: string, look: Look | Original): CanvasImageSource {
 	return toned.get(name)!;
 }
 
-export type Picture = { canvas: HTMLCanvasElement; look: Look | Original; box: Box; width: number; bare?: boolean };
+export type Picture = { canvas: HTMLCanvasElement; look: Dressed; box: Box; width: number; bare?: boolean };
 /** Put together at full size first and shrunk once, so no edge lines show between the parts. */
 function paintNow({ canvas, look, box: [x, y, w, h], width, bare }: Picture) {
 	if (!sheet) { sheet = document.createElement("canvas"); sheet.width = 963; sheet.height = 1632; }
@@ -82,7 +93,7 @@ function paintNow({ canvas, look, box: [x, y, w, h], width, bare }: Picture) {
 	for (const n of layers(look, bare)) {
 		const up = isOriginal(look) && !n.startsWith("original-"), dx = up ? -1 : 0, dy = up ? -10 : 0;
 		ink.drawImage(picture(n, look), PLACE[n][0] + dx, PLACE[n][1] + dy);
-		if (n === "uniform") for (const [bx, by, size, colour] of numberBlocks(look)) { ink.fillStyle = colour; ink.fillRect(bx + dx, by + dy, size, size); }
+		if (n === "uniform" || n === "vest") for (const [bx, by, size, colour] of numberBlocks(look)) { ink.fillStyle = colour; ink.fillRect(bx + dx, by + dy, size, size); }
 	}
 	ink.restore();
 	const c = canvas.getContext("2d")!;

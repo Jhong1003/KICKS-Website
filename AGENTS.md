@@ -54,7 +54,7 @@ site reads.
   `player_leaderboard.json`, `player_profiles.json`, `leagues.json`,
   `goal_events.json`, `partners.json`, plus the encrypted `full-matches.enc.json`). **Never
   hand-edit the generated files** — regenerate them instead (see pipeline
-  below). Ten files in this folder are the hand-edited exception, never
+  below). Eleven files in this folder are the hand-edited exception, never
   touched by the pipeline: [perks.json](src/data/perks.json) (member perks,
   see "Member perks" below), [board.json](src/data/board.json)
   (the club board: role, major, favorite player, fun fact, Instagram; each
@@ -71,7 +71,8 @@ site reads.
   (gallery album titles/dates/cover), [awards.json](src/data/awards.json)
   (board-chosen awards — Best Defender, OG Award, Ballon d'Or, Puskás — and
   trophy photos for any award, read by `src/lib/awards.ts` for the Hall of
-  Fame; photos go in `public/trophies/`), and [team-info.json](src/data/team-info.json)
+  Fame; photos go in `public/trophies/`), [team-kits.json](src/data/team-kits.json) (which uniform each team's
+  characters wear, see "내 캐릭터 만들기"), and [team-info.json](src/data/team-info.json)
   (per league → team_id: optional `captain` (exact player name), `motto` /
   `motto_en`, `photo` (a path under public/), `reel` (the team intro Instagram
   reel — share link or bare ID; a "Watch team intro" button in the team header
@@ -592,15 +593,16 @@ ticket and no reason, and reads the same words again.
   attendance answer or a character is refused (409 `changed`) with another member's key. A sign-out or sign-in in another tab
   (BroadcastChannel `kicks-staff`) hides the page until it has asked again; /my/ opened in another tab (perhaps by
   someone who just signed in there) makes a member's /my/ and an open staff page ask who this is now, once.
-- **내 캐릭터 만들기** (`/my/#character`, opened from the greeting on 홈): a member picks six parts — face, skin, hair, eyes,
-  eyebrows, glasses — of a pixel character, and what it wears: uniform, socks, boots, earrings, a number 0–99 (belly and shorts). Only
+- **내 캐릭터 만들기** (`/my/#character`, opened from the greeting on 홈): a member picks the parts — face, skin, hair and its colour, eyes,
+  eyebrows, mouth, glasses — of a pixel character, and what it wears: socks, boots, earrings, a number 0–99 (belly and shorts of a uniform).
+  **Nobody picks a uniform: it is the team's** (operator's decision, 2026-12-30), for the original too. Only
   the codes and the number are kept (`member_characters`, [migrations-members/0020_member_characters.sql](migrations-members/0020_member_characters.sql) and
-  [0022](migrations-members/0022_character_outfit.sql), one row per member), never a picture; no player link needed to make one. **Once saved it is
+  [0022](migrations-members/0022_character_outfit.sql), [0023](migrations-members/0023_character_mouth_hair.sql), one row per member), never a picture; no player link needed to make one. **Once saved it is
   public** (operator's decision, 2026-12-26): in the circle on /players/ and full-length on /players/<id>/, for a member linked to a league
   player, always, with no setting to hide it (deleting it takes it off); the save screen and /privacy/ say so. Nowhere else: link cards, team pages and
   staff screens keep the initials. The pages stay static; the Worker serves them (`/players/*` in `run_worker_first`) and
   [functions/players.js](functions/players.js) (`readShown`; read on every visit, not behind `MEMBER_JOIN`) writes a `data-look` next to the
-  `data-character="<id in /players/<id>/>"` of everyone with one: the codes and number to draw it with, and nothing else about anyone
+  `data-character="<id in /players/<id>/>"` of everyone with one: the codes and number to draw it with (the uniform is in the built page, below), and nothing else about anyone
   (no member or league id, name, address or time). So the page knows before its first paint: that place is empty and already as big as
   the drawing, never the initials or an older picture first, and nothing moves when the browser has drawn it
   ([src/lib/character/on-page.ts](src/lib/character/on-page.ts)). A save shows on the next load without a build. The initials (`.k-stand-in`, shell.css)
@@ -615,11 +617,18 @@ ticket and no reason, and reads the same words again.
   **A hand-drawn original** (`member_originals`, [migrations-members/0021_member_originals.sql](migrations-members/0021_member_originals.sql)): one member has one besides the parts. Rows are put in by hand with SQL (never in this repo who);
   the site can only change one, so nobody else sees the choice or can save it. That member switches between 원본 and 조합형, each with its own clothes; the one saved last is shown,
   the other stays, and deleting the parts shows the original again.
-  **What is worn and every colour of it is changed only in `WEAR`** ([src/lib/character/outfit.js](src/lib/character/outfit.js); two colours per piece: cloth, and stripes / letters / collar / cuffs; the
-  uniforms' are from the club's design draft, not final; no brand marks on the boots). The shoulder stripes stop at the end of the shoulder, and the Korean flag is on the right sleeve only. Uniform, socks and boots are coloured when drawn, from layers without a colour of their own, the same ones for the parts and the
+  **What a team wears** is in the hand-edited [src/data/team-kits.json](src/data/team-kits.json): `kits` (league → team_id → a code of `KITS`; a team not there wears white, and
+  `d1/new_league.py` says so) and `vest_numbers`. SP27 has three uniforms (white, blue, burgundy: final); FA26 had none, so its teams wear the vest they played in, over a black
+  short-sleeved shirt, with one number 1–14 per player drawn once at random and kept, no two alike in a team; the number a member picks is only for uniforms. `wornIn` in
+  [src/lib/character/team-kit.js](src/lib/character/team-kit.js) is the one rule: on /players/ the team of the league shown and on /players/<id>/ the last team they played for, both built into the page
+  (`data-kit`, `data-vest`), in My KICKS the last team (`uniformNow` in functions/api/my.js); never had a team, or not a player: white. It is never stored, so new rosters change everyone by themselves.
+  The columns `kit` keep what was picked before; they are read only for socks saved as "match" then, which keep the colours they had (`toWorn`).
+  **Every colour of what is worn is changed only in `KITS` and `WEAR`** ([src/lib/character/outfit.js](src/lib/character/outfit.js); two colours per piece: cloth, and stripes / letters / collar / cuffs;
+  no brand marks on the boots). The shoulder stripes stop at the end of the shoulder, and the Korean flag is on the right sleeve only. Uniform, socks and boots are coloured when drawn, from layers without a colour of their own, the same ones for the parts and the
   original; the number is blocks drawn in code (`numberBlocks`).
   The parts, their codes, order and both names: [src/lib/character/parts.js](src/lib/character/parts.js) — a code never changes meaning, and one taken off the list falls back to the
-  first look's. The six skin tones are recoloured in the browser ([src/lib/character/skin.js](src/lib/character/skin.js)), drawing in `draw.ts`, the screen in `maker.ts` + `src/styles/character.css`
+  first look's. Three characters to start from (`STARTS`: A is the first look) are offered until one is saved; none has a part taken from the original. The six skin tones and the hair colours are
+  recoloured in the browser ([src/lib/character/skin.js](src/lib/character/skin.js), [hair.js](src/lib/character/hair.js); black hair is the drawing's own), drawing in `draw.ts`, the screen in `maker.ts` + `src/styles/character.css`
   (loaded only when opened). Pictures: `src/assets/character/*.webp` + `src/lib/character/pack.json`, made from the confirmed PNG parts by
   `node scripts/make_character_parts.mjs <parts folder> <clothes folder>` (a later folder's file wins; lossless; never edit by hand).
   Tests: `node --test tests/members-record.test.mjs`; `PLAYWRIGHT_MODULE=<playwright index.mjs> node tests/my-character.browser.mjs` (wipes its state).

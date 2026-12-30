@@ -10,6 +10,8 @@ import { BADGES, BADGE_LADDERS, getContrastingTextColor, getSection, sortBadges,
 import { isShownInLeague } from "../lib/finale";
 import { currentLeague, leagues, latestLeague, getTeamColor, leagueParts, type League } from "../lib/leagues";
 import { captainName } from "../lib/hall-of-fame";
+import { wornIn } from "../lib/character/team-kit.js";
+import teamKits from "../data/team-kits.json";
 
 // KICKS 2.0 Players: this league's squad, one row per team (in standings
 // order), captain first then by name. A small card per player: play style,
@@ -46,6 +48,7 @@ function buildRoster(league: League) {
 							badges: badges.slice(0, MAX_BADGES),
 							more: Math.max(0, badges.length - MAX_BADGES),
 							photo: getPlayerPhotos(player.id).card,
+							wears: wornIn(teamKits, league.id, team.team_id, player.player_id),
 						},
 					];
 				})
@@ -116,11 +119,11 @@ const seasonRosters = rosters.filter((entry) => entry.league.id.startsWith(`${se
 								</a>
 							</div>
 							<ul class="pl-grid">
-								{team.players.map(({ player, section, captain, badges, more, photo }) => (
+								{team.players.map(({ player, section, captain, badges, more, photo, wears }) => (
 									<li>
 										<a class="pl-card" href={`/players/${player.id}/?league=${league.id}`}>
 											<span class="pl-tag">{section.play_style_tag}</span>
-											<span class="pl-avatar" data-character={player.id} style={`background: ${team.color}; color: ${team.text}`}>
+											<span class="pl-avatar" data-character={player.id} data-kit={wears.kit} data-vest={wears.vest} style={`background: ${team.color}; color: ${team.text}`}>
 												<span class="k-stand-in">{photo ? <img src={photo} alt="" loading="lazy" /> : player.avatar_initials}</span>
 											</span>
 											<span class="pl-name">

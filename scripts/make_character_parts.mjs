@@ -8,8 +8,9 @@
 //
 // The same name in a later folder replaces the earlier one. Which parts a member can pick, and their
 // names: src/lib/character/parts.js; what is worn, and its colours: src/lib/character/outfit.js.
-// `uniform`, `socks` and `boots` hold no colours but how light, trim or outline each pixel is (`wear`
-// there). original-<drawing> is a hand-drawn original, in silver earrings; -ears-none and -ears-gold are
+// `uniform`, `shirt` and `vest` (FA26: a vest over a short-sleeved shirt), `socks` and `boots` hold no
+// colours but how light, trim or outline each pixel is (`wear` there). back-<hair> is what of the hair is
+// seen behind the head, shade-<hair> its shadow on the forehead: both go with hair-<hair>. original-<drawing> is a hand-drawn original, in silver earrings; -ears-none and -ears-gold are
 // the few pixels that differ. It stands a little higher on the sheet than the parts (draw.ts).
 import sharp from "sharp";
 import { readdirSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
@@ -19,8 +20,8 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("..", import.meta.url)), out = join(root, "src/assets/character"), SHEET = [963, 1632];
 const folders = process.argv.slice(2);
 if (!folders.length) { console.error("node scripts/make_character_parts.mjs <folder with the PNG parts> [<another folder> ...]"); process.exit(1); }
-// Left out: the first uniforms' drafts.
-const where = new Map(folders.flatMap((from) => readdirSync(from).filter((f) => f.endsWith(".png") && !f.startsWith("kit-")).map((f) => [f, join(from, f)])));
+// Left out: the first uniforms' drafts, and what a later drawing took the place of (back-wolf, mouth-ajar).
+const where = new Map(folders.flatMap((from) => readdirSync(from).filter((f) => f.endsWith(".png") && !/^(kit-|hair-wolf-back|mouth-small)/.test(f)).map((f) => [f, join(from, f)])));
 const files = [...where.keys()].sort();
 if (!where.has("body.png")) { console.error("no body.png there: not the parts folder"); process.exit(1); }
 rmSync(out, { recursive: true, force: true });
@@ -35,8 +36,8 @@ for (const f of files) {
 		const x = i % info.width, y = Math.floor(i / info.width);
 		left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y);
 	}
-	// The first hairstyle's drawing has another file name; on the site it is "shaggy".
-	const name = f.slice(0, -4).replace("hair-president", "hair-shaggy");
+	// Two hairstyles' drawings have another file name; on the site they are "shaggy" and "wolf".
+	const name = f.slice(0, -4).replace("-president", "-shaggy").replace("hair-wolf-front", "hair-wolf");
 	const cut = await sharp(where.get(f)).extract({ left, top, width: right - left + 1, height: bottom - top + 1 }).webp({ lossless: true, effort: 6 }).toBuffer();
 	writeFileSync(join(out, `${name}.webp`), cut);
 	pack[name] = [left, top];
