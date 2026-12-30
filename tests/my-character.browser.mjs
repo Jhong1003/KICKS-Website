@@ -293,8 +293,8 @@ try {
 	await visitor.route("**/*", (route) => (route.request().url().startsWith("http://127.0.0.1") ? route.continue() : route.abort()));
 	const theirPage = await visitor.newPage();
 	await theirPage.goto(`${BASE}/players/${slug}/`);
-	await theirPage.locator(".pp-slot canvas").waitFor();
-	const onPage = await newly(theirPage, ".pp-slot canvas");
+	await theirPage.locator(".pp-slot:visible canvas").waitFor();
+	const onPage = await newly(theirPage, ".pp-slot:visible canvas");
 	await shot(theirPage, "6-player-page");
 	await page.locator(".mk-say button").click(); // 홈으로
 	await page.locator(".my-face canvas").waitFor();
@@ -330,8 +330,8 @@ try {
 	await page.unroute("**/api/my/character/save");
 	// Another save: on the player's page the next time it is loaded.
 	await theirPage.reload();
-	await theirPage.locator(".pp-slot canvas").waitFor();
-	await newly(theirPage, ".pp-slot canvas", onPage);
+	await theirPage.locator(".pp-slot:visible canvas").waitFor();
+	await newly(theirPage, ".pp-slot:visible canvas", onPage);
 	await visitor.close();
 	await maker(page);
 	await kindTab(page, "hair"); await choose(page, "hair", "curly");

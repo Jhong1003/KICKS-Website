@@ -620,7 +620,7 @@ ticket and no reason, and reads the same words again.
   **What a team wears** is in the hand-edited [src/data/team-kits.json](src/data/team-kits.json): `kits` (league → team_id → a code of `KITS`; a team not there wears white, and
   `d1/new_league.py` says so) and `vest_numbers`. SP27 has three uniforms (white, blue, burgundy: final); FA26 had none, so its teams wear the vest they played in, over a black
   short-sleeved shirt, with one number 1–14 per player drawn once at random and kept, no two alike in a team; the number a member picks is only for uniforms. `wornIn` in
-  [src/lib/character/team-kit.js](src/lib/character/team-kit.js) is the one rule: on /players/ the team of the league shown and on /players/<id>/ the last team they played for, both built into the page
+  [src/lib/character/team-kit.js](src/lib/character/team-kit.js) is the one rule: on /players/ the team of the league shown and on /players/<id>/ their team in the league on screen (a figure per league), both built into the page
   (`data-kit`, `data-vest`), in My KICKS the last team (`uniformNow` in functions/api/my.js); never had a team, or not a player: white. It is never stored, so new rosters change everyone by themselves.
   The columns `kit` keep what was picked before; they are read only for socks saved as "match" then, which keep the colours they had (`toWorn`).
   **Every colour of what is worn is changed only in `KITS` and `WEAR`** ([src/lib/character/outfit.js](src/lib/character/outfit.js); two colours per piece: cloth, and stripes / letters / collar / cuffs;
@@ -1477,7 +1477,10 @@ order (never by a stat); "By team" chips at the top (league leader first) link t
 that league's team pages instead of grouping here, so /players and the team
 pages don't show the same thing twice. The Dream Team link sits on the same row as the team chips.
 `/players/[id]` shows one
-section at a time with league buttons (newest first, opened by default);
+section at a time with league buttons (newest first, opened by default), the header with it: that league's
+team and its colour, captain's C, what the character wore there and its Wrapped (the career has the newest
+league's). Every league is in the built page; `data-in` says where a part belongs and `data-view` on `<main>`
+which one shows, by the stylesheet alone, set from the address before anything is drawn;
 `?league=<id>` opens a specific one, and every link from a league-specific
 place (that league's roster, Player Stats, Hall of Fame, records, badge
 guide, finale banner, Wrapped) passes it, so a click from FA26-L1 lands on

@@ -1167,7 +1167,8 @@ html[data-embed] .easter-egg-overlay { display: none !important; }
 
 }
 
-[data-look].is-failed .k-stand-in {
+[data-look].is-failed .k-stand-in,
+[data-look] .is-failed .k-stand-in {
 
 	visibility: visible;
 
