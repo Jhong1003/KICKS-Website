@@ -2,7 +2,7 @@
 // /api/my/match and /api/my/settle answered (functions/api/my.js). Everything is set as text, nothing is parsed as
 // HTML, and every sentence is in both languages, like the rest of the site. 내 캐릭터 만들기 is a screen
 // of its own (src/lib/character/maker.ts); here only its picture and the way there, on 홈.
-import type { Look, Original } from "./character/draw";
+import type { Look, Original, Uniform } from "./character/draw";
 type Lang = "en" | "ko";
 type Team = { name: string; color: string } | null;
 export type Match = {
@@ -30,8 +30,8 @@ export type AppData = {
 	upcoming: { date: string; type: string; league: string | null; week: number | null; title: string; titleKo: string | null }[];
 	perks: { active: boolean; valid_until?: string }[];
 	settle: Settle | null; // null: couldn't be read
-	/** The member's own character: look null = not made yet; null = couldn't be read. armband = may wear the captain's; linked = to a league player, so a saved one shows on their public page. `original` only for a member who has a hand-drawn one; shown = that one is on 홈. */
-	character: { key: string; linked: boolean; look: Look | null; armband: boolean; original?: Original & { shown: boolean } } | null;
+	/** The member's own character: look null = not made yet; null = couldn't be read. armband = may wear the captain's; linked = to a league player, so a saved one shows on their public page; uniform = what their team wears now, on every one of theirs. `original` only for a member who has a hand-drawn one; shown = that one is on 홈. */
+	character: { key: string; linked: boolean; uniform: Uniform & { team: string | null }; look: Look | null; armband: boolean; original?: Original & { shown: boolean } } | null;
 	today: Date;
 };
 type Tools = {
@@ -40,7 +40,7 @@ type Tools = {
 	formatShortDate: (iso: string, lang: Lang) => string;
 	weekLabel: (week: number, lang: Lang) => string;
 	go: (tab: string) => void;
-	/** Paints the character, head to chest, into a canvas, once its pictures are here. */
+	/** Paints the character in its team's uniform, head to chest, into a canvas, once its pictures are here. */
 	face: (canvas: HTMLCanvasElement, look: Look | Original) => void;
 	rsvp: (answer: "yes" | "no") => void;
 	/** 송금했어요 (a second tap while `armed` is the item's key) and taking it back. */

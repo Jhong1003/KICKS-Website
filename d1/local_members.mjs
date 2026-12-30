@@ -90,5 +90,7 @@ export function localMyData(now = Date.now(), league = "SP27-L1") {
 	const table = [["T1", 1, 9], ["T2", 2, 7], ["T3", 3, 5]].map(([team_id, rank, points]) => ({ league, rank, team_id, played: 12, points }));
 	// 서가정 (m1) is a captain: only they, and 권임시 with an original, may put the armband on their character.
 	const teamInfo = { [league]: { [teamOf(players.findIndex((p) => p.name === "서가정"))]: { captain: "서가정" } } };
-	return { profiles, leagues, matches, schedule, table, teamInfo };
+	// What each team wears: two in vests (numbers 1 to 5 in each team), one in a uniform.
+	const teamKits = { kits: { [league]: { T1: "vest-blue", T2: "burgundy", T3: "vest-yellow" } }, vest_numbers: { [league.split("-")[0]]: Object.fromEntries(players.map((p, i) => [p.playerId, Math.floor(i / 3) + 1])) } };
+	return { profiles, leagues, matches, schedule, table, teamInfo, teamKits };
 }

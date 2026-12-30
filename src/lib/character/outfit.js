@@ -1,4 +1,5 @@
-// 내 캐릭터: what a character wears — uniform, socks, boots, earrings, shirt number, captain's armband.
+// 내 캐릭터: what a character wears. The uniform is the team's and nobody picks it (KITS here, which team
+// wears which in team-kit.js); socks, boots, earrings, shirt number and the captain's armband are the member's.
 // The same for the parts anyone can pick (parts.js) and for the hand-drawn original one member has
 // besides them (member_originals in the members database, put there by hand; who that is stands nowhere
 // here). Shared by the screen (maker.ts), the drawing (draw.ts) and the server (src/lib/my-character.js).
@@ -6,18 +7,35 @@
 // the server decides (src/lib/my-character.js), and the screen offers it to nobody else.
 //
 // To change a colour, change it here and nowhere else: clothes are coloured when they are drawn (`wear`).
-// The uniforms' are read from the club's design draft, not final yet. A code is what gets stored: never
-// reuse or rename one.
+// The codes in WEAR are what gets stored: never reuse or rename one.
+
 /**
- * { id, en, ko, items: [code, en, ko, cloth, trim] }, in the order shown. trim = the uniform's letters,
- * shoulder stripes, collar and cuffs; the socks' stripes; the boots' laces. cloth null = the drawing's own.
- * Socks "match" follow the uniform: they take the pair with its code. Boots "lines" are the original's own.
+ * What a team can wear. SP27's three uniforms (the club's final design): cloth, and trim = letters, shoulder
+ * stripes, collar and cuffs; cloth null = the drawing's own white. FA26 had no uniforms: there it is the vest
+ * they played in, over a dark short-sleeved shirt, with the number given to them (vest_numbers in
+ * team-kits.json) and no letters, badge or flag.
+ */
+export const KITS = Object.freeze({
+	white: { en: "White uniform", ko: "흰색 유니폼", cloth: null, trim: "#1f2a52" },
+	blue: { en: "Blue uniform", ko: "파랑 유니폼", cloth: "#1058a8", trim: "#ffffff" },
+	burgundy: { en: "Burgundy uniform", ko: "버건디 유니폼", cloth: "#741d26", trim: "#cca55e" },
+	"vest-blue": { en: "Blue vest", ko: "파란 조끼", vest: "#2470dc" },
+	"vest-red": { en: "Red vest", ko: "빨간 조끼", vest: "#e02b36" },
+	"vest-yellow": { en: "Yellow vest", ko: "노란 조끼", vest: "#d3ee3a" },
+});
+const SHIRT = { cloth: "#35323b", trim: "#4b4753" }, VEST_INK = "#17151c";
+export const isVest = (kit) => Boolean(KITS[kit].vest);
+/** A character with the clothes of its team on: what gets drawn. kit: a code of KITS (else white); vest: the number on a vest, or null. */
+export const dress = (character, { kit, vest } = {}) => ({ ...character, kit: Object.hasOwn(KITS, kit ?? "") ? kit : "white", vest: isVestNumber(vest) ? vest : null });
+const isVestNumber = (n) => Number.isInteger(n) && n >= 1 && n <= 99;
+
+/**
+ * What a member picks: { id, en, ko, items: [code, en, ko, cloth, trim] }, in the order shown. trim = the
+ * socks' stripes; the boots' laces. cloth null = the drawing's own. Boots "lines" are the original's own.
  */
 export const WEAR = Object.freeze([
-	{ id: "kit", en: "Uniform", ko: "유니폼", items: [
-		["white", "White", "흰색", null, "#1f2a52"], ["blue", "Blue", "파랑", "#1163ad", "#ffffff"], ["burgundy", "Burgundy", "버건디", "#741d26", "#cca55e"]] },
 	{ id: "socks", en: "Socks", ko: "양말", items: [
-		["match", "Match the uniform", "유니폼에 맞춤"], ["white", "White, navy stripes", "흰색·남색 줄", null, null], ["blue", "Blue, white stripes", "파랑·흰 줄", "#1163ad", "#ffffff"],
+		["white", "White, navy stripes", "흰색·남색 줄", null, null], ["blue", "Blue, white stripes", "파랑·흰 줄", "#1163ad", "#ffffff"],
 		["burgundy", "Burgundy, gold stripes", "버건디·금색 줄", "#741d26", "#cca55e"], ["black", "Black, white stripes", "검정·흰 줄", "#2d2a32", "#ffffff"],
 		["navy", "Navy, white stripes", "남색·흰 줄", "#1f2a52", "#ffffff"], ["plain", "Plain white", "흰색·줄 없음", "#faf9fc", "#faf9fc"]] },
 	{ id: "boots", en: "Boots", ko: "축구화", items: [
@@ -26,7 +44,7 @@ export const WEAR = Object.freeze([
 	{ id: "ears", en: "Earrings", ko: "귀걸이", items: [["none", "None", "없음"], ["silver", "Silver", "은색"], ["gold", "Gold", "금색"]] },
 ]);
 /** How a character made from parts starts, and what stands in for something no longer offered. number: 0-99, or null for none. */
-export const FIRST_WORN = Object.freeze({ kit: "white", socks: "match", boots: "black", ears: "none", number: null, band: false });
+export const FIRST_WORN = Object.freeze({ socks: "white", boots: "black", ears: "none", number: null, band: false });
 /** The hand-drawn originals there are pictures of. */
 export const DRAWINGS = Object.freeze(["1"]);
 
@@ -36,18 +54,28 @@ const isNumber = (n) => Number.isInteger(n) && n >= 0 && n <= 99;
 /** Everything worn, each one offered; `more` = the other keys x may have (and must). */
 export const isWorn = (x, more = []) => Boolean(x) && typeof x === "object" && !Array.isArray(x) && Object.keys(x).length === KEYS.length + more.length && [...KEYS, ...more].every((k) => Object.hasOwn(x, k))
 	&& WEAR.every((k) => typeof x[k.id] === "string" && Boolean(itemOf(k.id, x[k.id]))) && (x.number === null || isNumber(x.number)) && typeof x.band === "boolean";
-/** What a stored row wears. `captain` = may wear the armband now: without that it is off, whatever was saved. */
-export const toWorn = (row, captain) => ({
-	...Object.fromEntries(WEAR.map((k) => [k.id, itemOf(k.id, row[k.id]) ? row[k.id] : FIRST_WORN[k.id]])),
-	number: isNumber(row.number) ? row.number : null, band: Boolean(captain) && row.band === 1,
-});
+/**
+ * What a stored row wears. `captain` = may wear the armband now: without that it is off, whatever was saved.
+ * Until 2026-12-30 a uniform was picked too (`kit`, still in the row) and socks could be "match", the colours of
+ * that uniform: such a row keeps the socks it always showed, under their own code.
+ */
+export const toWorn = (saved, captain) => {
+	const row = saved.socks === "match" ? { ...saved, socks: saved.kit } : saved;
+	return {
+		...Object.fromEntries(WEAR.map((k) => [k.id, itemOf(k.id, row[k.id]) ? row[k.id] : FIRST_WORN[k.id]])),
+		number: isNumber(row.number) ? row.number : null, band: Boolean(captain) && row.band === 1,
+	};
+};
 /** Only what is worn of a whole character. */
 export const wornOf = (x) => Object.fromEntries(KEYS.map((k) => [k, x[k]]));
 export const sameWorn = (a, b) => KEYS.every((k) => a[k] === b[k]);
 
-/** The two colours of what is worn there: { cloth, trim }, null = the drawing's own. */
-export function colours(id, worn) {
-	const [, , , cloth, trim] = itemOf(id, id === "socks" && worn.socks === "match" ? worn.kit : worn[id]);
+/** The two colours of a layer of clothing ("uniform", "shirt", "vest", "socks", "boots"): { cloth, trim }, null = the drawing's own. */
+export function colours(layer, dressed) {
+	if (layer === "shirt") return SHIRT;
+	if (layer === "vest") return { cloth: KITS[dressed.kit].vest, trim: VEST_INK };
+	if (layer === "uniform") return KITS[dressed.kit];
+	const [, , , cloth, trim] = itemOf(layer, dressed[layer]);
 	return { cloth, trim };
 }
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
@@ -72,7 +100,7 @@ export function wear(data, { cloth, trim }, full = 255) {
 	return data;
 }
 
-// The shirt number, drawn as blocks: on the shirt under the letters, and on one leg of the shorts.
+// The number, drawn as blocks: on the shirt under the letters and on one leg of the shorts, or big on a vest.
 const DIGITS = [
 	".####. ###### ##..## ##..## ##..## ##..## ##..## ###### .####.", "..##.. .###.. ####.. ..##.. ..##.. ..##.. ..##.. ###### ######",
 	".####. ###### ##..## ....## ...##. ..##.. .##... ###### ######", ".####. ###### ##..## ....## ..###. ....## ##..## ###### .####.",
@@ -80,15 +108,17 @@ const DIGITS = [
 	".####. ###### ##.... #####. ###### ##..## ##..## ###### .####.", "###### ###### ....## ...##. ...##. ..##.. ..##.. .##... .##...",
 	".####. ###### ##..## .####. ###### ##..## ##..## ###### .####.", ".####. ###### ##..## ##..## ###### .##### ....## ###### .####.",
 ].map((d) => d.split(" "));
-/** The blocks of a number on the parts' sheet: [x, y, size, "#rrggbb"]. */
-export function numberBlocks({ number, kit }) {
-	if (number === null) return [];
-	const digits = [...String(number)].map(Number), out = [];
+/** The blocks of the number on the parts' sheet: [x, y, size, "#rrggbb"]. The member's own is for a uniform; a vest has the one given. */
+export function numberBlocks({ number, kit, vest }) {
+	const shown = isVest(kit) ? vest : number;
+	if (shown === null) return [];
+	const digits = [...String(shown)].map(Number), out = [];
 	const put = (middle, top, size, colour) => {
 		const left = middle - ((7 * digits.length - 1) * size) / 2;
 		digits.forEach((d, i) => DIGITS[d].forEach((row, r) => [...row].forEach((on, c) => { if (on === "#") out.push([left + (i * 7 + c) * size, top + r * size, size, colour]); })));
 	};
-	put(482, 994, 10, itemOf("kit", kit)[4]);
+	if (isVest(kit)) { put(482, 872, 14, VEST_INK); return out; }
+	put(482, 994, 10, KITS[kit].trim);
 	put(digits.length === 1 ? 604 : 589, 1196, 6, "#ffffff");
 	return out;
 }

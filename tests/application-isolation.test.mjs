@@ -29,7 +29,8 @@ const B2_FILES = ["d1/recruit_dev.mjs", "tests/application-client.test.mjs", "te
 /** Files B-2 removes: the per-question component (the browser draws the questions now). */
 const B2_REMOVED = ["src/components/application/ApplicationQuestion.astro"];
 /** The members' characters as an API of their own: written into the player pages now (functions/players.js). */
-const JOIN_MEMBER_REMOVED = ["functions/api/characters.js"];
+const JOIN_MEMBER_REMOVED = ["functions/api/characters.js",
+	"src/assets/character/hair-wolf-back.webp", "src/assets/character/hair-wolf-front.webp"]; // every hair is drawn in the same three layers now
 
 /** Recruitment Admin-1: the admin API and page (local only) and the two new permission actions. */
 const ADMIN1_FILES = [
@@ -225,6 +226,11 @@ const JOIN_MEMBER_FILES = [
 	"migrations-members/0020_member_characters.sql",
 	"migrations-members/0021_member_originals.sql",
 	"migrations-members/0022_character_outfit.sql",
+	"migrations-members/0023_character_mouth_hair.sql",
+	"src/data/team-kits.json", // which uniform each team wears, and the vest numbers
+	"d1/new_league.py", // reminds of it when a new league is made
+	"README.md", // and so does the new league checklist
+	"d1/leagues/SP27-L1.json", // 팀B's colour follows its uniform
 	"src/lib/my-character.js",
 	"src/styles/character.css",
 	"scripts/make_character_parts.mjs",

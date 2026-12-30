@@ -1,6 +1,8 @@
 // My KICKS 내 캐릭터: a member's own drawn character, kept as the parts they picked
-// (src/lib/character/parts.js) and what it wears (src/lib/character/outfit.js) in member_characters
-// (migrations-members/0020_member_characters.sql, 0022_character_outfit.sql).
+// (src/lib/character/parts.js) and what they picked to wear (src/lib/character/outfit.js) in member_characters
+// (migrations-members/0020_member_characters.sql, 0022_character_outfit.sql, 0023_character_mouth_hair.sql).
+// The uniform is the team's (src/lib/character/team-kit.js), never saved: the column `kit` keeps what was picked
+// while it still could be, and is read only for the socks that matched it (toWorn).
 // Once saved it is public: drawn on the member's own player page and in the circle on /players/, as soon as
 // they are linked to a league player (readShown, functions/players.js). There is no switch to hide
 // it; deleting it takes it off. A write answers { status }: "ok", or a code for the API.
@@ -22,6 +24,8 @@ import { KINDS, isLook, toLook } from "./character/parts.js";
 import { DRAWINGS, FIRST_WORN, isWorn, toWorn } from "./character/outfit.js";
 
 const PARTS = KINDS.map((k) => k.id), WORN = Object.keys(FIRST_WORN);
+/** What is read of a row: also the uniform once picked, for the socks that go with it. */
+const READ = [...WORN, "kit"];
 const values = (x, columns) => columns.map((c) => (c === "band" ? Number(x.band) : x[c]));
 
 /**
@@ -30,8 +34,8 @@ const values = (x, columns) => columns.map((c) => (c === "band" ? Number(x.band)
  */
 export async function readCharacter({ db, me, captain }) {
 	const [looks, originals] = await db.batch([
-		db.prepare(`SELECT ${[...PARTS, ...WORN].join(", ")} FROM member_characters WHERE member_id = ?1`).bind(me.member_id),
-		db.prepare(`SELECT drawing, shown, ${WORN.join(", ")} FROM member_originals WHERE member_id = ?1`).bind(me.member_id),
+		db.prepare(`SELECT ${[...PARTS, ...READ].join(", ")} FROM member_characters WHERE member_id = ?1`).bind(me.member_id),
+		db.prepare(`SELECT drawing, shown, ${READ.join(", ")} FROM member_originals WHERE member_id = ?1`).bind(me.member_id),
 	]);
 	const row = looks.results[0], own = originals.results[0], armband = Boolean(captain || own);
 	return { look: row ? toLook(row, armband) : null, armband,
@@ -47,8 +51,8 @@ export async function readCharacter({ db, me, captain }) {
 export async function readShown({ db, isCaptain }) {
 	const theirs = `JOIN member_players p ON p.member_id = x.member_id AND p.unlinked_at IS NULL JOIN members m ON m.member_id = x.member_id AND m.purged_at IS NULL ORDER BY p.player_id`;
 	const [looks, originals] = await db.batch([
-		db.prepare(`SELECT p.player_id, ${[...PARTS, ...WORN].map((c) => `x.${c}`).join(", ")} FROM member_characters x ${theirs}`),
-		db.prepare(`SELECT p.player_id, x.drawing, x.shown, ${WORN.map((c) => `x.${c}`).join(", ")} FROM member_originals x ${theirs}`),
+		db.prepare(`SELECT p.player_id, ${[...PARTS, ...READ].map((c) => `x.${c}`).join(", ")} FROM member_characters x ${theirs}`),
+		db.prepare(`SELECT p.player_id, x.drawing, x.shown, ${READ.map((c) => `x.${c}`).join(", ")} FROM member_originals x ${theirs}`),
 	]);
 	const own = new Map(originals.results.map((r) => [r.player_id, r])), out = new Map();
 	for (const r of looks.results) out.set(r.player_id, toLook(r, own.has(r.player_id) || isCaptain(r.player_id)));

@@ -8,6 +8,8 @@ import { playerOgImage } from "../../lib/og";
 import { BADGES, BADGE_TIER_LABELS, BADGE_TIER_LABELS_KO, FEATURED_BADGE, getContrastingTextColor, sortBadges, type PlayerProfile } from "../../lib/players";
 import { leagueParts } from "../../lib/leagues";
 import { captainName } from "../../lib/hall-of-fame";
+import { wornIn } from "../../lib/character/team-kit.js";
+import teamKits from "../../data/team-kits.json";
 import { getLeague, getTeamColor, getTeamName } from "../../lib/leagues";
 import { getLeagueFinale, isLeagueFinished, isShownInLeague } from "../../lib/finale";
 import CareerTimeline from "../../components/CareerTimeline.astro";
@@ -77,6 +79,8 @@ const newest = player.leagues[0];
 const newestLeague = newest ? getLeague(newest.league) : undefined;
 const headColor = newest ? getTeamColor(newest.current_team_id, newestLeague) : "#3f5128";
 const headTeam = newest ? getTeamName(newest.current_team_id, newestLeague) : "";
+// What their character wears here (data-look): the team they last played for, as named in the header.
+const wears = wornIn(teamKits, newest?.league, newest?.current_team_id, player.player_id);
 const isCaptain = (leagueId: string, teamId: string | null) => Boolean(teamId && captainName(leagueId, teamId) === player.name);
 const photo = getPlayerPhotos(player.id).card;
 const wrappedLeague = newest && isLeagueFinished(newest.league) && isShownInLeague(player, newest.league) ? newest.league : null;
@@ -120,7 +124,7 @@ const careerRows = player.leagues.map((section) => {
 	<main class="k-page pp">
 		<a class="k-link pp-back" href="/players/">← <T en="Players" ko="선수" /></a>
 
-		<header class="pp-head" style={`background: color-mix(in srgb, ${headColor} 82%, #000)`} data-character={player.id}>
+		<header class="pp-head" style={`background: color-mix(in srgb, ${headColor} 82%, #000)`} data-character={player.id} data-kit={wears.kit} data-vest={wears.vest}>
 			<span class="pp-slot">
 				<span class="pp-avatar k-stand-in" style={`background: ${headColor}; color: ${getContrastingTextColor(headColor)}`}>
 					{photo ? <img src={photo} alt="" /> : player.avatar_initials}
