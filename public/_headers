@@ -16,3 +16,9 @@
 /staff/*
   Content-Security-Policy: frame-ancestors 'none'
   X-Frame-Options: DENY
+
+# Built pictures (the characters' parts, gallery photos): the name changes whenever the picture does, so a
+# browser keeps them for a day instead of asking again on every load. A day, not longer: a missing file's
+# answer would be kept as well.
+/_astro/*.webp
+  Cache-Control: public, max-age=86400, immutable

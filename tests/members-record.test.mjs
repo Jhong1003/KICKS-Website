@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
 import worker from "../worker/index.js";
 import { handleAuth } from "../functions/api/auth.js";
-import { handleCharacters } from "../functions/api/characters.js";
+import { handlePlayers } from "../functions/players.js";
 import { handleMy, isMyPath, isCaptain, rsvpCloses, rsvpOpen, chicagoClock, nextWeek } from "../functions/api/my.js";
 import { approveRequest, unlinkPlayer, setTerms, endSignIns } from "../src/lib/members/join.js";
 import { createMember, grantRole, purgeMember } from "../src/lib/members/writes.js";
@@ -717,7 +717,7 @@ test("preview: inactive, purged or address-removed presidents and vice president
 
 // ---------------------------------------------------------------------------
 // My KICKS 내 캐릭터 (src/lib/my-character.js): the parts a member picked, theirs to change;
-// once saved, drawn on their public player page (functions/api/characters.js).
+// once saved, drawn on their public player page (functions/players.js).
 // ---------------------------------------------------------------------------
 const CH = "/api/my/character", WORN = { kit: "blue", socks: "match", boots: "volt", ears: "silver", number: 10, band: false },
 	LOOK = { face: "02", skin: "5", hair: "wolf", eye: "happy", brow: "arch", glasses: "thin-1", ...WORN };
@@ -929,11 +929,15 @@ test("the original: only an offered uniform, one thing at a time, and never for 
 	assert.ok(env);
 });
 
-// What anyone reads: GET /api/characters, for the public player pages.
-const CHARACTERS = "/api/characters";
-async function publicly(env, deps = {}, init = {}) {
-	const res = await handleCharacters(new Request(`${HOST}${CHARACTERS}`, init), env, { ...SP, profiles: SP.profiles.filter((p) => p.player_id !== "P903"), leagues: [...LEAGUES, SP.leagues[0]], teamInfo: {}, ...deps }); // P903 has no page yet
-	return { status: res.status, headers: res.headers, text: await res.clone().text(), body: await res.json() };
+// What anyone reads: the public player pages, with the characters written in as they are sent.
+const BUILT = `<ul>${SP.profiles.filter((p) => p.player_id !== "P903").map((p) => `<li><a href="/players/${p.id}/"><span class="pl-avatar" data-character="${p.id}" style="x"><span class="k-stand-in">AB</span></span></a></li>`).join("")}</ul>`; // P903 has no page yet
+const builtPage = (seen = []) => ({ async fetch(request) { seen.push(request); return new Response(BUILT, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=0, must-revalidate", ETag: '"built"', "X-Kept": "yes" } }); } });
+async function publicly(env, deps = {}, init = {}, ASSETS = builtPage()) {
+	const res = await handlePlayers(new Request(`${HOST}/players/`, init), { ...env, ASSETS }, { ...SP, profiles: SP.profiles.filter((p) => p.player_id !== "P903"), leagues: [...LEAGUES, SP.leagues[0]], teamInfo: {}, ...deps });
+	const page = await res.text(), added = [...page.matchAll(/ data-character="([^"]+)" data-look="([^"]*)"/g)];
+	assert.equal(page.replace(/ data-look="[^"]*"/g, ""), BUILT, "nothing else of the page is touched");
+	const characters = Object.fromEntries(added.map(([, id, look]) => [id, JSON.parse(look.replace(/&#(\d+);/g, (_, n) => String.fromCharCode(n)))]));
+	return { status: res.status, headers: res.headers, text: added.map((m) => m[2]).join(" "), characters };
 }
 
 test("the public answer: only linked members' saved characters, by their page's address, with nothing but what draws them", async () => {
@@ -941,39 +945,39 @@ test("the public answer: only linked members' saved characters, by their page's 
 	const a = await member(all, "a", "김시험", "P901"), b = await member(all, "b", "이가상"), c = await member(all, "c", "박연습", "P903");
 	inJanuary(db);
 	const slug = (id) => SP.profiles.find((p) => p.player_id === id)?.id, [A, B] = [slug("P901"), slug("P902")];
-	assert.deepEqual((await publicly(env)).body, { characters: {} }, "nobody has saved one");
+	assert.deepEqual((await publicly(env)).characters, {}, "nobody has saved one");
 	// Saved: there at once. Someone not linked to a player, and a player without a page, are not in it.
 	for (const who of [a, b, c]) assert.equal((await saveLook(who, LOOK))[0], 200);
 	const first = await publicly(env);
-	assert.deepEqual([first.status, first.body], [200, { characters: { [A]: LOOK } }]);
-	assert.ok(isCharacter(first.body.characters[A]), "and the pages can draw it");
-	assert.equal(first.headers.get("Cache-Control"), "no-store");
+	assert.deepEqual([first.status, first.characters], [200, { [A]: LOOK }]);
+	assert.ok(isCharacter(first.characters[A]), "and the pages can draw it");
+	assert.deepEqual(["Cache-Control", "ETag", "Content-Type", "X-Kept"].map((h) => first.headers.get(h)), ["no-cache", null, "text/html; charset=utf-8", "yes"], "read again on every visit");
 	// Nothing else about anyone: no member id, league id, name, address or time, for the unlinked ones either.
 	for (const who of [a, b, c]) assert.ok(!first.text.includes(who.memberId) && !first.text.includes(who.memberId.slice(2)));
 	assert.doesNotMatch(first.text, /P90\d|M_|@|example|김시험|이가상|박연습|202\d-|updated|member|player|email|key/i);
-	assert.deepEqual(Object.keys(first.body.characters[A]).sort(), Object.keys(LOOK).sort());
+	assert.deepEqual(Object.keys(first.characters[A]).sort(), Object.keys(LOOK).sort());
 	// A change, and a delete, show on the next read.
 	assert.equal((await saveLook(a, { ...LOOK, kit: "burgundy", number: 0 }))[0], 200);
-	assert.deepEqual((await publicly(env)).body.characters[A], { ...LOOK, kit: "burgundy", number: 0 });
+	assert.deepEqual((await publicly(env)).characters[A], { ...LOOK, kit: "burgundy", number: 0 });
 	assert.equal((await myPost(a, `${CH}/remove`, { key: await keyOf(a) }))[0], 200);
-	assert.deepEqual((await publicly(env)).body, { characters: {} });
+	assert.deepEqual((await publicly(env)).characters, {});
 	// Linked later: theirs appears; the link taken back or moved: it goes with it.
 	assert.equal((await saveLook(a, LOOK))[0], 200);
 	const link = (memberId, playerId) => db.raw.prepare("INSERT INTO member_players (member_id, player_id, linked_at, linked_by, write_id) VALUES (?, ?, ?, ?, ?)").run(memberId, playerId, AT, H, wid());
 	link(b.memberId, "P902");
-	assert.deepEqual(Object.keys((await publicly(env)).body.characters).sort(), [A, B].sort());
+	assert.deepEqual(Object.keys((await publicly(env)).characters).sort(), [A, B].sort());
 	db.raw.prepare("UPDATE member_players SET unlinked_at = ?, unlinked_by = ? WHERE member_id = ?").run(AT, H, b.memberId);
-	assert.deepEqual((await publicly(env)).body, { characters: { [A]: LOOK } });
+	assert.deepEqual((await publicly(env)).characters, { [A]: LOOK });
 	// Codes no longer offered: the first look's, never the stored text.
 	db.raw.prepare("UPDATE member_characters SET hair = 'gone', kit = 'gone' WHERE member_id = ?").run(a.memberId);
 	const old = await publicly(env);
-	assert.deepEqual(old.body.characters[A], { ...LOOK, hair: "short", kit: "white" });
+	assert.deepEqual(old.characters[A], { ...LOOK, hair: "short", kit: "white" });
 	assert.doesNotMatch(old.text, /gone/);
 	// It stays while someone sits a semester out or My KICKS is closed, and goes with a purge.
 	db.raw.prepare("UPDATE member_terms SET status = 'inactive', changed_at = ?, changed_by = ? WHERE member_id = ?").run(AT, H, a.memberId);
-	for (const MEMBER_JOIN of ["on", "preview", "off", undefined]) assert.deepEqual(Object.keys((await publicly({ ...env, MEMBER_JOIN })).body.characters), [A], String(MEMBER_JOIN));
+	for (const MEMBER_JOIN of ["on", "preview", "off", undefined]) assert.deepEqual(Object.keys((await publicly({ ...env, MEMBER_JOIN })).characters), [A], String(MEMBER_JOIN));
 	await db.run(purgeMember({ memberId: a.memberId, reasonCode: "request", season: S, by: H, at: AT, writeId: wid() }));
-	assert.deepEqual((await publicly(env)).body, { characters: {} });
+	assert.deepEqual((await publicly(env)).characters, {});
 });
 
 test("the public answer: whichever of the original and the parts is shown, and the armband by My KICKS' own rule", async () => {
@@ -983,14 +987,14 @@ test("the public answer: whichever of the original and the parts is shown, and t
 	const [A, B] = ["P901", "P902"].map((id) => SP.profiles.find((p) => p.player_id === id).id), red = { kit: "burgundy", socks: "navy", boots: "pink", ears: "gold", number: null, band: true };
 	assert.equal((await saveLook(a, LOOK))[0], 200);
 	giveOriginal(db, a.memberId);
-	assert.deepEqual((await publicly(env)).body.characters, { [A]: { drawing: "1", kit: "white", socks: "match", boots: "lines", ears: "silver", number: 7, band: true } });
+	assert.deepEqual((await publicly(env)).characters, { [A]: { drawing: "1", kit: "white", socks: "match", boots: "lines", ears: "silver", number: 7, band: true } });
 	assert.equal((await saveWorn(a, red))[0], 200);
-	assert.deepEqual((await publicly(env)).body.characters, { [A]: { drawing: "1", ...red } });
+	assert.deepEqual((await publicly(env)).characters, { [A]: { drawing: "1", ...red } });
 	assert.equal((await saveLook(a, { ...LOOK, band: true }))[0], 200);
-	assert.deepEqual((await publicly(env)).body.characters, { [A]: { ...LOOK, band: true } }, "the parts, saved last; the armband goes with having an original");
+	assert.deepEqual((await publicly(env)).characters, { [A]: { ...LOOK, band: true } }, "the parts, saved last; the armband goes with having an original");
 	assert.equal((await saveWorn(a, red))[0], 200);
 	db.raw.exec("UPDATE member_originals SET drawing = 'gone'");
-	assert.deepEqual((await publicly(env)).body.characters, { [A]: { ...LOOK, band: true } }, "no pictures of that drawing here: the parts");
+	assert.deepEqual((await publicly(env)).characters, { [A]: { ...LOOK, band: true } }, "no pictures of that drawing here: the parts");
 	// What the pages draw: exactly these two shapes, every code one they know.
 	const drawn = { drawing: "1", ...red };
 	for (const x of [LOOK, { ...LOOK, number: null, band: true }, drawn]) assert.equal(isCharacter(x), true);
@@ -999,13 +1003,31 @@ test("the public answer: whichever of the original and the parts is shown, and t
 	// A stored armband shows only while they are a captain now.
 	db.raw.prepare("INSERT INTO member_characters SELECT ?, face, skin, hair, eye, brow, glasses, updated_at, kit, socks, boots, ears, number, 1 FROM member_characters WHERE member_id = ?").run(b.memberId, a.memberId);
 	const captain = { teamInfo: { [L]: { [SP.profiles.find((p) => p.player_id === "P902").leagues.find((s) => s.league === L).current_team_id]: { captain: "이가상" } } } };
-	assert.deepEqual([(await publicly(env)).body.characters[B].band, (await publicly(env, captain)).body.characters[B].band], [false, true]);
-	// Reading only, and said plainly when it can't be read: the page then stays as it was built.
-	for (const method of ["POST", "PUT", "DELETE"]) assert.equal((await publicly(env, {}, { method })).status, 405, method);
-	for (const e of [{}, { MEMBERS_DB: { prepare() { throw Error("down: secret detail"); } } }]) { const r = await publicly(e); assert.deepEqual([r.status, r.text], [503, '{"unavailable":true}']); }
-	// Through the live Worker, with the site's own player pages.
-	const live = await worker.fetch(new Request(`${HOST}${CHARACTERS}?x=1`), { ...env, ASSETS: { fetch() { throw Error("must not fall through to the static files"); } } });
-	assert.deepEqual([live.status, await live.json()], [200, { characters: {} }], "made-up players have no page there");
+	assert.deepEqual([(await publicly(env)).characters[B].band, (await publicly(env, captain)).characters[B].band], [false, true]);
+	// Asked for whole, so the answer is never "not changed since" a time before a save.
+	const seen = [];
+	await publicly(env, {}, { headers: { "If-None-Match": '"built"', "If-Modified-Since": "x", "Accept-Language": "ko" } }, builtPage(seen));
+	assert.deepEqual(["If-None-Match", "If-Modified-Since", "Accept-Language"].map((h) => seen[0].headers.get(h)), [null, null, "ko"]);
+	// They can't be read, or not soon enough: the page as it was built, and nothing about why.
+	const never = { prepare: () => ({ bind() { return this; } }), batch: () => new Promise(() => {}) };
+	for (const [e, deps] of [[{}], [{ MEMBERS_DB: { prepare() { throw Error("down: secret detail"); } } }], [{ MEMBERS_DB: never }, { wait: 20 }]]) {
+		const r = await publicly(e, deps);
+		assert.deepEqual([r.status, r.characters], [200, {}]);
+	}
+	// Anything but such a page goes through as it is: other methods, a missing page, a picture, a redirect.
+	const as = new Response("x"), kept = { ...env, ASSETS: { fetch: () => as } };
+	for (const method of ["HEAD", "POST", "PUT", "DELETE"]) assert.equal(await handlePlayers(new Request(`${HOST}/players/`, { method }), kept), as, method);
+	for (const other of [new Response("gone", { status: 404, headers: { "Content-Type": "text/html" } }), new Response("x", { headers: { "Content-Type": "image/webp" } }), new Response(null, { status: 307, headers: { Location: "/players/" } })]) {
+		assert.equal(await handlePlayers(new Request(`${HOST}/players/x/`), { ...env, ASSETS: { fetch: () => other } }), other);
+	}
+	assert.equal(await Promise.race([handlePlayers(new Request(`${HOST}/players/x/`), { MEMBERS_DB: never, ASSETS: { fetch: () => as } }), new Promise((r) => setTimeout(r, 500, "waited"))]), as, "nor waits for the characters");
+	// Through the live Worker, with the site's own player pages: made-up players have none there.
+	for (const at of ["/players/", `/players/${A}/?league=x`]) {
+		const live = await worker.fetch(new Request(`${HOST}${at}`), { ...env, ASSETS: builtPage() });
+		assert.deepEqual([live.status, await live.text(), live.headers.get("Cache-Control")], [200, BUILT, "no-cache"], at);
+	}
+	for (const at of ["/players", "/players/x.webp", `/players/${A}`, "/players/a/b/"]) assert.equal(await worker.fetch(new Request(`${HOST}${at}`), kept), as, at);
+	assert.equal((await worker.fetch(new Request(`${HOST}/api/characters`), kept)), as, "no list of everyone's");
 });
 
 test("what is worn: storable codes, both names, colours; each piece takes its two; the number's blocks stay on the shirt and the shorts", () => {

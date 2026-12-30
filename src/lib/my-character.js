@@ -2,7 +2,7 @@
 // (src/lib/character/parts.js) and what it wears (src/lib/character/outfit.js) in member_characters
 // (migrations-members/0020_member_characters.sql, 0022_character_outfit.sql).
 // Once saved it is public: drawn on the member's own player page and in the circle on /players/, as soon as
-// they are linked to a league player (readShown, functions/api/characters.js). There is no switch to hide
+// they are linked to a league player (readShown, functions/players.js). There is no switch to hide
 // it; deleting it takes it off. A write answers { status }: "ok", or a code for the API.
 //
 // A member with a hand-drawn original (member_originals, migrations-members/0021_member_originals.sql)

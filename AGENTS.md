@@ -598,11 +598,14 @@ ticket and no reason, and reads the same words again.
   [0022](migrations-members/0022_character_outfit.sql), one row per member), never a picture; no player link needed to make one. **Once saved it is
   public** (operator's decision, 2026-12-26): in the circle on /players/ and full-length on /players/<id>/, for a member linked to a league
   player, always, with no setting to hide it (deleting it takes it off); the save screen and /privacy/ say so. Nowhere else: link cards, team pages and
-  staff screens keep the initials. `GET /api/characters` ([functions/api/characters.js](functions/api/characters.js), `readShown`; open to
-  anyone, never cached, not behind `MEMBER_JOIN`) gives `{ "<id in /players/<id>/>": the codes and number to draw it with }` and
-  nothing else about anyone: no member or league id, name, address or time. The pages stay static and draw it themselves on every load
-  ([src/lib/character/on-page.ts](src/lib/character/on-page.ts)), so a save shows on the next load without a build; without an answer, or a
-  picture, they stay as built (initials, or player-photos.json). Being active this semester isn't asked there. Rules [src/lib/my-character.js](src/lib/my-character.js): `GET /api/my/character`, `POST …/save` and
+  staff screens keep the initials. The pages stay static; the Worker serves them (`/players/*` in `run_worker_first`) and
+  [functions/players.js](functions/players.js) (`readShown`; read on every visit, not behind `MEMBER_JOIN`) writes a `data-look` next to the
+  `data-character="<id in /players/<id>/>"` of everyone with one: the codes and number to draw it with, and nothing else about anyone
+  (no member or league id, name, address or time). So the page knows before its first paint: that place is empty and already as big as
+  the drawing, never the initials or an older picture first, and nothing moves when the browser has drawn it
+  ([src/lib/character/on-page.ts](src/lib/character/on-page.ts)). A save shows on the next load without a build. The initials (`.k-stand-in`, shell.css)
+  show when they can't be read (the page goes out as built, also after 2 seconds), a picture doesn't load, nothing is drawn within 10 seconds, or
+  scripts don't run, in the same place and size. Under `astro dev` alone nobody has one. Being active this semester isn't asked there. Rules [src/lib/my-character.js](src/lib/my-character.js): `GET /api/my/character`, `POST …/save` and
   `…/remove`; the last save wins; a write carries the `key` of the screen it was made on, so a look
   made before someone else signed in there is refused (409 `changed`), and a save checks inside its SQL that the member is active this semester (and, under `preview`,
   still president or vice president). Deleting removes the row; so does a purge (trigger, and `memberStatements` after a restore).
@@ -1640,10 +1643,10 @@ slug, not the Sheet's `P001`-style `player_id`) — e.g.
 "portrait": "/players/x-portrait.jpg"}`: `card` is the small square photo in the
 team-color circle (any page), `portrait` a tall 4:5 photo shown big in place of
 the circle on that player's own page (`portraitPhoto` on `PlayerCard`). Read
-through `getPlayerPhotos` in [src/lib/player-photos.ts](src/lib/player-photos.ts). `figure` is a full-body picture
-(transparent, cropped to the figure) that stands on the left of that player's own page header
-in place of the circle; lists and link previews keep `card`. A character the player saved in My KICKS
-is drawn over all of these on /players/ and their own page (see "내 캐릭터 만들기"), not on link previews.
+through `getPlayerPhotos` in [src/lib/player-photos.ts](src/lib/player-photos.ts). `{"preview": ...}` is a picture for the
+link-preview card alone (`make_og.mjs`), never shown on a page: an older drawing there would show before the
+one saved now. A character the player saved in My KICKS takes the place of all of these on /players/ and their
+own page (see "내 캐릭터 만들기"), not on link previews.
 
 **Player id vs URL slug**: `player_profiles.json` and
 `player_leaderboard.json` both carry `player_id` (the Sheet's `P001`, the

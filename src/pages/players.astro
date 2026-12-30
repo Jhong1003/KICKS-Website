@@ -121,7 +121,7 @@ const seasonRosters = rosters.filter((entry) => entry.league.id.startsWith(`${se
 										<a class="pl-card" href={`/players/${player.id}/?league=${league.id}`}>
 											<span class="pl-tag">{section.play_style_tag}</span>
 											<span class="pl-avatar" data-character={player.id} style={`background: ${team.color}; color: ${team.text}`}>
-												{photo ? <img src={photo} alt="" loading="lazy" /> : player.avatar_initials}
+												<span class="k-stand-in">{photo ? <img src={photo} alt="" loading="lazy" /> : player.avatar_initials}</span>
 											</span>
 											<span class="pl-name">
 												{player.name}
@@ -150,9 +150,6 @@ const seasonRosters = rosters.filter((entry) => entry.league.id.startsWith(`${se
 <script>
 	import { drawCircles } from "../lib/character/on-page";
 
-	// Members' own characters from My KICKS in place of the initials, as saved now.
-	void drawCircles([...document.querySelectorAll<HTMLElement>("[data-character]")]);
-
 	// Every league's squad is pre-rendered; switching is show/hide.
 	// ?league=<id> opens one and is kept in the address bar.
 	const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-league-button]"));
@@ -173,6 +170,9 @@ const seasonRosters = rosters.filter((entry) => entry.league.id.startsWith(`${se
 	buttons.forEach((button) => button.addEventListener("click", () => showLeague(button.dataset.leagueButton ?? "", true)));
 	const requested = new URLSearchParams(window.location.search).get("league");
 	if (requested) showLeague(requested, false);
+
+	// Members' own characters from My KICKS, as saved now.
+	drawCircles([...document.querySelectorAll<HTMLElement>("[data-look]")]);
 </script>
 
 <style>
@@ -265,6 +265,11 @@ const seasonRosters = rosters.filter((entry) => entry.league.id.startsWith(`${se
 		font-size: 0.9rem;
 		font-weight: 700;
 	}
+	.pl-avatar .k-stand-in {
+		display: grid;
+		place-items: center;
+	}
+	.pl-avatar .k-stand-in,
 	.pl-avatar img,
 	.pl-avatar :global(canvas) {
 		width: 100%;

@@ -40,7 +40,7 @@
 // POST /api/my/settle/withdraw { kind, report }: take my own open report back. 200 · 409
 // GET /api/my/character: 내 캐릭터 — the parts the member picked and what they wear (src/lib/my-character.js).
 //   Only ever their own here. Saved, it is also drawn on their public player page once they are linked to a
-//   player (functions/api/characters.js); linked says whether they are. worn = kit, socks, boots, ears, number, band.
+//   player (functions/players.js); linked says whether they are. worn = kit, socks, boots, ears, number, band.
 //   200 { ok, key, linked, look: { face, skin, hair, eye, brow, glasses, ...worn } | null, armband: may wear it }
 //   and, only for a member who has a hand-drawn original, original: { drawing, shown, ...worn }
 // POST /api/my/character/save { key, look } or { key, original: worn } · /api/my/character/remove
