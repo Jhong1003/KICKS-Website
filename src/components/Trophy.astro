@@ -1,0 +1,24 @@
+---
+// A personal award's trophy by itself, with its award and season or league written on it: the drawing a winner's
+// character holds (src/lib/character/trophies.js), as an SVG. `dot` = the size of one of its dots in CSS pixels.
+import { blocksOf, sizeOf, writingOf, WRITING } from "../lib/character/trophies.js";
+
+interface Props {
+	award: string;
+	/** A season ("FA26") or a league ("FA26-L1"). */
+	scope: string;
+	dot: number;
+}
+const { award, scope, dot } = Astro.props;
+const [columns, rows] = sizeOf(award);
+const colours = new Map<string, string>();
+for (const [x, y, w, h, colour] of blocksOf(award)) colours.set(colour, `${colours.get(colour) ?? ""}M${x} ${y}h${w}v${h}h-${w}z`);
+const short = (n: number) => Number(n.toFixed(4));
+---
+
+<svg class="trophy k-stand-in" width={columns * dot} height={rows * dot} viewBox={`0 0 ${columns} ${rows}`} aria-hidden="true">
+	<g shape-rendering="crispEdges">{[...colours].map(([fill, d]) => <path fill={fill} d={d} />)}</g>
+	<g fill={WRITING}>
+		{writingOf(award, scope).map(({ x, y, scale, d }) => <path transform={`translate(${short(x)} ${short(y)}) scale(${scale.toFixed(6)} ${(-scale).toFixed(6)})`} d={d} />)}
+	</g>
+</svg>

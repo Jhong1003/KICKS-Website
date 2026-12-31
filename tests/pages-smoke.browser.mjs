@@ -67,7 +67,7 @@ let browser;
 const failures = [];
 try {
 	browser = await chromium.launch({ channel: "chrome", headless: true });
-	for (const width of [1280, 390]) {
+	await Promise.all([1280, 390].map(async (width) => {
 		const context = await browser.newContext({ viewport: { width, height: 900 } });
 		await context.route("**/*", (route) => (route.request().url().startsWith(origin) ? route.continue() : route.abort()));
 		for (const p of PAGES) {
@@ -94,7 +94,7 @@ try {
 			await page.close();
 		}
 		await context.close();
-	}
+	}));
 	// The menu, in both languages: one row that fits from the narrowest desktop width on; on a small phone
 	// it folds away, and opened every link can be reached.
 	for (const locale of ["en-US", "ko-KR"]) {
@@ -364,10 +364,115 @@ try {
 			}
 		}
 		assert.deepEqual(asked.filter((url) => /\/players\/[^/]+\.\w+$/.test(new URL(url).pathname) && Object.values(photos).some((p) => p.preview && url.endsWith(p.preview))), []);
+		// The Hall of Fame: a champions' captain on the bench with the cup, the winners with their trophies, faces in the
+		// champions' circles; for anyone without a character the cup, the trophy and the initials.
+		{
+			await view.setViewportSize({ width: 1280, height: 900 });
+			const holds = view.locator(".hof-champ-top, .has-trophy"), figures = view.locator(".hof-fig canvas"), faces = view.locator(".hof-avatar canvas");
+			/** Down the page and back, so everything has come near, until all of it is there. */
+			const all = async () => {
+				for (let y = 0; y < 4000; y += 500) { await view.evaluate((to) => new Promise((r) => { scrollTo(0, to); requestAnimationFrame(() => requestAnimationFrame(r)); }), y); }
+				await view.evaluate(() => scrollTo(0, 0));
+				await view.waitForFunction(() => [...document.querySelectorAll(".hof [data-look]")].every((el) => el.querySelector("canvas, .is-failed") || el.matches(".is-failed")));
+			};
+			/** Where every card, circle and place is; and words under a figure, or anything out of its card or off the page. */
+			const spots = () => view.evaluate(() => [...document.querySelectorAll(".hof article, .hof-champ-top, .hof-aw-name, .hof-aw-value, .hof-aw-row, .hof-avatar, [data-look] .hof-fig, .hof-fig[data-look]")].map((el) => { const r = el.getBoundingClientRect(); return [r.x, r.y + scrollY, r.width, r.height].map(Math.round).join(" "); }));
+			const wrong = () => view.evaluate(() => {
+				const box = (el) => el.getBoundingClientRect(), hit = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1, bad = document.documentElement.scrollWidth > innerWidth ? ["wider than the page"] : [];
+				for (const card of document.querySelectorAll(".hof-champ-top, .hof-aw-card, .hof-aw-row")) {
+					const drawn = [...card.querySelectorAll("canvas, svg")].map(box).filter((r) => r.width), words = document.createTreeWalker(card, NodeFilter.SHOW_TEXT), c = box(card);
+					for (const r of drawn) if (r.left < c.left || r.right > c.right || r.top < c.top || r.bottom > c.bottom + 1) bad.push("out of its card");
+					drawn.forEach((r, i) => drawn.slice(i + 1).forEach((q) => { if (hit(r, q)) bad.push("one over another"); }));
+					while (words.nextNode()) {
+						if (!words.currentNode.data.trim()) continue;
+						const range = document.createRange(); range.selectNodeContents(words.currentNode);
+						for (const w of range.getClientRects()) { if (drawn.some((r) => hit(r, w))) bad.push(`over "${words.currentNode.data.trim()}"`); if (w.width && w.right > c.right) bad.push(`cut: "${words.currentNode.data.trim()}"`); }
+					}
+				}
+				return bad;
+			});
+			shown = {};
+			await open("/hall-of-fame/");
+			const places = await view.locator(".hof [data-character]").evaluateAll((els) => els.map((el) => ({ id: el.dataset.character, circle: el.matches(".hof-avatar") }))), everyone = Object.fromEntries(places.map(({ id }, i) => [id, { ...look, number: i }]));
+			assert.ok(places.some((p) => p.circle) && places.some((p) => !p.circle), "places for figures and faces");
+			assert.deepEqual([await view.locator(".hof .k-stand-in:visible").count(), await view.locator(".hof canvas").count()], [await view.locator(".hof .k-stand-in").count(), 0], "nobody has one: as built");
+			// Whoever stands or sits there wears what their team in that league did; the armband is the captain's.
+			for (const [leagueId, id, ...has] of await view.locator(".hof-roster [data-character], .hof-champ-top[data-character] .hof-fig[data-pose=bench], .has-trophy .hof-fig").evaluateAll((els) => els.map((el) => [el.dataset.scope ?? new URL((el.closest(".hof-champ") ?? el).querySelector(".hof-champ-link").href).pathname.split("/")[2], el.closest("[data-character]")?.dataset.character, el.dataset.kit, el.dataset.vest ?? null, el.dataset.band !== "off"]))) {
+				const p = profiles.find((x) => x.id === id), captains = JSON.parse(fs.readFileSync(new URL("../src/data/team-info.json", import.meta.url)));
+				if (!p) continue;
+				const teamId = p.leagues.find((x) => x.league === leagueId).current_team_id, { kit: want, vest } = wornIn(kits, leagueId, teamId, p.player_id);
+				assert.deepEqual(has, [want, vest === null ? null : String(vest), captains[leagueId]?.[teamId]?.captain === p.name], `${leagueId} ${id}`);
+			}
+			// Someone's awards are held in another way each time.
+			const held3 = await view.locator(".hof-fig[data-award]").evaluateAll((els) => els.map((el) => [el.closest("[data-character]")?.dataset.character, el.dataset.pose])), count = {};
+			for (const [id, pose] of held3) if (id) { count[id] = (count[id] ?? -1) + 1; assert.equal(pose, ["both", "thumb", "two"][count[id] % 3], id); }
+			// The same page with an award shared by two: both with their trophies in one row, or one trophy for both.
+			const two = (html) => {
+				const from = html.indexOf('<article class="hof-aw-card k-card has-trophy" data-character="'), to = html.indexOf("</article>", from), card = html.slice(from, to), id = /data-character="([^"]+)"/.exec(card)[1], another = Object.keys(everyone).find((x) => x !== id);
+				const fig = card.slice(card.indexOf('<span class="hof-fig"'), card.indexOf("</svg>") + "</svg></span>".length), one = (who) => fig.replace('class="hof-fig"', `class="hof-fig" data-character="${who}"`);
+				return html.slice(0, from) + card.replace(/ data-character="[^"]+"/, "").replace("has-trophy", "has-trophy is-shared").replace(fig, one(id) + one(another)) + html.slice(to);
+			};
+			const some = places.find((p) => !p.circle).id;
+			for (const [name, who, as] of [["everyone", everyone, (html) => html], ["one of them", { [some]: look }, (html) => html], ["nobody", {}, (html) => html], ["an award for two", everyone, two], ["an award for two, one with a character", { [some]: look }, two], ["an award for two without", {}, two]]) {
+				shown = who; built = as;
+				for (const width of who === everyone ? [1280, 1000, 390, 320] : [1280, 390]) {
+					await view.setViewportSize({ width, height: 900 });
+					const letGo = await held("/hall-of-fame/"), before = await spots(), marked = await view.locator(".hof [data-look]").count();
+					assert.deepEqual([await view.locator(".hof [data-look] .k-stand-in:visible, .hof canvas").count(), marked > 0], [0, name !== "nobody" && name !== "an award for two without"], `${name} at ${width}px: their places are empty first`);
+					letGo();
+					await all();
+					assert.deepEqual([await figures.count() + await faces.count(), await view.locator(".hof .is-failed").count()], [marked, 0], `${name} at ${width}px: everyone who has one`);
+					assert.deepEqual(await spots(), before, `${name} at ${width}px: nothing moves`);
+					assert.deepEqual(await wrong(), [], `${name} at ${width}px`);
+					assert.equal(await holds.evaluateAll((els) => els.filter((el) => ![...el.querySelectorAll("canvas, svg")].some((x) => x.getBoundingClientRect().width)).length), 0, `${name} at ${width}px: something in every card`);
+				}
+			}
+			assert.equal(await view.locator(".is-shared svg.trophy:visible").count(), 1, "one trophy for both");
+			built = (html) => html;
+			// Pictures that don't load: the cup and the trophies in the same places. In a page without scripts too, after a while.
+			for (const width of [1280, 390]) {
+				await view.setViewportSize({ width, height: 900 });
+				shown = everyone;
+				const letGo = await held("/hall-of-fame/"), before = await spots();
+				assert.deepEqual(await view.locator(".hof [data-look] .hof-fig .k-stand-in").first().evaluate((el) => { const [wait] = el.getAnimations(); return wait.effect.getTiming().delay; }), 10_000);
+				letGo();
+				pictures = false;
+				await view.goto(`${origin}/hall-of-fame/`, { waitUntil: "networkidle" });
+				await all();
+				assert.deepEqual([await figures.count(), await view.locator(".hof .k-stand-in:visible").count()], [0, await view.locator(".hof .k-stand-in").count()], `at ${width}px`);
+				assert.deepEqual([await spots(), await wrong()], [before, []], `stand-ins in place at ${width}px`);
+				pictures = true;
+			}
+			// One picture that never comes holds up its own figure alone.
+			{
+				const slow = /\/_astro\/pose-bench-cup\.[^/]*\.webp$/, still = [];
+				await context.route(slow, (route) => { still.push(route); });
+				const [captain] = await view.locator(".hof-champ-top[data-character]:has([data-pose=bench])").evaluateAll((els) => els.map((el) => el.dataset.character));
+				await view.goto(`${origin}/hall-of-fame/`, { waitUntil: "domcontentloaded" });
+				for (let y = 0; y < 4000; y += 500) { await view.evaluate((to) => new Promise((r) => { scrollTo(0, to); requestAnimationFrame(() => requestAnimationFrame(r)); }), y); }
+				await view.waitForFunction(() => [...document.querySelectorAll(".hof [data-look]")].every((el) => el.querySelector("canvas") || el.querySelector("[data-pose=bench]")));
+				assert.ok(captain && still.length === 1 && await view.locator("[data-pose=bench] canvas").count() === 0, "all but the bench");
+				await context.unroute(slow);
+				await Promise.all(still.map((route) => route.continue()));
+				await view.waitForFunction(() => document.querySelectorAll("[data-pose=bench] canvas").length); // and there once it comes
+			}
+			// Every figure is another picture where the pose, the trophy or the clothes are; none is empty or stretched.
+			await view.setViewportSize({ width: 1280, height: 900 });
+			shown = Object.fromEntries(Object.keys(everyone).map((id) => [id, look]));
+			await open("/hall-of-fame/"); await all();
+			const drawn = await figures.evaluateAll((els) => els.map((c) => { const slot = c.parentElement, r = c.getBoundingClientRect(), { data } = c.getContext("2d").getImageData(0, 0, c.width, c.height); let ink = 0; for (let i = 3; i < data.length; i += 4) if (data[i] > 128) ink++; return { as: JSON.stringify({ ...slot.dataset }), url: c.toDataURL(), ink: ink / (c.width * c.height), stretch: r.width / r.height / (c.width / c.height), size: r.height }; }));
+			assert.ok(drawn.length);
+			for (const f of drawn) assert.ok(f.ink > 0.3 && Math.abs(f.stretch - 1) < 0.02 && f.size > 120, `${f.as} ${f.ink} ${f.stretch} ${f.size}`);
+			assert.equal(new Set(drawn.map((f) => f.url)).size, new Set(drawn.map((f) => f.as)).size);
+			// A hand-drawn original too, in its own mouth on the bench.
+			shown = Object.fromEntries(Object.keys(everyone).map((id) => [id, { drawing: DRAWINGS[0], socks: "navy", boots: "volt", ears: "gold", number: 10, band: true }]));
+			await open("/hall-of-fame/"); await all();
+			assert.deepEqual([await figures.count(), await view.locator(".hof .is-failed").count()], [drawn.length, 0]);
+		}
 		assert.deepEqual(errors, []);
 		shown = {};
 		await context.close();
-		console.log("ok - members' own characters on the player list and the player's page");
+		console.log("ok - members' own characters on the player list, the player's page and in the Hall of Fame");
 	}
 	// A missing page gets the site's own 404 page.
 	const page = await browser.newPage();

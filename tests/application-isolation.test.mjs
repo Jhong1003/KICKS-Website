@@ -223,6 +223,10 @@ const JOIN_MEMBER_FILES = [
 	"scripts/make_og.mjs",
 	"src/pages/players.astro",
 	"src/pages/players/[id].astro",
+	"src/pages/hall-of-fame.astro", // winners and the champions' captain, with their trophies
+	"src/lib/hall-of-fame.ts",
+	"src/components/Trophy.astro",
+	"tests/trophies.test.mjs",
 	"migrations-members/0020_member_characters.sql",
 	"migrations-members/0021_member_originals.sql",
 	"migrations-members/0022_character_outfit.sql",
@@ -453,7 +457,7 @@ test("the members' page /my/: one way to ask to join, behind its switch; nothing
 	assert.deepEqual([...page.matchAll(/writeCharacter\("([^"]+)"/g)].map((m) => m[1]), ["/api/my/character/save", "/api/my/character/remove"]);
 	for (const f of ["src/lib/my-app.ts", "src/lib/character/maker.ts", "src/lib/character/draw.ts"]) assert.doesNotMatch(read(f), /innerHTML|outerHTML|insertAdjacentHTML|localStorage|sessionStorage|fetch\(/, `${f}: drawn as text, asks nothing itself`);
 	// The public player pages draw what they came with and ask for nothing; what is written into them never depends on who is asking.
-	assert.doesNotMatch(read("src/lib/character/on-page.ts"), /\bfetch\(|innerHTML|outerHTML|insertAdjacentHTML|localStorage|sessionStorage|document\.cookie/);
+	for (const f of ["src/lib/character/on-page.ts", "src/lib/character/pose.ts"]) assert.doesNotMatch(read(f), /\bfetch\(|innerHTML|outerHTML|insertAdjacentHTML|localStorage|sessionStorage|document\.cookie/, f);
 	assert.doesNotMatch(read("functions/players.js"), /request\.headers\.get|[Cc]ookie|signedIn|login\.js|member_id|display_name|INSERT|UPDATE|DELETE/);
 	assert.match(page, /noindex analytics=\{false\}/);
 	// In the menu, where anyone it isn't open to reads "coming soon"; never in the sitemap.

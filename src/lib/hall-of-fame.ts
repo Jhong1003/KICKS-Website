@@ -10,11 +10,13 @@ import leagueTableData from "../data/league_table.json";
 import matchesData from "../data/matches.json";
 import profilesData from "../data/player_profiles.json";
 import teamInfoData from "../data/team-info.json";
+import teamKits from "../data/team-kits.json";
 import { getLeagueFinale, isLeagueFinished, isShownInLeague } from "./finale";
 import { getLeague, getTeamColor, getTeamName, leagueParts, leagues, type League } from "./leagues";
 import { getSection, type PlayerProfile } from "./players";
 import { buildClubRecords, type ClubRecord } from "./records";
 import { AWARDS, manualAwards, type AwardKey } from "./awards";
+import { wornIn } from "./character/team-kit.js";
 
 const profiles = profilesData as PlayerProfile[];
 const teamInfo = teamInfoData as Record<string, Record<string, { captain?: string }>>;
@@ -32,12 +34,23 @@ export function captainName(leagueId: string, teamId: string): string | undefine
 	return teamInfo[leagueId]?.[teamId]?.captain;
 }
 
+/** What a member's character wears where it stands for a league (src/lib/character/on-page.ts): their team's clothes there, and the armband only as its captain. */
+export type Wears = { "data-kit": string; "data-vest"?: number; "data-band"?: "off" };
+function wearsIn(leagueId: string, player: PlayerProfile): Wears {
+	const teamId = getSection(player, leagueId)?.current_team_id ?? null, { kit, vest } = wornIn(teamKits, leagueId, teamId, player.player_id);
+	return { "data-kit": kit, "data-vest": vest ?? undefined, "data-band": teamId && captainName(leagueId, teamId) === player.name ? undefined : "off" };
+}
+
+export interface TeamMate extends Person {
+	wears: Wears;
+}
+
 /** A team's players in a league: captain first, then by name. */
-export function teamRoster(league: League, teamId: string): Person[] {
+export function teamRoster(league: League, teamId: string): TeamMate[] {
 	const captain = captainName(league.id, teamId);
 	return profiles
 		.filter((player) => isShownInLeague(player, league.id) && getSection(player, league.id)?.current_team_id === teamId)
-		.map((player) => ({ id: player.id, name: player.name, initials: initials(player.name), captain: player.name === captain }))
+		.map((player) => ({ id: player.id, name: player.name, initials: initials(player.name), captain: player.name === captain, wears: wearsIn(league.id, player) }))
 		.sort((a, b) => Number(b.captain) - Number(a.captain) || a.name.localeCompare(b.name, "ko"));
 }
 
@@ -51,7 +64,7 @@ export interface ChampionCard {
 	teamId: string;
 	name: string;
 	color: string;
-	roster: Person[];
+	roster: TeamMate[];
 }
 
 export function championCards(list: League[] = finishedLeagues): ChampionCard[] {
@@ -75,6 +88,8 @@ export interface AwardWinnerCard {
 	initials: string;
 	teamName?: string;
 	color: string;
+	/** For their character: the clothes of the award's league, or of the last league they played in the award's season; none = white, no armband. */
+	wears?: Wears;
 }
 
 export interface AwardCardData {
@@ -89,8 +104,10 @@ export interface AwardCardData {
 	note?: string;
 }
 
-function winnerCard(league: League | undefined, id: string | undefined, name: string): AwardWinnerCard {
-	const player = profiles.find((profile) => (id ? profile.id === id : profile.name === name));
+/** `scope`: a league's id, or a season. */
+function winnerCard(scope: string, id: string | undefined, name: string): AwardWinnerCard {
+	const league = getLeague(scope), player = profiles.find((profile) => (id ? profile.id === id : profile.name === name));
+	const worn = league ?? finishedLeagues.find((one) => leagueParts(one.id).season === scope && player && getSection(player, one.id));
 	const teamId = league && player ? getSection(player, league.id)?.current_team_id ?? null : null;
 	return {
 		id: player?.id,
@@ -98,6 +115,7 @@ function winnerCard(league: League | undefined, id: string | undefined, name: st
 		initials: initials(name),
 		teamName: league && teamId ? getTeamName(teamId, league) : undefined,
 		color: league && teamId ? getTeamColor(teamId, league) : "#3f5128",
+		wears: player && wearsIn(worn?.id ?? scope, player),
 	};
 }
 
@@ -112,7 +130,7 @@ export function leagueAwardCards(league: League): AwardCardData[] {
 			...AWARDS.golden_boot,
 			scopeLabel: name,
 			leagueId: league.id,
-			winners: finale.goldenBoot.winners.map((winner) => winnerCard(league, winner.id, winner.name)),
+			winners: finale.goldenBoot.winners.map((winner) => winnerCard(league.id, winner.id, winner.name)),
 			value: finale.goldenBoot.count,
 			unit: { en: "goals", ko: "골" },
 		});
@@ -123,7 +141,7 @@ export function leagueAwardCards(league: League): AwardCardData[] {
 			...AWARDS.playmaker,
 			scopeLabel: name,
 			leagueId: league.id,
-			winners: finale.topAssists.winners.map((winner) => winnerCard(league, winner.id, winner.name)),
+			winners: finale.topAssists.winners.map((winner) => winnerCard(league.id, winner.id, winner.name)),
 			value: finale.topAssists.count,
 			unit: { en: "assists", ko: "어시스트" },
 		});
@@ -134,7 +152,7 @@ export function leagueAwardCards(league: League): AwardCardData[] {
 			...AWARDS[entry.key],
 			scopeLabel: name,
 			leagueId: league.id,
-			winners: entry.winners.map((winner) => winnerCard(league, winner.id, winner.name)),
+			winners: entry.winners.map((winner) => winnerCard(league.id, winner.id, winner.name)),
 			note: entry.note,
 		});
 	}
@@ -147,7 +165,7 @@ export function seasonAwardCards(season: string): AwardCardData[] {
 		key: entry.key,
 		...AWARDS[entry.key],
 		scopeLabel: season,
-		winners: entry.winners.map((winner) => winnerCard(undefined, winner.id, winner.name)),
+		winners: entry.winners.map((winner) => winnerCard(season, winner.id, winner.name)),
 		note: entry.note,
 	}));
 }

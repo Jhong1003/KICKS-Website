@@ -14,7 +14,7 @@ const SKINS = {
 };
 // Thin frames are close to the darker skins, so there they get a deeper colour; the shape never changes. The thick ones are black enough.
 const FRAMES = { "glasses-thin-1": { 5: "#6b4128", 6: "#5c3520" }, "glasses-thin-2": { 5: "#574c56", 6: "#4d454f" }, "glasses-thin-3": { 5: "#6b4128", 6: "#5c3520" } };
-const SKIN_PARTS = /^(body|face-|shade-|mouth-|eye-)/;
+const SKIN_PARTS = /^(body|face-|shade-|mouth-|eye-|pose-(arm|hand|bench-(arms|hands|knees)))/;
 const skinHex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 const skinLab = ([r, g, b]) => {
 	[r, g, b] = [r, g, b].map((v) => ((v /= 255) > 0.04045 ? ((v + 0.055) / 1.055) ** 2.4 : v / 12.92));

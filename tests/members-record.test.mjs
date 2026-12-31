@@ -1024,11 +1024,11 @@ test("the public answer: whichever of the original and the parts is shown, and t
 	}
 	assert.equal(await Promise.race([handlePlayers(new Request(`${HOST}/players/x/`), { MEMBERS_DB: never, ASSETS: { fetch: () => as } }), new Promise((r) => setTimeout(r, 500, "waited"))]), as, "nor waits for the characters");
 	// Through the live Worker, with the site's own player pages: made-up players have none there.
-	for (const at of ["/players/", `/players/${A}/?league=x`]) {
+	for (const at of ["/players/", `/players/${A}/?league=x`, "/hall-of-fame/"]) {
 		const live = await worker.fetch(new Request(`${HOST}${at}`), { ...env, ASSETS: builtPage() });
 		assert.deepEqual([live.status, await live.text(), live.headers.get("Cache-Control")], [200, BUILT, "no-cache"], at);
 	}
-	for (const at of ["/players", "/players/x.webp", `/players/${A}`, "/players/a/b/"]) assert.equal(await worker.fetch(new Request(`${HOST}${at}`), kept), as, at);
+	for (const at of ["/players", "/players/x.webp", `/players/${A}`, "/players/a/b/", "/hall-of-fame", "/hall-of-fame/x/"]) assert.equal(await worker.fetch(new Request(`${HOST}${at}`), kept), as, at);
 	assert.equal((await worker.fetch(new Request(`${HOST}/api/characters`), kept)), as, "no list of everyone's");
 });
 
@@ -1100,7 +1100,7 @@ test("the character's parts: every code is storable, has a picture and both name
 	// Every hair is three: the hair, what shows of it behind the neck, and its shadow on the face. Skin tones and hair colours have none.
 	const wanted = KINDS.flatMap((k) => k.items.map(([c]) => (["skin", "dye"].includes(k.id) || c === "none" ? null : `${k.id}-${c}`))).filter(Boolean).flatMap((x) => (x.startsWith("hair-") ? [x, x.replace("hair", "back"), x.replace("hair", "shade")] : [x]));
 	const clothes = ["uniform", "shirt", "vest", "flag", "band", "socks", "boots", "ears-silver", "ears-gold"], drawn = DRAWINGS.flatMap((d) => ["", "-ears-none", "-ears-gold"].map((x) => `original-${d}${x}`));
-	assert.deepEqual([...wanted, ...clothes, ...drawn, "body"].sort(), files.sort(), "a picture for each part, and no other picture");
+	assert.deepEqual([...wanted, ...clothes, ...drawn, "body"].sort(), files.filter((f) => !f.startsWith("pose-")).sort(), "a picture for each part, and no other picture"); // the Hall of Fame's poses: tests/trophies.test.mjs
 });
 
 test("the uniform: every team's is one there is; a vest has its own number, no two the same in a team", () => {
