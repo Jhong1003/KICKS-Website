@@ -325,7 +325,9 @@ try {
 			const drawing = { drawing: DRAWINGS[0], socks: "navy", boots: "volt", ears: "gold", number: 10, band: false }, ids = [...who.leagues.map((s) => s.league), "career"], figures = {};
 			for (const [kind, character] of Object.entries({ parts: look, drawing })) for (const band of [false, true]) {
 				shown = { [who.id]: { ...character, band } };
+				if (!band) built = (html) => html.replaceAll(' data-band="off"', ""); // to compare with: none saved, and nothing said about it
 				await open(`/players/${who.id}/`);
+				built = (html) => html;
 				for (const id of ids) {
 					await view.locator(`[data-league-button="${id}"]`).click();
 					await slot.locator("canvas").waitFor();

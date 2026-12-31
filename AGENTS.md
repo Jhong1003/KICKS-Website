@@ -620,7 +620,7 @@ ticket and no reason, and reads the same words again.
   the other stays, and deleting the parts shows the original again.
   **What a team wears** is in the hand-edited [src/data/team-kits.json](src/data/team-kits.json): `kits` (league → team_id → a code of `KITS`; a team not there wears white, and
   `d1/new_league.py` says so) and `vest_numbers`. SP27 has three uniforms (white, blue, burgundy: final); FA26 had none, so its teams wear the vest they played in, over a black
-  short-sleeved shirt, with one number 1–14 per player drawn once at random and kept, no two alike in a team; the number a member picks is only for uniforms. `wornIn` in
+  short-sleeved shirt, with one number 1–14 per player drawn once at random (a few changed on request) and kept, no two alike in a team; the number a member picks is only for uniforms. `wornIn` in
   [src/lib/character/team-kit.js](src/lib/character/team-kit.js) is the one rule: on /players/ the team of the league shown and on /players/<id>/ their team in the league on screen (a figure per league), both built into the page
   (`data-kit`, `data-vest`), in My KICKS the last team (`uniformNow` in functions/api/my.js); never had a team, or not a player: white. It is never stored, so new rosters change everyone by themselves.
   The columns `kit` keep what was picked before; they are read only for socks saved as "match" then, which keep the colours they had (`toWorn`).
