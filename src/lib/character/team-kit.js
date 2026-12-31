@@ -2,7 +2,7 @@
 //   kits: league -> team_id -> a code of KITS (outfit.js). A new league's teams go in there with its rosters;
 //     a team not in it, or no team at all, wears white.
 //   vest_numbers: season -> player_id -> 1-14. FA26 had no uniforms but vests: each number was drawn once at
-//     random and stays, never the same twice in a team. The number a member picks is for the uniforms.
+//     random (a few changed on request) and stays, never the same twice in a team. The number a member picks is for the uniforms.
 // Nothing of it is stored with a character: a new league's rosters change what everyone wears by themselves.
 import { KITS } from "./outfit.js";
 

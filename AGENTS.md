@@ -613,13 +613,14 @@ ticket and no reason, and reads the same words again.
   still president or vice president). Deleting removes the row; so does a purge (trigger, and `memberStatements` after a restore).
   **The captain's armband** is only for the captain of a team now (`isCaptain` in functions/api/my.js: the member's linked player, in the newest league that has
   players, by team-info.json's `captain`) and for a member with an original: only they get its tab, anyone else's save with it on is refused inside the SQL, and once
-  someone is captain no more it is off in what they read.
+  someone is captain no more it is off in what they read. On /players/<id>/ it is drawn only in the leagues they were a captain in (the C's rule; `data-band="off"` in the
+  built page elsewhere), the original's too; what was saved stays, and My KICKS shows it as saved.
   **A hand-drawn original** (`member_originals`, [migrations-members/0021_member_originals.sql](migrations-members/0021_member_originals.sql)): one member has one besides the parts. Rows are put in by hand with SQL (never in this repo who);
   the site can only change one, so nobody else sees the choice or can save it. That member switches between 원본 and 조합형, each with its own clothes; the one saved last is shown,
   the other stays, and deleting the parts shows the original again.
   **What a team wears** is in the hand-edited [src/data/team-kits.json](src/data/team-kits.json): `kits` (league → team_id → a code of `KITS`; a team not there wears white, and
   `d1/new_league.py` says so) and `vest_numbers`. SP27 has three uniforms (white, blue, burgundy: final); FA26 had none, so its teams wear the vest they played in, over a black
-  short-sleeved shirt, with one number 1–14 per player drawn once at random and kept, no two alike in a team; the number a member picks is only for uniforms. `wornIn` in
+  short-sleeved shirt, with one number 1–14 per player drawn once at random (a few changed on request) and kept, no two alike in a team; the number a member picks is only for uniforms. `wornIn` in
   [src/lib/character/team-kit.js](src/lib/character/team-kit.js) is the one rule: on /players/ the team of the league shown and on /players/<id>/ their team in the league on screen (a figure per league), both built into the page
   (`data-kit`, `data-vest`), in My KICKS the last team (`uniformNow` in functions/api/my.js); never had a team, or not a player: white. It is never stored, so new rosters change everyone by themselves.
   The columns `kit` keep what was picked before; they are read only for socks saved as "match" then, which keep the colours they had (`toWorn`).

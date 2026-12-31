@@ -15,11 +15,13 @@ const CIRCLE: Box = [78, 30, 800, 800];
 /** Head to boots, cut close: the same frame for everyone. .pp-slot on the player's page has its shape. */
 const FIGURE: Box = [154, 48, 647, 1579];
 
-/** `el` carries the look, `slot` what is worn; the drawing takes the place of all there is in `slot`. */
+/** `el` carries the look, `slot` what is worn (data-band="off": no armband, whatever was saved); the drawing takes the place of all there is in `slot`. */
 async function draw(el: HTMLElement, slot: HTMLElement, box: Box, width: number) {
 	try {
 		const canvas = document.createElement("canvas");
-		await (await import("./draw")).paint([{ canvas, look: dress(JSON.parse(el.dataset.look!), { kit: slot.dataset.kit, vest: Number(slot.dataset.vest) }), box, width }]);
+		const look = dress(JSON.parse(el.dataset.look!), { kit: slot.dataset.kit, vest: Number(slot.dataset.vest) });
+		if (slot.dataset.band === "off") look.band = false;
+		await (await import("./draw")).paint([{ canvas, look, box, width }]);
 		slot.replaceChildren(canvas);
 	} catch {
 		slot.classList.add("is-failed");
@@ -51,7 +53,8 @@ export function drawCircles(circles: HTMLElement[]) {
 }
 
 /**
- * The header of a player's own page: a figure for every league, in what their team there wore. The one in sight
+ * The header of a player's own page: a figure for every league, in what their team there wore, with the armband
+ * only where they were its captain (the page is built with data-band="off" elsewhere). The one in sight
  * first, the others right after it, so another league's is there when its button is pressed.
  */
 export async function drawFigures(head: HTMLElement) {

@@ -150,7 +150,7 @@ const careerRows = player.leagues.map((section) => {
 
 		<header class="pp-head" data-character={player.id}>
 			{heads.map((head) => (
-				<span class="pp-slot" data-in={head.in} data-kit={head.wears.kit} data-vest={head.wears.vest}>
+				<span class="pp-slot" data-in={head.in} data-kit={head.wears.kit} data-vest={head.wears.vest} data-band={head.captain ? undefined : "off"}>
 					<span class="pp-avatar k-stand-in">
 						{photo ? <img src={photo} alt="" /> : player.avatar_initials}
 					</span>
