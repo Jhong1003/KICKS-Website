@@ -613,7 +613,8 @@ ticket and no reason, and reads the same words again.
   still president or vice president). Deleting removes the row; so does a purge (trigger, and `memberStatements` after a restore).
   **The captain's armband** is only for the captain of a team now (`isCaptain` in functions/api/my.js: the member's linked player, in the newest league that has
   players, by team-info.json's `captain`) and for a member with an original: only they get its tab, anyone else's save with it on is refused inside the SQL, and once
-  someone is captain no more it is off in what they read.
+  someone is captain no more it is off in what they read. On /players/<id>/ it is drawn only in the leagues they were a captain in (the C's rule; `data-band="off"` in the
+  built page elsewhere), the original's too; what was saved stays, and My KICKS shows it as saved.
   **A hand-drawn original** (`member_originals`, [migrations-members/0021_member_originals.sql](migrations-members/0021_member_originals.sql)): one member has one besides the parts. Rows are put in by hand with SQL (never in this repo who);
   the site can only change one, so nobody else sees the choice or can save it. That member switches between 원본 and 조합형, each with its own clothes; the one saved last is shown,
   the other stays, and deleting the parts shows the original again.

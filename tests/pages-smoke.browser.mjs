@@ -10,7 +10,7 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isPlayersPath, mark } from "../functions/players.js";
-import { KITS } from "../src/lib/character/outfit.js";
+import { DRAWINGS, KITS } from "../src/lib/character/outfit.js";
 import { wornIn } from "../src/lib/character/team-kit.js";
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright-core");
@@ -254,6 +254,7 @@ try {
 					colour: Object.keys(colours).filter((c) => colours[c][0] === head && (!avatar || colours[c][1] === avatar)),
 					team: all(".pp-team", (el) => [el.querySelector("a").getAttribute("href"), el.querySelector("a").innerText, Boolean(el.querySelector(".pp-c")), el.querySelector(".pp-team-league").innerText]),
 					wears: [...document.querySelectorAll(".pp-slot")].filter((el) => getComputedStyle(el).display !== "none").map((el) => [el.dataset.kit, el.dataset.vest ?? null]),
+					armband: [...document.querySelectorAll(".pp-slot")].filter((el) => getComputedStyle(el).display !== "none").map((el) => el.dataset.band !== "off"),
 					wrapped: all(".pp-wrapped", (el) => el.getAttribute("href")),
 					button: all("[data-league-button]", (el) => el).filter((el) => getComputedStyle(el).backgroundColor !== "rgb(255, 255, 255)" && getComputedStyle(el).color === "rgb(255, 255, 255)").map((el) => el.dataset.leagueButton),
 					panel: all("[data-league-panel]", (el) => el.dataset.leaguePanel),
@@ -262,7 +263,7 @@ try {
 			const should = (p, id) => {
 				const s = p.leagues.find((x) => x.league === id) ?? p.leagues[0], { kit, vest } = wornIn(kits, s.league, s.current_team_id, p.player_id), [season, n] = s.league.split("-L"), to = `/wrapped/${s.league}/${p.id}/`;
 				return { colour: [team(s).color], team: [[`/league/${s.league}/team/${s.current_team_id}/`, `${team(s).name} ›`, captains[s.league]?.[s.current_team_id]?.captain === p.name, `${season} League ${n}`]],
-					wears: [[kit, vest === null ? null : String(vest)]], wrapped: fs.existsSync(path.join(root, to, "index.html")) ? [to] : [], button: [id], panel: [id] };
+					wears: [[kit, vest === null ? null : String(vest)]], armband: [captains[s.league]?.[s.current_team_id]?.captain === p.name], wrapped: fs.existsSync(path.join(root, to, "index.html")) ? [to] : [], button: [id], panel: [id] };
 			};
 			await view.addInitScript((c) => { window.teamColours = c; }, [...new Set(leagues.flatMap((l) => l.teams.map((t) => t.color)))]);
 			const isScript = (url) => /\/_astro\/.*\.js$/.test(url.pathname);
@@ -319,6 +320,19 @@ try {
 				if (has) await slot.locator("canvas").waitFor();
 				await open(`${at}?league=nothing`);
 				assert.deepEqual(await shows(), should(who, ids[0]), "a league they weren't in: the newest");
+			}
+			// An armband saved is drawn only in the leagues they were a captain in, on a hand-drawn original too.
+			const drawing = { drawing: DRAWINGS[0], socks: "navy", boots: "volt", ears: "gold", number: 10, band: false }, ids = [...who.leagues.map((s) => s.league), "career"], figures = {};
+			for (const [kind, character] of Object.entries({ parts: look, drawing })) for (const band of [false, true]) {
+				shown = { [who.id]: { ...character, band } };
+				await open(`/players/${who.id}/`);
+				for (const id of ids) {
+					await view.locator(`[data-league-button="${id}"]`).click();
+					await slot.locator("canvas").waitFor();
+					const figure = await slot.locator("canvas").evaluate((c) => c.toDataURL());
+					if (band) assert.equal(figure !== figures[kind + id], should(who, id).armband[0], `${kind}, ${id}: the armband`);
+					else figures[kind + id] = figure;
+				}
 			}
 			shown = { [mine]: look };
 		}
