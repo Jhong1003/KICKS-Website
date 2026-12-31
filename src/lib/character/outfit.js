@@ -108,17 +108,16 @@ const DIGITS = [
 	".####. ###### ##.... #####. ###### ##..## ##..## ###### .####.", "###### ###### ....## ...##. ...##. ..##.. ..##.. .##... .##...",
 	".####. ###### ##..## .####. ###### ##..## ##..## ###### .####.", ".####. ###### ##..## ##..## ###### .##### ....## ###### .####.",
 ].map((d) => d.split(" "));
-/** The blocks of the number on the parts' sheet: [x, y, size, "#rrggbb"]. The member's own is for a uniform; a vest has the one given. */
-export function numberBlocks({ number, kit, vest }) {
-	const shown = isVest(kit) ? vest : number;
-	if (shown === null) return [];
-	const digits = [...String(shown)].map(Number), out = [];
-	const put = (middle, top, size, colour) => {
-		const left = middle - ((7 * digits.length - 1) * size) / 2;
-		digits.forEach((d, i) => DIGITS[d].forEach((row, r) => [...row].forEach((on, c) => { if (on === "#") out.push([left + (i * 7 + c) * size, top + r * size, size, colour]); })));
-	};
-	if (isVest(kit)) { put(482, 872, 14, VEST_INK); return out; }
-	put(482, 994, 10, KITS[kit].trim);
-	put(digits.length === 1 ? 604 : 589, 1196, 6, "#ffffff");
-	return out;
+/** A number in blocks: [x, y, size, "#rrggbb"]. */
+function blocks(number, middle, top, size, colour) {
+	const digits = [...String(number)].map(Number), left = middle - ((7 * digits.length - 1) * size) / 2;
+	return digits.flatMap((d, i) => DIGITS[d].flatMap((row, r) => [...row].flatMap((on, c) => (on === "#" ? [[left + (i * 7 + c) * size, top + r * size, size, colour]] : []))));
 }
+const onShorts = (number, middle, top) => blocks(number, middle, top, 6, "#ffffff");
+/** The blocks of the number on the parts' sheet. The member's own is for a uniform; a vest has the one given. */
+export function numberBlocks({ number, kit, vest }) {
+	if (isVest(kit)) return vest === null ? [] : blocks(vest, 482, 872, 14, VEST_INK);
+	return number === null ? [] : [...blocks(number, 482, 994, 10, KITS[kit].trim), ...onShorts(number, number < 10 ? 604 : 589, 1196)];
+}
+/** The number on the shorts of someone sitting on the bench (pose.ts), at the original's height: on the thigh. */
+export const benchNumber = ({ number, kit }) => (isVest(kit) || number === null ? [] : onShorts(number, 766, 1149));

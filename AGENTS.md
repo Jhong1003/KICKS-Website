@@ -599,8 +599,8 @@ ticket and no reason, and reads the same words again.
   the codes and the number are kept (`member_characters`, [migrations-members/0020_member_characters.sql](migrations-members/0020_member_characters.sql) and
   [0022](migrations-members/0022_character_outfit.sql), [0023](migrations-members/0023_character_mouth_hair.sql), one row per member), never a picture; no player link needed to make one. **Once saved it is
   public** (operator's decision, 2026-12-26): in the circle on /players/ and full-length on /players/<id>/, for a member linked to a league
-  player, always, with no setting to hide it (deleting it takes it off); the save screen and /privacy/ say so. Nowhere else: link cards, team pages and
-  staff screens keep the initials. The pages stay static; the Worker serves them (`/players/*` in `run_worker_first`) and
+  player, always, with no setting to hide it (deleting it takes it off); the save screen and /privacy/ say so. Since 2026-12-31 in the Hall of Fame too (below). Nowhere else: link cards, team pages and
+  staff screens keep the initials. The pages stay static; the Worker serves them (`/players/*` and `/hall-of-fame/` in `run_worker_first`) and
   [functions/players.js](functions/players.js) (`readShown`; read on every visit, not behind `MEMBER_JOIN`) writes a `data-look` next to the
   `data-character="<id in /players/<id>/>"` of everyone with one: the codes and number to draw it with (the uniform is in the built page, below), and nothing else about anyone
   (no member or league id, name, address or time). So the page knows before its first paint: that place is empty and already as big as
@@ -631,7 +631,12 @@ ticket and no reason, and reads the same words again.
   first look's. Three characters to start from (`STARTS`: A is the first look) are offered until one is saved; none has a part taken from the original. The six skin tones and the hair colours are
   recoloured in the browser ([src/lib/character/skin.js](src/lib/character/skin.js), [hair.js](src/lib/character/hair.js); black hair is the drawing's own), drawing in `draw.ts`, the screen in `maker.ts` + `src/styles/character.css`
   (loaded only when opened). Pictures: `src/assets/character/*.webp` + `src/lib/character/pack.json`, made from the confirmed PNG parts by
-  `node scripts/make_character_parts.mjs <parts folder> <clothes folder>` (a later folder's file wins; lossless; never edit by hand).
+  `node scripts/make_character_parts.mjs <parts folder> <clothes folder>` (a later folder's file wins; only the parts given are made again, the others stay; lossless; never edit by hand).
+  **In the Hall of Fame** ([src/lib/character/pose.ts](src/lib/character/pose.ts); operator's decision, 2026-12-31): a champions' captain sits on the bench with the cup, and an award's winner
+  holds its trophy, in the clothes of their team in that league (a season's award: the last league they played in that season); someone's first award on the page in both hands, the next with a thumb up, then with a V. No
+  new pose without the operator's go. Head and clothes are the ones drawn anywhere else, moved; arms, hands, knees, bench and cup are `pose-…` pictures, skin-toned like the rest. The
+  trophies ([src/lib/character/trophies.js](src/lib/character/trophies.js), one per personal award but the Participation Award; also `Trophy.astro`, by itself) are dots in code and the season or league is written on them when drawn, so a new season needs no picture.
+  Nobody with a character: the cup icon, or the trophy by itself, as built. Tests: `node --test tests/trophies.test.mjs`; the page's in `tests/pages-smoke.browser.mjs`.
   Tests: `node --test tests/members-record.test.mjs`; `PLAYWRIGHT_MODULE=<playwright index.mjs> node tests/my-character.browser.mjs` (wipes its state).
 - Own rate limit `JOIN_LIMIT` (150 a minute per address, about 3 a person): a meeting may share
   one Wi-Fi address. The staff's `LOGIN_LIMIT` isn't touched by it.
@@ -1603,7 +1608,7 @@ test: one player, nobody ranked or compared, shown only on that player's page.
 (Ballon d'Or, Puskás from `src/data/awards.json`), then one `LeagueHonours.astro`
 block per finished league, newest first — champion team with its (non-inactive)
 roster, Golden Boot and Playmaker Award (most assists), plus any board-chosen
-league awards and trophy photos from `awards.json` (shared on a tie; same logic as the
+league awards and trophy photos from `awards.json`, with the winners' characters or the trophies (see "내 캐릭터 만들기") (shared on a tie; same logic as the
 homepage finale banner, `src/lib/finale.ts`), kept for good. Below them is
 `ClubRecords.astro`, the club's
 all-time bests from [src/lib/records.ts](src/lib/records.ts): most goals /

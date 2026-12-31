@@ -1,5 +1,5 @@
-// The public player pages, /players/ and /players/<id>/, with the characters members made in My KICKS written
-// in as they are sent. The pages are built without them (Astro); here every data-character="<the id in
+// The public pages with players' characters on them, /players/, /players/<id>/ and /hall-of-fame/: the ones members
+// made in My KICKS are written in as the page is sent. The pages are built without them (Astro); here every data-character="<the id in
 // /players/<id>/>" of a player who has one gets a data-look with what is needed to draw it:
 //   { face, skin, hair, dye, eye, brow, mouth, glasses, ...worn } or, for a hand-drawn original, { drawing, ...worn }
 //   worn = socks, boots, ears, number, band
@@ -10,7 +10,7 @@
 // Open to anyone, so nothing else goes in: never a member id, a league player_id, a name, an address or a time.
 // Only members linked to a league player who has a page, with a character saved (readShown in
 // src/lib/my-character.js). Read on every visit: a save is there on the next load. When they can't be read, or
-// not soon enough, the page goes out as it was built, with everyone's initials.
+// not soon enough, the page goes out as it was built, with everyone's initials and the trophies by themselves.
 import profiles from "../src/data/player_profiles.json" with { type: "json" };
 import leagues from "../src/data/leagues.json" with { type: "json" };
 import teamInfo from "../src/data/team-info.json" with { type: "json" };
@@ -20,7 +20,7 @@ import { isCharacter } from "../src/lib/character/parts.js";
 
 const WAIT_MS = 2000;
 
-export const isPlayersPath = (pathname) => /^\/players\/(?:[^/]+\/)?$/.test(pathname);
+export const isPlayersPath = (pathname) => /^\/(?:players\/(?:[^/]+\/)?|hall-of-fame\/)$/.test(pathname);
 
 /** { "<the id in /players/<id>/>": character }, only ones the page can draw. */
 async function characters(env, data) {
