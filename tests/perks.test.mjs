@@ -6,6 +6,7 @@ import worker from '../worker/index.js';
 import {
   onRequest, perkIsOpen, secretMatches, memberIds, REPEAT_WINDOW_MS,
 } from '../functions/api/perks.js';
+import { couponsOn, endedText } from '../src/lib/perks.js';
 
 // Minimal D1 stand-in on top of Node's built-in SQLite.
 function d1(db) {
@@ -88,6 +89,16 @@ test('verify: right code + member only, same-origin POST only, never logs', asyn
   assert.equal((await onRequest({ request: post('/api/perks/verify', { code: 'kicks-2026', player_id: member }), env: {} })).status, 503);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM perk_redemptions').get().n, 0);
   db.close();
+});
+
+test('after the last day: what comes next when a season is named, else "Expired"', () => {
+  assert.deepEqual(endedText('SP27'), { en: 'SP27 benefits coming soon', ko: 'SP27 혜택 준비 중' });
+  assert.deepEqual(endedText(undefined), { en: 'Expired', ko: '기간 종료' });
+  const two = [{ active: true, valid_until: '2026-12-31', next_season: 'SP27' }, { active: true, valid_until: '2026-12-31', next_season: 'SP27' }];
+  assert.deepEqual(couponsOn(two, '2026-12-31'), { open: 2, soon: null }, 'the last day still counts');
+  assert.deepEqual(couponsOn(two, '2027-01-01'), { open: 0, soon: endedText('SP27') });
+  assert.deepEqual(couponsOn([...two, { active: true, valid_until: '2027-05-31' }], '2027-01-01'), { open: 1, soon: null });
+  assert.deepEqual(couponsOn([{ active: true, valid_until: '2026-12-31' }, { active: false, next_season: 'SP27' }], '2027-01-01'), { open: 0, soon: null });
 });
 
 test('redeem: unknown or closed perks are refused', async () => {

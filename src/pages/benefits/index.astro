@@ -11,6 +11,7 @@ import profiles from "../../data/player_profiles.json";
 import board from "../../data/board.json";
 import partners from "../../data/partners.json";
 import { currentSeason } from "../../lib/leagues";
+import { endedText } from "../../lib/perks.js";
 
 // Players on the roster (not inactive) plus staff who don't play, e.g.
 // managers (board members in hand-edited src/data/board.json with a "member_id" like "M001").
@@ -41,6 +42,7 @@ const cards = perks.map((perk) => {
 		en: splitOffer(perk.offer_en, "en"),
 		ko: splitOffer(perk.offer_ko, "ko"),
 		until: untilText(perk.valid_until),
+		ended: endedText(perk.next_season),
 	};
 });
 ---
@@ -126,7 +128,7 @@ const cards = perks.map((perk) => {
 				<h2 class="k-h2 mb-list-title"><T en="Your benefits" ko="나의 혜택" /></h2>
 				<ul class="mb-list">
 					{cards.map((perk) => (
-						<li class="mb-perk k-card perk-card" data-perk-id={perk.perk_id} data-valid-until={perk.valid_until}>
+						<li class="mb-perk k-card perk-card" data-perk-id={perk.perk_id} data-valid-until={perk.valid_until} data-next-season={perk.next_season}>
 							<span class="mb-perk-logo">{perk.logo ? <img src={perk.logo} alt="" loading="lazy" /> : perk.name.slice(0, 2)}</span>
 							<span class="mb-perk-body">
 								<span class="mb-perk-offer"><T en={perk.en.big} ko={perk.ko.big} /></span>
@@ -140,7 +142,7 @@ const cards = perks.map((perk) => {
 										<button type="button" class="k-btn perk-use" data-perk-id={perk.perk_id}>
 											<T en="Use now" ko="지금 사용" />
 										</button>
-										<span class="mb-soon perk-expired" hidden><T en="Expired" ko="기간 종료" /></span>
+										<span class="mb-soon perk-expired" hidden><T en={perk.ended.en} ko={perk.ended.ko} /></span>
 									</>
 								) : (
 									<span class="mb-soon"><T en="Coming soon" ko="준비 중" /></span>
@@ -207,7 +209,7 @@ const cards = perks.map((perk) => {
 	const COUPON_MS = 10 * 60 * 1000;
 	const TZ = "America/Chicago";
 
-	// After valid_until (Chicago date), swap "Use now" for "Expired". The
+	// After valid_until (Chicago date), swap "Use now" for what comes next (endedText). The
 	// server refuses expired perks anyway (functions/api/perks.js); this just
 	// keeps the page from offering a button that can only fail.
 	const todayChicago = new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date());
@@ -215,6 +217,8 @@ const cards = perks.map((perk) => {
 		if ((card.dataset.validUntil ?? "") >= todayChicago) return;
 		card.querySelector<HTMLElement>(".perk-use")?.setAttribute("hidden", "");
 		card.querySelector<HTMLElement>(".perk-expired")?.removeAttribute("hidden");
+		// "SP27 benefits coming soon" next to "Until Dec 31" would read as one sentence: the old date goes.
+		if (card.dataset.nextSeason) card.querySelectorAll<HTMLElement>(".mb-perk-until").forEach((e) => { e.hidden = true; });
 	});
 
 	const data = JSON.parse(document.getElementById("perks-data")!.textContent || "{}") as {
