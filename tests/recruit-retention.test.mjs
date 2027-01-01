@@ -68,7 +68,7 @@ async function setup({ path = ":memory:" } = {}) {
 	for (const f of files) raw.exec(readFileSync(new URL(f, MIGRATIONS), "utf8"));
 	const db = wrap(raw);
 	await seedRecruitment(db, S);
-	await updateRecruitment(db, S, { windows: { player: "open", pr: "open", club: "open", match: "open" } });
+	await updateRecruitment(db, S, { windows: { player: "open", returning_player: "open", pr: "open", club: "open", match: "open" } });
 	const run = (pairs) => db.batch(pairs.map(([sql, p]) => db.prepare(sql).bind(...p)));
 	for (const [k, roles] of Object.entries(PEOPLE)) {
 		await run(createMember({ memberId: mid(k), displayName: `Test ${k}`, email: mail(k), season: S, by: "setup", at: AT, writeId: `w${++n}` }));

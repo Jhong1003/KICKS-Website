@@ -129,7 +129,11 @@ const RECEIPT_FILES = [
 	"tests/receipt-mail.test.mjs",
 ];
 
-const JOIN_SWITCH_FILES = ["src/pages/join.astro", "src/data/recruitment.json"];
+// The returning player form's own switch (0024), and what /join says while only it is open.
+const JOIN_SWITCH_FILES = [
+	"src/pages/join.astro", "src/data/recruitment.json", "src/lib/join-status.js", "tests/join-status.test.mjs",
+	"src/lib/application/windows.js", "migrations-members/0024_returning_player_window.sql", "docs/site-maintenance.md",
+];
 const LIVE_CONNECT_FILES = [
 	...JOIN_SWITCH_FILES,
 	"worker/index.js",

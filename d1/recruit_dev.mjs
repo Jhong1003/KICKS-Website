@@ -5,7 +5,7 @@
 //                                        below), the Astro dev server on 127.0.0.1:4321 and
 //                                        the local recruitment Worker on 127.0.0.1:8798. Open
 //                                        the addresses it prints. Ctrl-C stops.
-//   node d1/recruit_dev.mjs set player=closed pr=open club=scheduled match=open paused=1 phase=after
+//   node d1/recruit_dev.mjs set player=closed returning_player=open pr=scheduled paused=1 phase=after
 //                                        change the switches while it runs (another terminal);
 //                                        raises the rev like the admin page will
 //   node d1/recruit_dev.mjs show         what was submitted (reference, form, tracks; no answers)
@@ -35,6 +35,7 @@
 import { spawn, execFileSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { seedLocalMembers } from "./local_members.mjs";
+import { WINDOWS } from "../src/lib/application/windows.js";
 import { checkLocalOnly, RECRUIT_TARGET, RECRUIT_ENV, RECRUIT_LOCAL_ARGS, recruitDevArgs } from "./local_guard.mjs";
 
 checkLocalOnly(process.argv.slice(2), RECRUIT_TARGET);
@@ -107,7 +108,7 @@ if (command === "reset") {
 	const statements = [];
 	for (const pair of args) {
 		const [k, v] = pair.split("=");
-		if (["player", "pr", "club", "match"].includes(k) && ["scheduled", "open", "closed"].includes(v)) statements.push(`UPDATE recruitment_windows SET status = '${v}' WHERE season = '${SEASON}' AND track = '${k}'`);
+		if (WINDOWS.includes(k) && ["scheduled", "open", "closed"].includes(v)) statements.push(`UPDATE recruitment_windows SET status = '${v}' WHERE season = '${SEASON}' AND track = '${k}'`);
 		else if (k === "paused" && ["0", "1"].includes(v)) statements.push(`UPDATE recruitment_settings SET paused = ${v} WHERE season = '${SEASON}'`);
 		else if (k === "phase" && ["before", "after"].includes(v)) statements.push(`UPDATE recruitment_settings SET open_field_phase = '${v}' WHERE season = '${SEASON}'`);
 		else { console.error(`not understood: ${pair}`); process.exit(2); }
@@ -126,7 +127,7 @@ if (command === "reset") {
 	const proxy = await getPlatformProxy({ configPath: RECRUIT_TARGET.config, persist: { path: `${RECRUIT_TARGET.persist}/v3` } });
 	try {
 		const { changes } = await seedRecruitment(proxy.env.MEMBERS_DB, SEASON);
-		if (changes > 0) await updateRecruitment(proxy.env.MEMBERS_DB, SEASON, { windows: { player: "open", pr: "open", club: "open", match: "open" } });
+		if (changes > 0) await updateRecruitment(proxy.env.MEMBERS_DB, SEASON, { windows: Object.fromEntries(WINDOWS.map((w) => [w, "open"])) });
 		await seedLocalPeople(proxy.env.MEMBERS_DB, SEASON);
 		await seedLocalMembers(proxy.env.MEMBERS_DB, SEASON, { memberId: `M_TESTH${"0".repeat(11)}`, email: "h@example.test" });
 	} finally {

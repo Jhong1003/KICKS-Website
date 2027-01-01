@@ -14,6 +14,8 @@ import { handleRecruitAdmin, ADMIN_MAX_BYTES } from "../functions/api/recruit-ad
 import { submitApplication, updateRecruitment, exportDeletions, reapplyDeletions } from "../src/lib/application/submit.js";
 import { seedRecruitment } from "../src/lib/application/definition.js";
 import { createMember, grantRole, assign, setTerm } from "../src/lib/members/writes.js";
+import { publishForm } from "../src/lib/application/admin.js";
+import { WINDOWS } from "../src/lib/application/windows.js";
 import { ACTIONS } from "../src/lib/members/authz.js";
 
 const MIGRATIONS = new URL("../migrations-members/", import.meta.url);
@@ -70,7 +72,7 @@ async function setup({ path = ":memory:" } = {}) {
 	for (const f of files) raw.exec(readFileSync(new URL(f, MIGRATIONS), "utf8"));
 	const db = wrap(raw);
 	await seedRecruitment(db, S);
-	await updateRecruitment(db, S, { windows: { player: "open", pr: "open", club: "open", match: "open" } });
+	await updateRecruitment(db, S, { windows: { player: "open", returning_player: "open", pr: "open", club: "open", match: "open" } });
 	const run = (pairs) => db.batch(pairs.map(([sql, p]) => db.prepare(sql).bind(...p)));
 	for (const [k, roles] of Object.entries(PEOPLE)) {
 		const memberId = `M_${k.toUpperCase().padEnd(16, "0")}`;
@@ -243,6 +245,50 @@ test("switches: saved only at the rev the screen showed; an old request changes 
 	}
 	assert.equal((await call(db, "h", "status?season=FA27")).status, 404);
 	assert.equal((await call(db, "h", "status?season=SU27")).status, 400);
+});
+
+test("the returning player form's switch: the president's alone, and each form locked for editing by its own", async () => {
+	const db = await setup();
+	await close(db, { player: "scheduled", returning_player: "scheduled", pr: "scheduled", club: "scheduled", match: "scheduled" });
+	const { rev } = (await call(db, "h", "status?season=SP27")).body;
+	for (const who of ["v", "md", "tr", "pr", "in", "member"]) {
+		assert.equal((await call(db, who, "status", { body: { season: S, rev, windows: { returning_player: "open" } } })).status, 403, who);
+	}
+	assert.equal(count(db, "recruitment_windows", "status = 'open'"), 0, "refused: nothing opened");
+	const opened = await call(db, "h", "status", { body: { season: S, rev, windows: { returning_player: "open" } } });
+	assert.equal(opened.status, 200);
+	assert.deepEqual(opened.body.windows, { player: "scheduled", returning_player: "open", pr: "scheduled", club: "scheduled", match: "scheduled" });
+	assert.deepEqual(Object.fromEntries(Object.entries(opened.body.forms).map(([f, x]) => [f, x.editable])), { new_player: true, returning_player: false, new_manager: true, returning_manager: true });
+	const publish = async (form) => {
+		const d = await def1(db, form);
+		d.questions.find((q) => q.type === "longtext").ko = "바뀐 문구";
+		return call(db, "h", "form", { body: { season: S, form, baseVersion: 1, definition: d } });
+	};
+	assert.equal((await publish("returning_player")).body.code, "locked");
+	assert.equal((await publish("new_player")).status, 200, "the new player form can still be edited");
+	// The screen draws exactly the switches there are.
+	const page = readFileSync(new URL("../src/pages/admin/recruitment/[...page].astro", import.meta.url), "utf8");
+	assert.deepEqual([...page.match(/const WINDOW_LABEL = \{([^}]*)\}/)[1].matchAll(/(\w+):/g)].map((m) => m[1]), WINDOWS);
+	// Opened between the editor's check and the save: the INSERT sees it.
+	await close(db, { returning_player: "scheduled" });
+	const d = await def1(db, "returning_player");
+	d.questions.find((q) => q.type === "longtext").ko = "바뀐 문구";
+	const late = { ...db, batch: async (list) => { db.raw.exec("UPDATE recruitment_windows SET status = 'open' WHERE track = 'returning_player'"); return db.batch(list); } };
+	assert.equal((await publishForm(late, S, "returning_player", 1, d)).status, "locked");
+	assert.equal(count(db, "form_versions", "form_code = 'returning_player'"), 1);
+});
+
+test("a switch the semester has no row for (a database from before its migration): nothing saved, and said so", async () => {
+	const db = await setup();
+	db.raw.exec("DELETE FROM recruitment_windows WHERE track = 'returning_player'");
+	const all = () => JSON.stringify(db.raw.prepare("SELECT * FROM recruitment_settings").all()) + JSON.stringify(db.raw.prepare("SELECT * FROM recruitment_windows").all());
+	const before = all(), { rev } = (await call(db, "h", "status?season=SP27")).body;
+	const r = await call(db, "h", "status", { body: { season: S, rev, windows: { player: "closed", returning_player: "open" }, paused: true } });
+	assert.deepEqual([r.status, r.body.code], [409, "no_window"]);
+	assert.equal(all(), before, "the other changes of the same request did not land either");
+	assert.equal((await call(db, "h", "status", { body: { season: S, rev, windows: { player: "closed" } } })).status, 200, "the switches there are still change");
+	assert.equal((await call(db, "h", "status", { body: { season: S, rev, windows: { returning_player: "open" } } })).body.code, "no_window", "also at an old rev: never 'saved'");
+	await assert.rejects(updateRecruitment(db, S, { windows: { returning_player: "open" } }), /window/);
 });
 
 // ---- Form editing ----

@@ -294,6 +294,7 @@ try {
 	for (const [form, query, state] of [
 		["new-player", "?player=closed", "closed"],
 		["new-player", "?player=scheduled", "scheduled"],
+		["returning-player", "?returning_player=closed", "closed"],
 		["returning-manager", "?pr=closed&club=closed&match=closed", "closed"],
 		["new-manager", "?paused=1", "paused"],
 	]) {

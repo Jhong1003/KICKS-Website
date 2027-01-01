@@ -64,7 +64,7 @@ const SAMPLE = {
 	returning_player: { ...COMMON, match_availability: { choice: "four" }, open_field_availability: { choice: "yes" }, previous_satisfaction: { choice: "4" }, improvement_feedback: "Secret opinion text." },
 };
 
-async function setup({ path = ":memory:", windows = { player: "open", pr: "open", club: "open", match: "open" } } = {}) {
+async function setup({ path = ":memory:", windows = { player: "open", returning_player: "open", pr: "open", club: "open", match: "open" } } = {}) {
 	const raw = new DatabaseSync(path);
 	raw.exec("PRAGMA foreign_keys = ON");
 	for (const f of files) raw.exec(readFileSync(new URL(f, MIGRATIONS), "utf8"));
@@ -139,7 +139,7 @@ test("0004 adds only its own objects; 0001–0003 stay as they were", () => {
 // ---- Staff intake ----
 
 test("intake: the president only (V and an intake task are refused); the general switches untouched", async () => {
-	const db = await setup({ windows: { player: "closed", pr: "closed", club: "closed", match: "closed" } });
+	const db = await setup({ windows: { player: "closed", returning_player: "closed", pr: "closed", club: "closed", match: "closed" } });
 	db.raw.exec("UPDATE recruitment_settings SET paused = 1");
 	const before = JSON.stringify(db.raw.prepare("SELECT * FROM recruitment_settings").all()) + JSON.stringify(db.raw.prepare("SELECT * FROM recruitment_windows").all());
 	for (const who of ["v", "in", "pr", "md", "wd", "member"]) {
@@ -150,12 +150,14 @@ test("intake: the president only (V and an intake task are refused); the general
 	assert.equal((await call(db, "h", "intake/form?season=SP27&form=new_player")).body.version, 1);
 	assert.equal((await call(db, "h", "intake", intakeBody(db, "new_player"))).status, 200);
 	assert.equal((await call(db, "h", "intake", intakeBody(db, "new_manager"))).status, 200);
+	assert.equal((await call(db, "h", "intake", intakeBody(db, "returning_player"))).status, 200);
+	assert.equal(count(db, "selection_tracks", "track = 'player'"), 2, "both player forms on the one player track");
 	const after = JSON.stringify(db.raw.prepare("SELECT * FROM recruitment_settings").all()) + JSON.stringify(db.raw.prepare("SELECT * FROM recruitment_windows").all());
 	assert.equal(after, before, "switches and rev unchanged");
 	const pub = await submitApplication(db, { idempotencyKey: "public-key-closed-0000001", season: S, form: "new_player", version: 1, rev: 2, answers: SAMPLE.new_player, turnstileToken: "pass" }, { verifyTurnstile: async () => ({ ok: true }) });
 	assert.equal(pub.status, 403, "the public form stays closed");
-	assert.equal(count(db, "intake_records", "source = 'exception'"), 2);
-	assert.equal(count(db, "email_outbox"), 2, "one pending receipt row each, nothing sent");
+	assert.equal(count(db, "intake_records", "source = 'exception'"), 3);
+	assert.equal(count(db, "email_outbox"), 3, "one pending receipt row each, nothing sent");
 	assert.equal(db.raw.prepare("SELECT entered_by FROM intake_records ORDER BY entered_at LIMIT 1").get().entered_by, mid("h"));
 });
 

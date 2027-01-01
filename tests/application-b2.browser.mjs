@@ -59,7 +59,7 @@ execFileSync(WRANGLER, ["d1", "migrations", "apply", RECRUIT_TARGET.db, ...RECRU
 	const { updateRecruitment } = await import("../src/lib/application/submit.js");
 	const proxy = await getPlatformProxy({ configPath: RECRUIT_TARGET.config, persist: { path: `${RECRUIT_TARGET.persist}/v3` } });
 	await seedRecruitment(proxy.env.MEMBERS_DB, SEASON);
-	await updateRecruitment(proxy.env.MEMBERS_DB, SEASON, { windows: { player: "open", pr: "open", club: "open", match: "open" } });
+	await updateRecruitment(proxy.env.MEMBERS_DB, SEASON, { windows: { player: "open", returning_player: "open", pr: "open", club: "open", match: "open" } });
 	await proxy.dispose();
 }
 
@@ -299,7 +299,7 @@ try {
 	{
 		const { context, page } = await open("returning-player");
 		await toReview(page, "returning-player");
-		setSwitches([`UPDATE recruitment_windows SET status = 'closed' WHERE season = '${SEASON}' AND track = 'player'`]);
+		setSwitches([`UPDATE recruitment_windows SET status = 'closed' WHERE season = '${SEASON}' AND track = 'returning_player'`]);
 		const before = count();
 		await submit(page);
 		await page.waitForSelector('[data-state-msg="closed"]:not([hidden])');
@@ -309,6 +309,27 @@ try {
 		await context.close();
 	}
 	ok("recruitment closed while filling: the closed message, nothing saved");
+
+	// ── Only the returning player form open ────────────────────────────────────
+	{
+		setSwitches([`UPDATE recruitment_windows SET status = CASE track WHEN 'returning_player' THEN 'open' ELSE 'scheduled' END WHERE season = '${SEASON}'`]);
+		for (const slug of ["new-player", "new-manager", "returning-manager"]) {
+			const { context, page } = await newPage();
+			await page.goto(`${BASE}/apply-preview/${slug}/`);
+			await page.waitForSelector('[data-state-msg="scheduled"]:not([hidden])');
+			assert.equal(await page.locator("[data-form]").isHidden(), true, slug);
+			await context.close();
+		}
+		const { context, page } = await open("returning-player");
+		await toReview(page, "returning-player");
+		const before = count();
+		await submit(page);
+		assert.match(await received(page), REF);
+		assert.equal(count() - before, 1);
+		await context.close();
+		setSwitches(ALL_OPEN);
+	}
+	ok("only the returning player form open: it takes an application, the other three say not open yet");
 
 	// ── A check only the server makes (422) lands on its question ──────────────
 	{

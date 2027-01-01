@@ -33,8 +33,9 @@ const states = [
 	["Open Field 종료 후", "?openField=after"],
 	["PR 팀만 마감", "?pr=closed"],
 	["매니저 전체 마감", "?pr=closed&club=closed&match=closed"],
-	["선수 모집 마감", "?player=closed"],
-	["모집 예정 (선수·매니저)", "?player=scheduled&pr=scheduled&club=scheduled&match=scheduled"],
+	["신규 선수 마감", "?player=closed"],
+	["기존 선수 마감", "?returning_player=closed"],
+	["모집 예정 (선수·매니저)", "?player=scheduled&returning_player=scheduled&pr=scheduled&club=scheduled&match=scheduled"],
 	["일시중단", "?paused=1"],
 ];
 ---

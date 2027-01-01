@@ -12,13 +12,14 @@
 //   graduation                { undecided: true } | { term: "spring", year: 2028 }
 //
 // Context: { season: "SP27", phase: "before" | "after" (Open Field),
-//            status: { paused, player, pr, club, match } each "scheduled" | "open" | "closed" }.
+//            status: { paused, player, returning_player, pr, club, match } each "scheduled" | "open" | "closed" }.
 //
 // Two ways in: the forms.js helpers (formQuestions, isVisible, validateApplication —
 // the local preview page) and the definition ones (validateWithDefinition and
 // friends — the server, which checks against the stored version of a form). Both run
 // the same checks: validateApplication goes through validateWithDefinition.
 import { FORMS, OPTIONS, OPEN_FIELD, LIMITS, DEFINITION_VERSION } from "./forms.js";
+import { WINDOWS, windowState } from "./windows.js";
 
 /** Length as the limits count it: Unicode code points (a Korean syllable is 1, 😀 is 1, 👍🏽 is 2). */
 export const countChars = (text) => [...String(text ?? "")].length;
@@ -87,13 +88,7 @@ export function isVisible(question, answers, ctx) {
  * A manager form is open while at least one of its three teams is (F07).
  */
 export function formAvailability(formCode, status = {}) {
-	const form = FORMS[formCode];
-	if (!form) return "closed";
-	if (status.paused) return "paused";
-	const tracks = form.track === "player" ? [status.player] : [status.pr, status.club, status.match];
-	if (tracks.includes("open")) return "open";
-	if (tracks.includes("scheduled")) return "scheduled";
-	return "closed";
+	return FORMS[formCode] ? windowState(formCode, status) : "closed";
 }
 
 const isPlainObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -185,12 +180,7 @@ export function definitionVisible(def, question, answers, ctx) {
 
 /** formAvailability for a definition ("open", "scheduled", "closed" or "paused"). */
 export function definitionAvailability(def, status = {}) {
-	if (!def) return "closed";
-	if (status.paused) return "paused";
-	const tracks = def.track === "player" ? [status.player] : [status.pr, status.club, status.match];
-	if (tracks.includes("open")) return "open";
-	if (tracks.includes("scheduled")) return "scheduled";
-	return "closed";
+	return def ? windowState(def.form, status) : "closed";
 }
 
 function checkText(q, raw, errors, out) {
@@ -330,6 +320,6 @@ export function validateApplication(formCode, rawAnswers, ctx = {}) {
 
 /** The errors for one set of questions only (a step of the form), same rules. */
 export function validateQuestions(formCode, ids, rawAnswers, ctx = {}) {
-	const full = validateApplication(formCode, rawAnswers, { ...ctx, status: { player: "open", pr: "open", club: "open", match: "open" } });
+	const full = validateApplication(formCode, rawAnswers, { ...ctx, status: Object.fromEntries(WINDOWS.map((w) => [w, "open"])) });
 	return full.errors.filter((e) => ids.includes(e.id));
 }

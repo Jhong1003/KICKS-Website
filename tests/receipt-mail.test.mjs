@@ -49,7 +49,7 @@ function openRaw(order = files) {
 async function setup() {
 	const db = wrap(openRaw());
 	await seedRecruitment(db, S);
-	await updateRecruitment(db, S, { windows: { player: "open", pr: "open", club: "open", match: "open" } });
+	await updateRecruitment(db, S, { windows: { player: "open", returning_player: "open", pr: "open", club: "open", match: "open" } });
 	return db;
 }
 const count = (db, table, where = "1") => db.raw.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${where}`).get().n;
@@ -105,7 +105,7 @@ test("0006: rows written before it are 'skipped', never sent; the same schema in
 	for (const f of files.filter((f) => f !== "0006_receipt_mail.sql")) before.exec(sqlOf(f));
 	const old = wrap(before);
 	await seedRecruitment(old, S);
-	await updateRecruitment(old, S, { windows: { player: "open", pr: "open", club: "open", match: "open" } });
+	await updateRecruitment(old, S, { windows: { player: "open", returning_player: "open", pr: "open", club: "open", match: "open" } });
 	await submit(old);
 	before.exec(sqlOf("0006_receipt_mail.sql")); // the live order: after 0007 and 0008
 	assert.deepEqual(before.prepare("SELECT status FROM email_outbox").all().map((r) => r.status), ["skipped"]);
