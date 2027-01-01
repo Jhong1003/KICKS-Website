@@ -209,6 +209,10 @@ const JOIN_MEMBER_FILES = [
 	"migrations-members/0011_rsvp.sql",
 	"src/lib/my-app.ts",
 	"src/pages/benefits/index.astro",
+	// What an ended offer says, on /benefits/ and on /my/.
+	"src/lib/perks.js",
+	"src/data/perks.json",
+	"docs/member-perks.md",
 	"functions/api/perks.js", // the coupon log, shared with /api/my/perk
 	"tests/perks.test.mjs",
 	"tests/members-my.browser.mjs",

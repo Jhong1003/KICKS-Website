@@ -28,7 +28,12 @@ old code and asks for the new one (the name stays selected).
   never touched by the pipeline): one entry per restaurant with
   `perk_id`, `name`, `offer_en` / `offer_ko`, `valid_until` (last day,
   Chicago date) and `active`. `active: false` shows the card as
-  "Coming soon / 준비 중" and the API refuses it.
+  "Coming soon / 준비 중" and the API refuses it. From the day after
+  `valid_until` the card has no button and says "Expired / 기간 종료", or, with
+  the optional `next_season` (e.g. `"SP27"`), "SP27 benefits coming soon /
+  SP27 혜택 준비 중" without the old date; the My KICKS home screen says the same
+  once no coupon is open. Take `next_season` out (or name the season after) when
+  the new offer goes in. Wording: [src/lib/perks.js](../src/lib/perks.js).
 - **Members** — everyone in `player_profiles.json` whose `status` isn't
   `inactive`, plus club staff who don't play (managers etc.) listed by hand
   as board members in [src/data/board.json](../src/data/board.json) with a

@@ -3,6 +3,7 @@
 // HTML, and every sentence is in both languages, like the rest of the site. 내 캐릭터 만들기 is a screen
 // of its own (src/lib/character/maker.ts); here only its picture and the way there, on 홈.
 import type { Look, Original, Uniform } from "./character/draw";
+import { couponsOn } from "./perks.js";
 type Lang = "en" | "ko";
 type Team = { name: string; color: string } | null;
 export type Match = {
@@ -28,7 +29,7 @@ export type AppData = {
 	match: Match | null; why: string | null;
 	calendar: { league: string; week: number; date: string }[];
 	upcoming: { date: string; type: string; league: string | null; week: number | null; title: string; titleKo: string | null }[];
-	perks: { active: boolean; valid_until?: string }[];
+	perks: { active: boolean; valid_until?: string; next_season?: string }[];
 	settle: Settle | null; // null: couldn't be read
 	/** The member's own character: look null = not made yet; null = couldn't be read. armband = may wear the captain's; linked = to a league player, so a saved one shows on their public page; uniform = what their team wears now, on every one of theirs. `original` only for a member who has a hand-drawn one; shown = that one is on 홈. */
 	character: { key: string; linked: boolean; uniform: Uniform & { team: string | null }; look: Look | null; armband: boolean; original?: Original & { shown: boolean } } | null;
@@ -114,7 +115,7 @@ export function drawApp(root: HTMLElement, a: AppData, t: Tools) {
 	const home = root.querySelector<HTMLElement>('[data-pane="home"]')!;
 	const today = chicagoToday(a.today);
 	const upcoming = a.upcoming;
-	const openPerks = a.perks.filter((p) => p.active && (!p.valid_until || p.valid_until >= today)).length;
+	const coupons = couponsOn(a.perks, today);
 	const todos: Node[] = [];
 	const owed = a.settle ? [...(a.settle.club ?? []), ...a.settle.personal].filter((x) => x.status === "unpaid" && !x.report) : [];
 	if (owed.length) {
@@ -160,7 +161,7 @@ export function drawApp(root: HTMLElement, a: AppData, t: Tools) {
 				e.type === "league" && e.league && e.week ? el("span", { html: t.both(`League · ${t.weekLabel(e.week, "en")}`, `리그 ${t.weekLabel(e.week, "ko")}`) }) : T(e.title, e.titleKo ?? e.title)))) : null,
 		el("a", { class: "my-perks-link", href: "/benefits/" },
 			el("span", { class: "my-perks-icon" }, icon(["M4 9h16v11H4zM2 6h20v3H2zM12 6v14"])),
-			el("span", { html: t.both(`Member benefits · ${openPerks} coupon${openPerks === 1 ? "" : "s"}`, `멤버 혜택 · 쿠폰 ${openPerks}개 사용 가능`) }),
+			el("span", { html: coupons.soon ? t.both(`Member benefits · ${coupons.soon.en}`, `멤버 혜택 · ${coupons.soon.ko}`) : t.both(`Member benefits · ${coupons.open} coupon${coupons.open === 1 ? "" : "s"}`, `멤버 혜택 · 쿠폰 ${coupons.open}개 사용 가능`) }),
 			el("span", { "aria-hidden": "true" }, "›")),
 	);
 
