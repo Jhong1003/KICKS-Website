@@ -1,8 +1,8 @@
-// The Player card on /join (src/lib/join-status.js): what it says for each pair of states.
+// The cards on /join (src/lib/join-status.js): what the Player card says for each pair of states, and the Manager card for its own.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { playerCard } from "../src/lib/join-status.js";
+import { managerCard, playerCard } from "../src/lib/join-status.js";
 
 const card = (player_status, returning_player_status) => playerCard({ season: "SP27", player_status, ...(returning_player_status ? { returning_player_status } : {}) });
 
@@ -50,7 +50,19 @@ test("every pair: the button opens the new player form only while it takes appli
 	}
 });
 
-test("recruitment.json holds states the card knows", () => {
-	playerCard(JSON.parse(readFileSync(new URL("../src/data/recruitment.json", import.meta.url), "utf8")));
+test("the Manager card goes by its own state, whatever the players' are", () => {
+	const open = { open: true, status: { en: "Always open", ko: "상시 모집" } }, soon = { open: false, status: { en: "SP27 applications open soon", ko: "SP27 모집 예정" } };
+	for (const player_status of ["upcoming", "open", "waitlist", "closed"]) {
+		assert.deepEqual(managerCard({ season: "SP27", player_status, manager_status: "open" }), open, player_status);
+		assert.deepEqual(managerCard({ season: "SP27", player_status, manager_status: "upcoming" }), soon, player_status);
+		assert.deepEqual(managerCard({ season: "SP27", player_status }), soon, "left out = not open yet");
+	}
+	assert.throws(() => managerCard({ season: "SP27", manager_status: "closed" }), /unknown manager status/);
+});
+
+test("recruitment.json holds states the cards know", () => {
+	const now = JSON.parse(readFileSync(new URL("../src/data/recruitment.json", import.meta.url), "utf8"));
+	playerCard(now);
+	managerCard(now);
 	for (const bad of [["maybe", "open"], ["open", "waitlist"], ["open", "soon"]]) assert.throws(() => card(...bad), /unknown status/);
 });
