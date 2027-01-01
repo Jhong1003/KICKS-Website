@@ -434,8 +434,9 @@ The members, recruiting and recovery code below now runs on the live Worker too,
 are filled, and the live database `kicks-members` (`MEMBERS_DB`, migrations-members/
 0001–0005, 0007, 0008) has no rows until the first president (step F). /join opens the
 site's own forms (step H, 2026-12-18; `recruitment.json` `player_status` and
-`returning_player_status` `upcoming` while every window is still closed: words only, changed by
-hand when a switch is opened or closed); the Google Forms are only a closed emergency backup.
+`returning_player_status`, `open` since 2027-01-01, when that switch was opened, the first one
+still `upcoming`: words only, changed by hand when a switch is opened or closed); the Google
+Forms are only a closed emergency backup.
 While only the returning player form is open the Player card says so and its button is that
 form ([src/lib/join-status.js](src/lib/join-status.js), tests `tests/join-status.test.mjs`).
 
