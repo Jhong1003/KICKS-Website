@@ -80,6 +80,19 @@ try {
 	await state(page, "pending");
 	ok("a blank name is refused; a name makes the request, and the page keeps saying it waits");
 
+	// Waiting: no session, no member screen in the page, and every address with a member's things stays shut.
+	const shut = async (p) => {
+		assert.equal(await p.locator("[data-pane] *").count(), 0);
+		assert.deepEqual((await p.context().cookies()).map((c) => c.name).filter((c) => /session/.test(c)), []);
+		const answers = await p.evaluate(() => Promise.all([["record"], ["match"], ["perks"], ["settle"], ["character"], ["rsvp", 1], ["perk", 1], ["settle/report", 1], ["character/save", 1]].map(async ([path, post]) => {
+			const res = await fetch(`/api/my/${path}`, post && { method: "POST", headers: { "Content-Type": "application/json", "X-Kicks-My": "1" }, body: "{}" });
+			return [res.status, JSON.stringify(await res.json())].join(" ");
+		})));
+		assert.deepEqual([...new Set(answers)], ['401 {"ok":false,"code":"signed_out"}']);
+	};
+	await shut(page);
+	ok("while it waits: no session and nothing of any member's");
+
 	const admin = await (await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: "ko-KR" })).newPage();
 	await admin.goto(`${BASE}/admin/recruitment/`);
 	await admin.click("#ra-tab-members");
@@ -95,7 +108,32 @@ try {
 	await tidy(page);
 	ok("the president approves it on the 회원 tab; the next sign-in opens");
 
+	// Another one, refused: no member, nothing to see, and the next sign-in starts again with the name.
+	const no = await phone();
+	await signIn(no, "second.new@example.test");
+	await state(no, "name");
+	await no.fill("#my-name", "안맞음");
+	await no.click("#my-form button");
+	await state(no, "pending");
+	await admin.reload();
+	await admin.click("#ra-tab-members");
+	const refused = admin.locator('[data-request="안맞음"]');
+	await refused.locator("summary").click();
+	await refused.getByRole("button", { name: "거절" }).click();
+	await refused.getByRole("button", { name: "한 번 더" }).click();
+	await admin.waitForFunction(() => document.getElementById("mt-msg").textContent.includes("거절했습니다"));
+	await no.reload();
+	await state(no, "signed_out");
+	await shut(no);
+	await signIn(no, "second.new@example.test");
+	await state(no, "name");
+	await shut(no);
+	await tidy(no);
+	await no.context().close();
 	await admin.click("#mt-mem-title");
+	assert.equal(await admin.locator('[data-member="안맞음"]').count(), 0);
+	ok("a refused request: no member, nothing to see; signing in again starts with the name");
+
 	const member = admin.locator('[data-member="오연출"]');
 	await member.locator("summary").click();
 	await member.getByRole("button", { name: /비활동으로/ }).click();
@@ -187,7 +225,7 @@ try {
 	ok("in English; switched off says coming soon; no connection says so");
 	await english.context().close();
 
-	// As the live site has it now (MEMBER_JOIN "preview"): the menu leads here, and anyone but the
+	// Shut again with MEMBER_JOIN "preview": the menu leads here, and anyone but the
 	// president and vice president reads the same words, signed in or not.
 	const early = await phone();
 	await state(early, "signed_out"); // its first look, with the switch still on, is over
