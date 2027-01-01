@@ -432,8 +432,11 @@ The members, recruiting and recovery code below now runs on the live Worker too,
 **nobody can use it yet**: the three Access apps let no one in until their allow lists
 are filled, and the live database `kicks-members` (`MEMBERS_DB`, migrations-members/
 0001–0005, 0007, 0008) has no rows until the first president (step F). /join opens the
-site's own forms (step H, 2026-12-18; `recruitment.json` player_status `upcoming` while
-every window is still closed); the Google Forms are only a closed emergency backup.
+site's own forms (step H, 2026-12-18; `recruitment.json` `player_status` and
+`returning_player_status` `upcoming` while every window is still closed: words only, changed by
+hand when a switch is opened or closed); the Google Forms are only a closed emergency backup.
+While only the returning player form is open the Player card says so and its button is that
+form ([src/lib/join-status.js](src/lib/join-status.js), tests `tests/join-status.test.mjs`).
 
 - [worker/members.js](worker/members.js): `/api/members/*` and `/api/recruit/*`, in the
   same order and to the same handlers as the test Worker, with no stand-ins: real Access
@@ -905,8 +908,10 @@ Taking applications on the server. Routed on the live Worker by worker/members.j
 
 - Tables: [migrations-members/0002_recruitment.sql](migrations-members/0002_recruitment.sql),
   in the members database next to 0001 (which it doesn't change). `recruitment_settings`
-  (per semester: `rev`, `paused`, `open_field_phase`), `recruitment_windows` (player, pr,
-  club, match: scheduled / open / closed), `form_versions` (every version as JSON, kept
+  (per semester: `rev`, `paused`, `open_field_phase`), `recruitment_windows` (player,
+  returning_player, pr, club, match: scheduled / open / closed; `player` is the new player
+  form's, `returning_player` the returning one's since
+  [0024](migrations-members/0024_returning_player_window.sql)), `form_versions` (every version as JSON, kept
   for good — triggers refuse UPDATE/DELETE), `form_active`, `submissions` (answers split
   by reader: general / contact / academic / opinion), `submission_requests` (SHA-256 of
   the request key, the request's fingerprint, "done" or "gone"), `selection_tracks`
@@ -924,6 +929,10 @@ Taking applications on the server. Routed on the live Worker by worker/members.j
   keep their type, deleted ids never return, new questions flag a V01 review).
   `publishFormVersion` is refused while the form is open or recruitment paused.
   `seedRecruitment` is safe to re-run (changes nothing that exists).
+- Which switch a form goes by is only in [src/lib/application/windows.js](src/lib/application/windows.js)
+  (`formWindows`, `windowState`): the applicant's page, the submit check and its INSERT, the
+  editor's lock and the recruiting screen read it there. A switch is not a selection track:
+  both player forms stay on the one `player` track. Staff entry (직접 입력) goes by no switch.
 - Submitting: [src/lib/application/submit.js](src/lib/application/submit.js) +
   [functions/api/recruit.js](functions/api/recruit.js) (`GET /api/recruit/form`,
   `POST /api/recruit/submit`: same origin, `X-Kicks-Recruit: 1`, JSON, 32 KB counted while
@@ -982,7 +991,7 @@ message); /join links these forms.
   accepts Cloudflare's test token `XXXX.DUMMY.TOKEN.XXXX`.
 - Try it: `node d1/recruit_dev.mjs` (local test database with every window open, astro
   dev and the Worker; prints the four addresses on 127.0.0.1:8798; Ctrl-C stops),
-  `node d1/recruit_dev.mjs set player=closed phase=after paused=1 …` (switches, rev up),
+  `node d1/recruit_dev.mjs set player=closed returning_player=open paused=1 …` (switches, rev up),
   `show` (what was submitted, no answers), `reset`.
 - Tests: `node --test tests/application-client.test.mjs`; `PLAYWRIGHT_MODULE=<playwright
   index.mjs> node tests/application-b2.browser.mjs` (local D1 + Worker + astro dev +
@@ -1022,7 +1031,7 @@ site").
   local stand-in); the local Worker passes its own. Roles come from the kicks-members rows
   for the club's current semester as the server knows it (`deps.roleSeason` /
   `KICKS_CURRENT_SEASON`, never the request; none set = 503). STAFF opens the pages;
-  switches H/V; form edit and delete H only (`recruitment.form.edit`,
+  switches H only, one per player form (신규 선수, 기존 선수) and manager team; form edit and delete H only (`recruitment.form.edit`,
   `applications.delete` in authz.js); answers are cut in the server's answer: by
   role (since 2026-12-22 every part goes to every STAFF member, see the top of this section).
   A part someone may not read is left out — its questions and choice lists too.

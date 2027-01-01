@@ -99,10 +99,10 @@ try {
 	});
 	await check("seed, and seeding again changes nothing", async () => {
 		assert.ok((await seedRecruitment(db, S)).changes > 0);
-		await updateRecruitment(db, S, { windows: { player: "open", pr: "open", club: "open", match: "open" } });
+		await updateRecruitment(db, S, { windows: { player: "open", returning_player: "open", pr: "open", club: "open", match: "open" } });
 		assert.equal((await seedRecruitment(db, S)).changes, 0);
 		assert.equal(await rev(), 2);
-		assert.equal(await count("recruitment_windows", "status = 'open'"), 4);
+		assert.equal(await count("recruitment_windows", "status = 'open'"), 5);
 	});
 	await check("triggers: a form version can't be changed or deleted", async () => {
 		await assert.rejects(db.prepare("UPDATE form_versions SET definition_json = '{}' WHERE form_code = 'new_player'").run(), /kept as they were/);

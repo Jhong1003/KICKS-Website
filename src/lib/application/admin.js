@@ -17,14 +17,14 @@
 // deleteSubmission, one batch, the id kept in application_deletions and nothing else —
 // no name, time or reason is recorded.
 import { ACCESS } from "./forms.js";
-import { FORM_TRACK, TEAM_CODES, formTracks, validateDefinition, checkDefinitionChange } from "./definition.js";
+import { FORM_TRACK, validateDefinition, checkDefinitionChange } from "./definition.js";
+import { WINDOWS, formWindows } from "./windows.js";
 import { deleteSubmission } from "./submit.js";
 import { loadActor, decide } from "../members/authz.js";
 import { correctedAnswers, applicationState } from "./intake.js";
 
 export const SEASON_RE = /^(SP|FA)\d\d$/;
 const ID_RE = /^[0-9a-f]{32}$/;
-export const TRACKS = Object.freeze(["player", ...TEAM_CODES]);
 export const WINDOW_STATES = Object.freeze(["scheduled", "open", "closed"]);
 
 /** kicks-members rows through a D1 binding, in the `db.all(sql, ...params)` shape authz.js reads. */
@@ -86,39 +86,44 @@ export async function readStatus(db, season) {
 }
 
 /** A form can be edited while it takes no applications: not paused, and none of its windows open. */
-const editable = (form, paused, windows) => !paused && formTracks(form).every((t) => windows[t] !== "open");
+const editable = (form, paused, windows) => !paused && formWindows(form).every((w) => windows[w] !== "open");
 
 /**
  * Change the switches, only if the settings are still at `rev` (what the screen showed).
  * changes: { paused?: boolean, openFieldPhase?: "before"|"after", windows?: { track: state } }.
- * Returns { status: "saved", rev } | { status: "stale" } | { status: "invalid" } | { status: "not_found" }.
+ * All of it or nothing: a switch this semester has no row for (a database from before its
+ * migration) stops the whole change.
+ * Returns { status: "saved", rev } | { status: "stale" } | { status: "invalid" } | { status: "not_found" } | { status: "no_window" }.
  */
 export async function changeStatus(db, season, rev, changes) {
 	if (!Number.isInteger(rev) || rev < 1 || !changes || typeof changes !== "object" || Array.isArray(changes)) return { status: "invalid" };
 	if (Object.keys(changes).some((k) => !["paused", "openFieldPhase", "windows"].includes(k))) return { status: "invalid" };
-	const guard = "season = ?1 AND (SELECT rev FROM recruitment_settings WHERE season = ?1) = ?2";
+	const asked = JSON.stringify(Object.keys(changes.windows ?? {}));
+	const missing = (s, list) => `EXISTS (SELECT 1 FROM json_each(${list}) a WHERE NOT EXISTS (SELECT 1 FROM recruitment_windows w WHERE w.season = ${s} AND w.track = a.value))`;
 	const statements = [];
+	const set = (sql, ...values) => statements.push(db.prepare(`${sql} AND (SELECT rev FROM recruitment_settings WHERE season = ?1) = ?2 AND NOT ${missing("?1", "?3")}`).bind(season, rev, asked, ...values));
 	if (changes.paused !== undefined) {
 		if (typeof changes.paused !== "boolean") return { status: "invalid" };
-		statements.push(db.prepare(`UPDATE recruitment_settings SET paused = ?3 WHERE ${guard}`).bind(season, rev, changes.paused ? 1 : 0));
+		set("UPDATE recruitment_settings SET paused = ?4 WHERE season = ?1", changes.paused ? 1 : 0);
 	}
 	if (changes.openFieldPhase !== undefined) {
 		if (!["before", "after"].includes(changes.openFieldPhase)) return { status: "invalid" };
-		statements.push(db.prepare(`UPDATE recruitment_settings SET open_field_phase = ?3 WHERE ${guard}`).bind(season, rev, changes.openFieldPhase));
+		set("UPDATE recruitment_settings SET open_field_phase = ?4 WHERE season = ?1", changes.openFieldPhase);
 	}
 	if (changes.windows !== undefined) {
 		if (!changes.windows || typeof changes.windows !== "object" || Array.isArray(changes.windows)) return { status: "invalid" };
 		for (const [track, state] of Object.entries(changes.windows)) {
-			if (!TRACKS.includes(track) || !WINDOW_STATES.includes(state)) return { status: "invalid" };
-			statements.push(db.prepare(`UPDATE recruitment_windows SET status = ?4 WHERE ${guard} AND track = ?3`).bind(season, rev, track, state));
+			if (!WINDOWS.includes(track) || !WINDOW_STATES.includes(state)) return { status: "invalid" };
+			set("UPDATE recruitment_windows SET status = ?4 WHERE season = ?1 AND track = ?5", state, track);
 		}
 	}
 	if (!statements.length) return { status: "invalid" };
 	if (!(await db.prepare("SELECT 1 AS ok FROM recruitment_settings WHERE season = ?1").bind(season).first())) return { status: "not_found" };
 	// Last: the rev moves only if it was still `rev`; every earlier statement checked the same.
-	statements.push(db.prepare("UPDATE recruitment_settings SET rev = rev + 1 WHERE season = ?1 AND rev = ?2").bind(season, rev));
+	set("UPDATE recruitment_settings SET rev = rev + 1 WHERE season = ?1");
 	const results = await db.batch(statements);
-	return results.at(-1)?.meta?.changes === 1 ? { status: "saved", rev: rev + 1 } : { status: "stale" };
+	if (results.at(-1)?.meta?.changes === 1) return { status: "saved", rev: rev + 1 };
+	return (await db.prepare(`SELECT 1 AS missing WHERE ${missing("?1", "?2")}`).bind(season, asked).first()) ? { status: "no_window" } : { status: "stale" };
 }
 
 // ---- Forms ----
@@ -156,8 +161,8 @@ export async function publishForm(db, season, form, baseVersion, def) {
 	const status = await readStatus(db, season);
 	if (!status.forms[form].editable) return { status: "locked" };
 	const version = baseVersion + 1;
-	const tracks = formTracks(form);
-	const marks = tracks.map((_, i) => `?${i + 6}`).join(", ");
+	const windows = formWindows(form);
+	const marks = windows.map((_, i) => `?${i + 6}`).join(", ");
 	const written = "EXISTS (SELECT 1 FROM form_versions WHERE season = ?1 AND form_code = ?2 AND version = ?3)";
 	let results;
 	try {
@@ -168,7 +173,7 @@ export async function publishForm(db, season, form, baseVersion, def) {
 				AND NOT EXISTS (SELECT 1 FROM recruitment_windows WHERE season = ?1 AND status = 'open' AND track IN (${marks}))
 				AND (SELECT version FROM form_active WHERE season = ?1 AND form_code = ?2) = ?5
 				AND NOT EXISTS (SELECT 1 FROM form_versions WHERE season = ?1 AND form_code = ?2 AND version >= ?3)`)
-				.bind(season, form, version, JSON.stringify(def), baseVersion, ...tracks),
+				.bind(season, form, version, JSON.stringify(def), baseVersion, ...windows),
 			db.prepare(`UPDATE form_active SET version = ?3 WHERE season = ?1 AND form_code = ?2 AND version = ?4 AND ${written}`).bind(season, form, version, baseVersion),
 			db.prepare(`UPDATE recruitment_settings SET rev = rev + 1 WHERE season = ?1 AND (SELECT version FROM form_active WHERE season = ?1 AND form_code = ?2) = ?3`).bind(season, form, version),
 		]);

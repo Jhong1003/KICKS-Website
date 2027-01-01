@@ -20,6 +20,7 @@
 //   * every valid answer set must fit in one request (requestUpperBound).
 import { FORM_CODES, ACCESS } from "./forms.js";
 import { definitionFromForm, seasonStart } from "./validate.js";
+import { WINDOWS, formWindows } from "./windows.js";
 
 /** Largest request body the submit route reads (bytes). */
 export const MAX_BODY_BYTES = 32768;
@@ -329,18 +330,18 @@ export async function seedRecruitment(db, season) {
 	}
 	const statements = [
 		db.prepare("INSERT OR IGNORE INTO recruitment_settings (season) VALUES (?1)").bind(season),
-		...["player", ...TEAM_CODES].map((track) => db.prepare("INSERT OR IGNORE INTO recruitment_windows (season, track, status) VALUES (?1, ?2, 'scheduled')").bind(season, track)),
+		...WINDOWS.map((track) => db.prepare("INSERT OR IGNORE INTO recruitment_windows (season, track, status) VALUES (?1, ?2, 'scheduled')").bind(season, track)),
 		...FORM_CODES.flatMap((code) => [
 			db.prepare("INSERT OR IGNORE INTO form_versions (season, form_code, version, definition_json) VALUES (?1, ?2, 1, ?3)").bind(season, code, JSON.stringify(defs[code])),
 			db.prepare("INSERT OR IGNORE INTO form_active (season, form_code, version) VALUES (?1, ?2, 1)").bind(season, code),
 		]),
 	];
 	const results = await db.batch(statements);
+	// OR IGNORE also skips a switch the table doesn't know (a database from before its migration).
+	const have = new Set((await db.prepare("SELECT track FROM recruitment_windows WHERE season = ?1").bind(season).all()).results.map((r) => r.track));
+	if (WINDOWS.some((w) => !have.has(w))) throw new Error("seed_incomplete: apply the migrations first");
 	return { changes: results.reduce((n, r) => n + (r.meta?.changes ?? 0), 0) };
 }
-
-/** The tracks a form's windows are about. */
-export const formTracks = (formCode) => (FORM_TRACK[formCode] === "player" ? ["player"] : [...TEAM_CODES]);
 
 /**
  * Stores a new version of a form and makes it the active one (the admin page's save,
@@ -358,13 +359,13 @@ export async function publishFormVersion(db, season, formCode, def) {
 	const change = checkDefinitionChange(rows.map((r) => JSON.parse(r.definition_json)), def);
 	if (!change.ok) return { status: "invalid", errors: change.errors };
 	const version = rows.at(-1).version + 1;
-	const tracks = formTracks(formCode);
-	const marks = tracks.map((_, i) => `?${i + 5}`).join(", ");
+	const windows = formWindows(formCode);
+	const marks = windows.map((_, i) => `?${i + 5}`).join(", ");
 	const unlocked = `(SELECT paused FROM recruitment_settings WHERE season = ?1) = 0
 		AND NOT EXISTS (SELECT 1 FROM recruitment_windows WHERE season = ?1 AND status = 'open' AND track IN (${marks}))`;
 	const written = "EXISTS (SELECT 1 FROM form_versions WHERE season = ?1 AND form_code = ?2 AND version = ?3)";
 	await db.batch([
-		db.prepare(`INSERT INTO form_versions (season, form_code, version, definition_json) SELECT ?1, ?2, ?3, ?4 WHERE ${unlocked}`).bind(season, formCode, version, JSON.stringify(def), ...tracks),
+		db.prepare(`INSERT INTO form_versions (season, form_code, version, definition_json) SELECT ?1, ?2, ?3, ?4 WHERE ${unlocked}`).bind(season, formCode, version, JSON.stringify(def), ...windows),
 		db.prepare(`UPDATE form_active SET version = ?3 WHERE season = ?1 AND form_code = ?2 AND ${written}`).bind(season, formCode, version),
 		db.prepare(`UPDATE recruitment_settings SET rev = rev + 1 WHERE season = ?1 AND (SELECT version FROM form_active WHERE season = ?1 AND form_code = ?2) = ?3 AND ${written}`).bind(season, formCode, version),
 	]);

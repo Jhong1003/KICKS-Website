@@ -63,7 +63,7 @@ execFileSync(WRANGLER, ["d1", "migrations", "apply", RECRUIT_TARGET.db, ...RECRU
 	const proxy = await getPlatformProxy({ configPath: RECRUIT_TARGET.config, persist: { path: `${RECRUIT_TARGET.persist}/v3` } });
 	const db = proxy.env.MEMBERS_DB;
 	await seedRecruitment(db, SEASON);
-	await updateRecruitment(db, SEASON, { windows: { player: "open", pr: "open", club: "open", match: "open" } });
+	await updateRecruitment(db, SEASON, { windows: { player: "open", returning_player: "open", pr: "open", club: "open", match: "open" } });
 	const run = (pairs) => db.batch(pairs.map(([s, p]) => db.prepare(s).bind(...p)));
 	const at = new Date().toISOString();
 	let n = 0;
@@ -233,6 +233,38 @@ try {
 		await b.context.close();
 	}
 	ok("switches: the president's change saved; the president's second screen from before was refused and redrawn, nothing overwritten");
+	// ── The two player forms have a switch each ───────────────────────────────────
+	{
+		const { context, page } = await as("H");
+		assert.deepEqual(await page.locator("#ra-status .ra-field label").allInnerTexts(), ["신규 선수", "기존 선수", "PR 매니저", "Club 매니저", "Match 매니저", "Open Field"]);
+		const set = async (values) => {
+			for (const [track, v] of Object.entries(values)) await page.selectOption(`#ra-w-${track}`, v);
+			await page.click("#ra-status-save");
+			await page.waitForSelector("#ra-status-msg:text('저장했습니다.')");
+		};
+		await set({ player: "scheduled", returning_player: "open", pr: "scheduled", club: "scheduled", match: "scheduled" });
+		assert.deepEqual(Object.fromEntries(sql("SELECT track, status FROM recruitment_windows").map((r) => [r.track, r.status])), { player: "scheduled", returning_player: "open", pr: "scheduled", club: "scheduled", match: "scheduled" });
+		const forms = await page.locator("#ra-status .ra-forms li").allInnerTexts();
+		assert.deepEqual(forms.map((t) => [t.includes("기존 선수"), t.includes("편집 불가")]).filter(([r, locked]) => r !== locked), [], "only the returning player form is locked for editing");
+		for (const [w, width] of [["pc", 1280], ["phone", 375]]) { await page.setViewportSize({ width, height: 800 }); await page.screenshot({ path: `${SHOTS}/switches-${w}.png` }); }
+		assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scroll at 375");
+		await context.close();
+		sql(`UPDATE recruitment_windows SET status = CASE track WHEN 'player' THEN 'closed' ELSE 'open' END; UPDATE recruitment_settings SET rev = rev + 1`);
+	}
+	{
+		// A semester with no row for that switch: shown as not ready, and everything else still saves.
+		sql("DELETE FROM recruitment_windows WHERE track = 'returning_player'");
+		const { context, page } = await as("H");
+		assert.equal(await page.locator("#ra-w-returning_player").isDisabled(), true);
+		assert.equal(await page.locator("#ra-w-returning_player option:checked").innerText(), "준비되지 않음");
+		await page.check("#ra-paused");
+		await page.click("#ra-status-save");
+		await page.waitForSelector("#ra-status-msg:text('저장했습니다.')");
+		assert.equal(sql("SELECT paused FROM recruitment_settings")[0].paused, 1);
+		await context.close();
+		sql(`INSERT INTO recruitment_windows SELECT season, 'returning_player', 'open' FROM recruitment_settings; UPDATE recruitment_settings SET paused = 0, rev = rev + 1`);
+	}
+	ok("기존 선수 opened by itself: 신규 선수 and the managers stay 예정, and only its form is locked");
 	{
 		const { context, page } = await as("V");
 		assert.equal(await page.locator("#ra-status-save").isVisible(), false, "the vice president changes no switch now");

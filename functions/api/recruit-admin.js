@@ -336,6 +336,7 @@ export async function handleRecruitAdmin(request, env, deps = {}) {
 			const r = await changeStatus(db, season, rev, changes);
 			if (r.status === "saved") return json({ ok: true, ...(await readStatus(db, season)) });
 			if (r.status === "stale") return json({ ok: false, code: "stale", ...(await readStatus(db, season)) }, 409);
+			if (r.status === "no_window") return refuse(409, "no_window");
 			return refuse(r.status === "not_found" ? 404 : 400, r.status === "not_found" ? "not_found" : "bad_request");
 		}
 

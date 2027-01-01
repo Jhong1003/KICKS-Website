@@ -172,7 +172,7 @@ const steps = [
 			ctx = {
 				season,
 				phase: params.get("openField") === "after" ? "after" : "before",
-				status: { paused: params.get("paused") === "1", player: track(params.get("player")), pr: track(params.get("pr")), club: track(params.get("club")), match: track(params.get("match")) },
+				status: { paused: params.get("paused") === "1", player: track(params.get("player")), returning_player: track(params.get("returning_player")), pr: track(params.get("pr")), club: track(params.get("club")), match: track(params.get("match")) },
 			};
 			availability = definitionAvailability(def, ctx.status);
 		} else {
@@ -185,7 +185,7 @@ const steps = [
 
 		function fromServer(data: any) {
 			const teams = data.teams ?? {};
-			const status = { paused: data.availability === "paused", player: data.availability, ...teams };
+			const status = { paused: data.availability === "paused", ...teams };
 			return { def: data.definition, ctx: { season, phase: data.openFieldPhase, status }, availability: data.availability, version: data.version, rev: data.rev };
 		}
 

@@ -63,7 +63,7 @@ execFileSync(WRANGLER, ["d1", "migrations", "apply", RECRUIT_TARGET.db, ...RECRU
 	const proxy = await getPlatformProxy({ configPath: RECRUIT_TARGET.config, persist: { path: `${RECRUIT_TARGET.persist}/v3` } });
 	const db = proxy.env.MEMBERS_DB;
 	await seedRecruitment(db, SEASON);
-	await updateRecruitment(db, SEASON, { windows: { player: "open", pr: "open", club: "open", match: "open" } });
+	await updateRecruitment(db, SEASON, { windows: { player: "open", returning_player: "open", pr: "open", club: "open", match: "open" } });
 	const run = (pairs) => db.batch(pairs.map(([s, p]) => db.prepare(s).bind(...p)));
 	const at = new Date().toISOString();
 	let n = 0;

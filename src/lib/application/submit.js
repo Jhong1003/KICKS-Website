@@ -26,7 +26,8 @@ import { ACCESS } from "./forms.js";
 import { usableH } from "../members/writes.js";
 import { normalizeEmail } from "../members/authz.js";
 import { definitionAvailability, validateWithDefinition } from "./validate.js";
-import { KEY_MAX, TOKEN_MAX, MAX_QUESTIONS, TEAM_CODES, FORM_TRACK, formTracks } from "./definition.js";
+import { KEY_MAX, TOKEN_MAX, MAX_QUESTIONS, TEAM_CODES, FORM_TRACK } from "./definition.js";
+import { WINDOWS, formWindows } from "./windows.js";
 
 export const KEY_RE = new RegExp(`^[A-Za-z0-9_-]{22,${KEY_MAX}}$`);
 const SEASON_RE = /^(SP|FA)\d\d$/; // recruiting semesters: spring and fall only
@@ -138,10 +139,13 @@ export async function updateRecruitment(db, season, changes) {
 		statements.push(db.prepare("UPDATE recruitment_settings SET open_field_phase = ?2 WHERE season = ?1").bind(season, changes.openFieldPhase));
 	}
 	for (const [track, status] of Object.entries(changes.windows ?? {})) {
-		if (!["player", ...TEAM_CODES].includes(track) || !["scheduled", "open", "closed"].includes(status)) throw new Error("window");
+		if (!WINDOWS.includes(track) || !["scheduled", "open", "closed"].includes(status)) throw new Error("window");
 		statements.push(db.prepare("UPDATE recruitment_windows SET status = ?3 WHERE season = ?1 AND track = ?2").bind(season, track, status));
 	}
 	if (!statements.length) throw new Error("nothing to change");
+	for (const track of Object.keys(changes.windows ?? {})) {
+		if (!(await db.prepare("SELECT 1 AS ok FROM recruitment_windows WHERE season = ?1 AND track = ?2").bind(season, track).first())) throw new Error("window");
+	}
 	statements.push(db.prepare("UPDATE recruitment_settings SET rev = rev + 1 WHERE season = ?1").bind(season));
 	await db.batch(statements);
 	return (await db.prepare("SELECT rev FROM recruitment_settings WHERE season = ?1").bind(season).first())?.rev ?? null;
@@ -165,8 +169,8 @@ function keyAnswer(row, fp) {
 	return answer(409, { ok: false, code: "key_conflict" }, "key_conflict");
 }
 
-function saveStatements(db, row, tracks, formTrackList) {
-	const marks = formTrackList.map((_, i) => `?${i + 14}`).join(", ");
+function saveStatements(db, row, tracks, windows) {
+	const marks = windows.map((_, i) => `?${i + 14}`).join(", ");
 	const exists = "EXISTS (SELECT 1 FROM submissions WHERE submission_id = ?1)";
 	return [
 		db.prepare(`INSERT INTO submissions (submission_id, reference, season, form_code, version, rev, open_field_phase, submitted_at,
@@ -180,7 +184,7 @@ function saveStatements(db, row, tracks, formTrackList) {
 			AND NOT EXISTS (SELECT 1 FROM submissions WHERE reference = ?2)
 			AND NOT EXISTS (SELECT 1 FROM application_deletions WHERE submission_id = ?1)`)
 			.bind(row.submissionId, row.reference, row.season, row.form, row.version, row.rev, row.phase, row.at,
-				row.answers.general, row.answers.contact, row.answers.academic, row.answers.opinion, row.keyHash, ...formTrackList),
+				row.answers.general, row.answers.contact, row.answers.academic, row.answers.opinion, row.keyHash, ...windows),
 		db.prepare(`INSERT INTO submission_requests (key_hash, state, payload_hash, submission_id) SELECT ?2, 'done', ?3, ?1 WHERE ${exists}`)
 			.bind(row.submissionId, row.keyHash, row.fp),
 		...tracks.map((track) => db.prepare(`INSERT INTO selection_tracks (submission_id, track) SELECT ?1, ?2 WHERE ${exists}`).bind(row.submissionId, track)),
@@ -248,7 +252,7 @@ export async function submitApplication(db, body, deps = {}) {
 		row.reference = makeReference(body.season, random);
 		let threw = false;
 		try {
-			await db.batch(saveStatements(db, row, tracks, formTracks(body.form)));
+			await db.batch(saveStatements(db, row, tracks, formWindows(body.form)));
 		} catch {
 			threw = true; // failed, or committed and the answer was lost: the read below tells which
 		}

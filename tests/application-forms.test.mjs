@@ -10,7 +10,7 @@ import {
 	validateApplication, validateQuestions,
 } from "../src/lib/application/validate.js";
 
-const OPEN = { player: "open", pr: "open", club: "open", match: "open" };
+const OPEN = { player: "open", returning_player: "open", pr: "open", club: "open", match: "open" };
 const CTX = { season: "SP27", phase: "before", status: OPEN };
 
 const BASIC = {
@@ -337,7 +337,11 @@ test("recruiting state: closed teams still selectable, all closed = form closed"
 	}
 	assert.equal(formAvailability("new_player", allClosed), "open", "player recruiting is separate");
 	assert.equal(formAvailability("new_player", { ...OPEN, player: "closed" }), "closed");
-	assert.equal(formAvailability("returning_player", { ...OPEN, player: "scheduled" }), "scheduled");
+	assert.equal(formAvailability("returning_player", { ...OPEN, player: "scheduled" }), "open", "the returning player form has its own switch");
+	assert.equal(formAvailability("returning_player", { ...OPEN, returning_player: "scheduled" }), "scheduled");
+	assert.equal(formAvailability("new_player", { ...OPEN, returning_player: "closed" }), "open");
+	assert.equal(formAvailability("new_player", { returning_player: "open" }), "closed", "a switch that isn't there is not open");
+	assert.equal(formAvailability("returning_player", { player: "open" }), "closed");
 	assert.equal(formAvailability("new_manager", { player: "open", pr: "scheduled", club: "closed", match: "closed" }), "scheduled");
 	assert.equal(formAvailability("new_player", { ...OPEN, paused: true }), "paused");
 	assert.deepEqual(codes(check("new_player", VALID.new_player, { ...CTX, status: { ...OPEN, paused: true } })), ["null:form_closed"]);

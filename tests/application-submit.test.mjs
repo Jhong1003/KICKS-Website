@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { handleRecruit, makeSiteverify, readLimited, SITEVERIFY_URL } from "../functions/api/recruit.js";
 import {
-	submitApplication, updateRecruitment, deleteSubmission, exportDeletions, reapplyDeletions, fingerprint, canonicalJson, siteverifyKey, sha256hex,
+	getForm, submitApplication, updateRecruitment, deleteSubmission, exportDeletions, reapplyDeletions, fingerprint, canonicalJson, siteverifyKey, sha256hex,
 } from "../src/lib/application/submit.js";
 import { seedRecruitment, publishFormVersion, seedDefinitions, maxValidRequest, MAX_BODY_BYTES } from "../src/lib/application/definition.js";
 
@@ -50,7 +50,7 @@ function openRaw(path = ":memory:", upTo = files.length) {
 }
 
 /** A seeded database with every window open. */
-async function setup(windows = { player: "open", pr: "open", club: "open", match: "open" }) {
+async function setup(windows = { player: "open", returning_player: "open", pr: "open", club: "open", match: "open" }) {
 	const db = wrap(openRaw());
 	await seedRecruitment(db, S);
 	await updateRecruitment(db, S, { windows });
@@ -112,11 +112,40 @@ test("0002 leaves the members tables (0001) exactly as they were", () => {
 	]);
 });
 
-test("seed: settings, four scheduled windows and version 1 of each form; running it again changes nothing", async () => {
+test("the two player forms open and close apart: only the returning one open, only the new one open", async () => {
+	const closed = { player: "scheduled", returning_player: "scheduled", pr: "scheduled", club: "scheduled", match: "scheduled" };
+	const forms = Object.keys(SAMPLE);
+	for (const [window, open] of [["returning_player", "returning_player"], ["player", "new_player"]]) {
+		const db = await setup({ ...closed, [window]: "open" });
+		for (const form of forms) {
+			assert.equal((await getForm(db, S, form)).body.availability, form === open ? "open" : "scheduled", `${window} open: ${form}`);
+			const r = await submit(db, body(form));
+			assert.deepEqual([r.status, r.body.code], form === open ? [200, undefined] : [403, "form_closed"], `${window} open: ${form}`);
+		}
+		assert.deepEqual(rows(db, "SELECT form_code FROM submissions").map((r) => r.form_code), [open]);
+		assert.deepEqual(rows(db, "SELECT track FROM selection_tracks").map((r) => r.track), ["player"], "selected on the one player track");
+	}
+});
+
+test("the save itself looks at the form's own switch, even where the rev did not move", async () => {
+	const flip = (db, track, status) => ({ ...db, batch: async (list) => { db.raw.exec(`UPDATE recruitment_windows SET status = '${status}' WHERE track = '${track}'`); return db.batch(list); } });
+	for (const [form, own, other] of [["returning_player", "returning_player", "player"], ["new_player", "player", "returning_player"]]) {
+		const db = await setup();
+		const r = await submit(flip(db, own, "closed"), body(form));
+		assert.deepEqual([r.status, r.body.code], [403, "form_closed"], `${form}: its own switch closed just before the save`);
+		assert.equal(count(db, "submissions") + count(db, "submission_requests") + count(db, "selection_tracks") + count(db, "email_outbox"), 0);
+		db.raw.exec("UPDATE recruitment_windows SET status = 'open'");
+		assert.equal((await submit(flip(db, other, "closed"), body(form))).status, 200, `${form}: the other player switch says nothing about it`);
+		db.raw.exec(`DELETE FROM recruitment_windows WHERE track = '${own}'`);
+		assert.equal((await submit(db, body(form))).status, 403, `${form}: no switch at all is not open`);
+	}
+});
+
+test("seed: settings, five scheduled windows and version 1 of each form; running it again changes nothing", async () => {
 	const db = wrap(openRaw());
 	assert.ok((await seedRecruitment(db, S)).changes > 0);
 	assert.deepEqual(rows(db, "SELECT season, rev, paused, open_field_phase FROM recruitment_settings").map((r) => ({ ...r })), [{ season: S, rev: 1, paused: 0, open_field_phase: "before" }]);
-	assert.deepEqual(rows(db, "SELECT track, status FROM recruitment_windows ORDER BY track").map((r) => `${r.track}:${r.status}`), ["club:scheduled", "match:scheduled", "player:scheduled", "pr:scheduled"]);
+	assert.deepEqual(rows(db, "SELECT track, status FROM recruitment_windows ORDER BY track").map((r) => `${r.track}:${r.status}`), ["club:scheduled", "match:scheduled", "player:scheduled", "pr:scheduled", "returning_player:scheduled"]);
 	assert.equal(count(db, "form_versions"), 4);
 	assert.equal(count(db, "form_active", "version = 1"), 4);
 	await updateRecruitment(db, S, { windows: { player: "open" }, openFieldPhase: "after", paused: true });
@@ -125,6 +154,31 @@ test("seed: settings, four scheduled windows and version 1 of each form; running
 	assert.equal(JSON.stringify(rows(db, "SELECT * FROM recruitment_settings").concat(rows(db, "SELECT * FROM recruitment_windows"), rows(db, "SELECT * FROM form_active"))), snapshot, "current switches and versions kept");
 	await assert.rejects(seedRecruitment(db, "XX27"), /season/);
 	await assert.rejects(seedRecruitment(db, "SU27"), /season/, "no summer recruiting");
+});
+
+test("0024: the returning player form's own switch; never open after it, the other rows as they were", async () => {
+	const at = files.indexOf("0024_returning_player_window.sql");
+	assert.ok(at > 0);
+	const raw = openRaw(":memory:", at);
+	for (const [season, player] of [["SP27", "scheduled"], ["FA27", "open"], ["SP28", "closed"], ["FA28", null]]) {
+		raw.exec(`INSERT INTO recruitment_settings (season, rev) VALUES ('${season}', 7)`);
+		if (player) raw.exec(`INSERT INTO recruitment_windows VALUES ('${season}', 'player', '${player}'), ('${season}', 'pr', 'open'), ('${season}', 'club', 'closed'), ('${season}', 'match', 'scheduled')`);
+	}
+	const read = () => raw.prepare("SELECT season, track, status FROM recruitment_windows ORDER BY season, track").all().map((r) => ({ ...r }));
+	const before = read(), settings = JSON.stringify(raw.prepare("SELECT * FROM recruitment_settings").all());
+	assert.throws(() => raw.exec("INSERT INTO recruitment_windows VALUES ('SP27', 'returning_player', 'scheduled')"), /CHECK/, "not possible before it");
+	await assert.rejects(seedRecruitment(wrap(openRaw(":memory:", at)), S), /seed_incomplete/, "the seed says so instead of leaving a switch out");
+	raw.exec(sqlOf(files[at]));
+	const after = read();
+	assert.deepEqual(after.filter((r) => r.track !== "returning_player"), before);
+	assert.deepEqual(after.filter((r) => r.track === "returning_player").map((r) => `${r.season}:${r.status}`), ["FA27:scheduled", "FA28:scheduled", "SP27:scheduled", "SP28:closed"]);
+	assert.equal(JSON.stringify(raw.prepare("SELECT * FROM recruitment_settings").all()), settings);
+	assert.throws(() => raw.exec("UPDATE recruitment_windows SET track = 'summer' WHERE track = 'pr' AND season = 'SP27'"), /CHECK/);
+	assert.throws(() => raw.exec("UPDATE recruitment_windows SET status = 'paused' WHERE track = 'returning_player'"), /CHECK/);
+	assert.throws(() => raw.exec("INSERT INTO recruitment_windows VALUES ('FA29', 'returning_player', 'open')"), /FOREIGN KEY/);
+	assert.throws(() => raw.exec("INSERT INTO recruitment_windows VALUES ('SP27', 'returning_player', 'open')"), /UNIQUE/);
+	assert.deepEqual(raw.prepare("PRAGMA foreign_key_check").all(), []);
+	assert.equal(raw.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name LIKE '%0024%'").get().n, 0, "no table left under the working name");
 });
 
 test("seed refuses to run over a different version 1", async () => {
@@ -152,6 +206,10 @@ test("publishing a new form version: only while the form is not open and not pau
 	const v2 = structuredClone(seedDefinitions().new_manager);
 	v2.questions.find((x) => x.id === "motivation").ko = "지원 동기를 알려주세요.";
 	assert.equal((await publishFormVersion(db, S, "new_player", structuredClone(seedDefinitions().new_player))).status, "locked", "player window open");
+	await updateRecruitment(db, S, { windows: { returning_player: "open", player: "closed" } });
+	assert.equal((await publishFormVersion(db, S, "returning_player", structuredClone(seedDefinitions().returning_player))).status, "locked", "its own window open");
+	assert.notEqual((await publishFormVersion(db, S, "new_player", structuredClone(seedDefinitions().new_player))).status, "locked", "the returning form's window does not lock it");
+	await updateRecruitment(db, S, { windows: { returning_player: "scheduled", player: "open" } });
 	await updateRecruitment(db, S, { paused: true });
 	assert.equal((await publishFormVersion(db, S, "new_manager", v2)).status, "locked", "paused");
 	await updateRecruitment(db, S, { paused: false });

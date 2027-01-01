@@ -87,7 +87,7 @@ const REG = { kind: "register", season: S, name: "New Person", email: "new.perso
 
 async function application(db) {
 	await seedRecruitment(db, S);
-	await updateRecruitment(db, S, { windows: { player: "open", pr: "open", club: "open", match: "open" } });
+	await updateRecruitment(db, S, { windows: { player: "open", returning_player: "open", pr: "open", club: "open", match: "open" } });
 	const rev = (await db.prepare("SELECT rev FROM recruitment_settings WHERE season = ?1").bind(S).first()).rev;
 	const version = (await db.prepare("SELECT version FROM form_active WHERE season = ?1 AND form_code = 'returning_player'").bind(S).first()).version;
 	const r = await submitApplication(db, {

@@ -3,28 +3,27 @@ import BaseLayout from "../layouts/BaseLayout.astro";
 import { pageOgImage } from "../lib/og";
 import T from "../components/T.astro";
 import recruitment from "../data/recruitment.json";
+import { playerCard } from "../lib/join-status.js";
 
 // KICKS 2.0 Join: a wide Player card, a Manager card, and three questions.
-// recruitment.json's player_status: "upcoming" | "open" | "waitlist" | "closed".
+// recruitment.json's player_status ("upcoming" | "open" | "waitlist" | "closed") is the new
+// players', returning_player_status ("upcoming" | "open" | "closed") the returning ones'
+// (src/lib/join-status.js).
 // The buttons open the site's own forms (/apply-preview/<form>/); whether a form takes
 // applications is decided by its recruiting window on the server, and a closed or
 // not-yet-open window says so on the form itself.
 const status = recruitment.player_status as "upcoming" | "open" | "waitlist" | "closed";
 const season = recruitment.season;
-
-const playerStatus = {
-	upcoming: { en: `${season} applications open soon`, ko: `${season} 모집 예정` },
-	open: { en: `${season} applications open`, ko: `${season} 지원 시작` },
-	waitlist: { en: "Applications closed · Waitlist open", ko: "모집 마감 · 대기명단 접수 중" },
-	closed: { en: "Applications closed", ko: "모집 마감" },
-}[status];
+const player = playerCard(recruitment);
 
 const playerRows = [
 	{
 		en: "Who",
 		ko: "대상",
-		valueEn: "Any UIUC student, including freshmen, transfers and grad students",
-		valueKo: "UIUC 학생이라면 누구나 (신입생, 편입생, 대학원생 포함)",
+		// While only the returning player form is open, "anyone" would not be true.
+		...(player.button === "returning"
+			? { valueEn: "Players who have played with KICKS before", valueKo: "KICKS에서 뛴 적이 있는 선수" }
+			: { valueEn: "Any UIUC student, including freshmen, transfers and grad students", valueKo: "UIUC 학생이라면 누구나 (신입생, 편입생, 대학원생 포함)" }),
 	},
 	{ en: "Experience", ko: "경험", valueEn: "Some soccer or futsal experience", valueKo: "축구나 풋살 경험이 있으면 좋습니다" },
 	{
@@ -42,7 +41,7 @@ const forms = {
 	newManager: "/apply-preview/new-manager/",
 	returningManager: "/apply-preview/returning-manager/",
 };
-const managerStatus = status === "upcoming" ? playerStatus : { en: "Always open", ko: "상시 모집" };
+const managerStatus = status === "upcoming" ? { en: `${season} applications open soon`, ko: `${season} 모집 예정` } : { en: "Always open", ko: "상시 모집" };
 
 const faqs = [
 	{
@@ -69,7 +68,7 @@ const faqs = [
 <BaseLayout
 	ogImage={pageOgImage("join")}
 	title="Join | KICKS"
-	description={`${season} player ${status === "open" ? "applications open" : status === "upcoming" ? "applications open soon" : status === "waitlist" ? "waitlist open" : "applications closed"}. Manager applications welcome year-round. Learn how to join KICKS.`}
+	description={`${season} ${player.summary}. Manager applications welcome year-round. Learn how to join KICKS.`}
 >
 	<main class="k-page join">
 		<div class="k-page-head">
@@ -77,10 +76,10 @@ const faqs = [
 		</div>
 
 		<div class="join-cards">
-			<section class:list={["join-card k-card", { "join-card--open": status !== "closed" }]} aria-labelledby="join-player-title">
-				<p class:list={["join-status", { "join-status--off": status === "closed" }]}>
+			<section class:list={["join-card k-card", { "join-card--open": player.button !== "off" }]} aria-labelledby="join-player-title">
+				<p class:list={["join-status", { "join-status--off": player.button === "off" }]}>
 					<span class="join-dot" aria-hidden="true"></span>
-					<T en={playerStatus.en} ko={playerStatus.ko} />
+					<T en={player.status.en} ko={player.status.ko} />
 				</p>
 				<h2 class="k-h2" id="join-player-title"><T en="Player" ko="선수" /></h2>
 				<T
@@ -100,7 +99,11 @@ const faqs = [
 					}
 				</dl>
 				{
-					status === "closed" ? (
+					player.button === "returning" ? (
+						<a class="k-btn join-btn" href={forms.returningPlayer}>
+							<T en="Apply as a returning player" ko="기존 선수로 지원하기" />
+						</a>
+					) : player.button === "off" ? (
 						<span class="k-btn join-btn join-btn--off" aria-disabled="true">
 							<T en="Applications closed" ko="모집 마감" />
 						</span>
@@ -110,7 +113,8 @@ const faqs = [
 						</a>
 					)
 				}
-				{status !== "closed" && (
+				{player.note && <T as="p" class="join-other" en={player.note.en} ko={player.note.ko} />}
+				{player.link && (
 					<a class="k-link join-returning" href={forms.returningPlayer}>
 						<T en="Played with KICKS before? Returning player form" ko="KICKS에서 뛴 적이 있나요? 기존 선수 지원서" />
 					</a>
@@ -223,6 +227,11 @@ const faqs = [
 		margin-top: auto;
 	}
 	.join-returning {
+		font-size: 0.88rem;
+	}
+	:global(.join-other) {
+		margin: 0;
+		color: var(--k-muted);
 		font-size: 0.88rem;
 	}
 	.join-btn--off {
