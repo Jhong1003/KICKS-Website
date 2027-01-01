@@ -88,7 +88,7 @@ try {
 		const page = await signedIn("h@example.test");
 		await page.locator("#st-main h1", { hasText: "전체" }).waitFor();
 		assert.equal(await page.locator("#st-side button").first().innerText(), "전체");
-		await page.locator(".quiet-empty", { hasText: "첫 할 일이 생기면" }).waitFor(); // no task yet: no weeks
+		assert.deepEqual(await page.locator("#st-main .quiet-empty").allInnerTexts(), ["지금은 없어요", "이번 주 마감은 없어요"]); // no task yet
 		const tools = await page.locator("#st-side .side-tools a").allInnerTexts();
 		assert.deepEqual(tools, ["모집 관리", "회계", "리그 기록", "혜택 사용 기록"]);
 		assert.equal(await page.locator("#st-side .side-label", { hasText: "관리" }).count(), 1);
@@ -321,11 +321,11 @@ try {
 		ok("meeting: agenda, questions, 회의 전 할 일, the meeting, its record and summary");
 	}
 
-	// 전체: late work across roles, this week's, the numbers; a row opens its task. Nobody else has it.
+	// 전체: late work across roles, this week's, who still owes the meeting; a row opens its task. Nobody else has it.
 	{
 		const page = await signedIn("h@example.test");
 		await page.locator("#st-main h1", { hasText: "전체" }).waitFor();
-		assert.equal(await page.locator(".trial tbody tr").count(), 1); // only weeks since the first task
+		assert.deepEqual(await page.locator("#st-main .all-h").evaluateAll((l) => l.map((x) => x.firstChild.textContent.trim())), ["마감 지난 일", "이번 주 마감", "회의 전 답 안 한 사람"]);
 		const lateRow = page.locator(".all-row", { hasText: "고기집" });
 		await lateRow.waitFor();
 		await shot(page, "5-desk-all");
@@ -340,9 +340,9 @@ try {
 		await phone.context().close();
 		const other = await signedIn("md@example.test");
 		await other.locator("#st-main h1", { hasText: "경기운영팀장" }).waitFor();
-		assert.equal(await other.locator("#st-side button", { hasText: "전체" }).count(), 0);
+		assert.equal(await other.locator("#st-side button, #st-mnav button", { hasText: "전체" }).count(), 0);
 		await other.context().close();
-		ok("전체: the president's overview and numbers; others don't have it");
+		ok("전체: the president's overview; others don't have it");
 	}
 
 	// 투표: a staff member makes a choice poll and a time poll; others vote with a reason;
