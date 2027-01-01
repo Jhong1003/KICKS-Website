@@ -188,7 +188,7 @@ const LOGIN_FILES = [
 /**
  * Ordinary members joining (Foundation B): step 1, one migration, its rules and tests; step 2,
  * the president's 회원 tab (routes in members-admin.js) with its made-up local data and tests;
- * step 3, the members' page /my/ with its part of auth.js, switched off (MEMBER_JOIN);
+ * step 3, the members' page /my/ with its part of auth.js, behind the MEMBER_JOIN switch;
  * step 4, the member's own record (functions/api/my.js), behind the same switch.
  */
 const JOIN_MEMBER_FILES = [

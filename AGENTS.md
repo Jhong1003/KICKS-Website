@@ -526,18 +526,18 @@ keeps the original `done_at`/`done_by` and records the reapply in the audit log)
 ### Ordinary members joining (My KICKS, steps 1–4)
 
 Own Google account → name → waiting → the president approves; before approval there is no
-member, link or session. Both sides are built, but **the switch is not on**, so nobody can ask
-to join: `MEMBER_JOIN` in wrangler.jsonc, only `"on"` opens it (write `"off"` to close it;
-`keep_vars` would keep a removed value). It goes on after a try with a real Google account, by the owner's decision.
-Since 2026-12-22 it is `"preview"` (operator's decision): still shut for everyone, except that
-this semester's president and vice president (`PREVIEW_ROLES`, `previewMember` in login.js),
-signed in at /staff/ or /my/, see /my/ as a member would. Every /api/my/* route and `GET
-/api/auth/join` answer anyone else exactly as when switched off (404, before anything else is
-looked at); asking to join stays shut for them too. Since 2026-12-24 My KICKS is in the menu
-(Header.astro) and everyone else reads "현재 준비 중입니다" there, with a small 운영진 로그인
-link: `/auth/login?next=/my/` is then the staff sign-in, by the staff rules alone
-(`finishMember` without `join`), that comes back to /my/. Whoever it refuses gets no session, no
-ticket and no reason, and reads the same words again.
+member, link or session. **On since 2027-01-01** (operator's decision): `MEMBER_JOIN` in
+wrangler.jsonc, only `"on"` opens it. To close it, write `"off"` and deploy (`keep_vars` would
+keep a removed value): /my/ then reads "현재 준비 중입니다" and every /api/my/* route and
+`/api/auth/join` answer 404; nobody's membership or link is lost, a waiting request stays (until its
+day 30, as ever), and the 회원 tab and the staff sign-in keep working. My KICKS is in the menu (Header.astro).
+A third value, `"preview"`, shuts it for everyone except this semester's president and vice
+president (`PREVIEW_ROLES`, `previewMember` in login.js), who, signed in at /staff/ or /my/, see
+/my/ as a member would. Anyone else gets exactly the answers of `"off"` (404, before anything else
+is looked at), reads the same words, and can't ask to join. In both, those words come with a small
+운영진 로그인 link, `/auth/login?next=/my/`: under `"preview"` that is the staff sign-in, by the
+staff rules alone (`finishMember` without `join`), that comes back to /my/. Whoever it refuses gets
+no session, no ticket and no reason.
 
 - The person's page: [/my/](src/pages/my.astro) (one address for the QR and the link; noindex,
   no analytics; in the menu since 2026-12-24, not in the sitemap). Every state is in the HTML, hidden; `GET /api/auth/join` names the
