@@ -5,7 +5,7 @@ import T from "../components/T.astro";
 import recruitment from "../data/recruitment.json";
 import { managerCard, playerCard } from "../lib/join-status.js";
 
-// KICKS 2.0 Join: a Player card and a Manager card side by side, and three questions.
+// KICKS 2.0 Join: a Player card and a Manager card side by side, and five questions.
 // recruitment.json's player_status ("upcoming" | "open" | "waitlist" | "closed") is the new
 // players', returning_player_status ("upcoming" | "open" | "closed") the returning ones',
 // manager_status ("upcoming" | "open") the managers' (src/lib/join-status.js).
@@ -28,14 +28,12 @@ const who = {
 };
 const playerRows = [
 	who,
-	{ en: "Experience", ko: "경험", valueEn: "Some soccer or futsal experience", valueKo: "축구나 풋살 경험이 있으면 좋습니다" },
 	{
 		en: "When",
 		ko: "시간",
 		valueEn: "Saturdays, 3:30–6 PM (warm-up from 3:30, first game at 4)",
 		valueKo: "매주 토요일 오후 3:30–6:00 (3:30부터 워밍업, 첫 경기 4시)",
 	},
-	{ en: "League", ko: "리그", valueEn: "Two leagues a semester, new teams each league", valueKo: "한 학기에 두 번, 리그마다 팀 새로 구성" },
 ];
 
 const managerRows = [
@@ -61,6 +59,18 @@ const faqs = [
 		questionKo: "정기 활동은 언제 하나요?",
 		answer: "Saturdays, 3:30–6 PM. Warm-up starts at 3:30 and the first game is at 4.",
 		answerKo: "매주 토요일 오후 3:30–6:00에 활동합니다. 3:30부터 워밍업, 첫 경기는 4시입니다.",
+	},
+	{
+		question: "How does the league work?",
+		questionKo: "리그는 어떻게 진행되나요?",
+		answer: "We run two leagues a semester, with new teams each league.",
+		answerKo: "한 학기에 두 번 열리고, 리그마다 팀을 새로 구성합니다.",
+	},
+	{
+		question: "Do I need soccer experience?",
+		questionKo: "축구 경험이 없어도 되나요?",
+		answer: "It's not required, but our league is competitive, so some soccer or futsal experience helps.",
+		answerKo: "꼭 필요하지는 않지만, 실제로 경쟁하는 리그인 만큼 축구나 풋살 경험이 있으면 좋습니다.",
 	},
 	{
 		question: "How much are dues?",
@@ -97,8 +107,8 @@ const faqs = [
 				<T
 					as="p"
 					class="join-text"
-					en="Our league is competitive, so some soccer or futsal experience helps."
-					ko="실제로 경쟁하는 리그인 만큼, 축구나 풋살 경험이 있으면 좋습니다."
+					en="Play in the KICKS league, with a new team each league."
+					ko="KICKS 리그를 함께 뜁니다. 리그마다 새로운 팀에서 경기합니다."
 				/>
 				<dl class="join-facts">
 					{
