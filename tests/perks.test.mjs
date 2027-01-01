@@ -7,6 +7,7 @@ import {
   onRequest, perkIsOpen, secretMatches, memberIds, REPEAT_WINDOW_MS,
 } from '../functions/api/perks.js';
 import { couponsOn, endedText } from '../src/lib/perks.js';
+import { chicagoToday, partnerLine } from '../src/lib/partner-line.js';
 
 // Minimal D1 stand-in on top of Node's built-in SQLite.
 function d1(db) {
@@ -99,6 +100,22 @@ test('after the last day: what comes next when a season is named, else "Expired"
   assert.deepEqual(couponsOn(two, '2027-01-01'), { open: 0, soon: endedText('SP27') });
   assert.deepEqual(couponsOn([...two, { active: true, valid_until: '2027-05-31' }], '2027-01-01'), { open: 1, soon: null });
   assert.deepEqual(couponsOn([{ active: true, valid_until: '2026-12-31' }, { active: false, next_season: 'SP27' }], '2027-01-01'), { open: 0, soon: null });
+});
+
+test('the line on /partners/: the discounts there are that day, then what comes next', () => {
+  const sgd = { name: 'So Gong Dong Tofu', short: 'So Gong Dong', short_ko: '소공동', active: true, valid_until: '2026-12-31', next_season: 'SP27' };
+  const tea = { name: 'Kung Fu Tea', short_ko: '쿵푸티', active: true, valid_until: '2026-12-31', next_season: 'SP27' };
+  assert.deepEqual(partnerLine([sgd, tea], '2026-12-31'), {
+    en: 'KICKS members get a discount at So Gong Dong and Kung Fu Tea. Show your member screen at the counter.',
+    ko: '소공동과 쿵푸티에서 KICKS 멤버 할인을 받을 수 있습니다. 계산할 때 멤버 화면을 보여주세요.',
+  });
+  assert.deepEqual(partnerLine([sgd, tea], '2027-01-01'), { en: 'SP27 benefits coming soon', ko: 'SP27 혜택 준비 중' });
+  const later = { ...tea, valid_until: '2027-05-31' };
+  assert.match(partnerLine([sgd, later], '2027-01-01').ko, /^쿵푸티에서 /, 'only the ones still on');
+  assert.match(partnerLine([tea, sgd], '2026-12-31').ko, /^쿵푸티와 소공동에서 /);
+  assert.match(partnerLine([sgd, tea, { name: 'Third', active: true }], '2026-12-31').en, /at So Gong Dong, Kung Fu Tea and Third\./);
+  assert.equal(partnerLine([{ ...sgd, active: false }], '2026-12-31'), null);
+  assert.deepEqual([chicagoToday(new Date('2027-01-01T05:59:59Z')), chicagoToday(new Date('2027-01-01T06:00:00Z'))], ['2026-12-31', '2027-01-01']);
 });
 
 test('redeem: unknown or closed perks are refused', async () => {

@@ -48,6 +48,9 @@ const longDate = (date: string, lang: "en" | "ko") => {
 	return lang === "ko" ? `${m}월 ${d}일 (${WEEKDAYS_KO[wd]})` : `${WEEKDAYS_EN[wd]}, ${MONTHS_SHORT[m - 1]} ${d}`;
 };
 
+/** The event's time where it is to be shown (show_time), else "". */
+const timeOf = (item: Item, lang: "en" | "ko") => (item.show_time ? (lang === "ko" ? item.time_ko ?? item.time : item.time) ?? "" : "");
+
 // Build-time picks (the script redoes these for the visitor's date).
 const today = todayIso();
 const nextUp = items.find((item) => item.date >= today) ?? null;
@@ -60,6 +63,8 @@ const clientItems = items.map((item) => ({
 	nameEn: item.nameEn,
 	nameKo: item.nameKo,
 	location: item.location ?? "",
+	timeEn: timeOf(item, "en"),
+	timeKo: timeOf(item, "ko"),
 	dateEn: longDate(item.date, "en"),
 	dateKo: longDate(item.date, "ko"),
 }));
@@ -149,6 +154,7 @@ const clientItems = items.map((item) => ({
 			<p class="sch-next-date" data-next-date>
 				{nextUp && <T en={longDate(nextUp.date, "en")} ko={longDate(nextUp.date, "ko")} />}
 			</p>
+			<p class="sch-next-place" data-next-time>{nextUp && <T en={timeOf(nextUp, "en")} ko={timeOf(nextUp, "ko")} />}</p>
 			<p class="sch-next-place" data-next-place>{nextUp?.location}</p>
 		</div>
 
@@ -173,6 +179,7 @@ const clientItems = items.map((item) => ({
 										<span class="sch-row-name">
 											<T en={item.nameEn} ko={item.nameKo} />
 										</span>
+										{timeOf(item, "en") && <span class="sch-row-place"><T en={timeOf(item, "en")} ko={timeOf(item, "ko")} /></span>}
 										{item.location && <span class="sch-row-place">{item.location}</span>}
 									</span>
 								</li>
@@ -192,7 +199,7 @@ const clientItems = items.map((item) => ({
 	import { bilingualHtml } from "../lib/i18n";
 	import { daysBetween, todayIso } from "../lib/schedule";
 
-	type ClientItem = { date: string; nameEn: string; nameKo: string; location: string; dateEn: string; dateKo: string };
+	type ClientItem = { date: string; nameEn: string; nameKo: string; location: string; timeEn: string; timeKo: string; dateEn: string; dateKo: string };
 
 	for (const root of document.querySelectorAll<HTMLElement>(".sch")) {
 		const items = JSON.parse(root.dataset.schedule ?? "[]") as ClientItem[];
@@ -224,6 +231,7 @@ const clientItems = items.map((item) => ({
 				card.querySelector("[data-next-dday]")!.textContent = days === 0 ? "D-DAY" : `D-${days}`;
 				card.querySelector("[data-next-name]")!.innerHTML = bilingualHtml(next.nameEn, next.nameKo);
 				card.querySelector("[data-next-date]")!.innerHTML = bilingualHtml(next.dateEn, next.dateKo);
+				card.querySelector("[data-next-time]")!.innerHTML = bilingualHtml(next.timeEn, next.timeKo);
 				card.querySelector("[data-next-place]")!.textContent = next.location;
 			}
 		}

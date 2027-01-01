@@ -45,6 +45,7 @@
 - `title` / `title_ko`: 영어 / 한국어 행사명.
 - `location`: 활동 장소.
 - `time` / `time_ko`: 영어 / 한국어 시간 안내. 기존 항목의 형식을 따라 작성합니다.
+- `show_time: true`: 일정 페이지에도 시간을 보여 줍니다. 시간이 확정된 일정에만 넣습니다.
 - `type`: `league`, `event`, `friendly`, `ceremony` 중 하나.
 - 리그 경기일은 `league`와 `week`도 지정합니다. 이 날짜는 데이터 파이프라인에서도 사용합니다.
 - 날짜가 잠정 확정이면 `tbd: true`를 추가합니다. 확정되면 제거하거나 `false`로 바꿉니다.

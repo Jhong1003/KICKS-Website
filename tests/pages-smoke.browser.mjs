@@ -474,6 +474,32 @@ try {
 		await context.close();
 		console.log("ok - members' own characters on the player list, the player's page and in the Hall of Fame");
 	}
+	{
+		// The schedule shows a time only where the entry says so.
+		const schedule = JSON.parse(fs.readFileSync("src/data/schedule.json", "utf8")).filter((e) => e.date);
+		const perks = JSON.parse(fs.readFileSync("src/data/perks.json", "utf8")).filter((p) => p.active);
+		const on = async (path, date) => {
+			const view = await browser.newPage({ viewport: { width: 375, height: 800 }, locale: "ko-KR", timezoneId: "America/Chicago" });
+			await view.route("**/*", (route) => (route.request().url().startsWith(origin) ? route.continue() : route.abort()));
+			if (date) await view.clock.setFixedTime(new Date(`${date}T18:00:00Z`));
+			await view.goto(origin + path, { waitUntil: "load" });
+			return view;
+		};
+		const list = await on("/schedule/");
+		for (const e of schedule.filter((x) => x.time_ko)) {
+			const row = await list.locator(`[data-row-date="${e.date}"]`).first().evaluate((r) => [...r.querySelectorAll("[data-lang=ko], .sch-row-place")].map((n) => n.textContent).join("|"));
+			assert.equal(row.includes(e.time_ko), e.show_time === true, `${e.date}: ${row}`);
+		}
+		await list.close();
+		// The partner page's discount line goes by itself after the last day.
+		const last = perks.map((p) => p.valid_until).filter(Boolean).sort().at(-1);
+		if (last && perks.every((p) => p.valid_until && p.next_season)) {
+			const text = async (date) => { const view = await on("/partners/", date); const t = await view.locator("[data-partner-line]").innerText(); await view.close(); return t; };
+			assert.match(await text(last), /할인을 받을 수 있습니다/);
+			assert.equal(await text(new Date(Date.parse(last) + 86_400_000).toISOString().slice(0, 10)), `${perks[0].next_season} 혜택 준비 중`);
+		}
+		console.log("ok - times on the schedule, and the partner page's line after the last day");
+	}
 	// A missing page gets the site's own 404 page.
 	const page = await browser.newPage();
 	const res = await page.goto(`${origin}/no-such-page/`);
@@ -488,4 +514,4 @@ if (failures.length) {
 	console.error(`${failures.length} page(s) failed:\n${failures.join("\n")}`);
 	process.exit(1);
 }
-console.log(`${PAGES.length * 2 + 5} checks passed`);
+console.log(`${PAGES.length * 2 + 6} checks passed`);
