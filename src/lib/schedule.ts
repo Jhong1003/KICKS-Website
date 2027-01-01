@@ -35,6 +35,8 @@ export interface ScheduleEvent {
 	time?: string;
 	/** Korean version of `time` (e.g. "오후 4시"); falls back to `time`. */
 	time_ko?: string;
+	/** Show `time` on the Schedule page too. Left out while the time isn't confirmed (or was never shown there). */
+	show_time?: boolean;
 	/** Show this event as a homepage popup in the week before it (EventPopup.astro). */
 	popup?: boolean;
 	/** Optional shorter title for the popup only; the schedule keeps `title`. */

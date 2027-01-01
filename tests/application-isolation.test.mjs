@@ -651,7 +651,9 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 	const leagueOwn = [...arcadeRouting, "functions/api/league.js", "src/pages/admin/index.astro"];
 	// The same for club money: its API and page are on the list for their sign-in, but changing only those is finance work.
 	const financeOwn = ["functions/api/finance.js", "src/pages/admin/finance.astro"];
-	const recruitCode = new Set(recruitFiles.filter((f) => !f.startsWith("tests/") && !leagueOwn.includes(f) && !financeOwn.includes(f)));
+	// And for the how-to page for the whole site, on the list for its part on recruiting.
+	const everyones = ["docs/site-maintenance.md"];
+	const recruitCode = new Set(recruitFiles.filter((f) => !f.startsWith("tests/") && !everyones.includes(f) && !leagueOwn.includes(f) && !financeOwn.includes(f)));
 	if (![...all, ...untracked].some((f) => recruitCode.has(f))) return;
 	const allowed = new Set([...recruitFiles, "src/layouts/BaseLayout.astro", "AGENTS.md",
 		// The same query as in functions/api/league.js, which is on the list: the two change together.
