@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
 import {
-	leaguePlayers, readMembers, setTerms, startJoin, submitJoin, listRequests, approveRequest, approveRequests, rejectRequest, linkPlayer, unlinkPlayer, cleanName,
+	leaguePlayers, readMembers, setTerms, startJoin, submitJoin, listRequests, approveRequest, approveRequests, rejectRequest, renameRequest, renameMember, linkPlayer, unlinkPlayer, cleanName,
 	BULK_MAX, MAX_PENDING, REQUEST_DAYS, TICKET_MINUTES, endSignIns, autoLinkPlayers } from "../src/lib/members/join.js";
 import { createMember, grantRole, assign, setTerm, removeEmail, purgeMember, reapplyEntry } from "../src/lib/members/writes.js";
 import { openSession, readSession, sha256hex, randomToken, rows } from "../src/lib/members/login.js";
@@ -326,6 +326,18 @@ test("several at once: another request with the same name arriving meanwhile sto
 	assert.equal(count(db, "members"), 3);
 });
 
+test("several at once: a member whose name is corrected to that one meanwhile stops it", async () => {
+	const db = await setup();
+	const requestId = await ask(db, "a", "가나다"), item = { requestId, name: "가나다", playerId: "P001" };
+	let state;
+	// The first batch is the list's own clean-up, the second the approval.
+	db.before = () => { db.before = async () => { await renameMember(db, { memberId: mid("mm"), name: "가나다", from: "Test mm" }, ctx()); state = dump(db); }; };
+	assert.deepEqual(await approveRequests(db, [item], ctx()), [{ requestId, status: "stale" }]);
+	assert.equal(dump(db), state, "nothing written");
+	assert.deepEqual(await approveRequests(db, [item], ctx()), [{ requestId, status: "needs_look" }]);
+	assert.equal((await approveRequest(db, item, ctx())).status, "approved", "on its own, by the president, it still goes");
+});
+
 test("several at once: a same-name request that has run out stops nobody", async () => {
 	const db = await setup();
 	const a = await ask(db, "a", "가나다");
@@ -590,6 +602,142 @@ test("approved without the player the name matched: never linked by itself; with
 	assert.deepEqual(await auto(db, [...PLAYERS, { playerId: "P008", name: "다음선수", status: "active" }]), [{ memberId, playerId: "P008" }]);
 });
 
+/** Every row that holds `text` anywhere, by table: an old name must be in none. */
+const holding = (db, text) => JSON.parse(dump(db)).filter(([, list]) => JSON.stringify(list).includes(text)).map(([t]) => t);
+
+test("a waiting request's name corrected: the list looks at the new name, and that is the name approved", async () => {
+	const db = await setup();
+	const requestId = await ask(db, "a", "가나댜"), other = await ask(db, "b", "라마바");
+	const seen = async () => Object.fromEntries((await listRequests(db, { players: PLAYERS, now: NOW })).map((r) => [r.name, [r.playerId, r.flags.join()]]));
+	assert.deepEqual(await seen(), { 가나댜: [null, "no_player"], 라마바: ["P002", ""] });
+	const logged = count(db, "audit_log");
+	assert.deepEqual(await renameRequest(db, { requestId, name: "  가나다".normalize("NFD"), from: "가나댜" }, ctx()), { status: "saved" });
+	assert.deepEqual(await seen(), { 가나다: ["P001", ""], 라마바: ["P002", ""] });
+	assert.deepEqual({ ...db.raw.prepare("SELECT actor, action, target_type, target_id FROM audit_log ORDER BY audit_id DESC LIMIT 1").get() }, { actor: mid("h"), action: "join.rename", target_type: "join_request", target_id: requestId });
+	assert.deepEqual([holding(db, "가나댜"), holding(db, "가나다")], [[], ["join_requests"]], "neither name is in the log");
+	// Sent again: the same answer, nothing more written.
+	const once = dump(db);
+	assert.deepEqual(await renameRequest(db, { requestId, name: "가나다", from: "가나댜" }, ctx()), { status: "saved" });
+	assert.equal(dump(db), once);
+	// A screen still showing the old name approves nothing, on its own or in a list.
+	assert.deepEqual(await approveRequest(db, { requestId, name: "가나댜", playerId: null }, ctx()), { status: "stale" });
+	assert.deepEqual(await approveRequests(db, [{ requestId, name: "가나댜", playerId: "P001" }], ctx()), [{ requestId, status: "stale" }]);
+	assert.equal(dump(db), once);
+	// The same name as another request's, a member's or several players': said at once.
+	await renameRequest(db, { requestId, name: "라마바", from: "가나다" }, ctx());
+	assert.deepEqual((await listRequests(db, { players: PLAYERS, now: NOW })).map((r) => r.flags.join()), ["same_name", "same_name"]);
+	await renameRequest(db, { requestId: other, name: "Test mm", from: "라마바" }, ctx());
+	await renameRequest(db, { requestId, name: "같은이", from: "라마바" }, ctx());
+	assert.deepEqual(await seen(), { 같은이: [null, "several_players"], "Test mm": [null, "no_player,same_member"] });
+	await renameRequest(db, { requestId, name: "가나다", from: "같은이" }, ctx());
+	const [done] = await approveRequests(db, [{ requestId, name: "가나다", playerId: "P001" }], ctx());
+	assert.equal(done.status, "approved");
+	assert.equal(db.raw.prepare("SELECT display_name FROM members WHERE member_id = ?").get(done.memberId).display_name, "가나다");
+	assert.deepEqual(await renameRequest(db, { requestId, name: "다른이", from: "가나다" }, ctx()), { status: "gone" }, "settled by now");
+	assert.equal(count(db, "audit_log", "action = 'join.rename'"), 5);
+	assert.equal(count(db, "audit_log"), logged + 5 + 3, "besides those: the member, the link and the approval");
+	assert.ok((await signIn(db, "a")).ok, "the account is the one that asked");
+});
+
+test("a member's name corrected: looked at again by the same rules, and nothing but the name changes", async () => {
+	const db = await setup();
+	const rest = () => JSON.stringify(JSON.parse(dump(db)).filter(([t]) => !["members", "audit_log", "write_claims"].includes(t)));
+	// A typo on approval: no player has the name; corrected, the link is made by itself.
+	const a = await join(db, "a", "가나댜");
+	assert.deepEqual([await auto(db), await why(db, a)], [[], "none"]);
+	const before = rest(), others = db.raw.prepare("SELECT * FROM members WHERE member_id <> ? ORDER BY member_id");
+	const same = JSON.stringify(others.all(a));
+	assert.deepEqual(await renameMember(db, { memberId: a, name: " 가나다 ", from: "가나댜" }, ctx()), { status: "saved" });
+	assert.equal(rest(), before);
+	assert.equal(JSON.stringify(others.all(a)), same);
+	assert.deepEqual({ ...db.raw.prepare("SELECT l.actor, l.action, l.target_type, l.target_id, m.display_name FROM audit_log l JOIN members m ON m.write_id = l.write_id ORDER BY l.audit_id DESC LIMIT 1").get() },
+		{ actor: mid("h"), action: "member.rename", target_type: "member", target_id: a, display_name: "가나다" });
+	assert.deepEqual([holding(db, "가나댜"), holding(db, "가나다")], [[], ["members"]], "neither name is in the log");
+	assert.equal(await why(db, a), "ready");
+	assert.deepEqual(await auto(db), [{ memberId: a, playerId: "P001" }]);
+
+	// Linked already: the player and the link stay, whatever the name is now, someone else's included.
+	const linked = () => JSON.stringify(db.raw.prepare("SELECT * FROM member_players").all()), links = linked();
+	for (const [name, from] of [["라마바", "가나다"], ["Test Kim", "라마바"]]) {
+		assert.deepEqual(await renameMember(db, { memberId: a, name, from }, ctx()), { status: "saved" });
+		assert.deepEqual([await auto(db), await why(db, a), linked()], [[], "linked P001 auto", links]);
+	}
+	// Every doubt still holds: the same name twice, a decision not to link, a link taken back.
+	const b = await join(db, "b", "비슷한이");
+	await renameMember(db, { memberId: b, name: "Test Kim", from: "비슷한이" }, ctx());
+	assert.deepEqual([await auto(db), await why(db, b)], [[], "same_member"]);
+	await renameMember(db, { memberId: a, name: "가나다", from: "Test Kim" }, ctx());
+	assert.deepEqual(await auto(db), [{ memberId: b, playerId: "P003" }]);
+	await unlink(db, b);
+	await renameMember(db, { memberId: b, name: "라마바", from: "Test Kim" }, ctx());
+	assert.deepEqual([await auto(db), await why(db, b)], [[], "unlinked_before"]);
+	const c = await join(db, "c", "라마바");
+	await renameMember(db, { memberId: b, name: "비슷한이", from: "라마바" }, ctx());
+	assert.deepEqual([await auto(db), await why(db, c)], [[], "declined"]);
+	// Staff too, the president's own name included; roles stay.
+	const grants = JSON.stringify(db.raw.prepare("SELECT * FROM role_grants").all());
+	for (const k of ["mm", "h"]) assert.deepEqual(await renameMember(db, { memberId: mid(k), name: `새이름 ${k}`, from: `Test ${k}` }, ctx()), { status: "saved" });
+	assert.equal(JSON.stringify(db.raw.prepare("SELECT * FROM role_grants").all()), grants);
+	assert.ok(decide(await loadActorById(rows(db), mid("h"), S), "members.join.manage").allow);
+});
+
+test("a name is corrected only as the screen showed it, only by a usable president, and a removed person gets none", async () => {
+	const db = await setup();
+	const member = await join(db, "a", "가나다", "P001"), requestId = await ask(db, "b", "라마바");
+	const both = [["member", (o, c = ctx()) => renameMember(db, { memberId: member, name: "새이름", from: "가나다", ...o }, c)], ["request", (o, c = ctx()) => renameRequest(db, { requestId, name: "새이름", from: "라마바", ...o }, c)]];
+	const before = dump(db);
+	for (const [what, rename] of both) {
+		for (const name of ["", "  ", "가".repeat(51), "a\u200bb", null, 7]) assert.deepEqual(await rename({ name }), { status: "invalid_name" }, `${what} ${name}`);
+		for (const bad of [{ from: undefined }, { from: 3 }, { memberId: "x", requestId: "x" }]) assert.deepEqual(await rename(bad), { status: "invalid" }, what);
+		assert.deepEqual(await rename({ from: "다른이" }), { status: "stale" }, what);
+		for (const k of ["v", "mm"]) assert.deepEqual(await rename({}, ctx({ actor: { memberId: mid(k) }, actorEmail: mail(k) })), { status: "stale" }, `${what} by ${k}`);
+		assert.deepEqual(await rename({}, ctx({ actorEmail: "other@example.test" })), { status: "stale" }, what);
+	}
+	assert.deepEqual(await renameMember(db, { memberId: mid("nobody"), name: "새이름", from: "가나다" }, ctx()), { status: "not_found" });
+	assert.deepEqual(await renameRequest(db, { requestId: "0".repeat(32), name: "새이름", from: "가나다" }, ctx()), { status: "gone" });
+	assert.equal(dump(db), before, "nothing written");
+
+	// Something changes between the look and the batch: nothing is written over it.
+	for (const [what, change, rename, then] of [
+		["corrected elsewhere", () => both[0][1]({ name: "먼저" }), both[0][1], "stale"],
+		["corrected to the same name elsewhere", () => both[0][1]({ name: "새이름", from: "먼저" }), () => both[0][1]({ from: "먼저" }), "saved"],
+		["the request corrected elsewhere", () => both[1][1]({ name: "먼저" }), both[1][1], "stale"],
+		["the request refused", () => rejectRequest(db, { requestId }, ctx()), () => both[1][1]({ from: "먼저" }), "gone"],
+		["removed for good", () => db.run(purgeMember({ memberId: member, season: S, reasonCode: "request", by: mid("h"), at: AT, writeId: wid() })), () => both[0][1]({ name: "되살림", from: "새이름" }), "not_found"],
+	]) {
+		let state;
+		db.before = async () => { await change(); state = dump(db); };
+		assert.deepEqual(await rename({}), { status: then }, what);
+		assert.equal(dump(db), state, `${what}: nothing written`);
+	}
+	assert.deepEqual(await renameMember(db, { memberId: member, name: "되살림", from: "새이름" }, ctx()), { status: "not_found" });
+	assert.equal(db.raw.prepare("SELECT display_name FROM members WHERE member_id = ?").get(member).display_name, null);
+
+	// The other way round: a name corrected while it is being approved, or linked by name.
+	const r = await ask(db, "c", "라마바");
+	db.before = () => renameRequest(db, { requestId: r, name: "Test Kim", from: "라마바" }, ctx());
+	assert.deepEqual(await approveRequest(db, { requestId: r, playerId: "P002" }, ctx()), { status: "stale" });
+	assert.equal(count(db, "member_players"), 0);
+	const d = await person(db, "d", "가나다");
+	db.before = () => renameMember(db, { memberId: d, name: "다른이", from: "가나다" }, ctx());
+	assert.deepEqual([await auto(db), await why(db, d)], [[], "none"]);
+	// An older screen still offers the player of the old name: that link isn't made, before or during the batch.
+	assert.deepEqual(await link(db, { memberId: d, name: "가나다", playerId: "P001" }), { status: "stale" });
+	db.before = () => renameMember(db, { memberId: d, name: "가나다", from: "다른이" }, ctx());
+	assert.deepEqual(await link(db, { memberId: d, name: "다른이", playerId: "P002" }), { status: "stale" });
+	assert.equal(count(db, "member_players"), 0);
+	assert.deepEqual(await link(db, { memberId: d, name: 3, playerId: "P002" }), { status: "invalid" });
+	await renameMember(db, { memberId: d, name: "다른이", from: "가나다" }, ctx());
+	assert.deepEqual(await link(db, { memberId: d, name: "다른이", playerId: "P002" }), { status: "linked" }, "by hand, whatever the names");
+	const now = dump(db);
+	assert.deepEqual(await link(db, { memberId: d, name: "가나다", playerId: "P002" }), { status: "stale" }, "the same link, but a screen with the old name isn't told it was its doing");
+	assert.deepEqual(await link(db, { memberId: d, name: "다른이", playerId: "P002" }), { status: "linked" });
+	assert.equal(dump(db), now);
+	db.raw.prepare("INSERT INTO recovery_state (id, initialized_at, operator_member, needs_recovery_since) VALUES (1, ?, ?, ?)").run(AT, mid("v"), AT);
+	assert.deepEqual(await renameMember(db, { memberId: d, name: "가나다", from: "다른이" }, ctx()), { status: "stale" });
+	assert.equal(count(db, "op_guards"), 0);
+});
+
 test("something changes between the look and the batch: no link by name is written, and the next run looks again", async () => {
 	for (const [name, change, then] of [
 		["another member with the name", (db) => person(db, "z", "가나다"), "same_member"],
@@ -843,6 +991,7 @@ test("the 회원 tab's routes: president only, from the same origin, players rea
 	const id = (who, name) => ask(db, who, name, { now: Date.now() });
 	const r1 = await id("b", "라마바"), r2 = await id("c", "신입"), r3 = await id("d", "Test Kim"), r4 = await id("e", "다섯째");
 	const posts = { "join/approve": { requestId: r1, playerId: "P002" }, "join/approve-list": { items: [{ requestId: r2, playerId: null }, { requestId: r3, playerId: "P003" }] },
+		"join/rename": { requestId: r4, name: "다섯", from: "다섯째" }, "member/rename": { memberId: member, name: "가나다라", from: "가나다" },
 		"join/reject": { requestId: r4 }, "player/link": { memberId: mid("mm"), playerId: "P004", lastLink: 1 }, "player/unlink": { linkId: 1, memberId: member },
 		terms: { season: NEXT, items: [{ memberId: member, rev: null, to: "active" }] } };
 	const before = dump(db);
@@ -871,7 +1020,14 @@ test("the 회원 tab's routes: president only, from the same origin, players rea
 	assert.equal((await call("h", "join/approve", posts["join/approve"]))[1].status, "approved");
 	assert.equal((await call("h", "join/approve", posts["join/approve"]))[1].status, "approved", "sent again");
 	assert.deepEqual((await call("h", "join/approve-list", posts["join/approve-list"]))[1].results.map((r) => r.status), ["approved", "approved"]);
+	assert.deepEqual(await call("h", "join/rename", { ...posts["join/rename"], name: " " }), [422, { ok: false, code: "invalid_name" }]);
+	assert.deepEqual(await call("h", "join/rename", { ...posts["join/rename"], from: "여섯째" }), [409, { ok: false, code: "stale" }]);
+	assert.deepEqual(await call("h", "join/rename", posts["join/rename"]), [200, { ok: true, status: "saved" }]);
+	assert.deepEqual(await call("h", "join/approve", { requestId: r4, name: "다섯째", playerId: null }), [409, { ok: false, code: "stale" }]);
+	assert.deepEqual(await call("h", "member/rename", posts["member/rename"]), [200, { ok: true, status: "saved" }]);
+	assert.deepEqual((await call("h", "members"))[1].members.filter((m) => m.memberId === member).map((m) => [m.name, m.link.playerId, m.link.name]), [["가나다라", "P001", "가나다"]]);
 	assert.equal((await call("h", "join/reject", posts["join/reject"]))[1].status, "rejected");
+	assert.deepEqual(await call("h", "join/rename", posts["join/rename"]), [404, { ok: false, code: "gone" }]);
 	assert.equal((await call("h", "player/link", posts["player/link"]))[1].status, "linked");
 	assert.deepEqual(await call("h", "player/link", { memberId: mid("v"), playerId: "P004", lastLink: 99 }), [409, { ok: false, code: "player_linked" }]);
 	const [, after] = await call("h", "members");

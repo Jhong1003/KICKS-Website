@@ -8,11 +8,13 @@
 //                                        (after a registration, `player`: the player they are linked to by now, or null)
 //   GET  /api/members/admin/members      the 회원 tab: waiting requests, members, the league's players
 //                                        (links members to the player with their name first, autoLinkPlayers)
-//   POST /api/members/admin/join/approve       { requestId, playerId, noLink? }   one request (playerId null = link later;
-//                                        noLink: and never by name alone)
-//   POST /api/members/admin/join/approve-list  { items: [{ requestId, playerId }] }  at most BULK_MAX
+//   POST /api/members/admin/join/approve       { requestId, name, playerId, noLink? }   one request (name: as the screen
+//                                        showed it; playerId null = link later; noLink: and never by name alone)
+//   POST /api/members/admin/join/approve-list  { items: [{ requestId, name, playerId }] }  at most BULK_MAX
 //   POST /api/members/admin/join/reject        { requestId }
-//   POST /api/members/admin/player/link        { memberId, playerId, lastLink }
+//   POST /api/members/admin/join/rename        { requestId, name, from }   corrects a waiting request's name
+//   POST /api/members/admin/member/rename      { memberId, name, from }    corrects a member's (from: as the screen showed it)
+//   POST /api/members/admin/player/link        { memberId, name, playerId, lastLink }   (name, lastLink: as the screen showed them)
 //   POST /api/members/admin/player/unlink      { linkId, memberId }
 //   POST /api/members/admin/sign-out           { memberId }   ends all their Google sign-ins, roles stay (no league database)
 //   POST /api/members/admin/terms              { season, items: [{ memberId, rev, to }] }  this or the next semester
@@ -57,7 +59,7 @@ import { loadAdminActor, rowsOf } from "../../src/lib/application/admin.js";
 import { decide } from "../../src/lib/members/authz.js";
 import { readAudit } from "../../src/lib/members/audit.js";
 import { SEASON_RE, nextSeason, readStaff, readOperations, runOp } from "../../src/lib/members/ops.js";
-import { approveRequest, approveRequests, autoLinkPlayers, leaguePlayers, linkPlayer, linkedPlayer, listRequests, readMembers, rejectRequest, setTerms, unlinkPlayer, endSignIns } from "../../src/lib/members/join.js";
+import { approveRequest, approveRequests, autoLinkPlayers, leaguePlayers, linkPlayer, linkedPlayer, listRequests, readMembers, rejectRequest, renameMember, renameRequest, setTerms, unlinkPlayer, endSignIns } from "../../src/lib/members/join.js";
 import { recoveryNeeded, recordSignin } from "../../src/lib/members/recovery.js";
 
 const HEADERS = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
@@ -84,14 +86,16 @@ const OUTCOME = {
 const JOIN_REFUSED = {
 	invalid: [400, "bad_request"], gone: [404, "gone"], not_found: [404, "not_found"], unknown_player: [422, "unknown_player"],
 	already_member: [409, "already_member"], address_taken: [409, "address_taken"], player_linked: [409, "player_linked"],
-	member_linked: [409, "member_linked"], stale: [409, "stale"],
+	member_linked: [409, "member_linked"], stale: [409, "stale"], invalid_name: [422, "invalid_name"],
 };
 /** The 회원 tab's POST routes: the keys each takes, and what it runs. */
 const JOIN_POST = {
-	"join/approve": [["requestId", "playerId", "noLink"], approveRequest],
+	"join/approve": [["requestId", "name", "playerId", "noLink"], approveRequest],
 	"join/approve-list": [["items"], async (db, body, ctx) => ({ results: await approveRequests(db, body.items, ctx) })],
 	"join/reject": [["requestId"], rejectRequest],
-	"player/link": [["memberId", "playerId", "lastLink"], linkPlayer],
+	"join/rename": [["requestId", "name", "from"], renameRequest],
+	"member/rename": [["memberId", "name", "from"], renameMember],
+	"player/link": [["memberId", "name", "playerId", "lastLink"], linkPlayer],
 	"player/unlink": [["linkId", "memberId"], unlinkPlayer],
 	"sign-out": [["memberId"], endSignIns],
 	terms: [["season", "items"], async (db, body, ctx) => ({
