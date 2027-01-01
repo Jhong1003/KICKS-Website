@@ -1,6 +1,7 @@
-// What the Player card on /join says, from the two states in src/data/recruitment.json:
+// What the two cards on /join say, from the states in src/data/recruitment.json:
 //   player_status            "upcoming" | "open" | "waitlist" | "closed"  (new players)
 //   returning_player_status  "upcoming" | "open" | "closed"               (left out = "upcoming")
+//   manager_status           "upcoming" | "open"                          (left out = "upcoming")
 // Words only: whether a form takes applications is its own switch on the server
 // (src/lib/application/windows.js).
 //
@@ -55,4 +56,11 @@ export function playerCard({ season, player_status: fresh, returning_player_stat
 		},
 		summary: `${GROUPS[a].en} ${EN[first]}, ${GROUPS[b].en} ${EN[second]}`,
 	};
+}
+
+/** { open, status }: managers can apply all year, so their card never goes by the players' states. */
+export function managerCard({ season, manager_status: state = "upcoming" }) {
+	if (state !== "open" && state !== "upcoming") throw new Error("recruitment.json: unknown manager status");
+	const open = state === "open";
+	return { open, status: open ? { en: "Always open", ko: "상시 모집" } : { en: `${season} applications open soon`, ko: `${season} 모집 예정` } };
 }

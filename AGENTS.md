@@ -439,7 +439,8 @@ still `upcoming`: words only, changed by hand when a switch is opened or closed)
 Forms are only a closed emergency backup.
 The Player card's button is always the new players' (grey and not a link while `upcoming` or `closed`); the
 returning player form is a small link under it, only while it is open ([src/lib/join-status.js](src/lib/join-status.js),
-tests `tests/join-status.test.mjs`). The Manager card's button goes by `player_status` too: grey while `upcoming`.
+tests `tests/join-status.test.mjs`). The Manager card goes by its own `manager_status`
+(`upcoming` or `open`, `open` since 2027-01-01: managers can apply all year), never by the players'.
 
 - [worker/members.js](worker/members.js): `/api/members/*` and `/api/recruit/*`, in the
   same order and to the same handlers as the test Worker, with no stand-ins: real Access

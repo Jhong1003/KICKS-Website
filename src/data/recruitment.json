@@ -1,5 +1,6 @@
 {
   "season": "SP27",
   "player_status": "upcoming",
-  "returning_player_status": "open"
+  "returning_player_status": "open",
+  "manager_status": "open"
 }

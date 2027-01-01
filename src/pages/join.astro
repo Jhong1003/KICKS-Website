@@ -3,18 +3,19 @@ import BaseLayout from "../layouts/BaseLayout.astro";
 import { pageOgImage } from "../lib/og";
 import T from "../components/T.astro";
 import recruitment from "../data/recruitment.json";
-import { playerCard } from "../lib/join-status.js";
+import { managerCard, playerCard } from "../lib/join-status.js";
 
 // KICKS 2.0 Join: a Player card and a Manager card side by side, and three questions.
 // recruitment.json's player_status ("upcoming" | "open" | "waitlist" | "closed") is the new
-// players', returning_player_status ("upcoming" | "open" | "closed") the returning ones'
-// (src/lib/join-status.js).
+// players', returning_player_status ("upcoming" | "open" | "closed") the returning ones',
+// manager_status ("upcoming" | "open") the managers' (src/lib/join-status.js).
 // The buttons open the site's own forms (/apply-preview/<form>/); whether a form takes
 // applications is decided by its recruiting window on the server, and a closed or
 // not-yet-open window says so on the form itself.
 const status = recruitment.player_status as "upcoming" | "open" | "waitlist" | "closed";
 const season = recruitment.season;
 const player = playerCard(recruitment);
+const manager = managerCard(recruitment);
 
 // Nobody can apply on this card: no form of its two is open or about to be.
 const playerOff = player.button === "off" && !player.link;
@@ -53,7 +54,6 @@ const forms = {
 	newManager: "/apply-preview/new-manager/",
 	returningManager: "/apply-preview/returning-manager/",
 };
-const managerStatus = status === "upcoming" ? { en: `${season} applications open soon`, ko: `${season} 모집 예정` } : { en: "Always open", ko: "상시 모집" };
 
 const faqs = [
 	{
@@ -136,7 +136,7 @@ const faqs = [
 			<section class="join-card join-card--open k-card" aria-labelledby="join-manager-title">
 				<p class="join-status">
 					<span class="join-dot" aria-hidden="true"></span>
-					<T en={managerStatus.en} ko={managerStatus.ko} />
+					<T en={manager.status.en} ko={manager.status.ko} />
 				</p>
 				<h2 class="k-h2" id="join-manager-title"><T en="Manager" ko="매니저" /></h2>
 				<T
@@ -166,14 +166,14 @@ const faqs = [
 					}
 				</dl>
 				{
-					status === "upcoming" ? (
-						<span class="k-btn join-btn join-btn--off" aria-disabled="true">
-							<T en="Manager applications open soon" ko="매니저 모집 예정" />
-						</span>
-					) : (
+					manager.open ? (
 						<a class="k-btn join-btn" href={forms.newManager}>
 							<T en="Apply as a manager" ko="매니저로 지원하기" />
 						</a>
+					) : (
+						<span class="k-btn join-btn join-btn--off" aria-disabled="true">
+							<T en="Manager applications open soon" ko="매니저 모집 예정" />
+						</span>
 					)
 				}
 				<a class="k-link join-returning" href={forms.returningManager}>
