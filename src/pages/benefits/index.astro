@@ -115,11 +115,6 @@ const cards = perks.map((perk) => {
 					<T en="← My KICKS" ko="← My KICKS로" />
 				</a>
 				<div class="mb-how">
-					<h2 class="k-h3"><T en="How to use" ko="사용 방법" /></h2>
-					<ol>
-						<li><T en="Pick the partner and tap Use now." ko="파트너를 선택하고 '지금 사용'을 누릅니다." /></li>
-						<li><T en="Show the screen to the staff at the counter." ko="계산할 때 직원에게 화면을 보여주세요." /></li>
-					</ol>
 					<T as="p" class="k-meta" en="Can't be combined with other discounts or promotions." ko="다른 할인·프로모션과 함께 사용할 수 없습니다." />
 				</div>
 			</div>
@@ -187,8 +182,8 @@ const cards = perks.map((perk) => {
 				<T
 					as="p"
 					class="mb-store-note"
-					en="Show this screen to the staff. The live clock means it isn't a screenshot."
-					ko="이 화면을 직원에게 보여주세요. 화면 속 시계가 실시간으로 움직이기 때문에, 캡처한 화면이 아니라는 걸 바로 알 수 있습니다."
+					en="If the clock is moving, this isn't a screenshot."
+					ko="시계가 움직이면 캡처 화면이 아닙니다."
 				/>
 				<button type="button" id="perk-coupon-close" class="k-btn mb-store-done"><T en="Done" ko="닫기" /></button>
 			</div>
@@ -602,11 +597,6 @@ const cards = perks.map((perk) => {
 		margin-top: 28px;
 		padding-top: 18px;
 		border-top: 1px solid var(--k-line);
-	}
-	.mb-how ol {
-		margin: 10px 0 10px;
-		padding-left: 20px;
-		line-height: 1.7;
 	}
 	.mb-list-title {
 		margin-bottom: 14px;
