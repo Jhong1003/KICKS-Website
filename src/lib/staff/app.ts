@@ -32,7 +32,6 @@ export type Board = {
 	decisions: Decision[];
 	polls: Poll[];
 	meeting: Meeting | null; meetings: { id: number; heldOn: string }[]; agenda: Item[]; prep: Prep[]; settled: Settled[]; templates?: Template[]; events: Ev[];
-	trial?: { weeks: { week: string; done: number; onTime: number; selfRoles: number; forOther: number }[]; lateNow: number };
 	/** My own 정산 (and, for the president, those of someone who left the staff). */
 	settlements?: Settlement[];
 };
@@ -136,8 +135,8 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 		if (!p || p.closed || JSON.stringify(shown) === JSON.stringify(picks)) v.picks.delete(id);
 	}
 	// The president opens on 전체; everyone else on their own role.
-	if (!v.screen) v.screen = isH && b.trial ? "all" : "role";
-	if (v.screen === "all" && !b.trial) { v.screen = "role"; v.role = b.me.roles[0]; } // the role was taken away meanwhile
+	if (!v.screen) v.screen = isH ? "all" : "role";
+	if (v.screen === "all" && !isH) { v.screen = "role"; v.role = b.me.roles[0]; } // the role was taken away meanwhile
 	const role = v.role;
 	const tools = TOOLS.filter((t) => t.roles.some((r) => b.me.roles.includes(r)));
 	const go = (r: Role) => () => { v.screen = "role"; v.role = r; v.openTask = v.adding = null; v.renaming = v.editingNote = null; v.confirm = null; v.handEdit = null; v.linksEdit = false; v.justDone = new Set(); redraw(); scrollTo({ top: 0 }); };
@@ -146,7 +145,7 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 	const lateDot = (r: Role) => (late(r) ? el("span", { class: "late-dot", title: "마감 지난 일" }) : null);
 	const goAll = () => { v.screen = "all"; v.confirm = null; redraw(); scrollTo({ top: 0 }); };
 	root.side.replaceChildren(...kids(
-		b.trial ? el("div", { class: "side-all" }, el("button", { type: "button", "aria-current": String(v.screen === "all"), onclick: goAll }, el("span", {}, "전체"))) : null,
+		isH ? el("div", { class: "side-all" }, el("button", { type: "button", "aria-current": String(v.screen === "all"), onclick: goAll }, el("span", {}, "전체"))) : null,
 		el("p", { class: "side-label" }, "역할"),
 		...b.roles.map((r) => el("button", { type: "button", "aria-current": String(v.screen === "role" && r.code === role), onclick: go(r.code) },
 			el("span", {}, r.name, lateDot(r.code)), el("span", { class: "cnt" }, String(open(r.code).length)))),
@@ -158,7 +157,7 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 		tools.length ? el("div", { class: "side-tools" }, el("p", { class: "side-label" }, "관리"), ...tools.map(toolLink)) : null,
 	));
 	root.mnav.replaceChildren(...kids(
-		el("div", { class: "mnav-main" }, ...kids(b.trial ? el("button", { type: "button", class: "chip", "aria-pressed": String(v.screen === "all"), onclick: goAll }, "전체") : null), ...b.roles.map((r) => el("button", { type: "button", class: `chip${b.me.roles.includes(r.code) ? " chip--me" : ""}`, "aria-pressed": String(v.screen === "role" && r.code === role), onclick: go(r.code) },
+		el("div", { class: "mnav-main" }, ...kids(isH ? el("button", { type: "button", class: "chip", "aria-pressed": String(v.screen === "all"), onclick: goAll }, "전체") : null), ...b.roles.map((r) => el("button", { type: "button", class: `chip${b.me.roles.includes(r.code) ? " chip--me" : ""}`, "aria-pressed": String(v.screen === "role" && r.code === role), onclick: go(r.code) },
 			r.name, lateDot(r.code), " ", el("span", { class: "cnt" }, String(open(r.code).length)))),
 			el("button", { type: "button", class: "chip", "aria-pressed": String(v.screen === "meeting"), onclick: goMeeting }, "회의"),
 			el("button", { type: "button", class: "chip", "aria-pressed": String(v.screen === "polls"), onclick: goPolls }, "투표", pollDot(), " ", el("span", { class: "cnt" }, String(openPolls().length))),
@@ -196,7 +195,7 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 		root.mnav.querySelector('[aria-pressed="true"]')?.scrollIntoView({ inline: "center", block: "nearest" });
 		return;
 	}
-	if (!v.screen) v.screen = isH && b.trial ? "all" : "role";
+	if (!v.screen) v.screen = isH ? "all" : "role";
 
 	if (v.screen === "events" && !isH) v.screen = "role";
 	if (v.screen === "settle") {
@@ -574,7 +573,7 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 		document.getElementById(`task-${id}`)?.scrollIntoView({ block: "center" });
 	}
 
-	// ---- 전체 (the president): what is late, what is due this week, and the trial's numbers ----
+	// ---- 전체 (the president): what is late, what is due this week, and who still owes the meeting ----
 	function overview(): Node[] {
 		const openAll = b.tasks.filter((t) => t.status === "open");
 		const sunday = addDaysTo(b.today, (7 - new Date(`${b.today}T12:00:00Z`).getUTCDay()) % 7);
@@ -590,8 +589,6 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 		const block = (title: string, list: Task[], empty: string) => [
 			el("h2", { class: "all-h" }, title, " ", el("span", { class: "cnt" }, String(list.length))),
 			list.length ? el("ul", { class: "all-rows" }, ...list.map(row)) : el("p", { class: "quiet-empty" }, empty)];
-		const tr = b.trial ?? { weeks: [], lateNow: 0 };
-		const wk = (w: string) => { const d = new Date(`${w}T12:00:00Z`); return `${d.getUTCMonth() + 1}/${d.getUTCDate()}~`; };
 		return [
 			el("h1", {}, "전체"),
 			...block("마감 지난 일", lateList, "지금은 없어요"),
@@ -605,15 +602,6 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 						el("span", { class: "all-s" }, `${b.meeting ? meetingLabel(b.meeting.date, b.meeting.time) : "날짜 미정"} 회의 · 안건 ${items.length} · 투표 ${polls}`)),
 					el("span", { class: "m-link" }, "회의 보기"));
 			})(),
-			el("h2", { class: "all-h" }, "시험 기간 숫자"),
-			el("p", { class: "hint" }, `지금 마감 지난 일 ${tr.lateNow}개 · 페이지가 저절로 센 것이에요`),
-			tr.weeks.length ? el("div", { class: "trial-wrap" }, el("table", { class: "trial" },
-				el("thead", {}, el("tr", {}, el("th", {}, "주"), el("th", {}, "기한 안에 끝남"), el("th", {}, "직접 체크한 역할"), el("th", {}, "회장이 대신"))),
-				el("tbody", {}, ...tr.weeks.slice().reverse().map((r) => el("tr", {},
-					el("td", {}, wk(r.week)),
-					el("td", {}, r.done ? `${Math.round((r.onTime / r.done) * 100)}% (${r.onTime}/${r.done})` : "–"),
-					el("td", {}, `${r.selfRoles}/8`),
-					el("td", {}, String(r.forOther))))))) : el("p", { class: "quiet-empty" }, "첫 할 일이 생기면 그 주부터 세요"),
 		];
 	}
 
