@@ -18,7 +18,8 @@
 // as in ops.js), then each condition the answer relied on, and a false one rolls all of it
 // back. The one change no president presses is autoLinkPlayers: it links a member to the
 // player whose name is exactly theirs, only for people a president let in, and never where
-// a president decided otherwise. A request is settled under the write id `join-<request id>`, so it is settled once
+// a president decided otherwise. Once sent, a name is corrected only by a president
+// (renameRequest, renameMember); the name by then is the one all of this goes by. A request is settled under the write id `join-<request id>`, so it is settled once
 // and a repeat is answered from that. Audit rows hold ids only, never a player id: it
 // would name someone whose details were removed.
 import { STAFF, normalizeEmail } from "./authz.js";
@@ -230,6 +231,7 @@ const linkRows = (memberId, playerId, w, at, by) => [
  * Approve one request: the member, address, Google link, active semester and player link
  * go in together, and the request goes. ctx = { actor, actorEmail, season, players, now }
  * (who may call it is decided before: authz.js `members.join.manage`).
+ *   name     — the request's name as the screen showed it: corrected since = "stale" (null = not compared)
  *   playerId — the player picked, or null to link one later (a newcomer, a manager)
  *   memberId — give this account to an existing member instead of making one
  *   noLink   — no player, and autoLinkPlayers never makes that link itself either; also when a
@@ -237,10 +239,11 @@ const linkRows = (memberId, playerId, w, at, by) => [
  * Answers { status: "approved", memberId }, "rejected" (settled before), a reason nothing
  * was done, or "stale" (changed in between: nothing was written, look again).
  */
-export async function approveRequest(db, { requestId, playerId = null, memberId = null, noLink = false }, ctx, { alone = false } = {}) {
+export async function approveRequest(db, { requestId, name = null, playerId = null, memberId = null, noLink = false }, ctx, { alone = false } = {}) {
 	const { actor, season, players, now = Date.now() } = ctx;
 	if (!is(SEASON_RE, season) || !is(ID_RE, requestId) || (playerId !== null && !is(PLAYER_RE, playerId))
-		|| (memberId !== null && !is(MEMBER_RE, memberId)) || typeof noLink !== "boolean" || (noLink && playerId)) return { status: "invalid" };
+		|| (memberId !== null && !is(MEMBER_RE, memberId)) || typeof noLink !== "boolean" || (noLink && playerId)
+		|| (name !== null && typeof name !== "string")) return { status: "invalid" };
 	const before = await settled(db, requestId);
 	if (before) return before;
 	const cutoff = requestCutoff(now);
@@ -249,6 +252,7 @@ export async function approveRequest(db, { requestId, playerId = null, memberId 
 		EXISTS (SELECT 1 FROM member_players WHERE player_id = ?3 AND unlinked_at IS NULL) AS linked
 		FROM join_requests r WHERE r.request_id = ?1 AND r.requested_at > ?2`, requestId, cutoff, playerId);
 	if (!r) return (await settled(db, requestId)) ?? { status: "gone" };
+	if (name !== null && name !== r.name) return { status: "stale" };
 	if (Number(r.known)) return { status: "already_member" };
 	if (Number(r.taken)) return { status: "address_taken" };
 	if (playerId && !players.some((p) => p.playerId === playerId)) return { status: "unknown_player" };
@@ -257,10 +261,11 @@ export async function approveRequest(db, { requestId, playerId = null, memberId 
 	const at = iso(now), by = actor.memberId, w = `join-${requestId}`;
 	const g = guards(ctx);
 	const list = [...g.open,
-		g.check("request", `EXISTS (SELECT 1 FROM join_requests WHERE request_id = ?2 AND requested_at > ?3) AND NOT ${liveAccount("?4")}`, [requestId, cutoff, r.sub]),
+		g.check("request", `EXISTS (SELECT 1 FROM join_requests WHERE request_id = ?2 AND requested_at > ?3 AND name = ?5) AND NOT ${liveAccount("?4")}`, [requestId, cutoff, r.sub, r.name]),
 		g.check("address", "NOT EXISTS (SELECT 1 FROM member_emails WHERE email = ?2 AND removed_at IS NULL)", [r.email]),
-		// In a list approved together, a name that another request has by now needs a look.
-		...(alone ? [g.check("only_one", "NOT EXISTS (SELECT 1 FROM join_requests WHERE name = ?2 AND request_id <> ?3 AND requested_at > ?4)", [r.name, requestId, cutoff])] : []),
+		// In a list approved together, a name that another request or a member has by now needs a look.
+		...(alone ? [g.check("only_one", `NOT EXISTS (SELECT 1 FROM join_requests WHERE name = ?2 AND request_id <> ?3 AND requested_at > ?4)
+			AND NOT EXISTS (SELECT 1 FROM members WHERE display_name = ?2 AND purged_at IS NULL)`, [r.name, requestId, cutoff])] : []),
 	];
 	const id = memberId ?? newMemberId();
 	let hasPlayer = Boolean(playerId);
@@ -313,7 +318,7 @@ export async function approveRequest(db, { requestId, playerId = null, memberId 
 }
 
 /**
- * Approve several ([{ requestId, playerId }], at most BULK_MAX), each in its own batch, so
+ * Approve several ([{ requestId, name, playerId }], at most BULK_MAX), each in its own batch, so
  * one that can't go through stops none of the others. Only requests with nothing to look
  * at: the player its name gives, or no player when the name is nobody's yet. Anything else
  * is "needs_look" and is approved on its own. Returns [{ requestId, status, memberId? }].
@@ -329,7 +334,7 @@ export async function approveRequests(db, items, ctx) {
 		const clear = !r || (r.ready && playerId === r.playerId) || (r.flags.join() === "no_player" && playerId === null);
 		let res;
 		try {
-			res = clear ? await approveRequest(db, { requestId, playerId }, ctx, { alone: true }) : { status: "needs_look" };
+			res = clear ? await approveRequest(db, { requestId, name: item.name, playerId }, ctx, { alone: true }) : { status: "needs_look" };
 		} catch {
 			res = { status: "unavailable" };
 		}
@@ -364,18 +369,64 @@ export async function rejectRequest(db, { requestId }, ctx) {
 }
 
 /**
+ * Correct one name: { status: "saved" } (also when it already reads so, with no second audit
+ * row), "invalid_name" or a reason. `from` is the name the screen showed: another one by now is
+ * "stale" and stays. The audit row says whose name was corrected, never either name.
+ */
+async function rename(db, { id, name, from }, ctx, { re, table, key, column, live, stamp, action, type, missing }) {
+	const { actor, season, now = Date.now() } = ctx;
+	if (!is(SEASON_RE, season) || !is(re, id) || typeof from !== "string") return { status: "invalid" };
+	const clean = cleanName(name);
+	if (!clean) return { status: "invalid_name" };
+	const look = async () => {
+		const row = await first(db, `SELECT ${column} AS name FROM ${table} WHERE ${key} = ?1 AND ${live}`, id);
+		return !row ? missing : row.name === clean ? "saved" : row.name === from ? null : "stale";
+	};
+	const before = await look();
+	if (before) return { status: before };
+	const at = iso(now), w = newWriteId(), g = guards(ctx);
+	try {
+		await run(db, [...g.open,
+			g.check("seen", `EXISTS (SELECT 1 FROM ${table} WHERE ${key} = ?2 AND ${live} AND ${column} = ?3)`, [id, from]),
+			claim(w, at),
+			[`UPDATE ${table} SET ${column} = ?2${stamp ? ", write_id = ?3" : ""} WHERE ${key} = ?1 AND ${live}`, stamp ? [id, clean, w] : [id, clean]],
+			audit(w, at, actor.memberId, action, type, id), g.close]);
+	} catch (e) {
+		if (STALE.test(String(e?.message ?? ""))) return { status: (await look()) ?? "stale" };
+		throw e;
+	}
+	return { status: "saved" };
+}
+
+/** The name on a waiting request, before it is approved. listRequests looks at the new one from then on. */
+export const renameRequest = (db, { requestId, name, from }, ctx) => rename(db, { id: requestId, name, from }, ctx,
+	{ re: ID_RE, table: "join_requests", key: "request_id", column: "name", live: "1", action: "join.rename", type: "join_request", missing: "gone" });
+
+/**
+ * A member's own name, staff included. Only this name: a player they are linked to, that link
+ * and the league records stay as they are. Without a link, nameMatches and autoLinkPlayers go by
+ * the new name from then on, by the same rules as ever.
+ */
+export const renameMember = (db, { memberId, name, from }, ctx) => rename(db, { id: memberId, name, from }, ctx,
+	{ re: MEMBER_RE, table: "members", key: "member_id", column: "display_name", live: "purged_at IS NULL", stamp: true, action: "member.rename", type: "member", missing: "not_found" });
+
+/**
  * Link a member to their player, staff included: "linked" (again for the same pair),
  * "member_linked" / "player_linked" (take that link back first), or a reason. `lastLink` is
  * the newest link the screen knew of (readMembers): when either side was linked since, even if
- * taken back again, it is "stale", so an old screen never brings back an undone link.
+ * taken back again, it is "stale", so an old screen never brings back an undone link. So it is
+ * when the member's name was corrected since (`name`, as the screen showed it; null = not compared):
+ * the player it offered came from the old one.
  */
-export async function linkPlayer(db, { memberId, playerId, lastLink }, ctx) {
+export async function linkPlayer(db, { memberId, playerId, lastLink, name = null }, ctx) {
 	const { actor, season, players, now = Date.now() } = ctx;
 	if (!is(SEASON_RE, season) || !is(MEMBER_RE, memberId) || !is(PLAYER_RE, playerId)
-		|| !Number.isSafeInteger(lastLink) || lastLink < 0) return { status: "invalid" };
+		|| !Number.isSafeInteger(lastLink) || lastLink < 0 || (name !== null && typeof name !== "string")) return { status: "invalid" };
 	if (!players.some((p) => p.playerId === playerId)) return { status: "unknown_player" };
 	const look = async () => {
-		if (!(await first(db, "SELECT 1 AS x FROM members WHERE member_id = ?1 AND purged_at IS NULL", memberId))) return "not_found";
+		const member = await first(db, "SELECT display_name AS name FROM members WHERE member_id = ?1 AND purged_at IS NULL", memberId);
+		if (!member) return "not_found";
+		if (name !== null && name !== member.name) return "stale";
 		const rows = await all(db, "SELECT member_id, player_id FROM member_players WHERE unlinked_at IS NULL AND (member_id = ?1 OR player_id = ?2)", memberId, playerId);
 		if (rows.some((r) => r.member_id === memberId && r.player_id === playerId)) return "linked";
 		if (rows.some((r) => r.member_id === memberId)) return "member_linked";
@@ -386,7 +437,7 @@ export async function linkPlayer(db, { memberId, playerId, lastLink }, ctx) {
 	const at = iso(now), w = newWriteId(), g = guards(ctx);
 	try {
 		await run(db, [...g.open,
-			g.check("member", "EXISTS (SELECT 1 FROM members WHERE member_id = ?2 AND purged_at IS NULL)", [memberId]),
+			g.check("member", "EXISTS (SELECT 1 FROM members WHERE member_id = ?2 AND purged_at IS NULL AND (?3 IS NULL OR display_name = ?3))", [memberId, name]),
 			g.check("seen", "NOT EXISTS (SELECT 1 FROM member_players WHERE (member_id = ?2 OR player_id = ?3) AND link_id > ?4)", [memberId, playerId, lastLink]),
 			claim(w, at), ...linkRows(memberId, playerId, w, at, actor.memberId), g.close]);
 	} catch (e) {

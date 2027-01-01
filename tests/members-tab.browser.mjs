@@ -54,8 +54,8 @@ try {
 	await request(page, "김시험").waitFor();
 	assert.equal(await page.textContent("#mt-req-title"), "승인 대기 16건");
 	assert.equal(await page.textContent("#mt-approve"), "선택한 9명 승인", "only clear matches are ticked beforehand");
-	assert.equal(await request(page, "문신입").locator("input").isChecked(), false);
-	assert.equal(await request(page, "장샘플").first().locator("input").count(), 0, "same name twice: no tick");
+	assert.equal(await request(page, "문신입").locator("input[type=checkbox]").isChecked(), false);
+	assert.equal(await request(page, "장샘플").first().locator("input[type=checkbox]").count(), 0, "same name twice: no tick");
 	assert.match(await request(page, "서가정").textContent(), /이미 다른 회원과 연결된 선수 \(서가정\)/);
 	assert.equal(await request(page, "임가짜").getByText("이 요청만 승인").count(), 0, "a registered address can't be approved");
 	ok("requests: matches ticked, the rest marked with what to look at");
@@ -64,7 +64,7 @@ try {
 	await request(page, "한시범").locator("summary").click();
 	await request(page, "한시범").locator("select").selectOption("");
 	assert.equal(await page.textContent("#mt-approve"), "선택한 8명 승인");
-	await request(page, "한시범").locator("input").check();
+	await request(page, "한시범").locator("input[type=checkbox]").check();
 	assert.equal(await request(page, "한시범").locator("select").inputValue(), "P911", "ticked again: back to the matched player");
 
 	await page.selectOption("#mt-day", { index: 1 });
@@ -102,6 +102,50 @@ try {
 	await said(page, "풀었습니다");
 	assert.match(await member(page, "배신입").textContent(), /선수 연결 없음/);
 	ok("a newcomer linked to a player later, and the link taken back");
+
+	// Names corrected: a waiting request's and a member's, each looked at again under the new name.
+	const fix = async (row, now, name) => {
+		if (!(await row.getByLabel(`${now} 이름`).isVisible())) await row.locator("summary").last().click();
+		await row.getByLabel(`${now} 이름`).fill(name);
+		await row.getByRole("button", { name: "이름 저장" }).click();
+	};
+	await page.click("#mt-req-title");
+	await page.selectOption("#mt-day", "");
+	await fix(request(page, "한시범"), "한시범", "한시범");
+	await said(page, "이름이 그대로입니다.");
+	await fix(request(page, "한시범"), "한시범", "  ");
+	await said(page, "이름을 적어 주세요.");
+	await fix(request(page, "한시범"), "한시범", "서가정");
+	await said(page, "이름을 고쳤습니다.");
+	assert.equal(await request(page, "서가정").count(), 2);
+	assert.match(await request(page, "서가정").first().textContent(), /같은 이름의 요청이 또 있음/);
+	assert.equal(await request(page, "서가정").first().locator('input[type="checkbox"]').count(), 0, "no tick any more");
+	if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/rename-request.png`, fullPage: true });
+	await fix(request(page, "서가정").filter({ hasText: "m5@example.test" }), "서가정", "한시밤");
+	await request(page, "한시밤").waitFor();
+	assert.match(await request(page, "한시밤").textContent(), /같은 이름의 선수 없음/);
+	assert.equal(await request(page, "임가짜").getByText("이름 고치기").count(), 0, "a request that can only be refused");
+	await page.click("#mt-mem-title");
+	await fix(member(page, "민신입"), "민신입", "배신입");
+	await said(page, "이름을 고쳤습니다. 이름이 같은 회원이 또 있습니다.");
+	const twin = member(page, "배신입").filter({ hasText: "m4@example.test" });
+	await fix(twin, "배신입", "한시범");
+	await said(page, "이름을 고쳤습니다. 이름이 같은 선수(한시범)와 연결되었습니다.");
+	assert.match(await member(page, "한시범").textContent(), /선수 연결: 한시범 \(자동\)/);
+	await fix(member(page, "김시험"), "김시험", "김시혐");
+	await said(page, "이름을 고쳤습니다.");
+	assert.match(await member(page, "김시혐").textContent(), /선수 연결: 김시험/, "the link and the player's name stay");
+	await member(page, "김시혐").locator("summary").click();
+	if (process.env.SHOTS) await member(page, "김시혐").screenshot({ path: `${process.env.SHOTS}/rename-member.png` });
+	// Corrected on another screen meanwhile: this one's older name writes nothing.
+	await page.evaluate(async () => {
+		const list = await (await fetch("/api/members/admin/members")).json(), m = list.members.find((x) => x.name === "김시혐");
+		await fetch("/api/members/admin/member/rename", { method: "POST", headers: { "Content-Type": "application/json", "X-Kicks-Members-Admin": "1" }, body: JSON.stringify({ memberId: m.memberId, name: "김시험", from: "김시혐" }) });
+	});
+	await fix(member(page, "김시혐"), "김시혐", "옛화면");
+	await said(page, "그사이 다른 곳에서 바뀌어 저장하지 않았습니다.");
+	assert.deepEqual([await member(page, "김시험").count(), await member(page, "옛화면").count()], [1, 0]);
+	ok("names corrected on requests and members; looked at again, links and players' names kept, an old screen refused");
 
 	// Linked by name alone when staff are registered; a doubt is left for the president, with the reason.
 	const register = async (name, email) => {
@@ -192,7 +236,7 @@ try {
 	await page.selectOption("#mt-season", { index: 0 });
 	await page.selectOption("#mt-show", "");
 	await page.selectOption("#mt-show", "unchecked");
-	await member(page, "Test NH").locator("input").check();
+	await member(page, "Test NH").locator("input[type=checkbox]").check();
 	await page.route("**/api/members/admin/terms", async (route) => { await route.fetch(); return route.abort("connectionreset"); });
 	await page.click("#mt-activate");
 	await said(page, "1명은 처리됐는지 확인하지 못했으니");
@@ -219,8 +263,8 @@ try {
 		return route.fulfill({ response: r, json: body });
 	});
 	await page.click("#ra-tab-members");
-	await page.waitForFunction(() => document.querySelectorAll("[data-member] input").length > 16);
-	const all = await page.locator("[data-member] input").count();
+	await page.waitForFunction(() => document.querySelectorAll("[data-member] input[type=checkbox]").length > 16);
+	const all = await page.locator("[data-member] input[type=checkbox]").count();
 	await page.check("#mt-mall");
 	await page.click("#mt-activate");
 	await said(page, `${all}명 중 7명을 처리했습니다. 9명은 처리됐는지 확인하지 못했으니`);
@@ -258,7 +302,10 @@ try {
 	await request(phone, "문신입").waitFor();
 	for (const view of ["#mt-req-title", "#mt-mem-title"]) {
 		await phone.click(view);
+		await phone.locator("[data-request]:visible summary, [data-member]:visible summary").evaluateAll((l) => l.forEach((x) => x.click()));
+		assert.ok(await phone.getByRole("button", { name: "이름 저장" }).first().isVisible());
 		assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${view}: nothing sticks out`);
+		if (process.env.SHOTS) await phone.screenshot({ path: `${process.env.SHOTS}/phone${view.slice(1)}.png` });
 	}
 	ok("phone width: nothing sticks out sideways");
 	assert.deepEqual(errors, []);

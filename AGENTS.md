@@ -651,12 +651,19 @@ no session, no ticket and no reason.
 
 - Screen: the 회원 tab ([src/components/admin/MembersTab.astro](src/components/admin/MembersTab.astro))
   of /admin/recruitment/, H only, over `/api/members/admin/members`, `join/approve`,
-  `join/approve-list`, `join/reject`, `player/link`, `player/unlink`, `sign-out`, `terms`
+  `join/approve-list`, `join/reject`, `join/rename`, `member/rename`, `player/link`, `player/unlink`, `sign-out`, `terms`
   (functions/api/members-admin.js). Players are read from `LEAGUE_DB` on every call (none =
   503, so the test site, which has no league database, can't show it). 승인 대기: filter by day
   and time (Chicago), only exact-name matches ticked beforehand, approved in parts of `BULK_MAX`; a
   flagged request is settled on its own. 회원: link / unlink, and `setTerms`, activity for this or
   the next semester, several at once, never for someone with a role or task that semester.
+- **이름 저장** (`renameRequest`, `renameMember` in join.js, H only, the president's own name included): corrects a
+  waiting request's name or a member's, by `cleanName`, only while it still is the name the screen showed (`from`, else
+  409 `stale`); one ids-only audit row (`join.rename`, `member.rename`), neither name in it. Without a player link the
+  name is looked at again at once by the rules below; a link already made, the player's name and the league records stay,
+  and so do names already written into the books (dues and charge lines). An approval and a
+  link by hand carry the `name` the screen showed, checked again in the batch, so neither goes by a name corrected since;
+  a list approved together also stops at a name some member has by then.
 - 로그인 끊기 (both tabs, two taps; `sign-out` → `endSignIns` in join.js): ends all of one
   person's Google sessions at once, the president's own included; roles, address and Google link
   stay, one `login.end` audit row. A phone still signed in to that Google account can sign in again.
@@ -695,7 +702,7 @@ no session, no ticket and no reason.
 - A purge deletes the player links (history too) and anything waiting under that account or address:
   a trigger, and again in `memberStatements` after a restore. The last restore file clears every
   waiting request and ticket of the copy (one may have been refused since; people ask again), and
-  `check`, run right after, fails while any is left. A copy from before the newest migration needs the migrations applied before the lists. What members changed on their own since the copy (an answer, a character saved or deleted) comes back as the copy has it.
+  `check`, run right after, fails while any is left. A copy from before the newest migration needs the migrations applied before the lists. What members changed on their own since the copy (an answer, a character saved or deleted), and a name corrected since, comes back as the copy has it.
 - Tests: `node --test tests/members-join.test.mjs`.
 
 ### Staff sign-in with Google (own sign-in, step 1)
