@@ -5,7 +5,7 @@ import T from "../components/T.astro";
 import recruitment from "../data/recruitment.json";
 import { playerCard } from "../lib/join-status.js";
 
-// KICKS 2.0 Join: a wide Player card, a Manager card, and three questions.
+// KICKS 2.0 Join: a Player card and a Manager card side by side, and three questions.
 // recruitment.json's player_status ("upcoming" | "open" | "waitlist" | "closed") is the new
 // players', returning_player_status ("upcoming" | "open" | "closed") the returning ones'
 // (src/lib/join-status.js).
@@ -16,15 +16,17 @@ const status = recruitment.player_status as "upcoming" | "open" | "waitlist" | "
 const season = recruitment.season;
 const player = playerCard(recruitment);
 
+// Nobody can apply on this card: no form of its two is open or about to be.
+const playerOff = player.button === "off" && !player.link;
+
+const who = {
+	en: "Who",
+	ko: "대상",
+	valueEn: "Any UIUC student, including freshmen, transfers and grad students",
+	valueKo: "UIUC 학생이라면 누구나 (신입생, 편입생, 대학원생 포함)",
+};
 const playerRows = [
-	{
-		en: "Who",
-		ko: "대상",
-		// While only the returning player form is open, "anyone" would not be true.
-		...(player.button === "returning"
-			? { valueEn: "Players who have played with KICKS before", valueKo: "KICKS에서 뛴 적이 있는 선수" }
-			: { valueEn: "Any UIUC student, including freshmen, transfers and grad students", valueKo: "UIUC 학생이라면 누구나 (신입생, 편입생, 대학원생 포함)" }),
-	},
+	who,
 	{ en: "Experience", ko: "경험", valueEn: "Some soccer or futsal experience", valueKo: "축구나 풋살 경험이 있으면 좋습니다" },
 	{
 		en: "When",
@@ -33,6 +35,16 @@ const playerRows = [
 		valueKo: "매주 토요일 오후 3:30–6:00 (3:30부터 워밍업, 첫 경기 4시)",
 	},
 	{ en: "League", ko: "리그", valueEn: "Two leagues a semester, new teams each league", valueKo: "한 학기에 두 번, 리그마다 팀 새로 구성" },
+];
+
+const managerRows = [
+	who,
+	{ en: "When", ko: "시간", valueEn: "Join our Saturday games as often as you can", valueKo: "토요일 정기 경기에 최대한 함께 참여" },
+];
+const managerTeams = [
+	{ en: "PR Manager", ko: "PR 매니저", valueEn: "Photos, video, social media, design", valueKo: "사진, 영상, SNS, 디자인" },
+	{ en: "Club Manager", ko: "Club 매니저", valueEn: "Team dinners, events, sponsors, fundraising", valueKo: "회식, 행사, 스폰서, 펀드레이징" },
+	{ en: "Match Manager", ko: "Match 매니저", valueEn: "Match operations, stats, attendance, equipment", valueKo: "경기 운영, 기록, 출결, 장비" },
 ];
 
 const forms = {
@@ -76,8 +88,8 @@ const faqs = [
 		</div>
 
 		<div class="join-cards">
-			<section class:list={["join-card k-card", { "join-card--open": player.button !== "off" }]} aria-labelledby="join-player-title">
-				<p class:list={["join-status", { "join-status--off": player.button === "off" }]}>
+			<section class:list={["join-card k-card", { "join-card--open": !playerOff }]} aria-labelledby="join-player-title">
+				<p class:list={["join-status", { "join-status--off": playerOff }]}>
 					<span class="join-dot" aria-hidden="true"></span>
 					<T en={player.status.en} ko={player.status.ko} />
 				</p>
@@ -99,10 +111,10 @@ const faqs = [
 					}
 				</dl>
 				{
-					player.button === "returning" ? (
-						<a class="k-btn join-btn" href={forms.returningPlayer}>
-							<T en="Apply as a returning player" ko="기존 선수로 지원하기" />
-						</a>
+					player.button === "soon" ? (
+						<span class="k-btn join-btn join-btn--off" aria-disabled="true">
+							<T en="New player applications open soon" ko="신규 선수 모집 예정" />
+						</span>
 					) : player.button === "off" ? (
 						<span class="k-btn join-btn join-btn--off" aria-disabled="true">
 							<T en="Applications closed" ko="모집 마감" />
@@ -130,12 +142,40 @@ const faqs = [
 				<T
 					as="p"
 					class="join-text"
-					en="Help run the club: league days, stats, photos and events. No playing required."
-					ko="경기 운영, 기록, 사진, 이벤트 등 동아리 운영을 함께합니다. 직접 경기를 뛰지 않아도 지원할 수 있습니다."
+					en="Help run the club. No playing required."
+					ko="동아리 운영을 함께합니다. 직접 경기를 뛰지 않아도 지원할 수 있습니다."
 				/>
-				<a class="k-btn join-btn" href={forms.newManager}>
-					<T en="Apply as a manager" ko="매니저로 지원하기" />
-				</a>
+				<dl class="join-facts">
+					{
+						managerRows.map((row) => (
+							<div>
+								<dt><T en={row.en} ko={row.ko} /></dt>
+								<dd><T en={row.valueEn} ko={row.valueKo} /></dd>
+							</div>
+						))
+					}
+				</dl>
+				<dl class="join-facts join-teams">
+					{
+						managerTeams.map((row) => (
+							<div>
+								<dt><T en={row.en} ko={row.ko} /></dt>
+								<dd><T en={row.valueEn} ko={row.valueKo} /></dd>
+							</div>
+						))
+					}
+				</dl>
+				{
+					status === "upcoming" ? (
+						<span class="k-btn join-btn join-btn--off" aria-disabled="true">
+							<T en="Manager applications open soon" ko="매니저 모집 예정" />
+						</span>
+					) : (
+						<a class="k-btn join-btn" href={forms.newManager}>
+							<T en="Apply as a manager" ko="매니저로 지원하기" />
+						</a>
+					)
+				}
 				<a class="k-link join-returning" href={forms.returningManager}>
 					<T en="Managed with KICKS before? Returning manager form" ko="KICKS 매니저였나요? 기존 매니저 지원서" />
 				</a>
@@ -164,7 +204,7 @@ const faqs = [
 <style>
 	.join-cards {
 		display: grid;
-		grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+		grid-template-columns: repeat(2, minmax(0, 1fr));
 		gap: 20px;
 		align-items: stretch;
 	}
@@ -189,6 +229,7 @@ const faqs = [
 		font-weight: 700;
 	}
 	.join-dot {
+		flex: none;
 		width: 8px;
 		height: 8px;
 		border-radius: 50%;
@@ -203,16 +244,16 @@ const faqs = [
 		line-height: 1.6;
 	}
 	.join-facts {
+		display: grid;
+		gap: 14px;
 		width: 100%;
 		margin: 4px 0 6px;
-		border-top: 1px solid var(--k-line);
 	}
 	.join-facts div {
 		display: grid;
-		grid-template-columns: 120px minmax(0, 1fr);
+		grid-template-columns: 76px minmax(0, 1fr);
 		gap: 16px;
-		padding: 12px 0;
-		border-bottom: 1px solid var(--k-line);
+		align-items: baseline;
 	}
 	.join-facts dt {
 		color: var(--k-muted);
@@ -223,11 +264,27 @@ const faqs = [
 		margin: 0;
 		font-size: 0.93rem;
 	}
+	/* The three manager teams: the one line in the card is above them, their names stand out. */
+	.join-teams {
+		padding-top: 18px;
+		border-top: 1px solid var(--k-line);
+	}
+	.join-teams div {
+		grid-template-columns: 112px minmax(0, 1fr);
+	}
+	.join-teams dt {
+		color: var(--k-ink);
+		font-size: 0.95rem;
+		font-weight: 700;
+	}
 	.join-btn {
 		margin-top: auto;
 	}
+	/* Underlined: the only words in the card that open something besides the button. */
 	.join-returning {
 		font-size: 0.88rem;
+		text-decoration: underline;
+		text-underline-offset: 3px;
 	}
 	:global(.join-other) {
 		margin: 0;

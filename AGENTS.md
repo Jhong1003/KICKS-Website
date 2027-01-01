@@ -437,8 +437,9 @@ site's own forms (step H, 2026-12-18; `recruitment.json` `player_status` and
 `returning_player_status`, `open` since 2027-01-01, when that switch was opened, the first one
 still `upcoming`: words only, changed by hand when a switch is opened or closed); the Google
 Forms are only a closed emergency backup.
-While only the returning player form is open the Player card says so and its button is that
-form ([src/lib/join-status.js](src/lib/join-status.js), tests `tests/join-status.test.mjs`).
+The Player card's button is always the new players' (grey and not a link while `upcoming` or `closed`); the
+returning player form is a small link under it, only while it is open ([src/lib/join-status.js](src/lib/join-status.js),
+tests `tests/join-status.test.mjs`). The Manager card's button goes by `player_status` too: grey while `upcoming`.
 
 - [worker/members.js](worker/members.js): `/api/members/*` and `/api/recruit/*`, in the
   same order and to the same handlers as the test Worker, with no stand-ins: real Access
