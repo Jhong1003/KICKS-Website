@@ -13,6 +13,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { ACTIONS } from "../src/lib/members/authz.js";
+import { playerCard } from "../src/lib/join-status.js";
 
 const root = new URL("..", import.meta.url).pathname;
 const read = (p) => readFileSync(join(root, p), "utf8");
@@ -541,7 +542,10 @@ test("production build: the members screens without local switches or test text;
 	const join_ = readFileSync(join(dist, "join/index.html"), "utf8");
 	// Step H: /join opens the site's own forms; the Google Forms stay only as a closed backup.
 	assert.doesNotMatch(join_, /docs\.google\.com\/forms/, "Join no longer links the Google Forms");
-	for (const f of ["new-player", "returning-player", "new-manager", "returning-manager"]) assert.match(join_, new RegExp(`href="/apply-preview/${f}/"`), f);
+	// The player forms linked are the ones the card says (src/lib/join-status.js); never one it says isn't open.
+	const card = playerCard(JSON.parse(read("src/data/recruitment.json")));
+	const linked = { "new-player": card.button === "new", "returning-player": card.button === "returning" || card.link, "new-manager": true, "returning-manager": true };
+	for (const [f, there] of Object.entries(linked)) assert.equal(join_.includes(`href="/apply-preview/${f}/"`), there, f);
 });
 test("live Worker bundle: members code only through worker/members.js, no local stand-ins (wrangler deploy --dry-run)", { skip: (!existsSync(dist) && "no dist/ (run npm run build)") || (process.env.RECRUIT_BUNDLE_CHECK === "0" && "RECRUIT_BUNDLE_CHECK=0"), timeout: 240000 }, () => {
 	const out = execFileSync("node", ["d1/worker_bundle_check.mjs"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
