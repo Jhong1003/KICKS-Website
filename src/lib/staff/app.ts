@@ -214,8 +214,8 @@ export function drawStaff(root: { side: HTMLElement; mnav: HTMLElement; main: HT
 	const edit = canWork(role);
 	const people = b.roles.find((r) => r.code === role)?.people ?? [];
 	root.main.replaceChildren(...kids(
-		el("h1", {}, roleName(role)),
-		el("p", { class: "sub" }, `할 일 ${open(role).length}`, people.length ? ` · ${people.map((p) => p.name).join(", ")}` : ""),
+		el("div", { class: "role-head" }, el("h1", {}, roleName(role)), people.length ? el("p", { class: "role-people" }, people.map((p) => p.name).join(" · ")) : null),
+		el("p", { class: "sub" }, `할 일 ${open(role).length}`),
 		clubRow(), handover(role), preBlock(role), areas(role, edit),
 		...(b.me.roles.includes(role) ? myAgenda() : []),
 	));

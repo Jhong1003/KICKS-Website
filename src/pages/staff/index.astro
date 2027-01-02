@@ -243,6 +243,9 @@ import { TOOLS } from "../../lib/staff/app";
 	.mnav { display: none; }
 	.st-shell h1 { margin: 0; font-size: 1.75rem; font-weight: 800; letter-spacing: -0.01em; }
 	.st-shell .sub { margin: 4px 0 0; color: var(--muted); }
+	/* Who holds the role, small beside its name; under it where there is no room. */
+	.role-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+	.role-people { margin: 0; color: #757570; font-size: 0.8125rem; font-weight: 400; word-break: keep-all; }
 	.st-shell .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; margin-top: 20px; padding: 0 20px; border: 0; background: var(--olive); color: #fff; font-weight: 700; text-decoration: none; }
 	.st-shell .btn--ghost { background: #fff; color: var(--ink); border: 1px solid var(--line); }
 	.st-shell .pn-actions .btn { margin-top: 4px; min-height: 42px; }
