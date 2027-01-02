@@ -345,6 +345,42 @@ try {
 		ok("전체: the president's overview; others don't have it");
 	}
 
+	// Who holds a role: small beside the role's name on its tab only, this semester's people; nobody = nothing.
+	{
+		const page = await signedIn("h@example.test");
+		await page.locator("#st-main h1", { hasText: "전체" }).waitFor();
+		const roles = await page.evaluate(async () => (await (await fetch("/api/staff/board")).json()).roles);
+		assert.equal(roles.length, 8);
+		assert.ok(roles.some((r) => r.people.length) && roles.some((r) => !r.people.length));
+		for (const r of roles) {
+			const named = new RegExp(`^${r.name}`); // 부회장 has 회장 in it
+			await page.locator("#st-side button", { hasText: named }).click();
+			await page.locator(".role-head h1", { hasText: named }).waitFor();
+			assert.deepEqual(await page.locator(".role-people").allInnerTexts(), r.people.length ? [r.people.map((p) => p.name).join(" · ")] : []);
+			assert.match(await page.locator("#st-main .sub").first().innerText(), /^할 일 \d+$/);
+			for (const p of r.people) assert.equal(await page.locator("#st-side", { hasText: p.name }).count(), 0);
+		}
+		await page.context().close();
+		// Two people, and more than a phone's line holds: after the name on the same line, then under it.
+		for (const [names, options, below] of [[["김하나", "이두리"], DESK, false], [["김하나", "이두리"], PHONE, false], [["김하나", "이두리", "박세나", "최네오", "정다섯", "강여섯", "조일곱"], PHONE, true]]) {
+			const pr = await signedIn("pr@example.test", options);
+			await pr.route("**/api/staff/board", async (route) => {
+				const res = await route.fetch(), body = await res.json();
+				body.roles.find((r) => r.code === "PR").people = names.map((name, i) => ({ id: `M_MADEUP${i}`, name }));
+				await route.fulfill({ response: res, json: body });
+			});
+			await pr.reload();
+			const held = pr.locator(".role-people", { hasText: names.join(" · ") });
+			await held.waitFor();
+			const at = await pr.evaluate(() => { const [h, p] = [".role-head h1", ".role-people"].map((s) => document.querySelector(s).getBoundingClientRect()); return { right: p.left - h.right, under: p.top - h.bottom }; });
+			assert.ok(below ? at.under > -12 : at.right >= 8 && at.right <= 12 && at.under < 0, JSON.stringify(at));
+			assert.ok(await fits(pr));
+			await shot(pr, `role-people-${names.length}-${options === DESK ? "desk" : "phone"}`);
+			await pr.context().close();
+		}
+		ok("who holds a role: beside its name, on the role tabs only");
+	}
+
 	// 투표: a staff member makes a choice poll and a time poll; others vote with a reason;
 	// who picked what shows; the maker closes it; an ordinary member never reaches it.
 	{
