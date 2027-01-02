@@ -8,6 +8,31 @@ back to `env.ASSETS.fetch(request)`. The existing handler in
 `functions/api/visits.js` is imported explicitly, not discovered as a Pages Function.
 Pages-only `public/_routes.json` has been removed.
 
+## What counts as a visit (changed 1 January 2027)
+
+Since the evening of **1 January 2027** (Chicago) only people are meant to be counted.
+Until then every browser that opened a page was, our own checks after each deployment and
+crawlers included: on 1 January they were more than half of the visits. **Daily numbers
+from 2 January 2027 on are lower for that reason alone; don't compare them with earlier
+days.** Numbers already stored were not changed.
+
+- **Someone is there**: the page stayed in view for 5 seconds (`STAY_MS`), or they touched,
+  scrolled with a wheel or finger, clicked or typed before that. Scripted events don't
+  count. Most bots open one page and leave at once. A person who leaves within 5 seconds
+  without touching anything is missed.
+- **Automated browsers** (`navigator.webdriver`) and names of crawlers and headless
+  browsers (`src/lib/automated.js`) only read the total. The server checks the name again.
+- **Networks bots came from** (`BOT_NETWORKS` in `functions/api/visits.js`: Google,
+  Tencent, Huawei Cloud) only read it too, since some of them use an ordinary browser
+  name. The network number comes with the request and is not stored. Never add Cloudflare,
+  Fastly or Akamai: iCloud Private Relay, so real iPhones, comes from there.
+- **Our checks of the live site** open it with Playwright, which is an automated browser,
+  so they don't move the number. Keep it that way: never hide `navigator.webdriver` or
+  the browser's name there.
+
+A bot that looks like an ordinary browser on a home network and stays longer than
+5 seconds still counts. The number is a good estimate, not an exact one.
+
 ## Storage and behavior
 
 D1 binding: `VISITS_DB`. Its only table is `daily_visits(date, visits)`.
@@ -20,7 +45,7 @@ The browser stores only `{date, at}` in localStorage key `kicks-last-visit`, usi
 server time. A visit is eligible after 30 minutes from the last counted/attempted
 visit, or on a new Chicago date. Navigation/refresh does not extend that window.
 Web Locks serialize simultaneous tabs on the same origin. Browsers without Web
-Locks use read-only mode; if localStorage is blocked, counting fails quietly.
+Locks use read-only mode, and so do browsers with localStorage blocked.
 Private profiles, different devices/origins, and cleared storage can count again.
 
 The browser reserves the window before POST so a lost response is not retried
@@ -29,8 +54,8 @@ and double-counted. If an increment fails, this can undercount for up to 30 minu
 per-request server state, deliberately excluded here.
 
 A visible page refreshes the public total every 60 seconds (read-only). Returning
-to a hidden tab may start a new visit if eligible. An idle open tab does not create
-visits merely because time passed. Old totals expire within 60 seconds or at
+to a hidden tab may start a new visit if eligible (the 5 seconds start again). An idle
+open tab does not create visits merely because time passed. Old totals expire within 60 seconds or at
 Chicago midnight, whichever is earlier. Zero, invalid data, timeout, and API/D1
 failure hide the counter. No-JS pages simply omit it.
 
@@ -79,7 +104,7 @@ D1 only.
 - `npm run build`
 - `node --test tests/worker.test.mjs tests/visit-counter.test.mjs` (Node 22.18+; uses built-in SQLite)
 - `PLAYWRIGHT_MODULE=/absolute/path/to/playwright-core/index.mjs node tests/visit-counter.browser.mjs`
-  (Chrome installed; local HTTP server; deterministic simulated API/time)
+  (after the build; Chrome installed; local HTTP server; simulated API and server time; about 15 seconds)
 - `git diff --check`
 
 A plain `astro dev` or `astro preview` does not execute the API. For the complete
@@ -94,15 +119,16 @@ npx wrangler dev --local --port 8791
 With that local server running, run
 `PLAYWRIGHT_MODULE=/absolute/path/to/playwright-core/index.mjs node tests/worker.browser.mjs`
 to verify real local D1 increments, assets/404 routing, existing pages, and the
-English/Korean desktop/mobile counter. This test refuses non-localhost URLs.
+English/Korean desktop/mobile counter. This test refuses non-localhost URLs. (It is out of
+date: it was written before only the real hosts counted, and for the older footer.)
 
 Local D1 state is ignored under `.wrangler/`. Never add `--remote` for tests.
 Use `npx wrangler deploy --dry-run --outdir=/tmp/kicks-worker-dry-run` to validate
 bundling/bindings without deployment. The local unit tests include routing and
 binding-configuration checks in `tests/worker.test.mjs`.
 
-English shows `TODAY` above `👀 [count] visitors`; Korean shows
-`👀 오늘 방문자 · [count]`. Both use the existing language system.
+English shows `Today · [count] visitors`; Korean shows `오늘 방문자 · [count]`.
+Both use the existing language system.
 
 References:
 - https://developers.cloudflare.com/workers/static-assets/routing/worker-script/
