@@ -63,6 +63,7 @@ export function makeMaker(pane: HTMLElement, { both, save, remove, go }: Tools) 
 	let key = "", saved: Look | null = null, look: Look = { ...first }, tab: Tab = "face";
 	let armband = false; // may wear the captain's armband: the server says
 	let linked = false; // to a league player: what is saved shows on their public player page at once
+	let listed = false; // a manager this semester: it shows in the managers' row on /players/ at once
 	let uniform: Uniform & { team: string | null } = { kit: "white", vest: null, team: null }; // their team's
 	// The original, as saved and as on screen; null for everyone who has none.
 	let theirs: (Original & { shown: boolean }) | null = null, worn: Original | null = null, mode: Mode = "parts";
@@ -239,7 +240,7 @@ export function makeMaker(pane: HTMLElement, { both, save, remove, go }: Tools) 
 		begin.hidden = mode !== "parts" || Boolean(saved);
 		[...begin.querySelectorAll("button")].forEach((b, i) => b.setAttribute("aria-pressed", String(sameLook(look, starts[i]))));
 		now.replaceChildren(summary());
-		seen.replaceChildren(linked ? both("Once saved, it shows on the player pages too.", "저장하면 선수 페이지에도 보여요.")
+		seen.replaceChildren(linked || listed ? both("Once saved, it shows on the player pages too.", "저장하면 선수 페이지에도 보여요.")
 			: both("Once saved, it shows on the player pages too, as soon as your account is linked to your player.", "저장하면, 계정이 선수와 연결된 뒤부터 선수 페이지에도 보여요."));
 		const done = isSaved();
 		keep.replaceChildren(busy ? both("Saving…", "저장 중…") : done ? both("Saved", "저장됨") : both("Save", "저장"));
@@ -313,7 +314,7 @@ export function makeMaker(pane: HTMLElement, { both, save, remove, go }: Tools) 
 			if (at === "manager") savedManager = staff;
 			else if (theirs) theirs = { ...(at === "original" ? wear! : theirs), shown: at === "original" };
 			// Something else picked meanwhile is still to be saved, and the button says so.
-			if (isSaved()) tell(...(linked ? ["Saved. It is on your player page now.", "저장했어요. 이제 선수 페이지에도 보여요."] : ["Saved.", "저장했어요."]) as [string, string], { en: "Back to home", ko: "홈으로", act: () => leave("home") });
+			if (isSaved()) tell(...(linked || listed ? ["Saved. It is on the player pages now.", "저장했어요. 이제 선수 페이지에도 보여요."] : ["Saved.", "저장했어요."]) as [string, string], { en: "Back to home", ko: "홈으로", act: () => leave("home") });
 		}, () => { mode = at; quiet(); draw(); void keepIt(); }); // the side that wasn't saved, also when the other one is on screen by now
 	}
 	/** Something else picked, or the other side opened, while the delete was on its way stays on screen. `side` = the one asked about, also when tried again. */
@@ -368,12 +369,12 @@ export function makeMaker(pane: HTMLElement, { both, save, remove, go }: Tools) 
 
 	return {
 		/** What the server has now. The same person's unsaved look stays; another person's never does. */
-		set(data: { key: string; linked: boolean; uniform: Uniform & { team: string | null }; look: Look | null; armband: boolean; original?: Original & { shown: boolean }; manager?: { look: Manager | null; shown: boolean } }) {
+		set(data: { key: string; linked: boolean; listed?: boolean; uniform: Uniform & { team: string | null }; look: Look | null; armband: boolean; original?: Original & { shown: boolean }; manager?: { look: Manager | null; shown: boolean } }) {
 			const same = key === data.key, mine = { look: same && otherLook(), worn: same && otherWorn(), manager: same && otherManager(), mode: same && mode !== savedMode() };
 			if (!same) { tab = "face"; for (const g of Object.keys(last)) delete last[g]; armed = false; digits.value = ""; quiet(); }
 			key = data.key;
 			armband = data.armband;
-			linked = data.linked;
+			linked = data.linked; listed = Boolean(data.listed);
 			uniform = data.uniform;
 			saved = data.look && { ...data.look };
 			theirs = data.original ? { ...data.original } : null;

@@ -9,7 +9,7 @@ import leagueTable from "../data/league_table.json";
 import { getPlayerPhotos } from "../lib/player-photos";
 import { BADGES, BADGE_LADDERS, getContrastingTextColor, getSection, sortBadges, type BadgeKey, type PlayerProfile } from "../lib/players";
 import { isShownInLeague } from "../lib/finale";
-import { currentLeague, leagues, latestLeague, getTeamColor, getTeamMark, leagueParts, type League } from "../lib/leagues";
+import { currentLeague, leagues, latestLeague, getTeamColor, getTeamMark, leagueParts, leagueFullName, type League } from "../lib/leagues";
 import { captainName } from "../lib/hall-of-fame";
 import { wornIn } from "../lib/character/team-kit.js";
 import teamKits from "../data/team-kits.json";
@@ -65,7 +65,18 @@ const defaultLeagueId = rosters.some((entry) => entry.league.id === currentLeagu
 	? currentLeague.id
 	: (rosters[rosters.length - 1]?.league.id ?? latestLeague.id);
 const season = leagueParts(defaultLeagueId).season;
-const seasonRosters = rosters.filter((entry) => entry.league.id.startsWith(`${season}-`));
+
+// The managers, below the teams: a row of their own, in no count of players. From SP27 on. Who they are isn't in the
+// built page: the Worker writes them in as it is sent (functions/players.js), and the script below makes their cards;
+// without them the row stays away. A season without rosters yet can be opened all the same, for its managers.
+const seasonOf = (league: League) => leagueParts(league.id).season;
+const hasManagers = (league: League) => seasonOf(league) !== "FA26";
+const early = leagues.filter((league, i) => hasManagers(league) && !rosters.some((entry) => seasonOf(entry.league) === seasonOf(league)) && leagues.findIndex((l) => seasonOf(l) === seasonOf(league)) === i);
+const panels = [...rosters, ...early.map((league) => ({ league, teams: [], count: 0 }))];
+const seasons = [...new Set(panels.map((entry) => seasonOf(entry.league)))];
+const ofSeason = (s: string) => panels.filter((entry) => seasonOf(entry.league) === s);
+// Each season opens on its last league with players; the page's own season on the page itself.
+const hrefs = Object.fromEntries(seasons.map((s) => [s, s === season ? "/players/" : `/players/?league=${ofSeason(s).at(-1)!.league.id}`]));
 ---
 
 <BaseLayout
@@ -78,34 +89,34 @@ const seasonRosters = rosters.filter((entry) => entry.league.id.startsWith(`${se
 			<div>
 				<h1 class="k-h1"><T en="Players" ko="선수" /></h1>
 				{
-					rosters.map(({ league, teams, count }) => (
+					panels.map(({ league, teams, count }) => (
 						<p class="pl-sub" data-league-label={league.id} hidden={league.id !== defaultLeagueId}>
 							<T
-								en={`${season} ${leagueParts(league.id).name} · ${count} players across ${teams.length} teams`}
-								ko={`${season} ${leagueParts(league.id).name} · ${teams.length}팀 ${count}명`}
+								en={`${leagueFullName(league.id)}${count ? ` · ${count} players across ${teams.length} teams` : ""}`}
+								ko={`${leagueFullName(league.id)}${count ? ` · ${teams.length}팀 ${count}명` : ""}`}
 							/>
 						</p>
 					))
 				}
 			</div>
 			<div class="pl-picker">
-				<SeasonSelect current={season} />
+				<SeasonSelect current={season} hrefs={hrefs} />
 				{
-					seasonRosters.length > 1 && (
-						<div class="pl-leagues" role="group" aria-label="League">
-							{seasonRosters.map(({ league }) => (
+					seasons.filter((s) => ofSeason(s).length > 1).map((s) => (
+						<div class="pl-leagues" role="group" aria-label="League" hidden={s !== season}>
+							{ofSeason(s).map(({ league }) => (
 								<button type="button" data-league-button={league.id} aria-pressed={league.id === defaultLeagueId ? "true" : "false"}>
 									{leagueParts(league.id).name}
 								</button>
 							))}
 						</div>
-					)
+					))
 				}
 			</div>
 		</div>
 
 		{
-			rosters.map(({ league, teams }) => (
+			panels.map(({ league, teams }) => (
 				<div class="pl-panel" data-league-panel={league.id} hidden={league.id !== defaultLeagueId}>
 					{teams.map((team) => (
 						<section class="pl-team" aria-label={team.name}>
@@ -145,14 +156,41 @@ const seasonRosters = rosters.filter((entry) => entry.league.id.startsWith(`${se
 							</ul>
 						</section>
 					))}
+					{teams.length === 0 && <p class="pl-none"><T en="The squads aren't out yet." ko="선수 명단은 아직 나오지 않았어요." /></p>}
+					{hasManagers(league) && (
+						<section class="pl-team" data-managers={seasonOf(league)} aria-labelledby={`managers-${league.id}`} hidden>
+							<div class="pl-team-head">
+								<span class="k-team-dot" style="--team-color: var(--k-olive)" aria-hidden="true" />
+								<h2 class="pl-team-name" id={`managers-${league.id}`}><T en="Managers" ko="매니저" /></h2>
+								<span class="k-meta" data-count />
+							</div>
+							<ul class="pl-grid" />
+						</section>
+					)}
 				</div>
 			))
 		}
+		{/* A manager's card: pressed, it opens their character large; without one there is nothing to open. */}
+		<template id="pl-manager"><li><button type="button" class="pl-card pl-card--manager"><span class="pl-tag" />
+							<span class="pl-avatar" style="background: var(--k-olive); color: #fff"><span class="k-stand-in" /></span>
+							<span class="pl-name" /></button></li></template>
+		<template id="pl-manager-plain"><li><div class="pl-card pl-card--manager"><span class="pl-tag" />
+							<span class="pl-avatar" style="background: var(--k-olive); color: #fff"><span class="k-stand-in" /></span>
+							<span class="pl-name" /></div></li></template>
+		<dialog class="pl-big" aria-labelledby="pl-big-name">
+			<button class="pl-big-close" type="button" aria-label="Close" data-i18n-attrs={JSON.stringify({ "aria-label": { en: "Close", ko: "닫기" } })}>
+				<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+			</button>
+			<div class="pl-big-figure" />
+			<p class="pl-tag" />
+			<h2 id="pl-big-name" />
+		</dialog>
 	</main>
 </BaseLayout>
 
 <script>
-	import { drawCircles } from "../lib/character/on-page";
+	import { drawCircles, drawLarge } from "../lib/character/on-page";
+	import { bilingualHtml } from "../lib/i18n";
 
 	// Every league's squad is pre-rendered; switching is show/hide.
 	// ?league=<id> opens one and is kept in the address bar.
@@ -165,6 +203,10 @@ const seasonRosters = rosters.filter((entry) => entry.league.id.startsWith(`${se
 		buttons.forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.leagueButton === id)));
 		panels.forEach((panel) => (panel.hidden = panel.dataset.leaguePanel !== id));
 		labels.forEach((label) => (label.hidden = label.dataset.leagueLabel !== id));
+		// The league buttons of its own season, and the season's name in the menu.
+		document.querySelectorAll<HTMLElement>(".pl-leagues").forEach((group) => (group.hidden = !group.querySelector(`[data-league-button="${CSS.escape(id)}"]`)));
+		const select = document.querySelector<HTMLSelectElement>("[data-season-select]");
+		for (const option of select?.options ?? []) if (option.text.trim() === id.split("-")[0]) option.selected = true;
 		if (updateUrl) {
 			const url = new URL(window.location.href);
 			url.searchParams.set("league", id);
@@ -175,8 +217,42 @@ const seasonRosters = rosters.filter((entry) => entry.league.id.startsWith(`${se
 	const requested = new URLSearchParams(window.location.search).get("league");
 	if (requested) showLeague(requested, false);
 
+	// The managers, as the Worker wrote them in: { name, roles, look?, kit?, vest? }. Names are set as text.
+	type Shown = { name: string; roles: string[]; look?: object; kit?: string; vest?: number | null };
+	const big = document.querySelector<HTMLDialogElement>(".pl-big")!;
+	const wear = (slot: HTMLElement, { look, kit, vest }: Shown) => Object.assign(slot.dataset, { look: JSON.stringify(look), kit: kit ?? "", vest: String(vest ?? "") });
+	const roleText = (roles: string[]) => bilingualHtml(`${roles.join(" · ")} manager`, `${roles.join(" · ")} 매니저`); // PR, Club and Match only: functions/players.js
+	document.querySelectorAll<HTMLElement>("[data-managers][data-people]").forEach((row) => {
+		const people = JSON.parse(row.dataset.people!) as Shown[];
+		row.querySelector("[data-count]")!.innerHTML = bilingualHtml(String(people.length), `${people.length}명`);
+		row.querySelector("ul")!.replaceChildren(...people.map((who) => {
+			const li = document.querySelector<HTMLTemplateElement>(who.look ? "#pl-manager" : "#pl-manager-plain")!.content.firstElementChild!.cloneNode(true) as HTMLElement;
+			li.querySelector(".pl-tag")!.innerHTML = roleText(who.roles);
+			li.querySelector(".k-stand-in")!.textContent = (/[가-힣]/.test(who.name) ? [...who.name].slice(-2) : who.name.split(" ").map((w) => [...w][0]).slice(0, 2)).join("");
+			li.querySelector(".pl-name")!.textContent = who.name;
+			if (who.look) {
+				wear(li.querySelector(".pl-avatar")!, who);
+				li.querySelector("button")!.addEventListener("click", () => {
+					const figure = document.createElement("div");
+					figure.className = "pl-big-figure";
+					wear(figure, who);
+					big.querySelector(".pl-big-figure")!.replaceWith(figure);
+					big.querySelector(".pl-tag")!.innerHTML = roleText(who.roles);
+					big.querySelector("h2")!.textContent = who.name;
+					big.showModal();
+					void drawLarge(figure, figure.clientWidth);
+				});
+			}
+			return li;
+		}));
+		row.hidden = false;
+	});
+
 	// Members' own characters from My KICKS, as saved now.
 	drawCircles([...document.querySelectorAll<HTMLElement>("[data-look]")]);
+	big.addEventListener("click", (event) => {
+		if (event.target === big || (event.target as Element).closest(".pl-big-close")) big.close();
+	});
 </script>
 
 <style>
@@ -251,6 +327,63 @@ const seasonRosters = rosters.filter((entry) => entry.league.id.startsWith(`${se
 	.pl-card:hover {
 		border-color: var(--k-ink);
 	}
+	.pl-none {
+		margin: 24px 0 40px;
+		color: var(--k-muted);
+	}
+	.pl-card--manager {
+		width: 100%;
+		color: inherit;
+		font: inherit;
+		align-content: start;
+	}
+	button.pl-card--manager {
+		cursor: pointer;
+	}
+	div.pl-card--manager:hover {
+		border-color: var(--k-line);
+	}
+	.pl-big {
+		width: min(320px, calc(100vw - 32px));
+		padding: 44px 24px 24px;
+		border: 0;
+		background: #fff;
+		text-align: center;
+	}
+	.pl-big::backdrop {
+		background: rgb(0 0 0 / 0.55);
+	}
+	.pl-big-close {
+		position: absolute;
+		top: 6px;
+		right: 6px;
+		display: grid;
+		place-items: center;
+		width: 44px;
+		height: 44px;
+		border: 0;
+		background: none;
+		color: var(--k-ink);
+		cursor: pointer;
+	}
+	.pl-big :global(.pl-big-figure) {
+		width: min(190px, calc((100dvh - 220px) * 0.4096));
+		margin: 0 auto 16px;
+		aspect-ratio: 667 / 1628;
+	}
+	.pl-big :global(.pl-big-figure canvas) {
+		display: block;
+		width: 100%;
+		height: 100%;
+	}
+	.pl-big p {
+		margin: 0 0 4px;
+	}
+	.pl-big h2 {
+		margin: 0;
+		font-size: 1.2rem;
+	}
+
 	.pl-tag {
 		color: var(--k-muted);
 		font-size: 0.66rem;

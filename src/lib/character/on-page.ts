@@ -65,6 +65,9 @@ function drawNear(places: Place[]) {
 const circle = (c: HTMLElement): Place => ({ group: c.closest("ul")!, el: c, slot: c, box: CIRCLE, width: c.clientWidth || 52 });
 export const drawCircles = (circles: HTMLElement[]) => drawNear(circles.map(circle));
 
+/** One whole figure, large, in a pop-up: `slot` carries the look itself. */
+export const drawLarge = (slot: HTMLElement, width: number) => draw(slot, slot, FIGURE, width);
+
 /** The Hall of Fame: everyone with a look, the figures in their cards (.hof-fig) and the champions' circles. */
 export function drawHonours(page: HTMLElement) {
 	const figures = [...page.querySelectorAll<HTMLElement>(".hof-fig")].flatMap((slot) => {

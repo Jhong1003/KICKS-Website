@@ -71,6 +71,41 @@ export async function readShown({ db, isCaptain, managers = true }) {
 	return [...out].map(([player_id, character]) => ({ player_id, character }));
 }
 
+/** The roles whose holders are listed on /players/, in that order, as the page writes them. */
+export const LISTED = Object.freeze({ PR: "PR", CL: "Club", MM: "Match" });
+
+/**
+ * The managers' rows on /players/: [{ season, name, roles, player_id, character }], in the order of their roles, then by
+ * name; one per person and semester. Only who holds a PR, Club or Match role of that semester, is active in it and isn't
+ * purged. character: the one they saved last (as My KICKS shows it), or null. player_id is for the caller alone.
+ */
+export async function readManagers({ db, isCaptain }) {
+	const roles = Object.keys(LISTED), held = `SELECT r.member_id FROM role_grants r WHERE r.revoked_at IS NULL AND r.role IN (${roles.map((r) => `'${r}'`).join(", ")})`;
+	const [people, looks, originals, managers] = await db.batch([
+		db.prepare(`SELECT r.season, r.role, m.member_id, m.display_name AS name, p.player_id FROM role_grants r
+			JOIN members m ON m.member_id = r.member_id AND m.purged_at IS NULL
+			JOIN member_terms t ON t.member_id = r.member_id AND t.season = r.season AND t.status = 'active'
+			LEFT JOIN member_players p ON p.member_id = r.member_id AND p.unlinked_at IS NULL
+			WHERE r.revoked_at IS NULL AND r.role IN (${roles.map((r) => `'${r}'`).join(", ")})`),
+		db.prepare(`SELECT member_id, ${[...PARTS, ...READ].join(", ")} FROM member_characters WHERE member_id IN (${held})`),
+		db.prepare(`SELECT member_id, drawing, shown, ${READ.join(", ")} FROM member_originals WHERE member_id IN (${held})`),
+		db.prepare(`SELECT member_id, ${MANAGER.join(", ")} FROM member_managers WHERE shown = 1 AND member_id IN (${held})`),
+	]);
+	const by = (rows) => new Map(rows.results.map((r) => [r.member_id, r])), [parts, own, staff] = [looks, originals, managers].map(by), out = new Map();
+	const character = (id, player) => {
+		const drawn = own.get(id);
+		if (staff.has(id)) return toManager(staff.get(id));
+		if (drawn?.shown === 1 && DRAWINGS.includes(drawn.drawing)) return { drawing: drawn.drawing, ...toWorn(drawn, true) };
+		return parts.has(id) ? toLook(parts.get(id), Boolean(drawn) || Boolean(player && isCaptain(player))) : null;
+	};
+	for (const r of [...people.results].sort((a, b) => roles.indexOf(a.role) - roles.indexOf(b.role) || a.name.localeCompare(b.name, "ko"))) {
+		const key = `${r.season} ${r.member_id}`, one = out.get(key);
+		if (one) { if (!one.roles.includes(LISTED[r.role])) one.roles.push(LISTED[r.role]); }
+		else out.set(key, { season: r.season, name: r.name, roles: [LISTED[r.role]], player_id: r.player_id, character: character(r.member_id, r.player_id) });
+	}
+	return [...out.values()];
+}
+
 /** body: { key, look }, { key, original: what it wears } or { key, manager }. `guard` = previewGuard(...) of the route; it, the member's place, the armband and the staff role a first manager needs are checked in the same statement. */
 export async function saveCharacter({ db, season, me, key, body: b, now, captain, guard = "1" }) {
 	if (!b || typeof b.key !== "string") return { status: "bad_request" };
