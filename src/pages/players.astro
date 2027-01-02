@@ -222,7 +222,7 @@ const hrefs = Object.fromEntries(seasons.map((s) => [s, s === season ? "/players
 	type Shown = { name: string; roles: string[]; look?: object; kit?: string; vest?: number | null };
 	const big = document.querySelector<HTMLDialogElement>(".pl-big")!;
 	const wear = (slot: HTMLElement, { look, kit, vest }: Shown) => Object.assign(slot.dataset, { look: JSON.stringify(look), kit: kit ?? "", vest: String(vest ?? "") });
-	const roleText = (roles: string[]) => bilingualHtml(`${roles.join(" · ")} manager`, `${roles.map((r) => (r === "Event" ? "이벤트" : r)).join(" · ")} 매니저`); // PR, Club, Match, or FA26's Event, as the About page says it: functions/players.js
+	const roleText = (roles: string[]) => bilingualHtml(`${roles.join(" · ")} manager`, `${roles.map((r) => ({ Event: "이벤트", Club: "클럽" })[r] ?? r).join(" · ")} 매니저`); // PR, Club, Match, or FA26's Event, as the About page says it: functions/players.js
 	document.querySelectorAll<HTMLElement>("[data-managers][data-people]").forEach((row) => {
 		const people = JSON.parse(row.dataset.people!) as Shown[];
 		row.querySelector("[data-count]")!.innerHTML = bilingualHtml(String(people.length), `${people.length}명`);
