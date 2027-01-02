@@ -41,7 +41,8 @@
 // GET /api/my/character: 내 캐릭터 — the parts the member picked and what they wear (src/lib/my-character.js).
 //   Only ever their own here. Saved, it is also drawn on their public player page once they are linked to a
 //   player (functions/players.js); linked says whether they are. worn = socks, boots, ears, number, band.
-//   200 { ok, key, linked, uniform: { kit, vest, team } of their team now (uniformNow), armband: may wear it,
+//   listed: true only for a PR, Club or Match manager this semester, whose character is on /players/ as well.
+//   200 { ok, key, linked, listed?, uniform: { kit, vest, team } of their team now (uniformNow), armband: may wear it,
 //   look: { face, skin, hair, dye, eye, brow, mouth, glasses, ...worn } | null } and, only for a member who has a hand-drawn original, original: { drawing, shown, ...worn };
 //   only for someone with a role this semester, or with one saved, manager: { look: { face, hair, eye, brow, mouth, headband, shirt } | null, shown }
 // POST /api/my/character/save { key, look }, { key, original: worn } or { key, manager } · /api/my/character/remove
@@ -66,7 +67,7 @@ import { loginEnabled, myOpenTo, previewMember, PREVIEW_ROLES, signedInMember, s
 import { loadActorById } from "../../src/lib/members/authz.js";
 import { LOGIN_HOSTS } from "./auth.js";
 import { readMySettle, reportPaid, withdrawReport, previewGuard, owns } from "../../src/lib/my-settle.js";
-import { readCharacter, saveCharacter, removeCharacter } from "../../src/lib/my-character.js";
+import { LISTED, readCharacter, saveCharacter, removeCharacter } from "../../src/lib/my-character.js";
 import { wornIn } from "../../src/lib/character/team-kit.js";
 import { teamMark } from "../../src/lib/team-mark.js";
 
@@ -257,7 +258,7 @@ export async function handleMy(request, env, deps = {}) {
 		if (!me) return refuse(401, "signed_out");
 		const now = clock(), key = await screenKey(me.member_id);
 		const data = { profiles: deps.profiles ?? profiles, leagues: deps.leagues ?? leagues, matches: deps.matches ?? matches, schedule: deps.schedule ?? schedule, perks: deps.perks ?? perks, teamInfo: deps.teamInfo ?? teamInfo, teamKits: deps.teamKits ?? teamKits };
-		if (url.pathname !== "/api/my/record") return await memberRoute(url.pathname, request, env, { db, season, me, key, now, clock, data, staff: actor.roles.size > 0, visits: deps.visits ?? env.VISITS_DB, preview: open === "preview" });
+		if (url.pathname !== "/api/my/record") return await memberRoute(url.pathname, request, env, { db, season, me, key, now, clock, data, staff: actor.roles.size > 0, listed: [...actor.roles].some((r) => Object.hasOwn(LISTED, r)), visits: deps.visits ?? env.VISITS_DB, preview: open === "preview" });
 		const base = { ok: true, key, season, name: me.display_name };
 		if (!me.player_id) return json({ ...base, player: null, leagues: [], dues: null });
 		// No profile yet: a player drawn into a league whose rosters the site doesn't have.
@@ -274,7 +275,7 @@ export async function handleMy(request, env, deps = {}) {
 }
 
 /** The routes after the record: same member, same checks done. */
-async function memberRoute(path, request, env, { db, season, me, key, now: readAt, clock, data, staff, visits, preview }) {
+async function memberRoute(path, request, env, { db, season, me, key, now: readAt, clock, data, staff, listed, visits, preview }) {
 	// A POST is judged at the time its body has arrived, not when the request started.
 	const now = ROUTES[path] === "POST" ? null : readAt;
 	// Preview: whether this is still a president or vice president is asked again once the body is in.
@@ -330,7 +331,7 @@ async function memberRoute(path, request, env, { db, season, me, key, now: readA
 		return r.status === "ok" ? json({ ok: true }) : refuse(WRITE_STATUS[r.status] ?? 503, r.status);
 	}
 	const captain = path.startsWith("/api/my/character") && isCaptain(data, me.player_id) ? me.player_id : null; // whose armband it is: asked again inside the save
-	if (path === "/api/my/character") return json({ ok: true, key, linked: Boolean(me.player_id), uniform: uniformNow(data, me.player_id), ...(await readCharacter({ db, me, captain, staff })) });
+	if (path === "/api/my/character") return json({ ok: true, key, linked: Boolean(me.player_id), ...(listed && { listed }), uniform: uniformNow(data, me.player_id), ...(await readCharacter({ db, me, captain, staff })) });
 	if (path.startsWith("/api/my/character/")) {
 		const body = await readBody(request);
 		if (!(await stillPreview())) return refuse(404, "not_found");

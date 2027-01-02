@@ -630,6 +630,10 @@ no session, no ticket and no reason.
   mouths (4), headbands (8 or none) and the MANAGER shirt in four colours; no team uniform, number, armband, skin tones or hair colours. Offered to anyone with a role this semester (`role_grants`, asked inside the save too); whoever
   has one keeps it and may change it after that. The switch is 선수 | 매니저 (원본 | 조합형 | 매니저 with an original); someone on the staff who isn't a player and has saved nothing starts on 매니저. Whichever was saved last is the one shown (`shown`), in My KICKS and on
   /players/ and /players/<id>/ for someone linked to a player; the others stay as they are. **The Hall of Fame has none**: its poses are drawn on the player's body (`managers` in `readShown`).
+  **The managers' row on /players/** (operator, 2027-01-01; from SP27 on, below the teams, in no count of players): whoever holds a PR, Club or Match role of that semester and is active in it, by role then name, two roles on one card;
+  the character they saved last in the circle, else initials, large when pressed; no player link needed. The built page has only an empty hidden row (`data-managers`); the Worker writes `data-people` into it on every visit
+  (`readManagers` in my-character.js: name, role, codes, uniform; never an id), so the 운영진 tab decides and nothing needs a build; unreadable = the row stays away. The privacy page says so, and My KICKS tells a manager (`listed`) that a save shows at once.
+  A season without squads yet can be picked there for its managers; the page still opens on `currentLeague`.
   Its pictures are `mgr-…` on the same sheet, drawn as they are; a headband is moved to sit on each hair (`SEAT`), and a bun, a ponytail or a tall headband gets a wider frame (`managerBox`), so nothing is cut off.
   **What a team wears** is in the hand-edited [src/data/team-kits.json](src/data/team-kits.json): `kits` (league → team_id → a code of `KITS`; a team not there wears white, and
   `d1/new_league.py` says so) and `vest_numbers`. The same file decides the **small uniform before a team's name**

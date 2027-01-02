@@ -704,7 +704,8 @@ try {
 	await maker(staff);
 	assert.deepEqual([await turn("manager").isChecked(), await keepIt().innerText()], [true, "저장됨"]);
 	await part("hair"); assert.equal(await staff.locator(".mk-grid input:checked").inputValue(), "bun");
-	assert.deepEqual(Object.keys(await publicly()).length, 3, "nothing of theirs is public");
+	assert.deepEqual(Object.keys(await publicly()).length, 3, "on no player's page");
+	assert.match(await staff.locator(".mk-head p").innerText(), /^저장하면 선수 페이지에도 보여요/, "a manager is on the list at once");
 	// The player's character beside it: whichever was saved last is the one shown, and each stays as it was.
 	await turn("parts").check(); assert.match(await staff.locator(".mk-starts").innerText(), /여기서 시작해요/);
 	assert.deepEqual(await staff.locator(".mk-tabs button").allInnerTexts(), TABS.map((k) => k.ko));
@@ -761,13 +762,35 @@ try {
 		assert.doesNotMatch(await (await fetch(`${BASE}/hall-of-fame/`)).text(), /headband/);
 	}
 	assert.ok(onList.size >= tall.length && onTheirs.size >= tall.length);
+	// The managers' row: SP27 can be picked before its squads are in; the page itself still opens on the squads there are.
+	for (const [p, size] of [[visit, "phone"], [wideVisit, "desktop"]]) {
+		await p.goto(`${BASE}/players/`);
+		const row = p.locator("[data-managers]:visible");
+		assert.equal(await row.count(), 0);
+		await p.locator("[data-season-select]").selectOption({ label: "SP27" }); await p.waitForURL(/league=SP27-L1/);
+		await row.waitFor();
+		assert.match(await p.locator("[data-league-panel]:visible").innerText(), /선수 명단은 아직 나오지 않았어요/);
+		const names = await row.locator(".pl-name").allInnerTexts(), card = row.locator("li").filter({ hasText: "Test EV" });
+		assert.ok(names.includes("Test PR") && !names.includes("Test H") && !names.includes("Test TR"), names.join());
+		assert.equal(await row.locator("[data-count]").innerText(), `${names.length}명`);
+		assert.match(await card.innerText(), /Match 매니저/i);
+		await card.locator("canvas").waitFor(); await p.waitForTimeout(300); await shot(p, `22-managers-${size}`);
+		await card.locator("button").click(); await p.locator("dialog[open] canvas").waitFor(); await newly(p, "dialog[open] canvas");
+		assert.match(await p.locator("dialog[open]").innerText(), /Test EV/); await shot(p, `22-manager-open-${size}`);
+		await p.keyboard.press("Escape"); assert.equal(await p.locator("dialog[open]").count(), 0);
+		await card.locator("button").press("Enter"); await p.locator(".pl-big-close").click(); assert.equal(await p.locator("dialog[open]").count(), 0);
+		assert.equal(await row.locator("li").filter({ hasText: "Test PR" }).locator("canvas").count(), 1, "without one of the manager's: the player's they saved");
+		assert.ok(await fits(p));
+		await p.locator("[data-season-select]").selectOption({ label: "FA26" }); await p.waitForURL((u) => !u.search);
+		assert.equal(await p.locator("[data-league-button]:visible").count(), 2);
+	}
 	for (const p of [plays, visit, wideVisit]) await p.context().close();
 	const deskStaff = await signedIn("pr@example.test", { viewport: { width: 1280, height: 860 }, locale: "en-US" });
 	await maker(deskStaff); await turn("manager", deskStaff).check();
 	for (const kind of MANAGER_KINDS) { await part(kind.id, null, deskStaff); assert.deepEqual((await deskStaff.locator(".mk-grid b").allInnerTexts()).map((x) => x.trim()), kind.items.map((i) => i[1]), kind.id); await deskStaff.waitForTimeout(300); await shot(deskStaff, `21-desktop-${kind.id}`, true); }
 	for (const [width, height] of [[320, 568], [768, 1024], [740, 360]]) { await deskStaff.setViewportSize({ width, height }); await deskStaff.waitForTimeout(300); assert.ok(await fits(deskStaff), `manager at ${width}`); await shot(deskStaff, `21-${width}`); }
 	await deskStaff.context().close();
-	ok("the manager on the player list and the player's page, phone and desktop; not in the Hall of Fame");
+	ok("the manager on the player list and the player's page, phone and desktop; the managers' row; not in the Hall of Fame");
 
 	// Desktop and English; the address opens it directly; small phones and tablets fit.
 	const wide = await signedIn("m2@example.test", { viewport: { width: 1280, height: 860 }, locale: "en-US" });

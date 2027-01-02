@@ -34,7 +34,7 @@ export type AppData = {
 	perks: { active: boolean; valid_until?: string; next_season?: string }[];
 	settle: Settle | null; // null: couldn't be read
 	/** The member's own character: look null = not made yet; null = couldn't be read. armband = may wear the captain's; linked = to a league player, so a saved one shows on their public page; uniform = what their team wears now, on every one of theirs. `original` only for a member who has a hand-drawn one; shown = that one is on 홈. `manager` only for one who may make one or has: the one on 홈 while shown. */
-	character: { key: string; linked: boolean; uniform: Uniform & { team: string | null }; look: Look | null; armband: boolean; original?: Original & { shown: boolean }; manager?: { look: Manager | null; shown: boolean } } | null;
+	character: { key: string; linked: boolean; listed?: boolean; uniform: Uniform & { team: string | null }; look: Look | null; armband: boolean; original?: Original & { shown: boolean }; manager?: { look: Manager | null; shown: boolean } } | null;
 	today: Date;
 };
 type Tools = {

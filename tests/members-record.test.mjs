@@ -1055,6 +1055,55 @@ test("the public answer: a manager while it is the one shown, never in the Hall 
 	for (const x of [less, { ...MGR, extra: 1 }, { ...MGR, drawing: "1" }, { ...LOOK, headband: "none" }, { headband: "none" }, { ...MGR, face: "01" }]) assert.equal(isCharacter(x), false, JSON.stringify(x));
 });
 
+// The managers' row on /players/ (functions/players.js): who holds a PR, Club or Match role, and the character they saved last.
+async function managersOn(env, deps = {}, path = "/players/") {
+	const html = `<section data-managers="${S}" hidden></section><section data-managers="FA99" hidden></section>`;
+	const res = await handlePlayers(new Request(`${HOST}${path}`), { ...env, ASSETS: { fetch: async () => new Response(html, { headers: { "Content-Type": "text/html" } }) } }, { ...SP, leagues: [...LEAGUES, SP.leagues[0]], teamInfo: {}, ...deps });
+	const page = await res.text(), found = [...page.matchAll(/ data-people="([^"]*)"/g)].map((m) => m[1].replace(/&#(\d+);/g, (_, n) => String.fromCharCode(n)));
+	assert.equal(page.replace(/ data-people="[^"]*"/g, ""), html, "nothing else of the page is touched");
+	return { text: found.join(), people: found.length ? JSON.parse(found[0]) : null, rows: found.length };
+}
+
+test("the managers' row: this semester's PR, Club and Match managers, their name, role and character, and nothing else", async () => {
+	const all = await setup(), { db, env } = all;
+	const a = await member(all, "a", "나시험"), b = await member(all, "b", "가<b>\"상"), c = await member(all, "c", "박연습", "P901"), d = await member(all, "d", "회계만");
+	inJanuary(db);
+	const before = await managersOn(env);
+	assert.ok(!(before.people ?? []).some((p) => ["나시험", "박연습", "회계만"].includes(p.name)), "nobody without such a role");
+	db.raw.prepare("UPDATE role_grants SET revoked_at = ?, revoked_by = ? WHERE role IN ('PR', 'CL', 'MM') AND revoked_at IS NULL").run(AT, H);
+	assert.deepEqual(await managersOn(env), { text: "", people: null, rows: 0 }, "nobody: the row stays as built, hidden");
+	giveRole(db, d.memberId, "TR");
+	giveRole(db, a.memberId, "PR"); giveRole(db, b.memberId, "PR");
+	giveRole(db, c.memberId, "MM"); giveRole(db, c.memberId, "CL");
+	assert.deepEqual((await managersOn(env)).people, [{ name: "가<b>\"상", roles: ["PR"] }, { name: "나시험", roles: ["PR"] }, { name: "박연습", roles: ["Club", "Match"] }], "by role, then name; two roles, one card");
+	assert.deepEqual([(await myGet(a, CH))[1].listed, (await myGet(d, CH))[1].listed], [true, undefined], "the save screen knows who is on it");
+	// Their character: the one saved last, whichever kind; no player link needed.
+	assert.equal((await saveManager(a, MGR))[0], 200);
+	assert.equal((await saveLook(c, LOOK))[0], 200);
+	const first = await managersOn(env), one = (r, name) => r.people.find((p) => p.name === name);
+	assert.deepEqual(one(first, "나시험"), { name: "나시험", roles: ["PR"], look: MGR, kit: "white", vest: null });
+	assert.deepEqual([one(first, "박연습").look, Object.keys(one(first, "박연습")).sort()], [LOOK, ["kit", "look", "name", "roles", "vest"]]);
+	assert.doesNotMatch(first.text, /M_|P90|@|example|202\d-|회계|member|email/i);
+	for (const who of [a, b, c, d]) assert.ok(!first.text.includes(who.memberId.slice(2)));
+	assert.equal((await saveLook(a, LOOK, { now: NOW + 1000 }))[0], 200);
+	assert.deepEqual(one(await managersOn(env), "나시험").look, LOOK);
+	// An armband once saved is only a captain's; a code no longer offered is never sent.
+	db.raw.prepare("UPDATE member_characters SET band = 1, hair = 'gone' WHERE member_id = ?").run(a.memberId);
+	assert.deepEqual(one(await managersOn(env), "나시험").look, { ...LOOK, hair: "dandy" });
+	giveOriginal(db, c.memberId);
+	assert.equal(one(await managersOn(env), "박연습").look.drawing, "1");
+	// Only on the list itself; and when it can't be read, or not soon enough, the row stays hidden.
+	for (const path of ["/players/x/", "/hall-of-fame/"]) assert.equal((await managersOn(env, {}, path)).rows, 0, path);
+	const never = { prepare: () => ({ bind() { return this; } }), batch: () => new Promise(() => {}) };
+	for (const [e, deps] of [[{}], [{ MEMBERS_DB: { prepare() { throw Error("down"); } } }], [{ MEMBERS_DB: never }, { wait: 20 }]]) assert.equal((await managersOn(e, deps)).rows, 0);
+	// Gone at once with the role, the semester or the person.
+	noRole(db, b.memberId);
+	db.raw.prepare("UPDATE member_terms SET status = 'inactive', changed_at = ?, changed_by = ? WHERE member_id = ? AND season = ?").run(AT, H, a.memberId, S);
+	assert.deepEqual((await managersOn(env)).people.map((p) => p.name), ["박연습"]);
+	await db.run(purgeMember({ memberId: c.memberId, reasonCode: "request", season: S, by: H, at: AT, writeId: wid() }));
+	assert.equal((await managersOn(env)).rows, 0);
+});
+
 test("the manager's pictures: every part has its own, all of them placed, nothing cut off where it is shown", async () => {
 	const { MANAGER_KINDS, managerLayers, managerBox, FIRST_MANAGER, isManagerLook, toManager } = await import("../src/lib/character/manager.js");
 	const pack = JSON.parse(readFileSync(new URL("../src/lib/character/pack.json", import.meta.url), "utf8")), dir = new URL("../src/assets/character/", import.meta.url);
