@@ -1,11 +1,5 @@
-import { isAutomatedName } from './automated.js';
-
 const KEY = 'kicks-last-visit';
 const WINDOW_MS = 30 * 60 * 1000;
-// A visit counts once someone is really there: the page stayed in view this long, or they
-// touched, scrolled or typed before that. Most bots open a page and are gone at once.
-const STAY_MS = 5000;
-const SIGNS = ['pointerdown', 'touchstart', 'wheel', 'keydown'];
 interface Report { date: string; visits: number; now: number }
 interface Visit { date: string; at: number }
 const chicagoDay = new Intl.DateTimeFormat('en-CA', {
@@ -35,7 +29,6 @@ async function readReport(method: 'GET' | 'POST'): Promise<Report> {
   const response = await fetch('/api/visits', {
     method, cache: 'no-store', credentials: 'omit',
     headers: method === 'POST' ? { 'X-Kicks-Visit': '1' } : {},
-    keepalive: method === 'POST', // the tap that counts may also be the one that leaves the page
     signal: AbortSignal.timeout(5000),
   });
   if (!response.ok) throw new Error('Counter unavailable');
@@ -46,15 +39,14 @@ async function readReport(method: 'GET' | 'POST'): Promise<Report> {
 }
 
 export function startVisitCounter(element: HTMLElement) {
+  // Our own automated checks of the live site only read the total.
+  const automated = navigator.webdriver || /HeadlessChrome/.test(navigator.userAgent);
+  let busy = false;
   let expires: ReturnType<typeof setTimeout> | undefined;
-  let stay: ReturnType<typeof setTimeout> | undefined;
-  let waiting = false;
-  let queue = Promise.resolve();
-  const hidden = () => document.visibilityState === 'hidden';
   const hide = () => { element.hidden = true; clearTimeout(expires); };
   const display = (report: Report) => {
     hide();
-    if (report.visits === 0 || hidden()) return;
+    if (report.visits === 0) return;
     element.querySelectorAll('[data-visit-count]').forEach(count => {
       count.textContent = String(report.visits);
     });
@@ -62,52 +54,42 @@ export function startVisitCounter(element: HTMLElement) {
     // Do not leave an old date/count visible when the page is left open or offline.
     expires = setTimeout(hide, visibleFor(report));
   };
-  // One after another, so an older total never lands on top of a newer one.
-  const next = (job: () => Promise<void>) => { queue = queue.then(job); };
-  const refresh = async () => {
-    if (hidden()) return;
-    try { display(await readReport('GET')); } catch { hide(); }
+  const refresh = async (allowIncrement: boolean) => {
+    if (busy || document.visibilityState === 'hidden') return;
+    busy = true;
+    const update = async () => {
+      let report = await readReport('GET');
+      if (allowIncrement) {
+        // Without persistent storage or cross-tab locks, use read-only mode rather
+        // than inflate the total on every refresh or simultaneous tab opening.
+        const raw = localStorage.getItem(KEY);
+        let last: Visit | null = null;
+        try { last = raw ? JSON.parse(raw) : null; } catch { /* Treat corrupt state as a new visit. */ }
+        if (needsVisit(last, report)) {
+          // Reserve this window before POST. A lost response must not trigger an
+          // automatic second increment. Failed attempts can undercount for 30 min.
+          localStorage.setItem(KEY, JSON.stringify({ date: report.date, at: report.now }));
+          report = await readReport('POST');
+          localStorage.setItem(KEY, JSON.stringify({ date: report.date, at: report.now }));
+        }
+      }
+      display(report);
+    };
+    try {
+      if (allowIncrement && !automated && navigator.locks) await navigator.locks.request(KEY, update);
+      else {
+        const report = await readReport('GET');
+        display(report);
+      }
+    } catch { hide(); } finally { busy = false; }
   };
-  const addVisit = async () => {
-    const report = await readReport('GET');
-    const raw = localStorage.getItem(KEY);
-    let last: Visit | null = null;
-    try { last = raw ? JSON.parse(raw) : null; } catch { /* Treat corrupt state as a new visit. */ }
-    if (!needsVisit(last, report)) return;
-    // Reserve this window before POST. A lost response must not trigger an
-    // automatic second increment. Failed attempts can undercount for 30 min.
-    localStorage.setItem(KEY, JSON.stringify({ date: report.date, at: report.now }));
-    const counted = await readReport('POST');
-    localStorage.setItem(KEY, JSON.stringify({ date: counted.date, at: counted.now }));
-    display(counted);
-  };
-  // Automated browsers only read the total. So does a browser without persistent storage or
-  // cross-tab locks, rather than inflate it on every refresh or simultaneous tab opening.
-  const counts = Boolean(navigator.locks) && !navigator.webdriver && !isAutomatedName(navigator.userAgent);
-  const stopWaiting = () => { waiting = false; clearTimeout(stay); };
-  const someoneIsHere = () => {
-    if (!waiting) return;
-    stopWaiting();
-    next(async () => { try { await navigator.locks.request(KEY, addVisit); } catch { /* The total on screen stays. */ } });
-  };
-  // Once per opening of (or return to) the page: an idle tab never starts a visit.
-  const start = () => {
-    next(refresh);
-    stopWaiting();
-    if (!counts || hidden()) return;
-    waiting = true;
-    stay = setTimeout(someoneIsHere, STAY_MS);
-  };
-  for (const sign of SIGNS) {
-    window.addEventListener(sign, event => { if (event.isTrusted) someoneIsHere(); }, { capture: true, passive: true });
-  }
-  start();
-  setInterval(() => next(refresh), 60_000); // Refreshes the public total, read-only.
+  void refresh(true);
+  // Polling refreshes the public total, but never starts a visit for an idle tab.
+  setInterval(() => { void refresh(false); }, 60_000);
   document.addEventListener('visibilitychange', () => {
     hide();
-    stopWaiting();
-    if (!hidden()) start();
+    if (document.visibilityState === 'visible') void refresh(true);
   });
-  window.addEventListener('pageshow', event => { if (event.persisted) start(); });
-  window.addEventListener('pagehide', () => { hide(); stopWaiting(); });
+  window.addEventListener('pageshow', event => { if (event.persisted) void refresh(true); });
+  window.addEventListener('pagehide', hide);
 }

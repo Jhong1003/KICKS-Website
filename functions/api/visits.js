@@ -1,5 +1,3 @@
-import { isAutomatedName } from '../../src/lib/automated.js';
-
 // Aggregate only: no visitor identifiers, IP addresses, or request logging.
 export function chicagoDate(now = new Date()) {
   return new Intl.DateTimeFormat('en-CA', {
@@ -15,17 +13,9 @@ export const incrementSQL = `INSERT INTO daily_visits (date, visits) VALUES (?1,
 // current total but never add to it.
 export const COUNTED_HOSTS = new Set(['kicksuiuc.com', 'www.kicksuiuc.com']);
 
-// Server networks that bots with an ordinary browser name came from (1 January 2027):
-// Google, Tencent, Huawei Cloud. Hardly anyone browses from these (a person on a VPN there is
-// missed). Cloudflare, Fastly and Akamai must stay out of this list: they carry iCloud
-// Private Relay, so real iPhones. Only read from the request, never stored.
-const BOT_NETWORKS = new Set([15169, 396982, 45090, 132203, 136907]);
-
-/** Crawlers and automated checks read the total but never add to it. */
-export function countsAsVisit(request) {
-  return COUNTED_HOSTS.has(new URL(request.url).hostname) &&
-    !isAutomatedName(request.headers.get('User-Agent')) && !BOT_NETWORKS.has(request.cf?.asn);
-}
+// Our own automated checks of the live site (headless Chrome) read the total but never add
+// to it. The page leaves them out first (src/lib/visit-counter.ts).
+const AUTOMATED = /HeadlessChrome/;
 
 export async function onRequest({ request, env }) {
   const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
@@ -43,7 +33,8 @@ export async function onRequest({ request, env }) {
     if (!env.VISITS_DB) return respond({ unavailable: true }, 503);
     const now = Date.now();
     const date = chicagoDate(new Date(now));
-    const count = request.method === 'POST' && countsAsVisit(request);
+    const count = request.method === 'POST' && COUNTED_HOSTS.has(new URL(request.url).hostname) &&
+      !AUTOMATED.test(request.headers.get('User-Agent') ?? '');
     const row = await env.VISITS_DB.prepare(count
       ? incrementSQL : 'SELECT visits FROM daily_visits WHERE date = ?1').bind(date).first();
     const visits = row?.visits ?? 0;
