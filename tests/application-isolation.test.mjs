@@ -231,6 +231,8 @@ const JOIN_MEMBER_FILES = [
 	"tests/my-settle.browser.mjs",
 	// 내 캐릭터 만들기: the parts a member picked; once saved, drawn on the public player pages.
 	"functions/players.js",
+	"src/lib/past-managers.js",
+	"src/data/past-managers.json", // who had a role before the 운영진 tab
 	"src/data/player-photos.json", // the older drawing: for link previews only
 	"src/lib/player-photos.ts",
 	"scripts/make_og.mjs",

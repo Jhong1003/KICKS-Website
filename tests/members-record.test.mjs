@@ -10,6 +10,7 @@ import sharp from "sharp";
 import worker from "../worker/index.js";
 import { handleAuth } from "../functions/api/auth.js";
 import { handlePlayers } from "../functions/players.js";
+import { PAST } from "../src/lib/past-managers.js";
 import { handleMy, isMyPath, isCaptain, rsvpCloses, rsvpOpen, chicagoClock, nextWeek, uniformNow } from "../functions/api/my.js";
 import { approveRequest, unlinkPlayer, setTerms, endSignIns } from "../src/lib/members/join.js";
 import { createMember, grantRole, purgeMember } from "../src/lib/members/writes.js";
@@ -1096,12 +1097,29 @@ test("the managers' row: this semester's PR, Club and Match managers, their name
 	for (const path of ["/players/x/", "/hall-of-fame/"]) assert.equal((await managersOn(env, {}, path)).rows, 0, path);
 	const never = { prepare: () => ({ bind() { return this; } }), batch: () => new Promise(() => {}) };
 	for (const [e, deps] of [[{}], [{ MEMBERS_DB: { prepare() { throw Error("down"); } } }], [{ MEMBERS_DB: never }, { wait: 20 }]]) assert.equal((await managersOn(e, deps)).rows, 0);
+	// A semester from before the roles were kept: who is on its list, with the role written there; their character only when the name is one manager's.
+	const before26 = (...names) => managersOn(env, { past: names.map((name) => ({ season: "FA99", name, role: "Event" })) });
+	const old = await before26("나시험", "모르는이", "회계만"), theirs = JSON.parse(old.text.slice(old.text.indexOf("],[") + 2));
+	assert.deepEqual([old.rows, theirs], [2, [{ name: "나시험", roles: ["Event"], look: one(await managersOn(env), "나시험").look, kit: "white", vest: null }, { name: "모르는이", roles: ["Event"] }, { name: "회계만", roles: ["Event"] }]]);
+	assert.deepEqual(old.people, (await managersOn(env)).people, "the other semester as it was");
+	const twin = await member(all, "e", "나시험"); giveRole(db, twin.memberId, "PR");
+	assert.match((await before26("나시험")).text, /\],\[\{"name":"나시험","roles":\["Event"\]\}\]$/, "two by that name: nobody's character");
+	noRole(db, twin.memberId);
 	// Gone at once with the role, the semester or the person.
 	noRole(db, b.memberId);
 	db.raw.prepare("UPDATE member_terms SET status = 'inactive', changed_at = ?, changed_by = ? WHERE member_id = ? AND season = ?").run(AT, H, a.memberId, S);
 	assert.deepEqual((await managersOn(env)).people.map((p) => p.name), ["박연습"]);
 	await db.run(purgeMember({ memberId: c.memberId, reasonCode: "request", season: S, by: H, at: AT, writeId: wid() }));
 	assert.equal((await managersOn(env)).rows, 0);
+});
+
+test("past-managers.json: each one is on the About page's board, once, in a semester without roles of its own", () => {
+	const load = (f) => JSON.parse(readFileSync(new URL(`../src/data/${f}.json`, import.meta.url), "utf8")), board = load("board"), past = load("past-managers");
+	assert.equal(PAST.length, Object.values(past).flat().length);
+	for (const [season, people] of Object.entries(past)) {
+		assert.equal(season, "FA26"); assert.equal(new Set(people.map((p) => p.board)).size, people.length);
+		for (const p of people) { assert.equal(board.filter((b) => b.member_id === p.board).length, 1); assert.ok(["PR", "Club", "Match", "Event"].includes(p.role)); }
+	}
 });
 
 test("the manager's pictures: every part has its own, all of them placed, nothing cut off where it is shown", async () => {

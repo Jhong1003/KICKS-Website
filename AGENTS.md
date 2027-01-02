@@ -54,7 +54,7 @@ site reads.
   `player_leaderboard.json`, `player_profiles.json`, `leagues.json`,
   `goal_events.json`, `partners.json`, plus the encrypted `full-matches.enc.json`). **Never
   hand-edit the generated files** — regenerate them instead (see pipeline
-  below). Eleven files in this folder are the hand-edited exception, never
+  below). Twelve files in this folder are the hand-edited exception, never
   touched by the pipeline: [perks.json](src/data/perks.json) (member perks,
   see "Member perks" below), [board.json](src/data/board.json)
   (the club board: role, major, favorite player, fun fact, Instagram; each
@@ -72,7 +72,7 @@ site reads.
   (board-chosen awards — Best Defender, OG Award, Ballon d'Or, Puskás — and
   trophy photos for any award, read by `src/lib/awards.ts` for the Hall of
   Fame; photos go in `public/trophies/`), [team-kits.json](src/data/team-kits.json) (which uniform each team's
-  characters wear, see "내 캐릭터 만들기"), and [team-info.json](src/data/team-info.json)
+  characters wear, see "내 캐릭터 만들기"), [past-managers.json](src/data/past-managers.json) (semester → managers from before the 운영진 tab, see "The managers' row"), and [team-info.json](src/data/team-info.json)
   (per league → team_id: optional `captain` (exact player name), `motto` /
   `motto_en`, `photo` (a path under public/), `reel` (the team intro Instagram
   reel — share link or bare ID; a "Watch team intro" button in the team header
@@ -634,6 +634,8 @@ no session, no ticket and no reason.
   **The managers' row on /players/** (operator, 2027-01-01; from SP27 on, below the teams, in no count of players): whoever holds a PR, Club or Match role of that semester and is active in it, by role then name, two roles on one card;
   the character they saved last in the circle, else initials, large when pressed; no player link needed. The built page has only an empty hidden row (`data-managers`); the Worker writes `data-people` into it on every visit
   (`readManagers` in my-character.js: name, role, codes, uniform; never an id), so the 운영진 tab decides and nothing needs a build; unreadable = the row stays away. The privacy page says so, and My KICKS tells a manager (`listed`) that a save shows at once.
+  FA26 has no roles in the database: its managers are only those in the hand-edited [past-managers.json](src/data/past-managers.json) (`board` = their `member_id` in board.json, which has the name, and the role they had), whom the president asks for one by one.
+  Their character is that of the one manager account with exactly that name; taking the line out takes them off.
   A season without squads yet can be picked there for its managers; the page still opens on `currentLeague`.
   Its pictures are `mgr-…` on the same sheet, in the drawing's own colours, which a row from before 0027 keeps; any other colour is put on when drawn ([manager-paint.js](src/lib/character/manager-paint.js): skin everywhere at once, never the uniform). What is carried has its own arm, and a body without that arm (`managerLayers`). A headband is moved to sit on each hair (`SEAT`), and a bun, a ponytail or a tall headband gets a wider frame (`managerBox`), so nothing is cut off.
   **What a team wears** is in the hand-edited [src/data/team-kits.json](src/data/team-kits.json): `kits` (league → team_id → a code of `KITS`; a team not there wears white, and

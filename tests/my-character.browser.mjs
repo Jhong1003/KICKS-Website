@@ -13,6 +13,7 @@ import { checkLocalOnly, RECRUIT_TARGET } from "../d1/local_guard.mjs";
 import { KINDS, FIRST, STARTS } from "../src/lib/character/parts.js";
 import { KITS, WEAR, isVest } from "../src/lib/character/outfit.js";
 import { FIRST_MANAGER, MANAGER_KINDS } from "../src/lib/character/manager.js";
+import { PAST } from "../src/lib/past-managers.js";
 
 checkLocalOnly(process.argv.slice(2), RECRUIT_TARGET);
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright-core");
@@ -793,7 +794,14 @@ try {
 	for (const [p, size] of [[visit, "phone"], [wideVisit, "desktop"]]) {
 		await p.goto(`${BASE}/players/`);
 		const row = p.locator("[data-managers]:visible");
-		assert.equal(await row.count(), 0);
+		// FA26's, by hand (past-managers.json): in both of its leagues, in no count of players.
+		for (const league of ["FA26-L1", "FA26-L2"]) {
+			await p.locator(`[data-league-button="${league}"]`).click(); await row.waitFor();
+			assert.deepEqual([await row.locator("li").count(), await row.locator("[data-count]").innerText()], [PAST.length, `${PAST.length}명`]);
+			assert.deepEqual(await row.locator(".pl-name").allInnerTexts(), PAST.map((x) => x.name)); assert.match(await row.innerText(), /이벤트 매니저/);
+			assert.ok(await fits(p)); await row.scrollIntoViewIfNeeded(); await shot(p, `22-${league}-${size}`);
+		}
+		await p.goto(`${BASE}/players/`);
 		await p.locator("[data-season-select]").selectOption({ label: "SP27" }); await p.waitForURL(/league=SP27-L1/);
 		await row.waitFor();
 		assert.match(await p.locator("[data-league-panel]:visible").innerText(), /선수 명단은 아직 나오지 않았어요/);
