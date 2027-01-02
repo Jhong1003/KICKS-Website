@@ -476,13 +476,12 @@ export function getStaticPaths() {
 	  const BOARD_ROLES = ["H", "V", "MD", "TR", "TD"];
 	  const KIND_LABEL = { player_interview: "선수 면접", open_field: "Open Field", manager_interview: "매니저 면접" };
 	  const STATE_TEXT = { draft: "작성 중", submitted: "제출됨", finalized: "확정됨" };
-	  const VALUE_LABEL = { accept: "합격", reject: "불합격", waitlist: "대기", accepted: "수락", declined: "거절", no_response: "미응답" };
+	  const VALUE_LABEL = { accept: "합격", reject: "불합격", waitlist: "대기" };
 	  const CONTACT_KIND = { interview: "면접 일정", open_field: "Open Field", result: "결과" };
 	  const CONTACT_STATUS = { contacted: "연락함", confirmed: "확인됨", no_response: "응답 없음" };
 	  const SEL_TEXT = {
 	    incomplete: "모든 항목에 점수 또는 N/A를 넣어야 제출할 수 있습니다.",
 	    not_submitted: "제출된 평가만 확정할 수 있습니다.",
-	    not_accepted: "최종 합격으로 확정된 뒤에만 응답을 기록할 수 있습니다.",
 	    not_board: "담당 보드는 Executive Board만 지정할 수 있습니다.",
 	    not_staff: "평가자는 이번 학기 회장만 지정할 수 있습니다.",
 	  };
@@ -657,6 +656,8 @@ export function getStaticPaths() {
 	    box.replaceChildren(...parts);
 	  }
 
+	  // One press decides (2027-01-01): the "final" record alone. Proposals and applicants' answers
+	  // are no longer entered or shown here; the ones already kept stay in the database.
 	  async function drawSelection(a, note = "") {
 	    const box = $("ra-sel-box");
 	    if (!box) return;
@@ -664,21 +665,17 @@ export function getStaticPaths() {
 	    if (!r.body.ok) { box.replaceChildren(); return; }
 	    const s = r.body;
 	    const out = el("p", { class: "ra-msg", role: "status", text: note });
-	    const record = async (track, kind, value, seen) => {
-	      const res = await api("selection", { season, id: a.id, track, kind, value, seen });
+	    const decide = async (track, value, seen) => {
+	      const res = await api("selection", { season, id: a.id, track, kind: "final", value, seen });
 	      if (!res.body.ok) { await drawSelection(a, selMsg(res.body.code)); return; }
 	      await drawSelection(a, "기록했습니다.");
 	    };
 	    const parts = [el("h3", { text: "선발" })];
 	    for (const [track, t] of Object.entries(s.tracks)) {
 	      const lines = [el("p", { class: "ra-qhead", text: TRACK_LABEL[track] })];
-	      if (t.proposals) lines.push(el("p", { class: "ra-note", text: `제안: ${t.proposals.length ? t.proposals.map((p) => `${p.byName ?? p.by} ${VALUE_LABEL[p.value]}`).join(" · ") : "없음"}` }));
-	      lines.push(el("p", { class: "ra-note", text: `최종: ${t.final ? `${VALUE_LABEL[t.final.value]} (${when(t.final.at)})` : "미정"} · 응답: ${t.response ? VALUE_LABEL[t.response.value] : "—"}` }));
-	      const buttons = (kind, values, label) => el("div", { class: "ra-decide" }, el("span", { class: "ra-small", text: label }),
-	        ...values.map((v) => el("button", { type: "button", class: "ra-small-btn", text: VALUE_LABEL[v], "data-sel": `${track}:${kind}:${v}`, onclick: () => record(track, kind, v, t.lastRecord) })));
-	      if (t.canPropose) lines.push(buttons("proposal", ["accept", "reject", "waitlist"], "제안"));
-	      if (t.canFinalize) lines.push(buttons("final", ["accept", "reject", "waitlist"], "최종 확정 (회장)"));
-	      if (t.canRespond && t.final?.value === "accept") lines.push(buttons("response", ["accepted", "declined", "no_response"], "지원자 응답"));
+	      lines.push(el("p", { class: "ra-note", text: `결과: ${t.final ? `${VALUE_LABEL[t.final.value]} (${when(t.final.at)})` : "아직 없음"}` }));
+	      if (t.canFinalize) lines.push(el("div", { class: "ra-decide" }, el("span", { class: "ra-small", text: "결정" }),
+	        ...["accept", "reject", "waitlist"].map((v) => el("button", { type: "button", class: "ra-small-btn", text: VALUE_LABEL[v], "data-sel": `${track}:final:${v}`, onclick: () => decide(track, v, t.lastRecord) }))));
 	      parts.push(el("div", { class: "ra-track" }, ...lines));
 	    }
 	    if (s.contacts) {
