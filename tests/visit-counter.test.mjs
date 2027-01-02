@@ -36,6 +36,11 @@ test('atomic SQL increments, isolated dates, API guards and failures', async () 
   const response=await onRequest({request:req(),env});
   assert.equal((await response.json()).visits,100);
   assert.equal(response.headers.get('Cache-Control'),'no-store');
+  // Our automated checks are answered with the total, which they don't move; anyone else counts.
+  const named=ua=>{const r=post();r.headers.set('User-Agent',ua);return onRequest({request:r,env}).then(x=>x.json());};
+  assert.equal((await named('Mozilla/5.0 (Macintosh) HeadlessChrome/159.0.0.0 Safari/537.36')).visits,100);
+  assert.equal((await named('Mozilla/5.0 (Macintosh) Chrome/159.0.0.0 Safari/537.36')).visits,101);
+  db.prepare('UPDATE daily_visits SET visits = 100 WHERE visits = 101').run();
   assert.equal(db.prepare(incrementSQL).get('2026-01-01').visits,1);
   assert.equal((await onRequest({request:req('POST'),env})).status,403);
   assert.equal((await onRequest({request:req('POST',{'Origin':'https://evil.test','X-Kicks-Visit':'1'}),env})).status,403);

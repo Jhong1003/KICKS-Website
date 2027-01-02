@@ -39,6 +39,8 @@ async function readReport(method: 'GET' | 'POST'): Promise<Report> {
 }
 
 export function startVisitCounter(element: HTMLElement) {
+  // Our own automated checks of the live site only read the total.
+  const automated = navigator.webdriver || /HeadlessChrome/.test(navigator.userAgent);
   let busy = false;
   let expires: ReturnType<typeof setTimeout> | undefined;
   const hide = () => { element.hidden = true; clearTimeout(expires); };
@@ -74,7 +76,7 @@ export function startVisitCounter(element: HTMLElement) {
       display(report);
     };
     try {
-      if (allowIncrement && navigator.locks) await navigator.locks.request(KEY, update);
+      if (allowIncrement && !automated && navigator.locks) await navigator.locks.request(KEY, update);
       else {
         const report = await readReport('GET');
         display(report);

@@ -13,6 +13,10 @@ export const incrementSQL = `INSERT INTO daily_visits (date, visits) VALUES (?1,
 // current total but never add to it.
 export const COUNTED_HOSTS = new Set(['kicksuiuc.com', 'www.kicksuiuc.com']);
 
+// Our own automated checks of the live site (headless Chrome) read the total but never add
+// to it. The page leaves them out first (src/lib/visit-counter.ts).
+const AUTOMATED = /HeadlessChrome/;
+
 export async function onRequest({ request, env }) {
   const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
   const respond = (body, status = 200) => Response.json(body, { status, headers });
@@ -29,7 +33,8 @@ export async function onRequest({ request, env }) {
     if (!env.VISITS_DB) return respond({ unavailable: true }, 503);
     const now = Date.now();
     const date = chicagoDate(new Date(now));
-    const count = request.method === 'POST' && COUNTED_HOSTS.has(new URL(request.url).hostname);
+    const count = request.method === 'POST' && COUNTED_HOSTS.has(new URL(request.url).hostname) &&
+      !AUTOMATED.test(request.headers.get('User-Agent') ?? '');
     const row = await env.VISITS_DB.prepare(count
       ? incrementSQL : 'SELECT visits FROM daily_visits WHERE date = ?1').bind(date).first();
     const visits = row?.visits ?? 0;

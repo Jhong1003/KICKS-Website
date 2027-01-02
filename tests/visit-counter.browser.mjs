@@ -26,17 +26,31 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 
 let browser;
 try {
- browser=await chromium.launch({channel:'chrome',headless:true});
+ // An automated browser, as our checks of the live site open it, reads the total and never adds to it.
+ const robot=await chromium.launch({channel:'chrome',headless:true});
+ // The rest is an ordinary browser: no navigator.webdriver, no "Headless" in its name.
+ browser=await chromium.launch({channel:'chrome',headless:true,args:['--disable-blink-features=AutomationControlled']});
+ const ordinary=(await (await robot.newPage()).evaluate(()=>navigator.userAgent)).replace('HeadlessChrome','Chrome');
  const origin=`http://127.0.0.1:${server.address().port}`;
- const ctx=await browser.newContext({viewport:{width:1440,height:1000}});
+ const total=async(page,n)=>{await page.waitForFunction(()=>{const box=document.querySelector('#daily-visits');return box&&!box.hidden;});
+  assert.equal((await page.locator('#daily-visits').innerText()).trim(),`Today · ${n} visitors`);};
+ visits=7;
+ const check=await robot.newPage({locale:'en-US'});
+ await check.goto(origin+'/about');await total(check,7);await check.mouse.click(5,400);await check.goto(origin+'/schedule');await total(check,7);assert.equal(posts,0);
+ const headless=await browser.newPage();assert.match(await headless.evaluate(()=>navigator.userAgent),/HeadlessChrome/); // by its name alone
+ await headless.goto(origin+'/about');await headless.waitForTimeout(500);assert.equal(await headless.evaluate(()=>navigator.webdriver),false);assert.equal(posts,0);
+ const phone=await robot.newPage({userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 KAKAOTALK 11.0.0'}); // a check posing as a phone
+ await phone.goto(origin+'/about');await phone.waitForTimeout(500);assert.equal(posts,0);
+ await robot.close();await headless.close();visits=0;
+ const ctx=await browser.newContext({viewport:{width:1440,height:1000},userAgent:ordinary,locale:'en-US'});
  const page=await ctx.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
  const wait=()=>page.waitForFunction(()=>document.querySelector('#daily-visits [data-visit-count]')?.textContent&&!document.querySelector('#daily-visits').hidden);
- await page.goto(origin+'/about');await wait();assert.equal(posts,1);assert.match(await page.locator('#daily-visits').innerText(),/TODAY\s+👀 1 visitors/);
+ await page.goto(origin+'/about');await wait();assert.equal(posts,1);await total(page,1);
  await page.reload();await wait();assert.equal(posts,1);
  await page.goto(origin+'/schedule');await wait();assert.equal(posts,1);
  now+=29*60_000;await page.goto(origin+'/players');await wait();assert.equal(posts,1);
  const tab=await ctx.newPage();await tab.goto(origin+'/about');await tab.waitForFunction(()=>!document.querySelector('#daily-visits').hidden);assert.equal(posts,1);await tab.close();await page.bringToFront();
- now+=60_000;await page.reload();await wait();assert.equal(posts,2);assert.match(await page.locator('#daily-visits').innerText(),/TODAY\s+👀 2 visitors/);
+ now+=60_000;await page.reload();await wait();assert.equal(posts,2);await total(page,2);
  // Force day change before 30 minutes have elapsed; server date is authoritative.
  date='2026-09-26';now=Date.parse('2026-09-26T05:00:00Z');visits=0;
  await page.evaluate(value=>localStorage.setItem('kicks-last-visit',JSON.stringify({date:'2026-09-25',at:value-1000})),now);
@@ -49,11 +63,11 @@ try {
  }
  visits=0;await page.reload();await page.waitForTimeout(300);assert.equal(await page.locator('#daily-visits').isVisible(),false);
  failed=true;await page.reload();await page.waitForTimeout(300);assert.equal(await page.locator('#daily-visits').isVisible(),false);assert.equal(await page.locator('h1').isVisible(),true);failed=false;
- const blocked=await browser.newContext();const bp=await blocked.newPage();await bp.addInitScript(()=>{Storage.prototype.setItem=()=>{throw Error('blocked')};});
+ const blocked=await browser.newContext({userAgent:ordinary});const bp=await blocked.newPage();await bp.addInitScript(()=>{Storage.prototype.setItem=()=>{throw Error('blocked')};});
  const before=posts;await bp.goto(origin+'/about');await bp.waitForTimeout(300);assert.equal(posts,before);assert.equal(await bp.locator('#daily-visits').isVisible(),false);await blocked.close();
  // Two simultaneous loads in one browser profile serialize through Web Locks.
- const tabs=await browser.newContext();const a=await tabs.newPage();const b=await tabs.newPage();
+ const tabs=await browser.newContext({userAgent:ordinary});const a=await tabs.newPage();const b=await tabs.newPage();
  const count=posts;await Promise.all([a.goto(origin+'/about'),b.goto(origin+'/schedule')]);await new Promise(r=>setTimeout(r,500));assert.equal(posts,count+1);await tabs.close();
  assert.deepEqual(errors,[]);
- console.log('PASS first/refresh/navigation/revisit, new tab, 30min, Chicago day rollover, count display, zero/failure/blocked storage, concurrent tabs, desktop/mobile footer, no runtime errors');
+ console.log('PASS automated checks not counted, first/refresh/navigation/revisit, new tab, 30min, Chicago day rollover, count display, zero/failure/blocked storage, concurrent tabs, desktop/mobile footer, no runtime errors');
 } finally {await browser?.close();await new Promise(resolve=>server.close(resolve));}

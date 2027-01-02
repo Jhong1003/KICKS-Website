@@ -602,7 +602,9 @@ test("live recruiting, APIs, settings and other systems unchanged since main", {
 		// The club money page (/admin/finance/) is finance work, not recruiting: its wording may change.
 		"src/pages/admin/finance.astro",
 		// Club charges (agenda 8-1) are finance work too: their tables in the finance database.
-		"migrations-finance/0003_charges.sql"].map((f) => `:(exclude)${f}`);
+		"migrations-finance/0003_charges.sql",
+		// The daily visit counter is the whole site's, not recruiting: what it counts may change.
+		"functions/api/visits.js"].map((f) => `:(exclude)${f}`);
 	// The pull request check (.github/workflows/ci.yml) may be added; once it is on main,
 	// changing or removing it is caught like any other file here.
 	// --no-renames: a workflow renamed to ci.yml shows as the old file removed, never as an addition.

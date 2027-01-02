@@ -8,6 +8,19 @@ back to `env.ASSETS.fetch(request)`. The existing handler in
 `functions/api/visits.js` is imported explicitly, not discovered as a Pages Function.
 Pages-only `public/_routes.json` has been removed.
 
+## Our automated checks don't count (since 1 January 2027)
+
+Since the evening of **1 January 2027** (Chicago) the automated checks we run against the
+live site, for example after each deployment, only read the total. The page leaves out an
+automated browser (`navigator.webdriver`) or headless Chrome, and the server headless
+Chrome by its name. Until then each check added a visit: 25 of the 66 visits by the evening
+of 1 January. **Daily numbers from 2 January 2027 on are lower for that reason; don't
+compare them directly with earlier days.** Numbers already stored were not changed.
+
+Everyone else counts as before, crawlers and other bots included (the operator's choice).
+Checks of the live site must stay recognisable: never hide `navigator.webdriver` or the
+browser's name there.
+
 ## Storage and behavior
 
 D1 binding: `VISITS_DB`. Its only table is `daily_visits(date, visits)`.
@@ -79,7 +92,7 @@ D1 only.
 - `npm run build`
 - `node --test tests/worker.test.mjs tests/visit-counter.test.mjs` (Node 22.18+; uses built-in SQLite)
 - `PLAYWRIGHT_MODULE=/absolute/path/to/playwright-core/index.mjs node tests/visit-counter.browser.mjs`
-  (Chrome installed; local HTTP server; deterministic simulated API/time)
+  (after the build; Chrome installed; local HTTP server; simulated API and server time)
 - `git diff --check`
 
 A plain `astro dev` or `astro preview` does not execute the API. For the complete
@@ -94,15 +107,16 @@ npx wrangler dev --local --port 8791
 With that local server running, run
 `PLAYWRIGHT_MODULE=/absolute/path/to/playwright-core/index.mjs node tests/worker.browser.mjs`
 to verify real local D1 increments, assets/404 routing, existing pages, and the
-English/Korean desktop/mobile counter. This test refuses non-localhost URLs.
+English/Korean desktop/mobile counter. This test refuses non-localhost URLs. (It is out of
+date: it was written before only the real hosts counted, and for the older footer.)
 
 Local D1 state is ignored under `.wrangler/`. Never add `--remote` for tests.
 Use `npx wrangler deploy --dry-run --outdir=/tmp/kicks-worker-dry-run` to validate
 bundling/bindings without deployment. The local unit tests include routing and
 binding-configuration checks in `tests/worker.test.mjs`.
 
-English shows `TODAY` above `👀 [count] visitors`; Korean shows
-`👀 오늘 방문자 · [count]`. Both use the existing language system.
+English shows `Today · [count] visitors`; Korean shows `오늘 방문자 · [count]`.
+Both use the existing language system.
 
 References:
 - https://developers.cloudflare.com/workers/static-assets/routing/worker-script/
