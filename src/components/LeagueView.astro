@@ -7,6 +7,7 @@ import WeeklyResults from "./WeeklyResults.astro";
 import PlayerStatsTable from "./PlayerStatsTable.astro";
 import MatchForecasts from "./MatchForecasts.astro";
 import T from "./T.astro";
+import TeamMark from "./TeamMark.astro";
 import leagueTableData from "../data/league_table.json";
 import matchesData from "../data/matches.json";
 import weekSummariesData from "../data/week_summaries.json";
@@ -16,7 +17,7 @@ import goalEventsData from "../data/goal_events.json";
 import historyData from "../data/standings_history.json";
 import updatesData from "../data/data-updates.json";
 import scheduleData from "../data/schedule.json";
-import { leagues, getTeamColor, getTeamName, leagueParts, type League } from "../lib/leagues";
+import { leagues, getTeamColor, getTeamMark, getTeamName, leagueParts, type League } from "../lib/leagues";
 import { recentForm, teamResults, type TeamMatch } from "../lib/team-stats";
 import { getLeagueFinale } from "../lib/finale";
 import { captainName } from "../lib/hall-of-fame";
@@ -70,6 +71,7 @@ const standings = inLeague(leagueTableData).map((row) => ({
 	...row,
 	team: teamName(row.team_id),
 	color: getTeamColor(row.team_id, league),
+	mark: getTeamMark(row.team_id, league),
 	href: `/league/${league.id}/team/${row.team_id}/`,
 	form: recentForm(teamResults(matchesData as TeamMatch[], league.id, row.team_id), 5).map((result) => result.result),
 }));
@@ -81,7 +83,7 @@ const matches = inLeague(matchesData as MatchRecord[]).map((match) => ({
 // Same rule as the pipeline's Champion badge (_champions in update_data.py):
 // a league is finished once every fixture has a score or was cancelled.
 const finished = isLeagueFinished(league.id);
-const weekSummaries = inLeague(weekSummariesData).map((row) => ({ ...row, team: teamName(row.team_id), color: getTeamColor(row.team_id, league) }));
+const weekSummaries = inLeague(weekSummariesData).map((row) => ({ ...row, team: teamName(row.team_id), color: getTeamColor(row.team_id, league), mark: getTeamMark(row.team_id, league) }));
 // Inactive players stay listed in a finished league they played through to
 // the end (isShownInLeague); ranks are renumbered over the visible rows.
 const leaderboard = inLeague(leaderboardData)
@@ -109,6 +111,7 @@ const placeholderStandings = league.teams.map((team) => ({
 	points: 0,
 	participation_rate: 0,
 	color: getTeamColor(team.team_id, league),
+	mark: getTeamMark(team.team_id, league),
 	href: `/league/${league.id}/team/${team.team_id}/`,
 }));
 
@@ -242,7 +245,7 @@ const tabs = [
 						{(standings.length ? standings : placeholderStandings).map((row) => (
 							<li style={`--team-color: ${row.color}`}>
 								<span class="lg-mini-rank">{standings.length ? row.rank : "–"}</span>
-								<span class="k-team-dot" aria-hidden="true" />
+								<TeamMark mark={row.mark} />
 								<a class="k-team-link lg-mini-team" href={row.href}>{row.team}</a>
 								<span class="lg-mini-pts"><T en={`${row.points} pts`} ko={`${row.points}점`} /></span>
 							</li>
@@ -544,7 +547,7 @@ const tabs = [
 	}
 	.lg-mini-table li {
 		display: grid;
-		grid-template-columns: 24px 10px minmax(0, 1fr) auto;
+		grid-template-columns: 24px auto minmax(0, 1fr) auto;
 		gap: 12px;
 		align-items: center;
 		padding: 11px 0;

@@ -747,6 +747,25 @@ a.k-chip:focus-visible {
 
 }
 
+/* A team's small uniform, in the square's place (TeamMark.astro). It takes no
+   more height than the square did, so rows stay as tall and in line. */
+
+.k-team-shirt {
+
+	display: inline-block;
+	flex: none;
+	width: 22px;
+	height: 22px;
+	margin-block: -3px;
+
+}
+
+.k-table td > span:has(> .k-team-shirt) {
+
+	vertical-align: middle;
+
+}
+
 .k-team-link {
 
 	color: inherit;

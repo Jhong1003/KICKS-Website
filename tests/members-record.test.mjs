@@ -270,6 +270,7 @@ const SP = {
 		{ id: "cccc3333", player_id: "P903", name: "박연습", status: "active", leagues: [section("ZZ99-L1", 1)] },
 	],
 	leagues: [{ id: L, teams: [["T1", "레드", "#d33"], ["T2", "블루", "#33d"], ["T3", "그린", "#3a3"]].map(([team_id, name, color]) => ({ team_id, name, color })) }, ...LEAGUES],
+	teamKits: { kits: { [L]: { T1: "vest-red", T2: "blue" } } }, // T2 has a uniform, T1 a vest, T3 nothing yet
 	matches: [["T1", "T2"], ["T1", "T3"], ["T2", "T3"]].map(([h, a], i) => ({ league: L, week: 1, round: i + 1, home_team_id: h, away_team_id: a, status: "scheduled" })),
 	schedule: [
 		{ date: "2027-01-16", type: "event", title: "Old event" },
@@ -304,6 +305,9 @@ test("the next match: the member's own team and matches, closing two days before
 	assert.deepEqual([m.league, m.week, m.date, m.location, m.closes, m.open, m.answer], [L, 1, "2027-01-23", "ARC", "2027-01-21 23:59", true, null]);
 	assert.deepEqual(m.team, { name: "레드", color: "#d33" });
 	assert.deepEqual(m.fixtures.map((f) => [f.round, f.against.name]), [[1, "블루"], [2, "그린"]], "only the member's own team's matches");
+	const blue = { body: "#1163ad", line: "#1163ad", stripes: "#ffffff", color: "#1163ad" };
+	assert.deepEqual(m.fixtures[0].against, { name: "블루", color: "#1163ad", mark: blue }, "a team with a uniform: its small picture, and its one colour");
+	assert.deepEqual(m.teams.map((t) => [t.color, t.mark]), [["#d33", undefined], ["#1163ad", blue], ["#3a3", undefined]]);
 	assert.deepEqual(m.teams.map((t) => [t.name, t.mine, t.yes, t.no]), [["레드", true, [], []], ["블루", false, [], []], ["그린", false, [], []]]);
 	assert.deepEqual(body.upcoming.map((e) => e.date), ["2027-01-23", "2027-01-30", "2027-02-06"], "past dates left out");
 	assert.deepEqual(body.calendar, [{ league: L, week: 1, date: "2027-01-23" }, { league: L, week: 2, date: "2027-01-30" }]);

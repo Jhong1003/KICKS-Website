@@ -5,6 +5,8 @@
 
 import profilesData from "../data/player_profiles.json";
 import leaguesData from "../data/leagues.json";
+import teamKitsData from "../data/team-kits.json";
+import { teamMark } from "./team-mark.js";
 
 export interface LeagueTeam {
 	team_id: string;
@@ -90,12 +92,26 @@ export function getTeamIdByName(name: string, league: League | undefined): strin
 	return league?.teams.find((entry) => entry.name === name)?.team_id;
 }
 
+export interface TeamMark {
+	body: string;
+	line: string;
+	stripes: string;
+	color: string;
+}
+
+/** The small uniform before a team's name (TeamMark.astro), or null for a team without a uniform. */
+export function getTeamMark(teamId: string | null, league: League | undefined): TeamMark | null {
+	return teamId && league ? teamMark(teamKitsData.kits, league.id, teamId) : null;
+}
+
 /**
- * A team's color, from its league's entry on the teams tab. Falls back to a
- * neutral gray when the league or team is unknown or has no color yet.
+ * A team's one color: its uniform's (SP27 on; the white one goes by its navy
+ * trim, since white doesn't show on a white page), otherwise its league's
+ * entry on the teams tab. Falls back to a neutral gray when the league or
+ * team is unknown or has no color yet.
  */
 export function getTeamColor(teamId: string | null, league: League | undefined): string {
-	return findTeam(teamId, league)?.color || DEFAULT_TEAM_COLOR;
+	return getTeamMark(teamId, league)?.color ?? (findTeam(teamId, league)?.color || DEFAULT_TEAM_COLOR);
 }
 
 /**

@@ -626,7 +626,11 @@ no session, no ticket and no reason.
   the site can only change one, so nobody else sees the choice or can save it. That member switches between 원본 and 조합형, each with its own clothes; the one saved last is shown,
   the other stays, and deleting the parts shows the original again.
   **What a team wears** is in the hand-edited [src/data/team-kits.json](src/data/team-kits.json): `kits` (league → team_id → a code of `KITS`; a team not there wears white, and
-  `d1/new_league.py` says so) and `vest_numbers`. SP27 has three uniforms (white, blue, burgundy: final); FA26 had none, so its teams wear the vest they played in, over a black
+  `d1/new_league.py` says so) and `vest_numbers`. The same file decides the **small uniform before a team's name**
+  (`TeamMark.astro`, drawn in My KICKS too; rule `teamMark` in [src/lib/team-mark.js](src/lib/team-mark.js), colours from `KITS`; tests `tests/team-mark.test.mjs`;
+  operator's choice, 2027-01-01): a team with a uniform gets it in place of the coloured square, and its uniform's colour as its one colour everywhere on the site (`getTeamColor`:
+  the white team navy, since white doesn't show on the page), whatever colour its league record has. FA26 (vests) keeps its squares and colours. The admin page, the link
+  cards and the report slides still use the league record's colour. SP27 has three uniforms (white, blue, burgundy: final); FA26 had none, so its teams wear the vest they played in, over a black
   short-sleeved shirt, with one number 1–14 per player drawn once at random (a few changed on request) and kept, no two alike in a team; the number a member picks is only for uniforms. `wornIn` in
   [src/lib/character/team-kit.js](src/lib/character/team-kit.js) is the one rule: on /players/ the team of the league shown and on /players/<id>/ their team in the league on screen (a figure per league), both built into the page
   (`data-kit`, `data-vest`), in My KICKS the last team (`uniformNow` in functions/api/my.js); never had a team, or not a player: white. It is never stored, so new rosters change everyone by themselves.

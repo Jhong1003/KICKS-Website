@@ -8,7 +8,7 @@
 //     player   { id, name } (id = the public /players/<id>/ address), or null: not linked to
 //              a player (yet), or a manager
 //     leagues  newest first, from the same generated file as the public player page, so only
-//              approved weeks: { league, team: { name, color }, place: { rank, of } | null,
+//              approved weeks: { league, team: { name, color, mark? }, place: { rank, of } | null,
 //              totals, weeks, badges } (place = the team's official standing, as on /league/)
 //     dues     for this semester's book only: { status }, one of
 //                paid (cents, paidOn) · unpaid (cents) · waived
@@ -23,7 +23,7 @@
 // drawn into that league, until RSVP_CLOSE (Chicago time) before the day. Only "yes" counts
 // as coming; it is a plan, never the league's attendance.
 //   200 { ok, match: null | { league, week, date, time, location, closes, open, team,
-//         fixtures, answer, teams: [{ name, color, yes: [names], no: [names] }] },
+//         fixtures, answer, teams: [{ name, color, mark?, yes: [names], no: [names] }] },
 //         why: null | "no_link" | "not_drawn" | "no_week" }
 // POST /api/my/rsvp { key, league, week, answer: "yes" | "no" }: only for that next week, while open.
 //   200 { ok, answer } · 409 closed / not_yours / changed (the key is another member's)
@@ -67,6 +67,7 @@ import { LOGIN_HOSTS } from "./auth.js";
 import { readMySettle, reportPaid, withdrawReport, previewGuard, owns } from "../../src/lib/my-settle.js";
 import { readCharacter, saveCharacter, removeCharacter } from "../../src/lib/my-character.js";
 import { wornIn } from "../../src/lib/character/team-kit.js";
+import { teamMark } from "../../src/lib/team-mark.js";
 
 const HEADERS = {
 	"Cache-Control": "private, no-store",
@@ -80,12 +81,18 @@ const refuse = (status, code) => json({ ok: false, code }, status);
 
 export const isMyPath = (pathname) => pathname === "/api/my" || pathname.startsWith("/api/my/");
 
-function leagueRecords(profile, allLeagues, standings = table) {
+/** A team as the page shows it: its name, its one colour and, if it has a uniform, the small picture's colours. */
+function shownTeam(data, league, t) {
+	const mark = teamMark(data.teamKits?.kits, league, t.team_id);
+	return { name: t.name, color: mark?.color ?? t.color, ...(mark && { mark }) };
+}
+
+function leagueRecords(profile, data, standings = table) {
 	return (profile?.leagues ?? []).map((s) => {
-		const teams = allLeagues.find((l) => l.id === s.league)?.teams ?? [];
+		const teams = data.leagues.find((l) => l.id === s.league)?.teams ?? [];
 		const team = (id) => {
 			const t = teams.find((x) => x.team_id === id);
-			return t ? { name: t.name, color: t.color } : null;
+			return t ? shownTeam(data, s.league, t) : null;
 		};
 		return {
 			league: s.league, team: team(s.current_team_id),
@@ -148,7 +155,7 @@ export function nextWeek(season, now, data) {
 
 const teamOf = (data, league, id) => {
 	const t = data.leagues.find((l) => l.id === league)?.teams.find((x) => x.team_id === id);
-	return t ? { name: t.name, color: t.color } : null;
+	return t ? shownTeam(data, league, t) : null;
 };
 const section = (data, playerId, league) => data.profiles.find((p) => p.player_id === playerId)?.leagues.find((s) => s.league === league) ?? null;
 
@@ -192,7 +199,7 @@ async function readMatch(db, season, me, now, data) {
 		JOIN members m ON m.member_id = r.member_id AND m.purged_at IS NULL
 		WHERE r.league_id = ?1 AND r.week = ?2`).bind(e.league, e.week, season).all();
 	const league = data.leagues.find((l) => l.id === e.league);
-	const teams = (league?.teams ?? []).map((t) => ({ id: t.team_id, name: t.name, color: t.color, yes: [], no: [] }));
+	const teams = (league?.teams ?? []).map((t) => ({ id: t.team_id, ...shownTeam(data, e.league, t), yes: [], no: [] }));
 	for (const row of results) {
 		const s = section(data, row.player_id, e.league), p = data.profiles.find((x) => x.player_id === row.player_id);
 		const t = s && teams.find((x) => x.id === s.current_team_id);
@@ -257,7 +264,7 @@ export async function handleMy(request, env, deps = {}) {
 		return json({
 			...base,
 			player: profile ? { id: profile.id, name: profile.name } : { id: null, name: null },
-			leagues: leagueRecords(profile, data.leagues, deps.table ?? table),
+			leagues: leagueRecords(profile, data, deps.table ?? table),
 			dues: await ownDues(env.FINANCE_DB, season, me),
 		});
 	} catch {

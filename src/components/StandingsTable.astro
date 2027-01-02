@@ -1,5 +1,7 @@
 ---
 import T from "./T.astro";
+import TeamMark from "./TeamMark.astro";
+import type { TeamMark as Mark } from "../lib/leagues";
 
 interface StandingsRow {
 	rank: number;
@@ -17,6 +19,8 @@ interface StandingsRow {
 	href?: string;
 	/** Team color (#rrggbb) for the square before the name. */
 	color?: string;
+	/** The team's small uniform, shown instead of the square. */
+	mark?: Mark | null;
 	/** Last few results, oldest first, for the Form column. */
 	form?: ("W" | "D" | "L")[];
 }
@@ -68,7 +72,7 @@ const isTied = (row: StandingsRow) => rows.filter((other) => other.rank === row.
 							</td>
 							<td class="k-left">
 								<span class="k-standings-team" style={row.color ? `--team-color: ${row.color}` : undefined}>
-									<span class="k-team-dot" aria-hidden="true" />
+									<TeamMark mark={row.mark} />
 									{row.href ? (
 										<a class="k-team-link" href={row.href}>
 											{row.team}

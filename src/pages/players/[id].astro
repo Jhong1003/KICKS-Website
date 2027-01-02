@@ -2,6 +2,7 @@
 import BaseLayout from "../../layouts/BaseLayout.astro";
 import BadgeGuide from "../../components/BadgeGuide.astro";
 import T from "../../components/T.astro";
+import TeamMark from "../../components/TeamMark.astro";
 import profilesData from "../../data/player_profiles.json";
 import { getPlayerPhotos } from "../../lib/player-photos";
 import { playerOgImage } from "../../lib/og";
@@ -10,7 +11,7 @@ import { leagueParts } from "../../lib/leagues";
 import { captainName } from "../../lib/hall-of-fame";
 import { wornIn } from "../../lib/character/team-kit.js";
 import teamKits from "../../data/team-kits.json";
-import { getLeague, getTeamColor, getTeamName } from "../../lib/leagues";
+import { getLeague, getTeamColor, getTeamMark, getTeamName } from "../../lib/leagues";
 import { getLeagueFinale, isLeagueFinished, isShownInLeague } from "../../lib/finale";
 import CareerTimeline from "../../components/CareerTimeline.astro";
 import { buildCareer } from "../../lib/career";
@@ -125,6 +126,7 @@ const careerRows = player.leagues.map((section) => {
 		league: section.league,
 		team: getTeamName(section.current_team_id, league),
 		color: getTeamColor(section.current_team_id, league),
+		mark: getTeamMark(section.current_team_id, league),
 		weeks: section.season_totals.weeks_attended,
 		goals: section.season_totals.goals,
 		assists: section.season_totals.assists,
@@ -333,7 +335,7 @@ const careerRows = player.leagues.map((section) => {
 								<tr>
 									<td class="k-left"><a href={`/league/${row.league}/`}>{fullLeague(row.league)}</a></td>
 									<td class="k-left">
-										<span class="pp-team-cell" style={`--team-color: ${row.color}`}><span class="k-team-dot" aria-hidden="true" />{row.team}</span>
+										<span class="pp-team-cell" style={`--team-color: ${row.color}`}><TeamMark mark={row.mark} />{row.team}</span>
 									</td>
 									<td>{row.weeks}</td>
 									<td>{row.goals}</td>

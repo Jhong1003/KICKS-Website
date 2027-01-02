@@ -1,5 +1,7 @@
 ---
 import T from "./T.astro";
+import TeamMark from "./TeamMark.astro";
+import type { TeamMark as Mark } from "../lib/leagues";
 import { formatShortDate, weekLabel } from "../lib/i18n";
 import type { TimelineEntry } from "../lib/match-timeline";
 import reportsData from "../data/reports.json";
@@ -20,6 +22,7 @@ interface WeekSummaryRow {
 	week: number;
 	team: string;
 	color?: string;
+	mark?: Mark | null;
 	wins: number;
 	draws: number;
 	losses: number;
@@ -122,7 +125,7 @@ const REACTIONS = [
 						<ul class="wr-week-teams">
 							{week.summary.map((row) => (
 								<li style={row.color ? `--team-color: ${row.color}` : undefined}>
-									<span class="k-team-dot" aria-hidden="true" />
+									<TeamMark mark={row.mark} />
 									<span class="wr-week-team">{row.team}</span>
 									<span class="wr-week-record">
 										<T en={`${row.wins}W ${row.draws}D ${row.losses}L`} ko={`${row.wins}승 ${row.draws}무 ${row.losses}패`} />

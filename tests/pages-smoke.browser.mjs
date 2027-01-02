@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { isPlayersPath, mark } from "../functions/players.js";
 import { DRAWINGS, KITS } from "../src/lib/character/outfit.js";
 import { wornIn } from "../src/lib/character/team-kit.js";
+import { teamMark } from "../src/lib/team-mark.js";
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright-core");
 const root = fileURLToPath(new URL("../dist/", import.meta.url));
@@ -239,7 +240,8 @@ try {
 		}
 		// Another league on a player's page: the header is that league's too, by its button and by the address alike.
 		{
-			const leagues = JSON.parse(fs.readFileSync(new URL("../src/data/leagues.json", import.meta.url))), team = (s) => leagues.find((l) => l.id === s.league).teams.find((t) => t.team_id === s.current_team_id);
+			// A team with a uniform goes by its uniform's colour.
+			const leagues = JSON.parse(fs.readFileSync(new URL("../src/data/leagues.json", import.meta.url))).map((l) => ({ ...l, teams: l.teams.map((t) => ({ ...t, color: teamMark(kits.kits, l.id, t.team_id)?.color ?? t.color })) })), team = (s) => leagues.find((l) => l.id === s.league).teams.find((t) => t.team_id === s.current_team_id);
 			const captains = JSON.parse(fs.readFileSync(new URL("../src/data/team-info.json", import.meta.url)));
 			const different = (p) => new Set(p.leagues.map((s) => team(s)?.color)).size > 1, captain = (p) => p.leagues.map((s) => captains[s.league]?.[s.current_team_id]?.captain === p.name);
 			const several = profiles.filter((p) => p.leagues.length > 1 && p.leagues.every(team) && different(p)), who = several.find((p) => new Set(captain(p)).size > 1) ?? several[0] ?? profiles.find((p) => p.leagues.length > 1 && p.leagues.every(team));

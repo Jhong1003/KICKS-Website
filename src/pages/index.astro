@@ -17,7 +17,7 @@ import recruitment from "../data/recruitment.json";
 import { getNextUpEvent, type ScheduleEvent } from "../lib/schedule";
 import { albums } from "../lib/gallery";
 import { resolveTransfers, type PlayerProfile } from "../lib/players";
-import { latestLeague, currentLeague, getTeamName, getTeamColor, leagueParts } from "../lib/leagues";
+import { latestLeague, currentLeague, getTeamName, getTeamColor, getTeamMark, leagueParts } from "../lib/leagues";
 import { bannerMode, type BannerMatch } from "../lib/league-banner";
 import { getLeagueFinale } from "../lib/finale";
 import { buildGoalCountdown, isCelebratingMilestone, type MatchScore } from "../lib/goals";
@@ -40,6 +40,7 @@ const standings = leagueTable
 		...row,
 		team: getTeamName(row.team_id, latestLeague),
 		color: getTeamColor(row.team_id, latestLeague),
+		mark: getTeamMark(row.team_id, latestLeague),
 		href: `/league/${latestLeague.id}/team/${row.team_id}/`,
 	}));
 const latestParts = leagueParts(latestLeague.id);

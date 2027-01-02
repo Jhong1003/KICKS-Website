@@ -12,7 +12,7 @@ import profilesData from "../data/player_profiles.json";
 import teamInfoData from "../data/team-info.json";
 import teamKits from "../data/team-kits.json";
 import { getLeagueFinale, isLeagueFinished, isShownInLeague } from "./finale";
-import { getLeague, getTeamColor, getTeamName, leagueParts, leagues, type League } from "./leagues";
+import { getLeague, getTeamColor, getTeamMark, getTeamName, leagueParts, leagues, type League, type TeamMark } from "./leagues";
 import { getSection, type PlayerProfile } from "./players";
 import { buildClubRecords, type ClubRecord } from "./records";
 import { AWARDS, manualAwards, type AwardKey } from "./awards";
@@ -88,6 +88,7 @@ export interface AwardWinnerCard {
 	initials: string;
 	teamName?: string;
 	color: string;
+	mark?: TeamMark | null;
 	/** For their character: the clothes of the award's league, or of the last league they played in the award's season; none = white, no armband. */
 	wears?: Wears;
 }
@@ -115,6 +116,7 @@ function winnerCard(scope: string, id: string | undefined, name: string): AwardW
 		initials: initials(name),
 		teamName: league && teamId ? getTeamName(teamId, league) : undefined,
 		color: league && teamId ? getTeamColor(teamId, league) : "#3f5128",
+		mark: getTeamMark(teamId, league),
 		wears: player && wearsIn(worn?.id ?? scope, player),
 	};
 }

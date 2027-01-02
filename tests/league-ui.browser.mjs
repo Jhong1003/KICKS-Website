@@ -12,6 +12,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { teamMark } from "../src/lib/team-mark.js";
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright-core");
 const root = fileURLToPath(new URL("../dist/", import.meta.url));
@@ -31,6 +32,7 @@ const server = http.createServer((req, res) => {
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const origin = `http://127.0.0.1:${server.address().port}`;
 
+const { kits } = data("team-kits");
 const TABS = ["overview", "table", "results", "player-stats", "forecasts"];
 
 /** What a league's page must show, from the data. */
@@ -46,6 +48,7 @@ function expected(league) {
 		// Standings order, teams without a row after them.
 		teamIds: [...new Set([...rows.map((r) => r.team_id), ...league.teams.map((t) => t.team_id)])],
 		tableTeams: (rows.length ? rows.map((r) => r.team_id) : league.teams.map((t) => t.team_id)).map(teamName),
+		marks: (rows.length ? rows : league.teams).map((t) => teamMark(kits, league.id, t.team_id)?.line ?? "square"),
 		defaultWeek: weeks.find((w) => done.some((m) => m.week === w)) ?? weeks[0],
 		players: leaderboard.filter((r) => r.league === league.id),
 	};
@@ -73,6 +76,9 @@ async function checkLeague(context, league, base) {
 	const ids = await page.locator("main [id]").evaluateAll((els) => els.map((e) => e.id));
 	assert.deepEqual(ids.filter((id, i) => ids.indexOf(id) !== i), [], "every id once: links and tabs go by it");
 	assert.deepEqual(await page.locator(".lg-mini-team").allInnerTexts(), want.tableTeams, "overview: standings order");
+	// Before each name: the team's small uniform, or a square for a team without one.
+	const marks = (rows) => page.locator(rows).evaluateAll((all) => all.map((row) => row.querySelector(".k-team-shirt path")?.getAttribute("stroke") ?? (row.querySelector(".k-team-dot") && "square")));
+	assert.deepEqual(await marks(".lg-mini-table li"), want.marks, "overview: uniforms");
 	assert.equal(await page.locator(".lg-champ").count() > 0, want.finished, "a champion card only in a finished league");
 
 	// ---- Tabs, history, keyboard ----
@@ -104,6 +110,7 @@ async function checkLeague(context, league, base) {
 	const tableRows = page.locator("#table .k-standings tbody tr");
 	assert.equal(await tableRows.count(), want.tableTeams.length);
 	assert.deepEqual(await page.locator("#table .k-standings .k-team-link").allInnerTexts(), want.tableTeams, "table order");
+	assert.deepEqual(await marks("#table .k-standings tbody tr"), want.marks, "table: uniforms");
 	const ranks = (await page.locator("#table .k-standings-rank").allInnerTexts()).map((t) => t.trim());
 	assert.deepEqual(ranks, want.rows.length
 		? want.rows.map((r) => (want.rows.filter((o) => o.rank === r.rank).length > 1 ? `T${r.rank}` : String(r.rank)))

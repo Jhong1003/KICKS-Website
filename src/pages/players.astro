@@ -2,13 +2,14 @@
 import BaseLayout from "../layouts/BaseLayout.astro";
 import { pageOgImage } from "../lib/og";
 import T from "../components/T.astro";
+import TeamMark from "../components/TeamMark.astro";
 import SeasonSelect from "../components/SeasonSelect.astro";
 import profilesData from "../data/player_profiles.json";
 import leagueTable from "../data/league_table.json";
 import { getPlayerPhotos } from "../lib/player-photos";
 import { BADGES, BADGE_LADDERS, getContrastingTextColor, getSection, sortBadges, type BadgeKey, type PlayerProfile } from "../lib/players";
 import { isShownInLeague } from "../lib/finale";
-import { currentLeague, leagues, latestLeague, getTeamColor, leagueParts, type League } from "../lib/leagues";
+import { currentLeague, leagues, latestLeague, getTeamColor, getTeamMark, leagueParts, type League } from "../lib/leagues";
 import { captainName } from "../lib/hall-of-fame";
 import { wornIn } from "../lib/character/team-kit.js";
 import teamKits from "../data/team-kits.json";
@@ -109,7 +110,7 @@ const seasonRosters = rosters.filter((entry) => entry.league.id.startsWith(`${se
 					{teams.map((team) => (
 						<section class="pl-team" aria-label={team.name}>
 							<div class="pl-team-head" style={`--team-color: ${team.color}`}>
-								<span class="k-team-dot" aria-hidden="true" />
+								<TeamMark mark={getTeamMark(team.id, league)} />
 								<h2 class="pl-team-name">{team.name}</h2>
 								<span class="k-meta">
 									<T en={`${team.players.length} players`} ko={`${team.players.length}명`} />
