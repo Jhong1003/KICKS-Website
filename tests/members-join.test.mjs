@@ -824,6 +824,7 @@ test("purge removes the links, history included, and anything still waiting; als
 		db.raw.prepare("INSERT INTO rsvp (member_id, league_id, week, answer, answered_at) VALUES (?, 'SP27-L1', 1, 'yes', ?)").run(id, AT);
 		db.raw.prepare("INSERT INTO member_characters (member_id, face, skin, hair, eye, brow, glasses, updated_at) VALUES (?, '05', '3', 'short', 'default', 'default', 'none', ?)").run(id, AT);
 		db.raw.prepare("INSERT INTO member_originals (member_id, drawing, updated_at) VALUES (?, '1', ?)").run(id, AT);
+		db.raw.prepare("INSERT INTO member_managers (member_id, face, hair, eye, brow, mouth, headband, shirt, updated_at) VALUES (?, 'oval', 'bun', 'cat', 'arch', 'big', 'daisy', 'white', ?)").run(id, AT);
 		return id;
 	};
 	const gone = (db, id, restored = false) => {
@@ -831,6 +832,7 @@ test("purge removes the links, history included, and anything still waiting; als
 		assert.equal(count(db, "rsvp", "member_id = ?", id), 0, "their answers go too");
 		assert.equal(count(db, "member_characters", "member_id = ?", id), 0, "their character goes too");
 		assert.equal(count(db, "member_originals", "member_id = ?", id), 0, "and what they had on their original");
+		assert.equal(count(db, "member_managers", "member_id = ?", id), 0, "and their manager");
 		assert.deepEqual(db.raw.prepare("SELECT name FROM join_requests").all().map((r) => r.name), restored ? [] : ["Test Kim"],
 			"others keep theirs, but after a restore nothing waits: it may have been refused since");
 		assert.deepEqual(db.raw.prepare("PRAGMA foreign_key_check").all(), []);
@@ -845,12 +847,12 @@ test("purge removes the links, history included, and anything still waiting; als
 	const older = async () => {
 		const db = await setup(), was = await person(db);
 		db.raw.exec("PRAGMA foreign_keys = OFF");
-		for (const t of ["members", "member_emails", "member_terms", "member_players", "login_identities", "rsvp", "member_characters", "member_originals"]) db.raw.prepare(`UPDATE ${t} SET member_id = ? WHERE member_id = ?`).run(id, was);
+		for (const t of ["members", "member_emails", "member_terms", "member_players", "login_identities", "rsvp", "member_characters", "member_originals", "member_managers"]) db.raw.prepare(`UPDATE ${t} SET member_id = ? WHERE member_id = ?`).run(id, was);
 		db.raw.exec("PRAGMA foreign_keys = ON");
 		return db;
 	};
 	const copy = await older();
-	for (const p of ["memberPlayersLeft", "memberRsvpLeft", "memberCharactersLeft", "memberOriginalsLeft", "joinRowsLeft"]) assert.ok((await checkRestored(copy, lists)).problems.includes(p), p);
+	for (const p of ["memberPlayersLeft", "memberRsvpLeft", "memberCharactersLeft", "memberOriginalsLeft", "memberManagersLeft", "joinRowsLeft"]) assert.ok((await checkRestored(copy, lists)).problems.includes(p), p);
 	await reapplyLists(copy, lists, { by: mid("h"), newWriteId: wid });
 	gone(copy, id, true);
 	assert.equal(count(copy, "join_tickets"), 0);
@@ -872,6 +874,7 @@ test("purge removes the links, history included, and anything still waiting; als
 		db.raw.prepare("INSERT INTO rsvp (member_id, league_id, week, answer, answered_at) VALUES (?, 'SP27-L1', 1, 'yes', ?)").run(id, AT);
 		db.raw.prepare("INSERT INTO member_characters (member_id, face, skin, hair, eye, brow, glasses, updated_at) VALUES (?, '05', '3', 'short', 'default', 'default', 'none', ?)").run(id, AT);
 		db.raw.prepare("INSERT INTO member_originals (member_id, drawing, updated_at) VALUES (?, '1', ?)").run(id, AT);
+		db.raw.prepare("INSERT INTO member_managers (member_id, face, hair, eye, brow, mouth, headband, shirt, updated_at) VALUES (?, 'oval', 'bun', 'cat', 'arch', 'big', 'daisy', 'white', ?)").run(id, AT);
 		return db;
 	};
 	const direct = await left(), files = await left();

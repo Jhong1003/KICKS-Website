@@ -519,7 +519,7 @@ keeps the original `done_at`/`done_by` and records the reapply in the audit log)
   semester's usable presidents (`usableH`; 0 = recovery's grant_h). A .sql export is run
   under SQLite's authorizer (no ATTACH, DETACH, load_extension, other PRAGMAs) after a text
   scan that also refuses VACUUM; paths and database errors are never printed.
-  `verify_restore.py` checks the members tables and all 34 triggers.
+  `verify_restore.py` checks the members tables and all 35 triggers.
   Tests: `node --test tests/members-restore.test.mjs`.
 - Local test D1 only: [wrangler.members-test.jsonc](wrangler.members-test.jsonc)
   (placeholder id, `MEMBERS_DB` only), checked by `d1/local_guard.mjs`
@@ -625,6 +625,12 @@ no session, no ticket and no reason.
   **A hand-drawn original** (`member_originals`, [migrations-members/0021_member_originals.sql](migrations-members/0021_member_originals.sql)): one member has one besides the parts. Rows are put in by hand with SQL (never in this repo who);
   the site can only change one, so nobody else sees the choice or can save it. That member switches between 원본 and 조합형, each with its own clothes; the one saved last is shown,
   the other stays, and deleting the parts shows the original again.
+  **The manager** (`member_managers`, [migrations-members/0026_member_managers.sql](migrations-members/0026_member_managers.sql); [src/lib/character/manager.js](src/lib/character/manager.js),
+  tests in the same files as the rest): one more character beside the player's, the club's own design (operator, 2027-01-02) with its own body, faces (3), hair (9), eyes (6), eyebrows (5),
+  mouths (4), headbands (8 or none) and the MANAGER shirt in four colours; no team uniform, number, armband, skin tones or hair colours. Offered to anyone with a role this semester (`role_grants`, asked inside the save too); whoever
+  has one keeps it and may change it after that. The switch is 선수 | 매니저 (원본 | 조합형 | 매니저 with an original); someone on the staff who isn't a player and has saved nothing starts on 매니저. Whichever was saved last is the one shown (`shown`), in My KICKS and on
+  /players/ and /players/<id>/ for someone linked to a player; the others stay as they are. **The Hall of Fame has none**: its poses are drawn on the player's body (`managers` in `readShown`).
+  Its pictures are `mgr-…` on the same sheet, drawn as they are; a headband is moved to sit on each hair (`SEAT`), and a bun, a ponytail or a tall headband gets a wider frame (`managerBox`), so nothing is cut off.
   **What a team wears** is in the hand-edited [src/data/team-kits.json](src/data/team-kits.json): `kits` (league → team_id → a code of `KITS`; a team not there wears white, and
   `d1/new_league.py` says so) and `vest_numbers`. The same file decides the **small uniform before a team's name**
   (`TeamMark.astro`, drawn in My KICKS too; rule `teamMark` in [src/lib/team-mark.js](src/lib/team-mark.js), colours from `KITS`; tests `tests/team-mark.test.mjs`;

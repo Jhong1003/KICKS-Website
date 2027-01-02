@@ -42,10 +42,11 @@
 //   Only ever their own here. Saved, it is also drawn on their public player page once they are linked to a
 //   player (functions/players.js); linked says whether they are. worn = socks, boots, ears, number, band.
 //   200 { ok, key, linked, uniform: { kit, vest, team } of their team now (uniformNow), armband: may wear it,
-//   look: { face, skin, hair, dye, eye, brow, mouth, glasses, ...worn } | null } and, only for a member who has a hand-drawn original, original: { drawing, shown, ...worn }
-// POST /api/my/character/save { key, look } or { key, original: worn } · /api/my/character/remove
-//   { key }: 200 { ok } · 409 changed (the key is another member's: someone else signed in meanwhile) /
-//   not_yours (no longer active; no original of theirs; the armband on someone who isn't a captain)
+//   look: { face, skin, hair, dye, eye, brow, mouth, glasses, ...worn } | null } and, only for a member who has a hand-drawn original, original: { drawing, shown, ...worn };
+//   only for someone with a role this semester, or with one saved, manager: { look: { face, hair, eye, brow, mouth, headband, shirt } | null, shown }
+// POST /api/my/character/save { key, look }, { key, original: worn } or { key, manager } · /api/my/character/remove
+//   { key } (the parts) or { key, manager: true }: 200 { ok } · 409 changed (the key is another member's: someone else signed in meanwhile) /
+//   not_yours (no longer active; no original of theirs; a first manager without a role; the armband on someone who isn't a captain)
 //
 //   401 signed_out · 403 season_pending (not active this semester) · 404 while MEMBER_JOIN
 //   isn't "on" · 503 unavailable. POSTs need same-origin and X-Kicks-My: 1.
@@ -256,7 +257,7 @@ export async function handleMy(request, env, deps = {}) {
 		if (!me) return refuse(401, "signed_out");
 		const now = clock(), key = await screenKey(me.member_id);
 		const data = { profiles: deps.profiles ?? profiles, leagues: deps.leagues ?? leagues, matches: deps.matches ?? matches, schedule: deps.schedule ?? schedule, perks: deps.perks ?? perks, teamInfo: deps.teamInfo ?? teamInfo, teamKits: deps.teamKits ?? teamKits };
-		if (url.pathname !== "/api/my/record") return await memberRoute(url.pathname, request, env, { db, season, me, key, now, clock, data, visits: deps.visits ?? env.VISITS_DB, preview: open === "preview" });
+		if (url.pathname !== "/api/my/record") return await memberRoute(url.pathname, request, env, { db, season, me, key, now, clock, data, staff: actor.roles.size > 0, visits: deps.visits ?? env.VISITS_DB, preview: open === "preview" });
 		const base = { ok: true, key, season, name: me.display_name };
 		if (!me.player_id) return json({ ...base, player: null, leagues: [], dues: null });
 		// No profile yet: a player drawn into a league whose rosters the site doesn't have.
@@ -273,7 +274,7 @@ export async function handleMy(request, env, deps = {}) {
 }
 
 /** The routes after the record: same member, same checks done. */
-async function memberRoute(path, request, env, { db, season, me, key, now: readAt, clock, data, visits, preview }) {
+async function memberRoute(path, request, env, { db, season, me, key, now: readAt, clock, data, staff, visits, preview }) {
 	// A POST is judged at the time its body has arrived, not when the request started.
 	const now = ROUTES[path] === "POST" ? null : readAt;
 	// Preview: whether this is still a president or vice president is asked again once the body is in.
@@ -329,7 +330,7 @@ async function memberRoute(path, request, env, { db, season, me, key, now: readA
 		return r.status === "ok" ? json({ ok: true }) : refuse(WRITE_STATUS[r.status] ?? 503, r.status);
 	}
 	const captain = path.startsWith("/api/my/character") && isCaptain(data, me.player_id) ? me.player_id : null; // whose armband it is: asked again inside the save
-	if (path === "/api/my/character") return json({ ok: true, key, linked: Boolean(me.player_id), uniform: uniformNow(data, me.player_id), ...(await readCharacter({ db, me, captain })) });
+	if (path === "/api/my/character") return json({ ok: true, key, linked: Boolean(me.player_id), uniform: uniformNow(data, me.player_id), ...(await readCharacter({ db, me, captain, staff })) });
 	if (path.startsWith("/api/my/character/")) {
 		const body = await readBody(request);
 		if (!(await stillPreview())) return refuse(404, "not_found");

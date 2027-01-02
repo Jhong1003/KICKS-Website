@@ -244,6 +244,7 @@ const JOIN_MEMBER_FILES = [
 	"migrations-members/0021_member_originals.sql",
 	"migrations-members/0022_character_outfit.sql",
 	"migrations-members/0023_character_mouth_hair.sql",
+	"migrations-members/0026_member_managers.sql",
 	"src/data/team-kits.json", // which uniform each team wears, and the vest numbers
 	"d1/new_league.py", // reminds of it when a new league is made
 	"README.md", // and so does the new league checklist

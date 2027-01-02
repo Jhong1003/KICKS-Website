@@ -4,6 +4,7 @@
 // (made by scripts/make_character_parts.mjs); skin tones and hair colours have no picture, the drawing is
 // recoloured (skin.js, hair.js).
 import { DRAWINGS, FIRST_WORN, isWorn, sameWorn, toWorn } from "./outfit.js";
+import { isManager, isManagerLook } from "./manager.js";
 
 /** The parts of the head: { id, en, ko, items: [code, en, ko] }. What is worn is in outfit.js. */
 export const KINDS = Object.freeze([
@@ -44,6 +45,6 @@ const offered = (kind, code) => typeof code === "string" && kind.items.some(([c]
 export const isLook = (x) => isWorn(x, KINDS.map((k) => k.id)) && KINDS.every((k) => offered(k, x[k.id]));
 /** A stored row as a look that can be drawn. `captain` = may wear the armband now. */
 export const toLook = (row, captain) => ({ ...Object.fromEntries(KINDS.map((k) => [k.id, offered(k, row[k.id]) ? row[k.id] : FIRST[k.id]])), ...toWorn(row, captain) });
-/** What is written into the public player pages (functions/players.js): a look, or a hand-drawn original and what it wears. */
-export const isCharacter = (x) => (x && Object.hasOwn(x, "drawing") ? DRAWINGS.includes(x.drawing) && isWorn(x, ["drawing"]) : isLook(x));
+/** What is written into the public player pages (functions/players.js): a look, a hand-drawn original and what it wears, or a manager. */
+export const isCharacter = (x) => (x && Object.hasOwn(x, "drawing") ? DRAWINGS.includes(x.drawing) && isWorn(x, ["drawing"]) : x && isManager(x) ? isManagerLook(x) : isLook(x));
 export const sameLook = (a, b) => KINDS.every((k) => a[k.id] === b[k.id]) && sameWorn(a, b);

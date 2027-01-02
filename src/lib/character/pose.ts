@@ -2,7 +2,7 @@
 // cup between the feet. Head, clothes, socks and boots are the ones drawn anywhere else (draw.ts), moved; only arms,
 // hands, knees and the bench are pictures of their own (pose-… in src/assets/character/), in the character's skin tone.
 // They were drawn on the hand-drawn original, so everything here stands at its height on the sheet: the parts 1 to the left, 10 up.
-import { figure, isOriginal, layers, need, onSheet, put, shrink, type Box, type Dressed } from "./draw";
+import { figure, isOriginal, layers, need, onSheet, put, shrink, type Box, type Dressed, type Look, type Uniform } from "./draw";
 import { blocksOf, heldAt, writingOf, WRITING } from "./trophies.js";
 import { benchNumber } from "./outfit.js";
 
@@ -59,7 +59,7 @@ function sitting({ canvas, look, width }: Posed, ink: CanvasRenderingContext2D) 
 	cut(ink, "pose-cut-top", look);
 	on.drawImage(ink.canvas, 0, LOWER);
 	put(on, "pose-bench-knees", look);
-	for (const [bx, by, size, colour] of benchNumber(look)) { on.fillStyle = colour; on.fillRect(bx, by, size, size); }
+	for (const [bx, by, size, colour] of benchNumber(look as Look & Uniform)) { on.fillStyle = colour; on.fillRect(bx, by, size, size); }
 	for (const n of [...arms, ...hands]) put(on, n, look);
 	shrink(stage, [0, 0, w, h], canvas, width);
 	stage.width = 0; // a phone's memory for canvases is small
