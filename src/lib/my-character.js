@@ -71,15 +71,17 @@ export async function readShown({ db, isCaptain, managers = true }) {
 	return [...out].map(([player_id, character]) => ({ player_id, character }));
 }
 
-/** The roles whose holders are listed on /players/, in that order, as the page writes them. */
+/** The roles whose holders are listed on /players/, in that order, as the page writes them. A semester from before the 운영진 tab has its own (past-managers.json). */
 export const LISTED = Object.freeze({ PR: "PR", CL: "Club", MM: "Match" });
 
 /**
  * The managers' rows on /players/: [{ season, name, roles, player_id, character }], in the order of their roles, then by
  * name; one per person and semester. Only who holds a PR, Club or Match role of that semester, is active in it and isn't
  * purged. character: the one they saved last (as My KICKS shows it), or null. player_id is for the caller alone.
+ * past: [{ season, name, role }], managers of a semester the 운영진 tab knows nothing of. Theirs is the character of the one
+ * member read here who has exactly that name; with none, or more than one, they have only their name and role.
  */
-export async function readManagers({ db, isCaptain }) {
+export async function readManagers({ db, isCaptain, past = [] }) {
 	const roles = Object.keys(LISTED), held = `SELECT r.member_id FROM role_grants r WHERE r.revoked_at IS NULL AND r.role IN (${roles.map((r) => `'${r}'`).join(", ")})`;
 	const [people, looks, originals, managers] = await db.batch([
 		db.prepare(`SELECT r.season, r.role, m.member_id, m.display_name AS name, p.player_id FROM role_grants r
@@ -102,6 +104,10 @@ export async function readManagers({ db, isCaptain }) {
 		const key = `${r.season} ${r.member_id}`, one = out.get(key);
 		if (one) { if (!one.roles.includes(LISTED[r.role])) one.roles.push(LISTED[r.role]); }
 		else out.set(key, { season: r.season, name: r.name, roles: [LISTED[r.role]], player_id: r.player_id, character: character(r.member_id, r.player_id) });
+	}
+	for (const { season, name, role } of past) {
+		const same = [...new Map(people.results.filter((r) => r.name === name).map((r) => [r.member_id, r])).values()], who = same.length === 1 ? same[0] : null;
+		out.set(`${season} past ${name}`, { season, name, roles: [role], player_id: who?.player_id ?? null, character: who && character(who.member_id, who.player_id) });
 	}
 	return [...out.values()];
 }

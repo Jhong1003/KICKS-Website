@@ -198,7 +198,7 @@ try {
 		await view.setViewportSize({ width: 390, height: 800 });
 		await open("/players/");
 		assert.equal(await view.locator("[data-character] .k-stand-in:visible").count(), 0, "no initials anywhere on the page, far down it neither");
-		const rows = view.locator("[data-league-panel]:not([hidden]) .pl-grid"), left = (row) => row.locator("[data-character]:not(:has(canvas))").count();
+		const rows = view.locator("[data-league-panel]:not([hidden]) .pl-team:not([hidden]) .pl-grid"), left = (row) => row.locator("[data-character]:not(:has(canvas))").count();
 		for (const row of await rows.all()) {
 			await row.scrollIntoViewIfNeeded();
 			for (let i = 0; i < 100 && await left(row); i++) await view.waitForTimeout(50);

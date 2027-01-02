@@ -13,6 +13,7 @@ import { currentLeague, leagues, latestLeague, getTeamColor, getTeamMark, league
 import { captainName } from "../lib/hall-of-fame";
 import { wornIn } from "../lib/character/team-kit.js";
 import teamKits from "../data/team-kits.json";
+import pastManagers from "../data/past-managers.json";
 
 // KICKS 2.0 Players: this league's squad, one row per team (in standings
 // order), captain first then by name. A small card per player: play style,
@@ -66,11 +67,11 @@ const defaultLeagueId = rosters.some((entry) => entry.league.id === currentLeagu
 	: (rosters[rosters.length - 1]?.league.id ?? latestLeague.id);
 const season = leagueParts(defaultLeagueId).season;
 
-// The managers, below the teams: a row of their own, in no count of players. From SP27 on. Who they are isn't in the
+// The managers, below the teams: a row of their own, in no count of players. From SP27 on, and FA26's by hand (past-managers.json). Who they are isn't in the
 // built page: the Worker writes them in as it is sent (functions/players.js), and the script below makes their cards;
 // without them the row stays away. A season without rosters yet can be opened all the same, for its managers.
 const seasonOf = (league: League) => leagueParts(league.id).season;
-const hasManagers = (league: League) => seasonOf(league) !== "FA26";
+const hasManagers = (league: League) => seasonOf(league) !== "FA26" || Object.hasOwn(pastManagers, seasonOf(league));
 const early = leagues.filter((league, i) => hasManagers(league) && !rosters.some((entry) => seasonOf(entry.league) === seasonOf(league)) && leagues.findIndex((l) => seasonOf(l) === seasonOf(league)) === i);
 const panels = [...rosters, ...early.map((league) => ({ league, teams: [], count: 0 }))];
 const seasons = [...new Set(panels.map((entry) => seasonOf(entry.league)))];
@@ -221,7 +222,7 @@ const hrefs = Object.fromEntries(seasons.map((s) => [s, s === season ? "/players
 	type Shown = { name: string; roles: string[]; look?: object; kit?: string; vest?: number | null };
 	const big = document.querySelector<HTMLDialogElement>(".pl-big")!;
 	const wear = (slot: HTMLElement, { look, kit, vest }: Shown) => Object.assign(slot.dataset, { look: JSON.stringify(look), kit: kit ?? "", vest: String(vest ?? "") });
-	const roleText = (roles: string[]) => bilingualHtml(`${roles.join(" · ")} manager`, `${roles.join(" · ")} 매니저`); // PR, Club and Match only: functions/players.js
+	const roleText = (roles: string[]) => bilingualHtml(`${roles.join(" · ")} manager`, `${roles.map((r) => ({ Event: "이벤트", Club: "클럽" })[r] ?? r).join(" · ")} 매니저`); // PR, Club, Match, or FA26's Event, as the About page says it: functions/players.js
 	document.querySelectorAll<HTMLElement>("[data-managers][data-people]").forEach((row) => {
 		const people = JSON.parse(row.dataset.people!) as Shown[];
 		row.querySelector("[data-count]")!.innerHTML = bilingualHtml(String(people.length), `${people.length}명`);

@@ -9,7 +9,8 @@
 // browser draws it there (src/lib/character/on-page.ts). Nobody sees something else first.
 //
 // /players/ also gets the managers of each semester it has a row for (data-managers="SP27", hidden as built): a
-// data-people with [{ name, roles, look?, kit?, vest? }], from who holds a PR, Club or Match role then (the 운영진 tab);
+// data-people with [{ name, roles, look?, kit?, vest? }], from who holds a PR, Club or Match role then (the 운영진 tab),
+// or, for a semester from before that tab, from src/data/past-managers.json (names from the About page's board.json);
 // look = the character they saved last, in what their last team wears. Nobody, or not to be read: the row stays hidden.
 //
 // Open to anyone, so nothing else goes in (a manager's name is the one name there is): never a member id, a league player_id, a name, an address or a time.
@@ -23,6 +24,7 @@ import teamKits from "../src/data/team-kits.json" with { type: "json" };
 import { isCaptain, uniformNow } from "./api/my.js";
 import { readManagers, readShown } from "../src/lib/my-character.js";
 import { isCharacter } from "../src/lib/character/parts.js";
+import { PAST } from "../src/lib/past-managers.js";
 
 const WAIT_MS = 2000;
 
@@ -38,7 +40,7 @@ async function characters(env, data, managers) {
 /** { SP27: [{ name, roles, look?, kit?, vest? }] } for the page's rows. */
 async function managersOf(env, data) {
 	const out = {};
-	for (const { season, name, roles, player_id, character } of await readManagers({ db: env.MEMBERS_DB, isCaptain: (id) => isCaptain(data, id) })) {
+	for (const { season, name, roles, player_id, character } of await readManagers({ db: env.MEMBERS_DB, past: data.past, isCaptain: (id) => isCaptain(data, id) })) {
 		const { kit, vest } = uniformNow(data, player_id);
 		(out[season] ??= []).push({ name, roles, ...(character && isCharacter(character) && { look: character, kit, vest }) });
 	}
@@ -50,10 +52,10 @@ export const mark = (html, shown) => html.replace(/ data-character="([^"]+)"/g, 
 
 export const list = (html, people) => html.replace(/ data-managers="([^"]+)"/g, (as, season) => (Object.hasOwn(people, season) ? `${as} data-people="${attribute(people[season])}"` : as));
 
-/** deps: { profiles?, leagues?, teamInfo?, teamKits?, wait? } — stand-ins for tests and the local Worker. */
+/** deps: { profiles?, leagues?, teamInfo?, teamKits?, past?, wait? } — stand-ins for tests and the local Worker. */
 export async function handlePlayers(request, env, deps = {}) {
 	if (request.method !== "GET") return env.ASSETS.fetch(request);
-	const data = { profiles: deps.profiles ?? profiles, leagues: deps.leagues ?? leagues, teamInfo: deps.teamInfo ?? teamInfo, teamKits: deps.teamKits ?? teamKits };
+	const data = { profiles: deps.profiles ?? profiles, leagues: deps.leagues ?? leagues, teamInfo: deps.teamInfo ?? teamInfo, teamKits: deps.teamKits ?? teamKits, past: deps.past ?? PAST };
 	// Asked for whole: "not changed since" would be about the built page, not about who has a character now.
 	const headers = new Headers(request.headers);
 	for (const h of ["If-None-Match", "If-Modified-Since"]) headers.delete(h);
