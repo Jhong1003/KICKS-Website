@@ -123,8 +123,11 @@ export function cookieValue(request, name) {
 export const cookie = (name, value, maxAge) => `${name}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`;
 export const clearCookie = (name) => cookie(name, "", 0);
 
-/** The redirect to Google and the cookie that remembers this attempt. */
-export async function startLogin({ origin, next, clientId, member = false }) {
+/**
+ * The redirect to Google and the cookie that remembers this attempt. `invite`: the one-time join
+ * link it was begun with (invite.js), kept with this attempt alone, so it never meets another sign-in.
+ */
+export async function startLogin({ origin, next, clientId, member = false, invite = null }) {
 	const to = safeNext(next, member);
 	const state = randomToken(), nonce = randomToken(), verifier = randomToken();
 	const params = new URLSearchParams({
@@ -137,7 +140,7 @@ export async function startLogin({ origin, next, clientId, member = false }) {
 		code_challenge_method: "S256",
 		prompt: "select_account",
 	});
-	const value = b64url(enc.encode(JSON.stringify({ s: state, n: nonce, v: verifier, r: to })));
+	const value = b64url(enc.encode(JSON.stringify({ s: state, n: nonce, v: verifier, r: to, ...(invite && { i: invite }) })));
 	return { location: `${GOOGLE_AUTH}?${params}`, setCookie: cookie(LOGIN_COOKIE, value, LOGIN_MINUTES * 60) };
 }
 
@@ -147,7 +150,8 @@ export function readAttempt(raw, member = false) {
 	try {
 		const a = JSON.parse(new TextDecoder().decode(fromB64url(raw)));
 		if (![a?.s, a?.n, a?.v].every((t) => typeof t === "string" && TOKEN_RE.test(t))) return null;
-		return { state: a.s, nonce: a.n, verifier: a.v, next: safeNext(a.r, member) };
+		const to = safeNext(a.r, member);
+		return { state: a.s, nonce: a.n, verifier: a.v, next: to, invite: to === MEMBER_NEXT && typeof a.i === "string" && /^[0-9a-f]{48}$/.test(a.i) ? a.i : null };
 	} catch {
 		return null;
 	}

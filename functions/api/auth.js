@@ -20,6 +20,12 @@
 //                                     name, pending, season_pending, member
 //   POST /api/auth/join { name, form } → { ok, state: "pending" } or a code ("changed": another
 //                                     tab has signed in as someone else since the form was drawn)
+//   POST /api/auth/invite { token } → with an accepted player's one-time link (/my/#join=<token>,
+//                                     rules in src/lib/members/invite.js): { ok, to }, Google's
+//                                     page, and the attempt cookie that carries the link; or
+//                                     "invite_dead". Nothing is used up here: /auth/callback makes
+//                                     them a member, without a name form or an approval. Someone
+//                                     the club knows already just signs in
 // Their sign-ins have a limit of their own (JOIN_LIMIT): a meeting on one Wi-Fi may share
 // one address. What an unknown person is told never depends on who is registered.
 // While MEMBER_JOIN is "preview", asking to join stays shut; GET /api/auth/join answers
@@ -32,7 +38,8 @@ import {
 	memberJoinOpen, myOpenTo, previewMember, safeNext, MEMBER_NEXT, MEMBER_STATE,
 } from "../../src/lib/members/login.js";
 import { loadActorById } from "../../src/lib/members/authz.js";
-import { startJoin, submitJoin, ticketState, formId, dropTicket, REQUEST_DAYS } from "../../src/lib/members/join.js";
+import { startJoin, submitJoin, ticketState, formId, dropTicket, autoLinkPlayers, leaguePlayers, REQUEST_DAYS } from "../../src/lib/members/join.js";
+import { inviteOpen, redeemInvite } from "../../src/lib/members/invite.js";
 
 /**
  * Where someone without a session stands: the name form's ticket (also once it is used, the
@@ -89,12 +96,13 @@ async function loginLimit(request, limiter) {
 }
 
 export function isAuthPath(pathname) {
-	return pathname === "/auth/login" || pathname === "/auth/callback" || pathname === "/auth/logout" || pathname === "/api/auth/me" || pathname === "/api/auth/join";
+	return pathname === "/auth/login" || pathname === "/auth/callback" || pathname === "/auth/logout" || pathname === "/api/auth/me" || pathname === "/api/auth/join"
+		|| pathname === "/api/auth/invite";
 }
 
-/** Back to the members' page, which says what happened (`code`: one of its messages). */
-function toMemberPage(code = null, cookies = [clearCookie(LOGIN_COOKIE)]) {
-	const headers = new Headers({ ...BASE, Location: code ? `${MEMBER_NEXT}?e=${code}` : MEMBER_NEXT });
+/** Back to the members' page, which says what happened (`code`: one of its messages), still with the link they came with while it can be tried again. */
+function toMemberPage(code = null, cookies = [clearCookie(LOGIN_COOKIE)], invite = null) {
+	const headers = new Headers({ ...BASE, Location: `${MEMBER_NEXT}${code ? `?e=${code}` : ""}${invite ? `#join=${invite}` : ""}` });
 	for (const c of cookies) headers.append("Set-Cookie", c);
 	return new Response(null, { status: 303, headers });
 }
@@ -110,8 +118,10 @@ function ownRequest(request, url) {
  * club knows the account; otherwise none, and the session this browser had ends. When
  * something fails here, this browser keeps nothing of whoever used it before either.
  * `join` false ("preview"): someone unknown can't ask to join, and goes back with nothing.
+ * `invite`: the one-time link this sign-in began with. Someone unknown then becomes a member at
+ * once, or is told the link doesn't work; they never get the name form without having asked for it.
  */
-async function finishMember(request, env, who, now, join) {
+async function finishMember(request, env, who, now, { join, invite = null, players }) {
 	const db = env.MEMBERS_DB, season = env.KICKS_CURRENT_SEASON;
 	const old = cookieValue(request, SESSION_COOKIE);
 	const done = [clearCookie(LOGIN_COOKIE)], nothing = [...done, clearCookie(SESSION_COOKIE), clearCookie(JOIN_COOKIE)];
@@ -127,6 +137,20 @@ async function finishMember(request, env, who, now, join) {
 				await endSession(db, old, now);
 				return toMemberPage(null, nothing);
 			}
+			if (invite) {
+				const league = async () => { try { return players ?? await leaguePlayers(env.LEAGUE_DB); } catch { return null; } };
+				const used = await redeemInvite(db, { token: invite, sub: who.sub, email: who.email, season, league, now });
+				if (used === "joined") {
+					// Their player, by the name alone. Never in the way: the hourly run tries again.
+					const list = await league();
+					try { if (list) await autoLinkPlayers(db, { players: list, now }); } catch { /* later */ }
+					continue; // the session opens on the second look
+				}
+				if (used !== "known") {
+					await endSession(db, old, now);
+					return toMemberPage(`invite_${used}`, nothing);
+				}
+			}
 			const { state, ticket } = await startJoin(db, { sub: who.sub, email: who.email, season, now });
 			if (state === "member") continue; // approved just now: the session opens on the second look
 			await endSession(db, old, now);
@@ -137,7 +161,37 @@ async function finishMember(request, env, who, now, join) {
 	try {
 		await endSession(db, old, now);
 	} catch { /* the cookie goes all the same */ }
-	return toMemberPage("unavailable", nothing);
+	return toMemberPage("unavailable", nothing, invite);
+}
+
+/** A small JSON object with exactly these keys, or null. */
+async function smallBody(request, keys) {
+	if (Number(request.headers.get("Content-Length") ?? 0) > BODY_MAX) return null;
+	try {
+		const text = await request.text(), body = text.length <= BODY_MAX ? JSON.parse(text) : null;
+		return body && typeof body === "object" && !Array.isArray(body) && Object.keys(body).sort().join() === keys ? body : null;
+	} catch {
+		return null;
+	}
+}
+
+/** What every POST here checks first: our own page, and the members' own limit. Null = go on. */
+async function refusePost(request, env, url) {
+	if (!ownRequest(request, url)) return json({ ok: false, code: "forbidden" }, 403);
+	const limit = await loginLimit(request, env.JOIN_LIMIT);
+	return limit === "ok" ? null : json({ ok: false, code: limit === "limited" ? "rate_limited" : "unavailable" }, limit === "limited" ? 429 : 503);
+}
+
+/** POST { token }: off to Google with this one-time link, if it can still be used. */
+async function handleInvite(request, env, url, now) {
+	if (request.method !== "POST") return json({ ok: false, code: "method" }, 405);
+	const no = await refusePost(request, env, url);
+	if (no) return no;
+	const body = await smallBody(request, "token");
+	if (!body) return json({ ok: false, code: "bad_request" }, 400);
+	if (!(await inviteOpen(env.MEMBERS_DB, { token: body.token, season: env.KICKS_CURRENT_SEASON, now }))) return json({ ok: false, code: "invite_dead" }, 410);
+	const { location, setCookie } = await startLogin({ origin: url.origin, next: MEMBER_NEXT, clientId: env.GOOGLE_CLIENT_ID, member: true, invite: body.token });
+	return json({ ok: true, to: location }, 200, { "Set-Cookie": setCookie });
 }
 
 /** GET: where this browser stands. POST { name }: the request itself. */
@@ -158,18 +212,10 @@ async function handleJoin(request, env, url, now) {
 		return json({ ok: true, state: mine?.state ?? "signed_out", season, ...(mine?.state === "name" ? { email: mine.email, form: await formId(held) } : {}) });
 	}
 	if (request.method !== "POST") return json({ ok: false, code: "method" }, 405);
-	if (!ownRequest(request, url)) return json({ ok: false, code: "forbidden" }, 403);
-	const limit = await loginLimit(request, env.JOIN_LIMIT);
-	if (limit !== "ok") return json({ ok: false, code: limit === "limited" ? "rate_limited" : "unavailable" }, limit === "limited" ? 429 : 503);
-	if (Number(request.headers.get("Content-Length") ?? 0) > BODY_MAX) return json({ ok: false, code: "bad_request" }, 400);
-	let body;
-	try {
-		const text = await request.text();
-		body = text.length <= BODY_MAX ? JSON.parse(text) : null;
-	} catch {
-		body = null;
-	}
-	if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).sort().join() !== "form,name") return json({ ok: false, code: "bad_request" }, 400);
+	const no = await refusePost(request, env, url);
+	if (no) return no;
+	const body = await smallBody(request, "form,name");
+	if (!body) return json({ ok: false, code: "bad_request" }, 400);
 	// The form on screen was drawn for another ticket: never this name for that account.
 	if (held && !WAITING.includes(held) && body.form !== await formId(held)) return json({ ok: false, code: "changed" }, 409);
 	const { status } = await submitJoin(db, { ticket: held, name: body.name, now });
@@ -179,7 +225,7 @@ async function handleJoin(request, env, url, now) {
 	return json({ ok: false, code: "expired" }, 409);
 }
 
-/** deps: { hosts?, fetch?, verifyIdToken?, now? } — stand-ins for tests and the test Worker. */
+/** deps: { hosts?, fetch?, verifyIdToken?, now?, players? } — stand-ins for tests and the test Worker. */
 export async function handleAuth(request, env, deps = {}) {
 	const url = new URL(request.url);
 	const hosts = deps.hosts ?? LOGIN_HOSTS;
@@ -199,7 +245,7 @@ export async function handleAuth(request, env, deps = {}) {
 	const given = url.searchParams.get("state");
 	const ours = Boolean(sent) && typeof given === "string" && given.length === sent.length && (await sameHash(given, sent));
 	const refuse = (code, status) => {
-		const res = fromMembers ? toMemberPage(code) : errorPage(code, status);
+		const res = fromMembers ? toMemberPage(code, undefined, ours ? attempt.invite : null) : errorPage(code, status);
 		// An answer to an older sign-in: the newer one, begun in another tab, goes on.
 		if (back && attempt && !ours) res.headers.delete("Set-Cookie");
 		return res;
@@ -222,7 +268,7 @@ export async function handleAuth(request, env, deps = {}) {
 		if (!ours) return refuse("bad_request");
 		const who = await googleIdentity({ code: url.searchParams.get("code"), attempt, origin: url.origin, env, deps });
 		if (who.error) return refuse(who.error, 403);
-		if (fromMembers) return finishMember(request, env, who, now, member);
+		if (fromMembers) return finishMember(request, env, who, now, { join: member, invite: attempt.invite, players: deps.players });
 		const raw = randomToken();
 		let opened;
 		try {
@@ -267,9 +313,9 @@ export async function handleAuth(request, env, deps = {}) {
 		}
 	}
 
-	if (path === "/api/auth/join" && member) {
+	if ((path === "/api/auth/join" || path === "/api/auth/invite") && member) {
 		try {
-			return await handleJoin(request, env, url, now);
+			return await (path === "/api/auth/join" ? handleJoin : handleInvite)(request, env, url, now);
 		} catch {
 			return json({ ok: false, code: "unavailable" }, 503);
 		}

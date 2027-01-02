@@ -440,6 +440,7 @@ export function getStaticPaths() {
 	    const form = $("ra-filter").value;
 	    const r = await api(`applications?season=${encodeURIComponent(season)}${form ? `&form=${form}` : ""}`);
 	    $("ra-detail").hidden = true;
+	    $("ra-detail").replaceChildren();
 	    if (!r.body.ok) {
 	      $("ra-apps-msg").textContent = msgFor(r.body.code);
 	      $("ra-list").replaceChildren();
@@ -637,7 +638,7 @@ export function getStaticPaths() {
 	  }
 
 	  async function drawEvaluation(a, note = "") {
-	    const box = $("ra-eval-box");
+	    const box = a.evalBox;
 	    if (!box) return;
 	    const r = await api(`evaluations?season=${encodeURIComponent(season)}&id=${a.id}`);
 	    if (!r.body.ok) { box.replaceChildren(); return; }
@@ -656,10 +657,63 @@ export function getStaticPaths() {
 	    box.replaceChildren(...parts);
 	  }
 
+	  // An accepted player's one-time join link (src/lib/members/invite.js). The server shows a
+	  // link once, when it is made: it is kept with this opening of the application (`a.madeLink`)
+	  // and goes when another is opened or this one closed.
+	  const INVITE_WHY = {
+	    same_member: "같은 이름의 회원이 이미 있어서 링크를 만들지 않습니다. 본인이면 쓰던 구글 계정으로 로그인하면 됩니다. 다른 사람이면 My KICKS에서 가입 요청을 받아 회원 탭에서 승인해 주세요.",
+	    no_name: "회원 이름으로 쓸 이름이 지원서에 없습니다. 이름을 먼저 정정해 주세요.",
+	    join_closed: "회원 가입이 닫혀 있어서 지금은 가입 링크를 만들거나 쓸 수 없습니다.",
+	    other_season: "이번 학기 지원서에만 가입 링크를 만들 수 있습니다.",
+	    not_accepted: "합격한 지원서에만 가입 링크를 만들 수 있습니다.",
+	    stale: "그사이 바뀐 것이 있습니다. 지금 상태를 다시 불러왔습니다.",
+	  };
+	  const inviteMsg = (code) => INVITE_WHY[code] ?? a3Msg(code);
+	  /** `make`: 합격 was just pressed, so a link is made at once unless one is already out or used. */
+	  async function drawInvite(a, slot, { make = false, note = "" } = {}) {
+	    const r = await api(`invite?season=${encodeURIComponent(season)}&id=${a.id}`);
+	    const head = el("p", { class: "ra-qhead", text: "가입 링크" });
+	    if (!r.body.ok) { slot.replaceChildren(head, el("p", { class: "ra-msg", role: "status", text: inviteMsg(r.body.code) })); return; }
+	    const { invite: i, why, asking } = r.body;
+	    const create = async () => {
+	      const res = await api("invite/create", { season, id: a.id, seen: i?.id ?? null });
+	      if (res.body.ok) a.madeLink = { id: res.body.id, url: location.origin + res.body.path };
+	      await drawInvite(a, slot, { note: res.body.ok ? "" : inviteMsg(res.body.code) });
+	    };
+	    // Another application was opened meanwhile: nothing is made that nobody would see.
+	    if (make && slot.isConnected && !why && i?.state !== "live" && i?.state !== "used") return create();
+	    const day = (iso) => new Date(iso).toLocaleDateString("ko-KR", { month: "long", day: "numeric", timeZone: "America/Chicago" });
+	    const out = el("p", { class: "ra-msg", role: "status", text: note });
+	    const say = (text) => el("p", { class: "ra-note", text });
+	    const parts = [head];
+	    if (i?.state === "used") parts.push(say(`이 링크로 가입했습니다 (${day(i.usedAt)}).`));
+	    else if (i?.state === "live") {
+	      if (a.madeLink?.id === i.id) {
+	        const link = el("input", { type: "text", readOnly: true, value: a.madeLink.url, "aria-label": "가입 링크", "data-invite": "link", onfocus: (e) => e.target.select() });
+	        parts.push(link, el("button", { type: "button", class: "k-btn", text: "링크 복사", "data-invite": "copy", onclick: async () => {
+	          try { await navigator.clipboard.writeText(link.value); out.textContent = "복사했습니다. 합격 연락에 붙여 넣어 주세요."; } catch { link.focus(); out.textContent = "복사하지 못했습니다. 위 링크를 길게 눌러 복사해 주세요."; }
+	        } }), say(`합격한 본인에게만 보내 주세요. 눌러서 구글로 로그인하면 바로 회원이 됩니다. 한 번만 쓸 수 있고 ${day(i.until)}까지입니다. 이 지원서를 닫으면 링크를 다시 볼 수 없습니다.`));
+	      } else parts.push(say(`만든 링크가 있습니다. 아직 쓰지 않았고 ${day(i.until)}까지입니다. 주소는 다시 볼 수 없으니, 잃어버렸으면 새로 만들어 주세요.`));
+	      if (why === "join_closed") parts.push(say(inviteMsg(why)));
+	      if (why === "same_member") parts.push(say("그사이 같은 이름의 회원이 생겨서 이 링크로는 바로 가입되지 않습니다. 회원 탭에서 확인해 주세요."));
+	      if (i.lookFirst) parts.push(say("같은 이름의 선수가 이미 있습니다. 가입한 뒤 회원 탭에서 선수 연결을 확인해 주세요."));
+	      parts.push(el("div", { class: "ra-decide" },
+	        ...(why ? [] : [twoTap("새 링크 만들기", "한 번 더 누르면 앞의 링크는 못 씁니다", create)]),
+	        twoTap("링크 취소", "한 번 더 누르면 취소", async () => {
+	          const res = await api("invite/cancel", { season, id: a.id, seen: i.id });
+	          await drawInvite(a, slot, { note: res.body.ok ? "링크를 취소했습니다." : inviteMsg(res.body.code) });
+	        })));
+	    } else {
+	      if (i) parts.push(say("앞에 만든 링크는 기한이 지났거나 더 이상 쓸 수 없습니다."));
+	      parts.push(why ? say(inviteMsg(why)) : el("button", { type: "button", class: "k-btn", text: "가입 링크 만들기", "data-invite": "make", onclick: (e) => { e.target.disabled = true; return create(); } }));
+	    }
+	    if (asking && i?.state !== "used") parts.push(say("같은 이름의 가입 요청이 회원 탭에서 기다리고 있습니다. 그 요청을 승인하면 링크는 필요 없습니다."));
+	    slot.replaceChildren(...parts, out);
+	  }
 	  // One press decides (2027-01-01): the "final" record alone. Proposals and applicants' answers
 	  // are no longer entered or shown here; the ones already kept stay in the database.
-	  async function drawSelection(a, note = "") {
-	    const box = $("ra-sel-box");
+	  async function drawSelection(a, note = "", accepted = false) {
+	    const box = a.selBox; // this application's own: an answer that comes late never lands in another's panel
 	    if (!box) return;
 	    const r = await api(`selection?season=${encodeURIComponent(season)}&id=${a.id}`);
 	    if (!r.body.ok) { box.replaceChildren(); return; }
@@ -668,7 +722,7 @@ export function getStaticPaths() {
 	    const decide = async (track, value, seen) => {
 	      const res = await api("selection", { season, id: a.id, track, kind: "final", value, seen });
 	      if (!res.body.ok) { await drawSelection(a, selMsg(res.body.code)); return; }
-	      await drawSelection(a, "기록했습니다.");
+	      await drawSelection(a, "기록했습니다.", value === "accept");
 	    };
 	    const parts = [el("h3", { text: "선발" })];
 	    for (const [track, t] of Object.entries(s.tracks)) {
@@ -676,6 +730,11 @@ export function getStaticPaths() {
 	      lines.push(el("p", { class: "ra-note", text: `결과: ${t.final ? `${VALUE_LABEL[t.final.value]} (${when(t.final.at)})` : "아직 없음"}` }));
 	      if (t.canFinalize) lines.push(el("div", { class: "ra-decide" }, el("span", { class: "ra-small", text: "결정" }),
 	        ...["accept", "reject", "waitlist"].map((v) => el("button", { type: "button", class: "ra-small-btn", text: VALUE_LABEL[v], "data-sel": `${track}:final:${v}`, onclick: () => decide(track, v, t.lastRecord) }))));
+	      if (track === "player" && t.canFinalize && t.final?.value === "accept") {
+	        const slot = el("div", { class: "ra-invite" });
+	        lines.push(slot);
+	        drawInvite(a, slot, { make: accepted });
+	      }
 	      parts.push(el("div", { class: "ra-track" }, ...lines));
 	    }
 	    if (s.contacts) {
@@ -711,6 +770,7 @@ export function getStaticPaths() {
 	      el("h2", { text: a.reference }),
 	      el("button", { type: "button", class: "ra-x", "aria-label": "닫기", text: "✕", onclick: () => {
 	        box.hidden = true;
+	        box.replaceChildren();
 	      } })
 	    );
 	    const meta = el("p", { class: "ra-note", text: `${FORM_LABEL[a.form]} · 양식 버전 ${a.version} · ${a.tracks.map((t) => TRACK_LABEL[t]).join(", ")} · ${new Date(a.submittedAt).toLocaleString("ko-KR")} · 보이는 항목: ${a.parts.map((p) => ACCESS_LABEL[p]).join(", ")}` });
@@ -721,7 +781,9 @@ export function getStaticPaths() {
 	      el("p", { class: "ra-qhead", text: "기존 선수 의견 (KICKS 운영진 전용 · 선발과 평가에 쓰지 않습니다)" }),
 	      el("dl", {}, ...opinionQs.map((q) => answerRow(a, q, phase)))
 	    ) : null;
-	    box.replaceChildren(...[head, meta, stateBlock(a), el("dl", {}, ...items), opinions, del, el("div", { id: "ra-eval-box" }), el("div", { id: "ra-sel-box" })].filter(Boolean));
+	    a.evalBox = el("div", { id: "ra-eval-box" });
+	    a.selBox = el("div", { id: "ra-sel-box" });
+	    box.replaceChildren(...[head, meta, stateBlock(a), el("dl", {}, ...items), opinions, del, a.evalBox, a.selBox].filter(Boolean));
 	    drawEvaluation(a);
 	    drawSelection(a);
 	    box.scrollIntoView({ block: "nearest" });
@@ -1649,6 +1711,10 @@ export function getStaticPaths() {
 	.ra h3 { margin: 20px 0 6px; font-size: 1rem; }
 	.ra-opinions { margin: 12px 0; padding: 10px 12px; border: 1px dashed var(--k-line); background: #fafafa; }
 	.ra-eval, .ra-track { display: grid; gap: 6px; margin: 0 0 10px; padding: 12px; border: 1px solid var(--k-line); }
+	.ra-invite { display: grid; gap: 6px; padding-top: 10px; border-top: 1px solid var(--k-line); }
+	.ra-invite:empty { display: none; }
+	.ra-invite p { margin: 0; }
+	.ra-invite .k-btn { justify-self: start; }
 	.ra-assign { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 10px; padding: 12px; border: 1px solid var(--k-line); }
 	.ra-assign .ra-qhead, .ra-assign .ra-msg { flex-basis: 100%; }
 	.ra-eval > .k-btn { justify-self: start; }

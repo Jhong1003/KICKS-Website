@@ -196,6 +196,10 @@ const JOIN_MEMBER_FILES = [
 	"migrations-members/0010_member_players.sql",
 	"src/lib/members/join.js",
 	"tests/members-join.test.mjs",
+	// One-time join links for accepted players: one table, its rules; routes in auth.js and recruit-admin.js.
+	"migrations-members/0025_join_invites.sql",
+	"src/lib/members/invite.js",
+	"tests/members-invite.test.mjs",
 	"src/components/admin/MembersTab.astro",
 	"d1/local_members.mjs",
 	"tests/members-tab.browser.mjs",
@@ -463,7 +467,7 @@ test("the 회원 tab: the president's API only, nothing kept in the browser", ()
 	assert.doesNotMatch(tab, /localStorage|sessionStorage|console\.|innerHTML|document\.cookie/);
 	assert.deepEqual([...tab.matchAll(/\bfetch\(([^,]+),/g)].map((m) => m[1].trim()), ["API + path"]);
 	assert.match(tab, /const API = "\/api\/members\/admin\/";/);
-	assert.doesNotMatch(read("src/lib/members/join.js"), /\bfetch\s*\(|console\.|process\.env/);
+	for (const f of ["join.js", "invite.js"]) assert.doesNotMatch(read(`src/lib/members/${f}`), /\bfetch\s*\(|console\.|process\.env/);
 });
 
 test("the members' page /my/: one way to ask to join, behind its switch; nothing kept in the browser", () => {
@@ -475,7 +479,7 @@ test("the members' page /my/: one way to ask to join, behind its switch; nothing
 	const page = read("src/pages/my.astro");
 	assert.doesNotMatch(page, /localStorage|sessionStorage|console\.|innerHTML|document\.cookie/);
 	// get(path) for the reads; settleWrite(path) only for 정산's report and withdraw.
-	assert.deepEqual([...page.matchAll(/\bfetch\(([^,]+),/g)].map((m) => m[1].trim()), ["API", "path", "path", "path", '"/api/my/rsvp"', "API", '"/auth/logout"']);
+	assert.deepEqual([...page.matchAll(/\bfetch\(([^,]+),/g)].map((m) => m[1].trim()), ["API", "path", "path", "path", '"/api/my/rsvp"', "API", '"/auth/logout"', '"/api/auth/invite"']);
 	assert.deepEqual([...page.matchAll(/settleWrite\("([^"]+)"/g)].map((m) => m[1]), ["/api/my/settle/report", "/api/my/settle/withdraw"]);
 	assert.deepEqual([...page.matchAll(/writeCharacter\("([^"]+)"/g)].map((m) => m[1]), ["/api/my/character/save", "/api/my/character/remove"]);
 	for (const f of ["src/lib/my-app.ts", "src/lib/character/maker.ts", "src/lib/character/draw.ts"]) assert.doesNotMatch(read(f), /innerHTML|outerHTML|insertAdjacentHTML|localStorage|sessionStorage|fetch\(/, `${f}: drawn as text, asks nothing itself`);

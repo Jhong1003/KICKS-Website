@@ -164,7 +164,9 @@ const joinClear = ({ by, at, writeId }) => [
 	{ sql: `UPDATE member_players SET unlinked_at = ?1, unlinked_by = ?2, write_id = ?3 || '-' || link_id WHERE link_id IN (${COPY_AUTO_LINKS})`, params: [at, by, `${writeId}-u`] },
 	{ sql: `INSERT INTO audit_log (at, actor, action, target_type, target_id, write_id) SELECT ?1, ?2, 'player.unlink', 'member', p.member_id, p.write_id
 		FROM member_players p WHERE p.unlinked_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.write_id = p.write_id)`, params: [at, by] },
-	{ sql: "DELETE FROM join_requests", params: [] }, { sql: "DELETE FROM join_tickets", params: [] }];
+	{ sql: "DELETE FROM join_requests", params: [] }, { sql: "DELETE FROM join_tickets", params: [] },
+	// One-time join links not used in the copy: one may have been used or taken back since.
+	{ sql: "DELETE FROM join_invites WHERE used_at IS NULL", params: [] }];
 
 /** A stand-in for D1 that records each prepared statement as { sql, params }. */
 const RECORDER = { prepare: (sql) => ({ bind: (...params) => ({ sql, params }) }) };
@@ -248,7 +250,7 @@ export function renderSqlFiles(lists, { by, at, newWriteId }) {
 	}));
 	files.push({
 		name: `${String(files.length + 1).padStart(5, "0")}-4-joins-clear.sql`,
-		sql: `-- KICKS members restore: join requests and tickets of the copy are cleared; people ask again. Links made by name alone are taken back for the president to look at.\n${joinClear({ by, at, writeId: newWriteId() }).map(renderStatement).join("\n")}\n`,
+		sql: `-- KICKS members restore: join requests, tickets and unused join links of the copy are cleared; people ask again, the president makes new links. Links made by name alone are taken back for the president to look at.\n${joinClear({ by, at, writeId: newWriteId() }).map(renderStatement).join("\n")}\n`,
 	});
 	return files;
 }
@@ -301,7 +303,7 @@ export async function checkRestored(db, lists, { season } = {}) {
 			+ (SELECT COUNT(*) FROM evaluations WHERE submission_id = ?1) + (SELECT COUNT(*) FROM contact_log WHERE submission_id = ?1)
 			+ (SELECT COUNT(*) FROM selection_records WHERE submission_id = ?1) + (SELECT COUNT(*) FROM intake_records WHERE submission_id = ?1)
 			+ (SELECT COUNT(*) FROM answer_corrections WHERE submission_id = ?1) + (SELECT COUNT(*) FROM withdrawals WHERE submission_id = ?1)
-			+ (SELECT COUNT(*) FROM submission_links WHERE duplicate_id = ?1 OR primary_id = ?1)
+			+ (SELECT COUNT(*) FROM submission_links WHERE duplicate_id = ?1 OR primary_id = ?1) + (SELECT COUNT(*) FROM join_invites WHERE submission_id = ?1)
 			+ (SELECT COUNT(*) FROM assignments WHERE scope = 'app:' || ?1)
 			+ (SELECT COUNT(*) FROM submission_requests WHERE submission_id = ?1) AS n`, id);
 		counts.applicationsNotInLedger += await n("SELECT 1 - COUNT(*) AS n FROM application_deletions WHERE submission_id = ?1", id);
@@ -323,7 +325,7 @@ export async function checkRestored(db, lists, { season } = {}) {
 	counts.orphanRows = await n(`SELECT (SELECT COUNT(*) FROM evaluation_scores WHERE evaluation_id NOT IN (SELECT evaluation_id FROM evaluations))
 		+ (SELECT COUNT(*) FROM evaluation_corrections WHERE evaluation_id NOT IN (SELECT evaluation_id FROM evaluations)) AS n`);
 	// Right after a restore nothing may wait here (joinClear).
-	counts.joinRowsLeft = await n("SELECT (SELECT COUNT(*) FROM join_requests) + (SELECT COUNT(*) FROM join_tickets) AS n");
+	counts.joinRowsLeft = await n("SELECT (SELECT COUNT(*) FROM join_requests) + (SELECT COUNT(*) FROM join_tickets) + (SELECT COUNT(*) FROM join_invites WHERE used_at IS NULL) AS n");
 	counts.copyNotMarked = await n(`SELECT 1 - ${COPY_MARKED} AS n`);
 	counts.autoLinksLeft = await n(`SELECT COUNT(*) AS n FROM (${COPY_AUTO_LINKS})`);
 	const presidents = season === undefined ? null

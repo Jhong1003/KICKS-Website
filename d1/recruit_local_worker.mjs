@@ -94,7 +94,13 @@ async function localAuth(request, env, url) {
 		hosts: [...LOOPBACK], allowHttp: true,
 		fetch: async (_, init) => Response.json({ id_token: new URLSearchParams(init.body).get("code") }),
 		verifyIdToken: async (t) => ({ ...JSON.parse(t), email_verified: true }),
+		players: LOCAL_PLAYERS,
 	});
+	// A one-time link's answer names Google's page in its body.
+	if (url.pathname === "/api/auth/invite" && res.ok) {
+		const body = await res.json();
+		return new Response(JSON.stringify({ ...body, to: `/local-google${new URL(body.to).search}` }), res);
+	}
 	const to = res.headers.get("Location");
 	if (!to?.startsWith("https://accounts.google.com/")) return res;
 	const out = new Response(null, res);
@@ -161,7 +167,10 @@ export default {
 		}
 		if (url.pathname === "/api/recruit/admin/claim") return handleClaim(request, env, { signedInEmail: localSignIn, recoveryUntil: localRecoveryUntil(request) });
 		if (url.pathname === "/api/recruit/admin/whoami") return handleWhoami(request, env, { signedInEmail: localSignIn });
-		if (url.pathname.startsWith("/api/recruit/admin/")) return handleRecruitAdmin(request, env, { signedInEmail: localSignIn, roleSeason: recruitment.season });
+		if (url.pathname.startsWith("/api/recruit/admin/")) {
+			env = { ...env, MEMBER_JOIN: localJoin(request) };
+			return handleRecruitAdmin(request, env, { signedInEmail: localSignIn, roleSeason: recruitment.season, players: LOCAL_PLAYERS });
+		}
 		if (url.pathname.startsWith("/api/recruit/")) return handleRecruit(request, env, { verifyTurnstile: standInTurnstile });
 		if (request.method !== "GET" && request.method !== "HEAD") return new Response("not here", { status: 405 });
 		// The player pages, with the made-up members' characters on them as anyone reads them.

@@ -321,6 +321,7 @@ function deletionStatements(db, id, { reapply = false } = {}) {
 		db.prepare("DELETE FROM intake_records WHERE submission_id = ?1").bind(id),
 		db.prepare("DELETE FROM answer_corrections WHERE submission_id = ?1").bind(id),
 		db.prepare("DELETE FROM withdrawals WHERE submission_id = ?1").bind(id),
+		db.prepare("DELETE FROM join_invites WHERE submission_id = ?1").bind(id), // 0025: its one-time join link
 		reapply
 			? db.prepare("DELETE FROM submission_links WHERE duplicate_id = ?1 OR primary_id = ?1").bind(id)
 			: db.prepare("DELETE FROM submission_links WHERE duplicate_id = ?1 OR (primary_id = ?1 AND unlinked_at IS NOT NULL)").bind(id),

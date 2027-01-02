@@ -45,12 +45,13 @@ const PLAYER_RE = /^P\d{3,7}$/;
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 const is = (re, v) => typeof v === "string" && re.test(v);
 
-const all = async (db, sql, ...p) => (await db.prepare(sql).bind(...p).all()).results ?? [];
-const first = async (db, sql, ...p) => (await db.prepare(sql).bind(...p).first()) ?? null;
-const run = (db, list) => db.batch(list.map(([sql, p]) => db.prepare(sql).bind(...p)));
-const randomHex = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
-const newWriteId = () => `mj-${randomHex()}`;
-const requestCutoff = (now) => iso(now - REQUEST_DAYS * 86400_000);
+// The small tools below are also invite.js's (one-time join links), which joins people by the same rules.
+export const all = async (db, sql, ...p) => (await db.prepare(sql).bind(...p).all()).results ?? [];
+export const first = async (db, sql, ...p) => (await db.prepare(sql).bind(...p).first()) ?? null;
+export const run = (db, list) => db.batch(list.map(([sql, p]) => db.prepare(sql).bind(...p)));
+export const randomHex = (bytes = 16) => [...crypto.getRandomValues(new Uint8Array(bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
+export const newWriteId = () => `mj-${randomHex()}`;
+export const requestCutoff = (now) => iso(now - REQUEST_DAYS * 86400_000);
 
 /** A name as stored and compared: composed Hangul, single spaces. Null when it can't be one. */
 export function cleanName(name) {
@@ -61,7 +62,7 @@ export function cleanName(name) {
 }
 
 // SQL: this Google account (`sub`) signs a member in: its address row is live, the member isn't purged.
-const liveAccount = (sub) => `EXISTS (SELECT 1 FROM login_identities li
+export const liveAccount = (sub) => `EXISTS (SELECT 1 FROM login_identities li
 	JOIN member_emails le ON le.email_id = li.email_id AND le.removed_at IS NULL AND le.member_id = li.member_id
 	JOIN members lm ON lm.member_id = li.member_id AND lm.purged_at IS NULL WHERE li.sub = ${sub})`;
 
@@ -180,17 +181,25 @@ export async function listRequests(db, { players, now = Date.now() }) {
 }
 
 /** The league's current players with exactly this name. */
-const currentNamed = (players, name) => players.filter((p) => p.status !== "inactive" && cleanName(p.name) === cleanName(name));
+export const currentNamed = (players, name) => players.filter((p) => p.status !== "inactive" && cleanName(p.name) === cleanName(name));
 /** Audit action: approved without the player that was there to pick. */
-const DECLINED = "player.decline";
+export const DECLINED = "player.decline";
 
-const STALE = /constraint failed/i;
+export const STALE = /constraint failed/i;
+
+/** Conditions of one batch (from ?2 on): a false one rolls all of it back. `close` clears them at its end. */
+export function checks() {
+	const tag = `mj-${randomHex()}`;
+	return {
+		check: (step, condition, params = []) =>
+			[`INSERT INTO op_guards (op_id, step, ok) SELECT ?1, '${step}', CASE WHEN ${condition} THEN 1 ELSE 0 END`, [tag, ...params]],
+		close: ["DELETE FROM op_guards WHERE op_id = ?1", [tag]],
+	};
+}
 
 /** The checks every president batch starts with, and the line that clears them at its end. */
 function guards({ actor, actorEmail, season }) {
-	const tag = `mj-${randomHex()}`;
-	const check = (step, condition, params = []) =>
-		[`INSERT INTO op_guards (op_id, step, ok) SELECT ?1, '${step}', CASE WHEN ${condition} THEN 1 ELSE 0 END`, [tag, ...params]];
+	const { check, close } = checks();
 	return {
 		check,
 		open: [
@@ -199,12 +208,12 @@ function guards({ actor, actorEmail, season }) {
 				[actor.memberId, normalizeEmail(actorEmail)]),
 			check("not_recovering", "NOT EXISTS (SELECT 1 FROM recovery_state WHERE needs_recovery_since IS NOT NULL)"),
 		],
-		close: ["DELETE FROM op_guards WHERE op_id = ?1", [tag]],
+		close,
 	};
 }
 
-const claim = (w, at) => ["INSERT INTO write_claims (write_id, at) VALUES (?1, ?2)", [w, at]];
-const audit = (w, at, by, action, type, id) =>
+export const claim = (w, at) => ["INSERT INTO write_claims (write_id, at) VALUES (?1, ?2)", [w, at]];
+export const audit = (w, at, by, action, type, id) =>
 	["INSERT INTO audit_log (at, actor, action, target_type, target_id, write_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6)", [at, by, action, type, id, w]];
 
 // SQL: member `m` has a role, a task or a track lead in semester `season` or a later one, or
@@ -220,6 +229,21 @@ async function settled(db, requestId) {
 	if (!row) return null;
 	return row.action === "join.approve" ? { status: "approved", memberId: row.target_id } : { status: "rejected" };
 }
+
+/**
+ * This Google account signs that member in from now on, through their live address row. An
+ * account whose old address was removed is moved; every session from before ends.
+ */
+export const giveAccount = ({ sub, memberId, email, w, at }) => [
+	["UPDATE login_sessions SET ended_at = ?2 WHERE sub = ?1 AND ended_at IS NULL", [sub, at]],
+	[`INSERT INTO login_identities (sub, email_id, member_id, linked_at, write_id)
+	  SELECT ?1, email_id, member_id, ?4, ?5 FROM member_emails WHERE member_id = ?2 AND email = ?3 AND removed_at IS NULL
+	  ON CONFLICT (sub) DO UPDATE SET email_id = excluded.email_id, member_id = excluded.member_id, linked_at = excluded.linked_at, write_id = excluded.write_id`,
+		[sub, memberId, email, at, w]],
+];
+/** Condition (from ?2 on): that account signs that member in, active this semester. */
+export const SIGNS_IN = `${liveAccount("?2")} AND EXISTS (SELECT 1 FROM login_identities WHERE sub = ?2 AND member_id = ?3)
+			AND EXISTS (SELECT 1 FROM member_terms WHERE member_id = ?3 AND season = ?4 AND status = 'active')`;
 
 /** The player link rows of one batch. The partial unique indexes keep one link each way. */
 const linkRows = (memberId, playerId, w, at, by) => [
@@ -288,12 +312,7 @@ export async function approveRequest(db, { requestId, name = null, playerId = nu
 	}
 	list.push(
 		claim(w, at),
-		// An account whose old address was removed is moved; every session from before ends.
-		["UPDATE login_sessions SET ended_at = ?2 WHERE sub = ?1 AND ended_at IS NULL", [r.sub, at]],
-		[`INSERT INTO login_identities (sub, email_id, member_id, linked_at, write_id)
-		  SELECT ?1, email_id, member_id, ?4, ?5 FROM member_emails WHERE member_id = ?2 AND email = ?3 AND removed_at IS NULL
-		  ON CONFLICT (sub) DO UPDATE SET email_id = excluded.email_id, member_id = excluded.member_id, linked_at = excluded.linked_at, write_id = excluded.write_id`,
-			[r.sub, id, r.email, at, w]],
+		...giveAccount({ sub: r.sub, memberId: id, email: r.email, w, at }),
 	);
 	const pw = newWriteId();
 	if (playerId) list.push(claim(pw, at), ...linkRows(id, playerId, pw, at, by));
@@ -302,8 +321,7 @@ export async function approveRequest(db, { requestId, name = null, playerId = nu
 		["DELETE FROM join_requests WHERE request_id = ?1", [requestId]],
 		["DELETE FROM join_tickets WHERE sub = ?1", [r.sub]],
 		audit(w, at, by, "join.approve", "member", id),
-		g.check("done", `${liveAccount("?2")} AND EXISTS (SELECT 1 FROM login_identities WHERE sub = ?2 AND member_id = ?3)
-			AND EXISTS (SELECT 1 FROM member_terms WHERE member_id = ?3 AND season = ?4 AND status = 'active')`, [r.sub, id, season]),
+		g.check("done", SIGNS_IN, [r.sub, id, season]),
 		g.close,
 	);
 	try {

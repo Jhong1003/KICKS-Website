@@ -513,7 +513,7 @@ keeps the original `done_at`/`done_by` and records the reapply in the audit log)
   a new folder (fresh write ids) and run every new file; the audit row a stopped file missed
   is then written once, under the write id that file left. The last file also marks the copy (`restore.done`): links made by
   name alone (`auto`) are taken back and nobody in the copy gets one again, since the president may have undone one after the copy was
-  made; the president links those people on the 회원 tab. Until that file has run, register no staff and keep the 회원 tab closed. Member files use their own
+  made; the president links those people on the 회원 tab. Until that file has run, register no staff, keep the 회원 tab closed and `MEMBER_JOIN` off (a join link cancelled after the copy was made would still work). Member files use their own
   repeat-safe steps (`memberStatements`), not `reapplyEntry`. A reapply never skips an
   approved removal, even of the copy's last president: `check --season SP27` prints the
   semester's usable presidents (`usableH`; 0 = recovery's grant_h). A .sql export is run
@@ -707,9 +707,30 @@ no session, no ticket and no reason.
   player id.
 - A purge deletes the player links (history too) and anything waiting under that account or address:
   a trigger, and again in `memberStatements` after a restore. The last restore file clears every
-  waiting request and ticket of the copy (one may have been refused since; people ask again), and
+  waiting request, ticket and unused join link of the copy (one may have been refused or used since; people ask again), and
   `check`, run right after, fails while any is left. A copy from before the newest migration needs the migrations applied before the lists. What members changed on their own since the copy (an answer, a character saved or deleted), and a name corrected since, comes back as the copy has it.
 - Tests: `node --test tests/members-join.test.mjs`.
+- **One-time join links for accepted players** ([src/lib/members/invite.js](src/lib/members/invite.js), table `join_invites` in
+  [0025](migrations-members/0025_join_invites.sql); operator's decision, 2027-01-01): a player whose application the president
+  accepts gets no name form and no second approval. 합격 on the 선수 track in 모집 관리 makes a link at once (already accepted
+  ones have "가입 링크 만들기"); the president sends it, and whoever signs in with Google through it (any Gmail) is a member
+  this semester, under the application's name (latest correction; English without a Korean one), then linked to their player by the
+  rule above. President only, players only (a manager is registered by hand, with a role), this semester only, and only
+  while `MEMBER_JOIN` is `"on"` (making one too; taking one back always works). Routes: `GET invite`, `POST invite/create`, `invite/cancel` (recruit-admin.js, `seen` = the link on
+  screen, else 409 `stale`); `POST /api/auth/invite {token}` (auth.js, `JOIN_LIMIT`), whose attempt cookie carries the link to the callback.
+  - The address is `/my/#join=<token>`: what is behind the # reaches no server, log or link preview. Only its SHA-256 is stored; it is
+    shown once, when made, and only until that application is closed. Audit rows: `join.invite.create`, `join.invite.cancel` (the application), `join.invite.use` (the member; actor =
+    the president who made it), ids only.
+  - Worth something only when used (`LIVE`): unused, under `INVITE_DAYS` (30), this semester, no decision but 합격 since, not withdrawn or a
+    duplicate, its maker still a usable president, no recovery. Opening it or pressing its button uses nothing up; the one batch
+    that makes the member does. A new link ends the one before; deleting the application deletes it; a restore drops every unused one.
+  - It never touches an existing member: an account the club knows just signs in and the link stays unused; a member with that
+    name or address = nobody is made and the page says to ask the staff (`invite_blocked`). A join request waiting under that
+    Google account goes. `look_first`: a new player's form with a name some league player already had is never linked by
+    name alone (선수 연결 확인 필요); decided when the link is made, again at its use if the application was corrected since.
+  - The page says before the button that the Google account and the application's name are used to register, and names nobody.
+    Inside KakaoTalk or Instagram the link goes along to Safari or Chrome, or is copied; people without a link ask as before.
+  - Tests: `node --test tests/members-invite.test.mjs`; on the pages, in `tests/recruit-selection.browser.mjs`.
 
 ### Staff sign-in with Google (own sign-in, step 1)
 
@@ -1107,7 +1128,8 @@ Same page and API, same sign-in and isolation as Admin-1.
   the result; contact records). Since 2027-01-01 (operator) the president's one press there is the
   whole decision (the `final` record): no proposal first, no waiting for the applicant's answer.
   The server still takes both kinds and the ones already kept stay, but the page neither enters
-  nor shows them, and nothing else reads them.
+  nor shows them, and nothing else reads them. Under an accepted player's result: their one-time
+  join link (see "Ordinary members joining").
   `node d1/recruit_dev.mjs` adds `EV` (a match manager to name as evaluator) and makes `MD`
   the player and Club lead.
 - Tests: `node --test tests/recruit-selection.test.mjs`; `PLAYWRIGHT_MODULE=<playwright
