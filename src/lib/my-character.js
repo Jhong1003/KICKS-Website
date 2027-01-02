@@ -12,7 +12,7 @@
 // so saving an original without one is refused. Whichever was saved last is the one shown, and the
 // other stays, with its own clothes.
 //
-// The manager (member_managers, migrations-members/0026_member_managers.sql, src/lib/character/manager.js) is one more,
+// The manager (member_managers, migrations-members/0026_member_managers.sql, 0027_manager_options.sql, src/lib/character/manager.js) is one more,
 // for whoever holds a role this semester: asked inside the save. Someone who has one keeps it after that, and may
 // still change it. It is the one shown while it was saved last, and nothing of the others changes with it: an original's
 // own `shown` still says which of the original and the parts comes after it (My KICKS once it is gone, the Hall of Fame now).

@@ -44,7 +44,7 @@
 //   listed: true only for a PR, Club or Match manager this semester, whose character is on /players/ as well.
 //   200 { ok, key, linked, listed?, uniform: { kit, vest, team } of their team now (uniformNow), armband: may wear it,
 //   look: { face, skin, hair, dye, eye, brow, mouth, glasses, ...worn } | null } and, only for a member who has a hand-drawn original, original: { drawing, shown, ...worn };
-//   only for someone with a role this semester, or with one saved, manager: { look: { face, hair, eye, brow, mouth, headband, shirt } | null, shown }
+//   only for someone with a role this semester, or with one saved, manager: { look: { face, skin, hair, dye, eye, iris, brow, mouth, blush, glasses, headband, ears, prop, shirt } | null, shown }
 // POST /api/my/character/save { key, look }, { key, original: worn } or { key, manager } · /api/my/character/remove
 //   { key } (the parts) or { key, manager: true }: 200 { ok } · 409 changed (the key is another member's: someone else signed in meanwhile) /
 //   not_yours (no longer active; no original of theirs; a first manager without a role; the armband on someone who isn't a captain)

@@ -9,7 +9,8 @@
 // (manager.js), with parts of its own. Which sides someone has is what the server says (`original`, `manager`).
 import { COVERS_BROWS, FIRST, KINDS, sameLook, STARTS } from "./parts.js";
 import { dress, isVest, KITS, sameWorn, WEAR, wornOf } from "./outfit.js";
-import { FIRST_MANAGER, MANAGER_KINDS, sameManager } from "./manager.js";
+import { FIRST_MANAGER, MANAGER_KINDS, NO_IRIS, sameManager } from "./manager.js";
+import { SWATCHES } from "./manager-paint.js";
 import { paint, type Dressed, type Look, type Manager, type Original, type Picture, type Uniform, type Worn } from "./draw";
 import { SWATCH } from "./hair.js";
 import { SKINS } from "./skin.js";
@@ -39,18 +40,20 @@ const clothes: Kind[] = [...WEAR as unknown as Kind[], { id: "number", en: "Numb
 const managers = (MANAGER_KINDS as unknown as Kind[]).map((k) => ({ ...k, id: `mgr-${k.id}` as Tab })), firstManager = FIRST_MANAGER as Manager;
 const kinds = [...parts, ...clothes, ...managers];
 const isManagers = (id: Tab) => id.startsWith("mgr-"), partOf = (id: Tab) => id.replace("mgr-", "");
-// The hair colours are picked above the hair, not in a tab of their own.
-const inTab = (k: Kind) => k.id !== "dye";
-const isWear = (id: Tab) => clothes.some((k) => k.id === id) || ["mgr-headband", "mgr-shirt"].includes(id);
+// The hair and eye colours are picked above the hair and the eyes, not in a tab of their own: [the colour, its tab].
+const ABOVE: [Tab, Tab][] = [["dye", "hair"], ["mgr-dye", "mgr-hair"], ["mgr-iris", "mgr-eye"]];
+const inTab = (k: Kind) => !ABOVE.some(([id]) => id === k.id);
+const isWear = (id: Tab) => clothes.some((k) => k.id === id) || ["mgr-headband", "mgr-ears", "mgr-prop", "mgr-shirt"].includes(id);
 // The part of the drawing each choice shows, and the two pictures at the top: the whole character, and up close what the open tab is about.
 const CROP: Partial<Record<Tab, Picture["box"]>> = { face: [196, 300, 570, 450], hair: [131, 30, 700, 690], eye: [275, 365, 420, 200], brow: [275, 340, 420, 200], mouth: [350, 500, 270, 150], glasses: [215, 345, 540, 270],
 	socks: [262, 1312, 226, 204], boots: [204, 1474, 232, 158], ears: [222, 456, 200, 170], band: [430, 680, 390, 300],
-	"mgr-face": [197, 290, 570, 450], "mgr-hair": [113, 5, 780, 769], "mgr-eye": [272, 375, 420, 200], "mgr-brow": [272, 330, 420, 200], "mgr-mouth": [347, 500, 270, 150], "mgr-headband": [193, 0, 580, 480], "mgr-shirt": [223, 640, 510, 600] };
-const WIDE = ["eye", "brow", "mouth", "glasses", "band", "mgr-eye", "mgr-brow", "mgr-mouth"];
+	"mgr-face": [197, 290, 570, 450], "mgr-hair": [113, 5, 780, 769], "mgr-eye": [272, 375, 420, 200], "mgr-brow": [272, 330, 420, 200], "mgr-mouth": [347, 500, 270, 150], "mgr-headband": [193, 0, 580, 480], "mgr-shirt": [223, 640, 510, 600],
+	"mgr-blush": [262, 500, 440, 160], "mgr-glasses": [212, 390, 540, 210], "mgr-ears": [222, 440, 200, 190], "mgr-prop": [223, 640, 560, 560] };
+const WIDE = ["eye", "brow", "mouth", "glasses", "band", "mgr-eye", "mgr-brow", "mgr-mouth", "mgr-blush", "mgr-glasses"];
 const FULL: Picture["box"] = [150, 40, 663, 1590], BUST: Picture["box"] = [130, 30, 703, 760], CHEST: Picture["box"] = [130, 640, 703, 760], LEGS: Picture["box"] = [130, 872, 703, 760];
 // The manager's: the same for every hair and headband, so it stays in place while they are tried on.
 const MANAGER_FULL: Picture["box"] = [113, 0, 780, 1628], MANAGER_BUST: Picture["box"] = [110, 0, 780, 843];
-const CLOSE: Partial<Record<Tab, Picture["box"]>> = { number: CHEST, band: CHEST, socks: LEGS, boots: LEGS, "mgr-shirt": [130, 620, 703, 760] };
+const CLOSE: Partial<Record<Tab, Picture["box"]>> = { number: CHEST, band: CHEST, socks: LEGS, boots: LEGS, "mgr-shirt": [130, 620, 703, 760], "mgr-prop": [130, 620, 703, 760] };
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, string> = {}, ...kids: (Node | string)[]) {
 	const node = document.createElement(tag);
@@ -99,12 +102,16 @@ export function makeMaker(pane: HTMLElement, { both, save, remove, go }: Tools) 
 	const grid = el("div", { class: "mk-grid", role: "radiogroup" });
 	/** A round colour to pick by, for skin and hair. */
 	const swatch = (colour: string) => el("i", { style: `--swatch: ${colour}` });
-	const dyes = el("div", { class: "mk-dyes", role: "radiogroup", "aria-labelledby": "mk-dyes-name" }, el("span", { class: "visually-hidden", id: "mk-dyes-name" }, both("Hair color", "머리 색")),
-		...kindOf("dye").items.map(([code, en, ko]) => {
-			const input = el("input", { type: "radio", name: "mk-dye", value: code });
-			input.addEventListener("change", () => put({ dye: code }));
-			return el("label", { class: "mk-item" }, input, el("span", {}, swatch((SWATCH as Record<string, string>)[code]), el("b", {}, both(en, ko))));
-		}));
+	const colours = ABOVE.map(([id, over]) => {
+		const kind = kindOf(id), swatches = (id === "dye" ? SWATCH : SWATCHES[partOf(id) as "dye" | "iris"]) as Record<string, string>;
+		const row = el("div", { class: "mk-dyes", role: "radiogroup", "aria-labelledby": `mk-${id}-name` }, el("span", { class: "visually-hidden", id: `mk-${id}-name` }, both(kind.en, kind.ko)),
+			...kind.items.map(([code, en, ko]) => {
+				const input = el("input", { type: "radio", name: `mk-${id}`, value: code });
+				input.addEventListener("change", () => put(having(id, code)));
+				return el("label", { class: "mk-item" }, input, el("span", {}, swatch(swatches[code]), el("b", {}, both(en, ko))));
+			}));
+		return { id, over, row };
+	});
 	const del = el("button", { type: "button", class: "mk-del" });
 	const digits = el("input", { type: "text", inputmode: "numeric", maxlength: "2", autocomplete: "off", id: "mk-number" });
 	digits.addEventListener("input", () => { digits.value = digits.value.replace(/\D/g, ""); put({ number: digits.value === "" ? null : Number(digits.value) }); });
@@ -113,7 +120,7 @@ export function makeMaker(pane: HTMLElement, { both, save, remove, go }: Tools) 
 	const numbers = el("div", { class: "mk-number" }, el("label", { for: "mk-number" }, both("Your number, 0 to 99", "등번호 (0~99)")), el("div", {}, digits, none),
 		el("p", { class: "my-muted mk-where" }));
 	const team = el("p", { class: "mk-team" }); // what they wear, and that it isn't picked here
-	const panel = el("section", { class: "mk-pane", role: "tabpanel", id: "mk-panel" }, note, team, dyes, grid, numbers, del);
+	const panel = el("section", { class: "mk-pane", role: "tabpanel", id: "mk-panel" }, note, team, grid, numbers, del);
 	const groups = el("div", { class: "mk-groups", role: "radiogroup", "aria-labelledby": "mk-groups-name" }, el("span", { class: "visually-hidden", id: "mk-groups-name" }, both("What to change", "무엇을 바꿀지")),
 		...([["face", "Face", "얼굴"], ["wear", "Outfit", "옷"]] as const).map(([id, en, ko]) => choice("mk-group", id, both(en, ko), () => open(lastOf(groupOf(id === "wear"))))));
 	const side = (id: Mode, label: Node) => choice("mk-mode", id, label, () => { mode = id; armed = false; quiet(); draw(); });
@@ -169,7 +176,7 @@ export function makeMaker(pane: HTMLElement, { both, save, remove, go }: Tools) 
 	function summary() {
 		// On a vest: the number it has, and the picked one as what it is, for a uniform.
 		const vest = isVest(uniform.kit), wears = KITS[uniform.kit as keyof typeof KITS], given = vest && uniform.vest !== null;
-		const words = (i: 1 | 2) => [...(mode === "parts" ? [] : [(mode === "manager" ? ["the manager", "매니저"] : ["the original", "원본"])[i - 1]]), ...(mode === "manager" ? [] : [[`${wears.en}${given ? `, number ${uniform.vest}` : ""}`, `${wears.ko}${given ? ` ${uniform.vest}번` : ""}`][i - 1]]), ...kinds.filter(offered).map((k) => {
+		const words = (i: 1 | 2) => [...(mode === "parts" ? [] : [(mode === "manager" ? ["the manager", "매니저"] : ["the original", "원본"])[i - 1]]), ...(mode === "manager" ? [] : [[`${wears.en}${given ? `, number ${uniform.vest}` : ""}`, `${wears.ko}${given ? ` ${uniform.vest}번` : ""}`][i - 1]]), ...kinds.filter((k) => offered(k) && !(k.id === "mgr-iris" && NO_IRIS.includes(manager.eye))).map((k) => {
 			if (k.id === "number") return onScreen().number === null ? [vest ? "no uniform number" : "no number", `${vest ? "유니폼 " : ""}등번호 없음`][i - 1] : `${[vest ? "uniform number" : "number", `${vest ? "유니폼 " : ""}등번호`][i - 1]} ${onScreen().number}`;
 			if (k.id === "band") return onScreen().band ? ["captain's armband", "주장 완장 있음"][i - 1] : ["no armband", "주장 완장 없음"][i - 1];
 			return picked(k.id) === "none" ? [`no ${k.en.toLowerCase()}`, `${k.ko} 없음`][i - 1] : `${[k.en, k.ko][i - 1]} ${nameOf(k, picked(k.id))[i]}`;
@@ -180,8 +187,12 @@ export function makeMaker(pane: HTMLElement, { both, save, remove, go }: Tools) 
 		const kind = kindOf(tab), crop = CROP[tab], number = tab === "number";
 		grid.hidden = number;
 		numbers.hidden = !number;
-		dyes.hidden = tab !== "hair";
-		for (const input of dyes.querySelectorAll("input")) input.checked = look.dye === input.value;
+		for (const { id, over, row } of colours) {
+			// On the page only where it is picked, so nothing of the manager's is there for someone who has none.
+			if (tab !== over || (id === "mgr-iris" && NO_IRIS.includes(manager.eye))) { row.remove(); continue; }
+			if (!row.isConnected) grid.before(row);
+			for (const input of row.querySelectorAll("input")) input.checked = (id === "dye" ? look.dye : manager[partOf(id) as keyof Manager]) === input.value;
+		}
 		team.hidden = !isWear(tab) || mode === "manager";
 		const vest = isVest(uniform.kit);
 		team.replaceChildren(uniform.team ? both(`You wear the ${uniform.team} ${vest ? "vest" : "uniform"}. It follows your team.`, `${uniform.team} ${vest ? "조끼를" : "유니폼을"} 입고 있어요. 팀이 바뀌면 옷도 바뀌어요.`)
@@ -200,7 +211,7 @@ export function makeMaker(pane: HTMLElement, { both, save, remove, go }: Tools) 
 			grid.setAttribute("aria-labelledby", `mk-tab-${tab}`);
 			grid.replaceChildren(...kind.items.map(([code, en, ko]) => {
 				const input = el("input", { type: "radio", name: "mk-part", value: code });
-				const pic = crop ? el("canvas", { style: `aspect-ratio: ${crop[2]} / ${crop[3]}` }) : swatch((SKINS as Record<string, string[][] | null>)[code]?.[0][0] ?? "#fdc092");
+				const pic = crop ? el("canvas", { style: `aspect-ratio: ${crop[2]} / ${crop[3]}` }) : swatch(tab === "mgr-skin" ? (SWATCHES.skin as Record<string, string>)[code] : (SKINS as Record<string, string[][] | null>)[code]?.[0][0] ?? "#fdc092");
 				const id = tab;
 				input.addEventListener("change", () => put(having(id, code)));
 				return el("label", { class: "mk-item" }, input, el("span", {}, pic, el("b", {}, both(en, ko))));
@@ -280,7 +291,7 @@ export function makeMaker(pane: HTMLElement, { both, save, remove, go }: Tools) 
 	function shuffle() {
 		if (mode === "manager") {
 			let other: Manager;
-			do { other = { ...mixed(managers), ...(Math.random() < 0.5 && { headband: "none" }) } as Manager; } while (sameManager(other, manager));
+			do { other = { ...mixed(managers), ...Object.fromEntries(["headband", "glasses", "ears", "prop"].filter(() => Math.random() < 0.5).map((id) => [id, "none"])), ...(Math.random() < 0.5 && { dye: "black" }) } as Manager; } while (sameManager(other, manager));
 			return change(other, "Mixed at random.", "무작위로 바꿨어요.");
 		}
 		let next: Look;

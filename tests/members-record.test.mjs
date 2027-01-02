@@ -937,7 +937,7 @@ test("the original: only offered clothes, never a uniform, one thing at a time, 
 });
 
 // The manager (member_managers): for whoever holds a role this semester, beside the player's character.
-const MGR = { face: "round", hair: "ponytail", eye: "cat", brow: "soft", mouth: "big", headband: "hearts", shirt: "burgundy" };
+const MGR = { face: "round", hair: "ponytail", eye: "cat", brow: "soft", mouth: "big", headband: "hearts", shirt: "burgundy", skin: "5", dye: "burgundy", iris: "light-brown", blush: "strong", glasses: "gold", ears: "pearl", prop: "bottle" };
 const saveManager = async (b, manager, opts = {}) => myPost(b, `${CH}/save`, { key: opts.key ?? await keyOf(b), manager }, opts);
 const managersIn = (db) => db.raw.prepare("SELECT member_id, hair, shown FROM member_managers ORDER BY member_id").all().map((r) => Object.values(r));
 const giveRole = (db, id, role = "PR") => db.raw.prepare("INSERT INTO role_grants (member_id, role, season, granted_at, granted_by, write_id) VALUES (?, ?, ?, ?, ?, ?)").run(id, role, S, AT, H, wid());
@@ -1011,7 +1011,7 @@ test("the manager: only offered parts, one thing at a time, and never for someon
 	inJanuary(db);
 	for (const who of [a, b]) giveRole(db, who.memberId, "CL");
 	const key = await keyOf(a), { headband, ...less } = MGR;
-	for (const x of [null, "x", [], {}, less, LOOK, true, { ...MGR, hat: "red" }, { ...MGR, hair: "wolf" }, { ...MGR, hair: "constructor" }, { ...MGR, headband: "burgundy" }, { ...MGR, headband: 4 }, { ...MGR, shirt: ["blue"] }, { ...MGR, number: 7 }, { ...MGR, band: true }, { ...MGR, shown: true }, { ...MGR, kit: "white" }])
+	for (const x of [null, "x", [], {}, less, LOOK, true, { ...MGR, hat: "red" }, { ...MGR, hair: "wolf" }, { ...MGR, hair: "constructor" }, { ...MGR, headband: "burgundy" }, { ...MGR, headband: 4 }, { ...MGR, shirt: ["blue"] }, { ...MGR, skin: 5 }, { ...MGR, skin: "7" }, { ...MGR, dye: "purple" }, { ...MGR, prop: "muffler" }, { ...MGR, headband: "pin-silver" }, { ...MGR, glasses: "thin-1" }, Object.fromEntries(Object.entries(MGR).slice(0, 7)), { ...MGR, number: 7 }, { ...MGR, band: true }, { ...MGR, shown: true }, { ...MGR, kit: "white" }])
 		assert.deepEqual(await saveManager(a, x, { key }), [400, { ok: false, code: "bad_request" }], JSON.stringify(x));
 	for (const body of [{ key, manager: MGR, look: LOOK }, { key, manager: MGR, original: WORN }, { manager: MGR }]) assert.equal((await myPost(a, `${CH}/save`, body))[0], 400);
 	for (const manager of [false, 1, "true", MGR, null]) assert.equal((await myPost(a, `${CH}/remove`, { key, manager }))[0], 400);
@@ -1024,7 +1024,7 @@ test("the manager: only offered parts, one thing at a time, and never for someon
 	const over = async () => { db.raw.prepare("UPDATE member_terms SET status = 'inactive', changed_at = ?, changed_by = ? WHERE member_id = ? AND season = ?").run(AT, H, b.memberId, S); };
 	assert.deepEqual(await slowPost(b, all.env, `${CH}/save`, { key: await keyOf(b), manager: { ...MGR, hair: "bun" } }, over), [409, { ok: false, code: "not_yours" }]);
 	assert.deepEqual(managersIn(db), [[b.memberId, "ponytail", 1]]);
-	for (const set of ["shown = 2", "hair = 'A'", "headband = ''", "shirt = 'x y'"]) assert.throws(() => db.raw.exec(`UPDATE member_managers SET ${set}`), /CHECK/, set);
+	for (const set of ["shown = 2", "hair = 'A'", "headband = ''", "shirt = 'x y'", "skin = ''", "dye = ''", "iris = 'A'", "blush = ''", "glasses = 'x y'", "ears = ''", "prop = 'aaaaaaaaaaaaaaaaa'"]) assert.throws(() => db.raw.exec(`UPDATE member_managers SET ${set}`), /CHECK/, set);
 	await db.run(purgeMember({ memberId: b.memberId, reasonCode: "request", season: S, by: H, at: AT, writeId: wid() }));
 	assert.deepEqual(managersIn(db), [], "the purge trigger removes it");
 });
@@ -1108,19 +1108,23 @@ test("the manager's pictures: every part has its own, all of them placed, nothin
 	const { MANAGER_KINDS, managerLayers, managerBox, FIRST_MANAGER, isManagerLook, toManager } = await import("../src/lib/character/manager.js");
 	const pack = JSON.parse(readFileSync(new URL("../src/lib/character/pack.json", import.meta.url), "utf8")), dir = new URL("../src/assets/character/", import.meta.url);
 	const files = readdirSync(dir).filter((f) => f.startsWith("mgr-")).map((f) => f.slice(0, -5)), used = new Set();
-	assert.deepEqual(MANAGER_KINDS.map((k) => [k.id, k.items.length]), [["face", 3], ["hair", 9], ["eye", 6], ["brow", 5], ["mouth", 4], ["headband", 9], ["shirt", 4]]);
+	assert.deepEqual(MANAGER_KINDS.map((k) => [k.id, k.items.length]), [["face", 3], ["skin", 6], ["hair", 12], ["dye", 8], ["eye", 6], ["iris", 4], ["brow", 5], ["mouth", 4], ["blush", 4], ["glasses", 5], ["headband", 11], ["ears", 5], ["prop", 5], ["shirt", 4]]);
 	assert.ok(isManagerLook(FIRST_MANAGER));
 	assert.deepEqual(toManager({}), { ...FIRST_MANAGER });
 	assert.deepEqual(files.sort(), Object.keys(pack).filter((n) => n.startsWith("mgr-")).sort());
 	const size = Object.fromEntries(await Promise.all(files.map(async (n) => { const { width, height } = await sharp(new URL(`${n}.webp`, dir).pathname).metadata(); return [n, [width, height]]; })));
 	const item = (id) => MANAGER_KINDS.find((k) => k.id === id).items.map(([c]) => c);
 	for (const k of MANAGER_KINDS) for (const [code] of k.items) for (const [n] of managerLayers({ ...FIRST_MANAGER, [k.id]: code }, (x) => x in pack)) used.add(n);
+	for (const shirt of item("shirt")) for (const prop of item("prop")) for (const [n] of managerLayers({ ...FIRST_MANAGER, shirt, prop }, (x) => x in pack)) used.add(n);
 	assert.deepEqual([...used].sort(), files, "no picture without a use");
-	for (const hair of item("hair")) for (const headband of item("headband")) {
-		const look = { ...FIRST_MANAGER, hair, headband }, parts = managerLayers(look, (x) => x in pack), names = parts.map(([n]) => n);
-		assert.equal(names.length, 7 + Number(["see-through", "tassel", "hush", "ponytail"].includes(hair)) + Number(headband !== "none"), names.join());
+	for (const hair of item("hair")) for (const headband of item("headband")) for (const prop of item("prop")) {
+		const look = { ...FIRST_MANAGER, hair, headband, prop, ears: "gold", glasses: "clear" }, parts = managerLayers(look, (x) => x in pack), names = parts.map(([n]) => n);
+		assert.equal(names.length, 9 + Number(["see-through", "tassel", "hush", "ponytail", "half-up", "low-ponytail", "low-bun"].includes(hair)) + Number(headband !== "none") + ({ none: 0, staff: 1 }[prop] ?? 2), names.join());
 		assert.ok(names.indexOf(`mgr-brow-${look.brow}`) > names.indexOf(`mgr-bang-${hair}`) && names.indexOf(`mgr-hair-${hair}`) > names.indexOf(`mgr-eye-${look.eye}`));
-		if (headband !== "none") assert.equal(names.at(-1), `mgr-band-${headband}`);
+		if (headband !== "none") assert.equal(names.filter((n) => !/^mgr-(prop|arm)-/.test(n)).at(-1), `mgr-band-${headband}`);
+		// What hangs from the neck is under the hair, what is held at the side over it, always with the arm that holds it.
+		if (prop !== "none") assert.equal(names.indexOf(`mgr-prop-${prop}`) > names.indexOf(`mgr-hair-${hair}`), ["board", "bottle"].includes(prop));
+		if (["board", "camera", "bottle"].includes(prop)) assert.ok(names.indexOf(`mgr-arm-${prop}`) === names.indexOf(`mgr-prop-${prop}`) + 1 && !names.includes("mgr-body-black"));
 		const [fx, fy, fw, fh] = managerBox(look, "figure"), [hx, hy, hw] = managerBox(look, "hello");
 		for (const [n, dx, dy] of parts) {
 			const [x, y] = [pack[n][0] + dx, pack[n][1] + dy], [w, h] = size[n];
@@ -1361,7 +1365,7 @@ test("the migration for mouths and hair colours: rows from before it keep every 
 	}
 	const parts = all("member_characters"), drawn = all("member_originals");
 	assert.deepEqual([parts.length, "mouth" in parts[0]], [6, false], "as it was before");
-	for (const f of ["0023_character_mouth_hair", "0026_member_managers"]) db.raw.exec(readFileSync(new URL(`../migrations-members/${f}.sql`, import.meta.url), "utf8"));
+	for (const f of ["0023_character_mouth_hair", "0026_member_managers", "0027_manager_options"]) db.raw.exec(readFileSync(new URL(`../migrations-members/${f}.sql`, import.meta.url), "utf8"));
 	assert.deepEqual(all("member_characters"), parts.map((r) => ({ ...r, mouth: "calm", dye: "black" })), "two new values, nothing else touched");
 	assert.deepEqual(all("member_originals"), drawn);
 	for (const row of parts) {
@@ -1369,6 +1373,54 @@ test("the migration for mouths and hair colours: rows from before it keep every 
 		assert.deepEqual(look, { face: "02", skin: "5", hair: "wolf", dye: "black", eye: "happy", brow: "arch", mouth: "calm", glasses: "none", socks, boots: "red", ears: "gold", number: 9, band: false });
 		assert.equal(original.socks, socks);
 	}
+});
+
+test("a manager saved before there was more to pick looks exactly as before", async () => {
+	const { managerLayers, toManager } = await import("../src/lib/character/manager.js"), { inkOf } = await import("../src/lib/character/manager-paint.js");
+	const all = await setup(), { db } = all, a = await member(all, "a", "김시험", "P901");
+	const was = { face: "slim", hair: "hush", eye: "puppy", brow: "arch", mouth: "half", headband: "navy", shirt: "blue" };
+	db.raw.prepare(`INSERT INTO member_managers (member_id, ${Object.keys(was).join(", ")}, updated_at) VALUES (?, ${Object.keys(was).map(() => "?").join(", ")}, ?)`).run(a.memberId, ...Object.values(was), AT);
+	const now = toManager(db.raw.prepare("SELECT * FROM member_managers").get());
+	assert.deepEqual(now, { ...was, skin: "3", dye: "black", iris: "brown", blush: "normal", glasses: "none", ears: "none", prop: "none" });
+	const names = managerLayers(now, (n) => !/-none$/.test(n)).map(([n]) => n);
+	assert.deepEqual(names, ["mgr-back-hush", "mgr-body-blue", "mgr-face-slim", "mgr-mouth-half", "mgr-bang-hush", "mgr-brow-arch", "mgr-eye-puppy", "mgr-hair-hush", "mgr-band-navy"]);
+	for (const n of names) assert.equal(inkOf(n, now), null, `${n}: shown as it is drawn`);
+});
+
+test("the manager's colours: skin on skin only, each colour its own, the uniform and the teeth left alone", async () => {
+	const { MANAGER_KINDS, FIRST_MANAGER } = await import("../src/lib/character/manager.js"), { aroundHair, ink, inkOf, SWATCHES } = await import("../src/lib/character/manager-paint.js");
+	const pack = JSON.parse(readFileSync(new URL("../src/lib/character/pack.json", import.meta.url), "utf8")), codes = (id) => MANAGER_KINDS.find((k) => k.id === id).items.map(([c]) => c);
+	for (const id of ["skin", "dye", "iris"]) assert.deepEqual(Object.keys(SWATCHES[id]).sort(), codes(id).sort(), id);
+	const load = async (n) => { const { data, info } = await sharp(new URL(`../src/assets/character/${n}.webp`, import.meta.url).pathname).ensureAlpha().raw().toBuffer({ resolveWithObject: true }); return { data: new Uint8ClampedArray(data), w: info.width, at: pack[n] }; };
+	const painted = async (n, change) => { const p = await load(n), look = { ...FIRST_MANAGER, ...change }; assert.ok(inkOf(n, look)); return { ...p, was: p.data.slice(), data: ink(n, p.data, p.w, p.at, look) }; };
+	const px = ({ data, w, at }, x, y) => [...data.slice(((y - at[1]) * w + x - at[0]) * 4, ((y - at[1]) * w + x - at[0]) * 4 + 3)], hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)), near = (a, b, by = 6) => a.every((v, i) => Math.abs(v - b[i]) <= by);
+	for (const skin of codes("skin").filter((s) => s !== "3")) {
+		const base = hex(SWATCHES.skin[skin]);
+		for (const n of ["mgr-body-black", "mgr-body-burgundy", "mgr-body-white-one", "mgr-body-blue-two", "mgr-body-black-bottle"]) {
+			const b = await painted(n, { skin });
+			assert.ok(near(px(b, 480, 690), base, 24) && near(px(b, 420, 1290), base, 24), `${n}: neck and legs in tone ${skin}`);
+			// The shirt with all its gold, the shorts (between the hands) and the socks: not one pixel moved.
+			let moved = 0;
+			for (let i = 0; i < b.data.length; i += 4) { const x = b.at[0] + (i / 4) % b.w, y = b.at[1] + Math.floor(i / 4 / b.w); if ((y > 735 && y < 880) || (y > 880 && y < 1215 && x > 350 && x < 606) || y > 1345) moved += Number([0, 1, 2].some((j) => b.data[i + j] !== b.was[i + j])); }
+			assert.equal(moved, 0, `${n}: clothes as drawn`);
+		}
+		for (const n of ["mgr-face-oval", "mgr-arm-board", "mgr-arm-camera", "mgr-arm-bottle"]) {
+			const f = await painted(n, { skin }); let same = 0, all = 0;
+			for (let i = 0; i < f.data.length; i += 4) if (f.was[i + 3] && f.was[i] === 254) { all++; same += Number(near([...f.data.slice(i, i + 3)], base, 2)); }
+			assert.ok(all > 5000 && same === all, `${n}: tone ${skin}`);
+		}
+		const m = await painted("mgr-mouth-big", { skin });
+		for (let i = 0; i < m.data.length; i += 4) if (m.was[i + 2] > 200) assert.deepEqual([...m.data.slice(i, i + 3)], [...m.was.slice(i, i + 3)], "teeth");
+	}
+	const seen = new Set();
+	for (const blush of codes("blush")) { const look = { ...FIRST_MANAGER, blush }, f = await load("mgr-face-oval"), was = f.data.slice(); if (inkOf("mgr-face-oval", look)) ink("mgr-face-oval", f.data, f.w, f.at, look); seen.add(String(f.data.slice(0))); let moved = 0; for (let i = 0; i < was.length; i += 4) moved += Number(was[i] !== f.data[i] || was[i + 1] !== f.data[i + 1]); assert.ok(moved < 1500, "only the cheeks"); }
+	for (const iris of codes("iris").filter((c) => c !== "brown")) seen.add(String((await painted("mgr-eye-default", { iris })).data));
+	for (const dye of codes("dye").filter((c) => c !== "black")) {
+		const h = await painted("mgr-back-low-ponytail", { hair: "low-ponytail", dye }); seen.add(String(h.data));
+		for (let i = 0; i < h.data.length; i += 4) { const [r, g, b] = h.was.slice(i, i + 3); if (h.was[i + 3] && ((r - b > 60 && g > b + 20) || Math.min(r, g, b) > 140)) assert.deepEqual([...h.data.slice(i, i + 3)], [r, g, b], "ears and hair tie"); }
+	}
+	assert.equal(seen.size, 4 + 3 + 7);
+	assert.equal(aroundHair("mgr-body-black", FIRST_MANAGER), null);
 });
 
 test("hair colours: every one drawn differently, the outline and what isn't there left alone", () => {

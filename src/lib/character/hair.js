@@ -12,7 +12,7 @@ export const DYES = {
 /** The colour that stands for it in the choices: the hair's most common shades mixed. */
 export const SWATCH = { black: "#2b2024", "dark-brown": "#4d3124", brown: "#7d5031", ash: "#7b7069", blond: "#ddb167" };
 export const DYED = /^(hair|back)-/;
-const EDGE = 9; // the outline: one block of the drawing is 13 pixels, its line a little less
+export const EDGE = 9; // the outline: one block of the drawing is 13 pixels, its line a little less
 
 const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 /** For every pixel: is everything within EDGE of it (a square) in the hair? */
@@ -31,10 +31,16 @@ function inner(data, w, h) {
 	sweep(across, out, w, h, w, 1);
 	return out;
 }
-/** Colours one hair picture in place. data: RGBA, w: its width in pixels. */
-export function dye(data, w, colour) {
-	if (!Object.hasOwn(DYES, colour)) return data;
-	const shades = DYES[colour].map(hex), inside = inner(data, w, data.length / 4 / w), seen = new Map();
+/** The same for one piece of a hair. `all`: RGBA of the whole hair where this piece is, and EDGE further on every side. */
+function innerPiece(all, w, h) {
+	const wide = w + 2 * EDGE, whole = inner(all, wide, h + 2 * EDGE), out = new Uint8Array(w * h);
+	for (let y = 0; y < h; y++) out.set(whole.subarray((y + EDGE) * wide + EDGE, (y + EDGE) * wide + EDGE + w), y * w);
+	return out;
+}
+/** Colours one hair picture in place. data: RGBA, w: its width in pixels, colour: a code of DYES, or four shades (the manager's, whose hair comes in pieces: `all`, see innerPiece). */
+export function dye(data, w, colour, all) {
+	if (!Array.isArray(colour) && !Object.hasOwn(DYES, colour)) return data;
+	const shades = (Array.isArray(colour) ? colour : DYES[colour]).map(hex), h = data.length / 4 / w, inside = all ? innerPiece(all, w, h) : inner(data, w, h), seen = new Map();
 	for (let i = 0; i < data.length; i += 4) {
 		if (!data[i + 3]) continue;
 		const light = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];

@@ -2,7 +2,7 @@
 // made in My KICKS are written in as the page is sent. The pages are built without them (Astro); here every data-character="<the id in
 // /players/<id>/>" of a player who has one gets a data-look with what is needed to draw it:
 //   { face, skin, hair, dye, eye, brow, mouth, glasses, ...worn } or, for a hand-drawn original, { drawing, ...worn }
-//   worn = socks, boots, ears, number, band; or, for a manager, { face, hair, eye, brow, mouth, headband, shirt }
+//   worn = socks, boots, ears, number, band; or, for a manager, { face, skin, hair, dye, eye, iris, brow, mouth, blush, glasses, headband, ears, prop, shirt }
 // The uniform isn't in it: the page is built with what each player's team wears (data-kit, src/lib/character/team-kit.js).
 // The Hall of Fame has no managers: its poses are the player's own character (or the initials and the trophy, as built).
 // So the page knows from its first moment who has one: it keeps that place free, at its final size, and the
