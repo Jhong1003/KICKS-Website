@@ -59,7 +59,7 @@ export async function applicationTracks(db, season, submissionId) {
 }
 
 /** SQL: the application (parameter `p`) is neither withdrawn nor a live duplicate (Admin-3, 0004). */
-const takesRecords = (p) => `NOT EXISTS (SELECT 1 FROM withdrawals WHERE submission_id = ${p})
+export const takesRecords = (p) => `NOT EXISTS (SELECT 1 FROM withdrawals WHERE submission_id = ${p})
 	AND NOT EXISTS (SELECT 1 FROM submission_links WHERE duplicate_id = ${p} AND unlinked_at IS NULL)`;
 
 /** "withdrawn" | "merged" | null — why an application takes no new evaluation or selection record. */

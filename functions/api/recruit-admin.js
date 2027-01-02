@@ -20,6 +20,10 @@
 //   GET  /api/recruit/admin/selection?season=SP27&id=…        proposals/final/answers, contacts
 //   POST /api/recruit/admin/selection   { season, id, track, kind, value, seen }
 //   POST /api/recruit/admin/contact     { season, id, track, kind, status }
+//   GET  /api/recruit/admin/invite?season=SP27&id=…           an accepted player's one-time join link: can one be made, and how the
+//                                                        one made stands, never the link itself (H; src/lib/members/invite.js)
+//   POST /api/recruit/admin/invite/create { season, id, seen }   a new link, answered this once; the one on screen (`seen`) stops (H; only while MEMBER_JOIN is "on")
+//   POST /api/recruit/admin/invite/cancel { season, id, seen }   (H)
 // None of these return answers, and never returning players' opinions.
 //
 // Admin-3 (src/lib/application/intake.js; submitStaffApplication in submit.js):
@@ -65,7 +69,7 @@
 // sent, JSON, at most ADMIN_MAX_BYTES. GETs refuse a cross-site Sec-Fetch-Site. Every
 // answer is no-store. Answers and names are never logged.
 import { accessEmail } from "./league.js";
-import { staffSignIn, sameMember } from "../../src/lib/members/login.js";
+import { staffSignIn, sameMember, memberJoinOpen } from "../../src/lib/members/login.js";
 import { readLimited } from "./recruit.js";
 import {
 	SEASON_RE, loadAdminActor, permissionsOf, listSeasons, readStatus, changeStatus, readForm, publishForm,
@@ -78,6 +82,8 @@ import {
 	readSelection, recordSelection, addContact, readLeads,
 } from "../../src/lib/application/selection.js";
 import { ITEMS, KINDS, CRITERIA_VERSION, ANCHORS_STATUS } from "../../src/lib/application/criteria.js";
+import { readInvite, createInvite, cancelInvite } from "../../src/lib/members/invite.js";
+import { leaguePlayers } from "../../src/lib/members/join.js";
 import { submitStaffApplication, presidentGuard, PresidentLost } from "../../src/lib/application/submit.js";
 import { mailStatus, resolveReceipt, resumeSending, sendTest } from "../../src/lib/application/receipt-mail.js";
 import {
@@ -107,6 +113,7 @@ const OUTCOME = {
 	withdrawn: [409, "withdrawn"], merged: [409, "merged"], not_staff_entry: [409, "not_staff_entry"],
 	invalid_value: [422, "invalid_value"], self: [422, "self"], different_kind: [422, "different_kind"], conflict: [409, "conflict"],
 	already_set: [409, "already_set"],
+	not_player: [409, "not_player"], join_closed: [409, "join_closed"], other_season: [409, "other_season"], no_name: [409, "no_name"], same_member: [409, "same_member"],
 	deleted: [200, null], has_duplicates: [409, "has_duplicates"], records_deleted: [409, "records_deleted"], no_end_date: [409, "no_end_date"], not_due: [409, "not_due"],
 	unavailable: [503, "unavailable"], mail_stopped: [409, "mail_stopped"], mail_held: [409, "mail_held"], mail_off: [409, "mail_off"],
 };
@@ -125,6 +132,8 @@ const BODY_KEYS = {
 	"evaluation/finalize": ["season", "evaluationId", "rev"],
 	selection: ["season", "id", "track", "kind", "value", "seen"],
 	contact: ["season", "id", "track", "kind", "status"],
+	"invite/create": ["season", "id", "seen"],
+	"invite/cancel": ["season", "id", "seen"],
 	"intake/confirm": ["season", "id"],
 	correct: ["season", "id", "questionId", "value", "reason"],
 	link: ["season", "duplicateId", "primaryId", "reason"],
@@ -176,7 +185,7 @@ function guardedDb(db, guard) {
 	});
 }
 
-/** Routes /api/recruit/admin/*. deps: { signedInEmail?(request, env), roleSeason? }. */
+/** Routes /api/recruit/admin/*. deps: { signedInEmail?(request, env), roleSeason?, players? (the local Worker's made-up list) }. */
 export async function handleRecruitAdmin(request, env, deps = {}) {
 	const url = new URL(request.url);
 	const route = url.pathname.startsWith(PREFIX) ? url.pathname.slice(PREFIX.length) : null;
@@ -184,6 +193,7 @@ export async function handleRecruitAdmin(request, env, deps = {}) {
 		me: ["GET"], status: ["GET", "POST"], form: ["GET", "POST"], applications: ["GET"], application: ["GET"], delete: ["POST"],
 		staff: ["GET"], lead: ["POST"], evaluator: ["POST"], evaluations: ["GET"], evaluation: ["POST"], "evaluation/correct": ["POST"],
 		"evaluation/finalize": ["POST"], selection: ["GET", "POST"], contact: ["POST"],
+		invite: ["GET"], "invite/create": ["POST"], "invite/cancel": ["POST"],
 		"intake/form": ["GET"], intake: ["POST"], "intake/confirm": ["POST"], correct: ["POST"], link: ["POST"], unlink: ["POST"],
 		withdraw: ["POST"], retention: ["GET"], "retention/end": ["POST"], "records/delete": ["POST"],
 		"retention/activity-end": ["POST"], "retention/delete": ["POST"],
@@ -275,6 +285,12 @@ export async function handleRecruitAdmin(request, env, deps = {}) {
 			return r.status === "ok" ? json({ ok: true, ...r, status: undefined }) : outcome(r);
 		}
 		if (route === "selection") return outcome(await recordSelection(db, { ...ctx, submissionId: body.id, track: body.track, kind: body.kind, value: body.value, seen: body.seen }));
+		if (route === "invite") {
+			const r = await readInvite(db, { ...ctx, open: memberJoinOpen(env), submissionId: url.searchParams.get("id") });
+			return r.status === "ok" ? json({ ok: true, ...r, status: undefined }) : outcome(r);
+		}
+		if (route === "invite/create") return outcome(await createInvite(db, { ...ctx, open: memberJoinOpen(env), submissionId: body.id, seen: body.seen ?? null, players: deps.players ?? await leaguePlayers(env.LEAGUE_DB) }));
+		if (route === "invite/cancel") return outcome(await cancelInvite(db, { ...ctx, submissionId: body.id, seen: body.seen }));
 		if (route === "intake/form") {
 			if (!mayIntake(actor)) return refuse(403, "no_permission");
 			const r = await intakeForm(db, season, url.searchParams.get("form"));

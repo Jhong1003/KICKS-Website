@@ -13,6 +13,9 @@
 // else who does is back at the same words). Google refuses to sign anyone in inside
 // another app's browser (KakaoTalk, Instagram ...), so there the page first offers to open
 // itself in Safari or Chrome. Nothing is kept in the browser but the server's own cookies.
+// An accepted player's one-time link opens here too, /my/#join=<token> (src/lib/members/invite.js):
+// one button, then Google, then they are a member. What is after the # goes to no server by
+// itself; it stays in the address until they are in, so it survives a move to Safari or Chrome.
 // In the menu (Header.astro), but noindex, not in the sitemap, no analytics.
 import BaseLayout from "../layouts/BaseLayout.astro";
 import T from "../components/T.astro";
@@ -29,6 +32,8 @@ const errors = {
 	changed: { en: "You signed in again in this browser. Check the account below and write your name again.", ko: "이 브라우저에서 다시 로그인했어요. 아래 계정을 확인하고 이름을 다시 적어 주세요." },
 	invalid_name: { en: "Please write your name (up to 50 letters).", ko: "이름을 적어 주세요. 50자까지 쓸 수 있어요." },
 	full: { en: "Too many requests are waiting. Please tell a board member.", ko: "기다리는 요청이 너무 많아요. 운영진에게 알려 주세요." },
+	invite_dead: { en: "This join link no longer works. It may have been used already, or it's too old. If you've joined before, just sign in below. If not, please tell the board member who sent it.", ko: "이 가입 링크는 더 이상 쓸 수 없어요. 이미 썼거나 기한이 지났을 수 있어요. 전에 가입했다면 아래에서 로그인하면 돼요. 아니면 링크를 보낸 운영진에게 알려 주세요." },
+	invite_blocked: { en: "This link couldn't register you by itself. Please tell the board member who sent it.", ko: "이 링크로는 바로 등록되지 않았어요. 링크를 보낸 운영진에게 알려 주세요." },
 	sign_out: { en: "We couldn't sign you out. Please try again.", ko: "로그아웃하지 못했어요. 다시 눌러 주세요." },
 };
 ---
@@ -69,10 +74,20 @@ const errors = {
 				<p class="my-note"><T en="If nothing happens, tap ⋮ or the share icon at the bottom right, then “Open in another browser”." ko="안 열리면 오른쪽 아래 ⋮(또는 공유 아이콘)에서 ‘다른 브라우저로 열기’를 눌러 주세요." /></p>
 			</div>
 			<div data-app="other" hidden>
-				<p class="my-note"><T en="Tap the menu (⋯ or ⋮) and choose “Open in browser”. Or type this address in Safari or Chrome:" ko="메뉴(⋯ 또는 ⋮)에서 ‘브라우저에서 열기’를 눌러 주세요. 또는 Safari나 Chrome에 이 주소를 적어 주세요." /></p>
-				<p class="my-address">kicksuiuc.com/my</p>
+				<p class="my-note" data-without-link><T en="Tap the menu (⋯ or ⋮) and choose “Open in browser”. Or type this address in Safari or Chrome:" ko="메뉴(⋯ 또는 ⋮)에서 ‘브라우저에서 열기’를 눌러 주세요. 또는 Safari나 Chrome에 이 주소를 적어 주세요." /></p>
+				<p class="my-address" data-without-link>kicksuiuc.com/my</p>
+				<p class="my-note" data-with-link hidden><T en="Tap the menu (⋯ or ⋮) and choose “Open in browser”. Or copy your join link and paste it into Safari or Chrome." ko="메뉴(⋯ 또는 ⋮)에서 ‘브라우저에서 열기’를 눌러 주세요. 또는 가입 링크를 복사해서 Safari나 Chrome 주소창에 붙여 넣어 주세요." /></p>
 			</div>
+			<button class="k-btn k-btn--line my-main" type="button" data-copy-link data-with-link hidden><T en="Copy my join link" ko="가입 링크 복사" /></button>
+			<p class="my-note" role="status" data-copied hidden></p>
 			<button class="my-leave" type="button" data-out data-in-app-out hidden><T en="Sign out" ko="로그아웃" /></button>
+		</section>
+
+		<section class="my-card" data-state="invite" hidden>
+			<h2 class="k-h2"><T en="Welcome to KICKS" ko="KICKS 회원 가입" /></h2>
+			<p><T en="Sign in with Google and you're a member right away." ko="구글 계정으로 로그인하면 바로 회원이 돼요." /></p>
+			<button class="k-btn my-main" type="button" data-join><T en="Join with Google" ko="구글 계정으로 가입하기" /></button>
+			<p class="my-note"><T en="You'll be registered with this Google account and the name on your application. The president sees the account's email address. Next time, sign in with the same account." ko="고른 구글 계정과 지원서에 적은 이름으로 등록돼요. 회장이 그 계정의 이메일 주소를 볼 수 있어요. 다음부터는 같은 계정으로 로그인하면 돼요." /> <a class="k-link" href="/privacy/"><T en="Privacy Policy" ko="개인정보처리방침" /></a></p>
 		</section>
 
 		<section class="my-card" data-state="signed_out" hidden>
@@ -154,6 +169,7 @@ const errors = {
 	const API = "/api/auth/join";
 	const form = document.getElementById("my-form") as HTMLFormElement;
 	const input = document.getElementById("my-name") as HTMLInputElement;
+	const joinButton = root.querySelector<HTMLButtonElement>("[data-join]")!;
 
 	function showError(code: string | null) {
 		const known = all("[data-error]").some((p) => p.dataset.error === code);
@@ -164,6 +180,11 @@ const errors = {
 	const app = /KAKAOTALK/i.test(ua) ? "kakao"
 		: /Instagram|FBAN|FBAV|FB_IAB|\bLine\/|NAVER\(inapp|everytimeApp|; wv\)/i.test(ua) ? "other" : null;
 
+	/** The one-time join link this page was opened with, or null. */
+	const invite = () => /^#join=([0-9a-f]{48})$/.exec(location.hash)?.[1] ?? null;
+	/** Done with the link: it leaves the address. */
+	const dropInvite = () => { if (location.hash.startsWith("#join=")) history.replaceState(null, "", "/my/"); };
+
 	type Answer = { ok: boolean; state: string; code?: string; season?: string; name?: string | null; email?: string; form?: string; key?: string };
 	let drawnFor: string | undefined; // the name form's ticket, by its id
 	/** `moved`: the person did something here, so the new screen's heading gets the focus. */
@@ -171,7 +192,12 @@ const errors = {
 		if (state !== "name" || a.form !== drawnFor) input.value = "";
 		drawnFor = state === "name" ? a.form : undefined;
 		// Every next step there goes through Google, which an app's own browser can't do.
-		const shown = app && ["signed_out", "pending", "season_pending"].includes(state) ? "in_app" : state;
+		const link = invite(), outside = ["signed_out", "name", "pending", "season_pending"].includes(state);
+		const shown = app && outside && (link || state !== "name") ? "in_app" : outside && link ? "invite" : state;
+		for (const d of all("[data-with-link]")) d.hidden = !link;
+		for (const d of all("[data-without-link]")) d.hidden = Boolean(link);
+		for (const d of all("[data-copied]")) d.hidden = true;
+		joinButton.disabled = false;
 		for (const s of all("[data-state]")) s.hidden = s.dataset.state !== shown;
 		for (const d of all("[data-app]")) d.hidden = d.dataset.app !== app;
 		for (const b of all("[data-in-app-out]")) b.hidden = state === "signed_out";
@@ -224,6 +250,7 @@ const errors = {
 		// Nobody signed in, or someone else than the member drawn here: nothing of the last one's stays, not even
 		// hidden or while theirs loads.
 		if (a.state !== "member" || a.key !== shownFor) clearApp();
+		if (a.state === "member") dropInvite(); // already in: the link isn't needed, and stays unused
 		show(a.state, a, moved);
 		if (a.state === "member") loadApp(a.key, again);
 	}
@@ -511,13 +538,48 @@ const errors = {
 		show("signed_out", {}, true);
 	});
 	root.querySelector("[data-open-external]")!.addEventListener("click", () => {
-		location.href = `kakaotalk://web/openExternal?url=${encodeURIComponent(location.origin + "/my/")}`;
+		location.href = `kakaotalk://web/openExternal?url=${encodeURIComponent(location.origin + "/my/" + (invite() ? location.hash : ""))}`;
 	});
+
+	// ----- an accepted player's one-time link -----
+	joinButton.addEventListener("click", async () => {
+		const token = invite();
+		if (!token || joinButton.disabled) return;
+		showError(null);
+		joinButton.disabled = true; // until this page is looked at again (show)
+		let code = "unavailable";
+		try {
+			const res = await fetch("/api/auth/invite", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-Kicks-Auth": "1" }, body: JSON.stringify({ token }) });
+			const a: { ok: boolean; to?: string; code?: string } = await res.json();
+			if (a.ok && a.to) return void location.assign(a.to);
+			code = a.code ?? code;
+		} catch { /* said below */ }
+		joinButton.disabled = false;
+		if (code === "invite_dead") {
+			dropInvite();
+			await load(true);
+		}
+		showError(code);
+	});
+	root.querySelector("[data-copy-link]")!.addEventListener("click", async () => {
+		const note = root.querySelector<HTMLElement>("[data-copied]")!;
+		let copied = true;
+		try {
+			await navigator.clipboard.writeText(location.origin + "/my/" + location.hash);
+		} catch {
+			copied = false;
+		}
+		note.replaceChildren(copied ? both("Copied. Paste it into the address bar of Safari or Chrome.", "복사했어요. Safari나 Chrome 주소창에 붙여 넣어 주세요.")
+			: both("Couldn't copy it. Press and hold the link in the chat to copy it instead.", "복사하지 못했어요. 대화방에서 링크를 길게 눌러 복사해 주세요."));
+		note.hidden = false;
+	});
+	// The link pasted into a tab that already shows this page.
+	window.addEventListener("hashchange", () => { if (invite()) { showError(null); void load(true); } });
 
 	const failed = new URLSearchParams(location.search).get("e");
 	if (failed) {
 		showError(failed);
-		history.replaceState(null, "", "/my/");
+		history.replaceState(null, "", "/my/" + (invite() ? location.hash : "")); // the link stays while it can be tried again
 	}
 	// The browser may keep a copy of this page for its back button: one with nothing in it,
 	// and the state asked for again.

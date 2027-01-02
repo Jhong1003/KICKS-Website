@@ -257,7 +257,7 @@ try {
 		await h.page.click('[data-sel="player:final:accept"]');
 		await waitMsg(h.page, "ra-sel-box", "기록했습니다");
 		assert.match(await track(), /결과: 합격 \(/);
-		assert.deepEqual(await h.page.locator("#ra-sel-box .ra-track button").allInnerTexts(), ["합격", "불합격", "대기"], "nothing more to answer after 합격");
+		assert.deepEqual(await h.page.locator("#ra-sel-box .ra-track > .ra-decide button").allInnerTexts(), ["합격", "불합격", "대기"], "nothing more to answer after 합격");
 		const seen = sql("SELECT MAX(record_id) AS n FROM selection_records")[0].n;
 		assert.equal(await direct(h.page, "selection", { season: SEASON, id: ids.new_player, track: "player", kind: "response", value: "accepted", seen }), 200);
 		await openApp(h.page, refs.new_player);
@@ -269,12 +269,159 @@ try {
 		await h.context.close();
 		const phone = await as("H", { width: 375, height: 812 });
 		await openApp(phone.page, refs.new_player);
-		const tops = await phone.page.locator("#ra-sel-box .ra-track button").evaluateAll((all) => all.map((b) => Math.round(b.getBoundingClientRect().top)));
+		const tops = await phone.page.locator("#ra-sel-box .ra-track > .ra-decide button").evaluateAll((all) => all.map((b) => Math.round(b.getBoundingClientRect().top)));
 		assert.equal(new Set(tops).size, 1, "the three buttons stay on one row on a phone");
 		await phone.page.locator("#ra-sel-box").screenshot({ path: `${SHOTS}/05-selection-phone.png` });
 		await phone.context.close();
 	}
 	ok("selection: one press on 합격 decides; older proposals and answers are kept but not shown; no member registered");
+
+	// ── A one-time join link: 합격 → the link → Google → a member, with nothing else to do ──
+	{
+		const h = await as("H", { width: 375, height: 812 });
+		await h.context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE });
+		const box = h.page.locator("#ra-sel-box .ra-invite"), live = (form) => count("join_invites", `submission_id = '${ids[form]}' AND used_at IS NULL`);
+		assert.equal(live("new_player"), 1, "made by pressing 합격 above");
+		// Opened again: the link can't be read back, only made anew or cancelled, each with a second tap.
+		await openApp(h.page, refs.new_player);
+		await box.getByText("만든 링크가 있습니다").waitFor();
+		assert.equal(await box.locator("input").count(), 0);
+		await box.getByRole("button", { name: "링크 취소" }).click();
+		assert.equal(live("new_player"), 1);
+		await box.getByRole("button", { name: "한 번 더 누르면 취소" }).click();
+		await box.getByText("링크를 취소했습니다.").waitFor();
+		assert.equal(live("new_player"), 0);
+		await box.getByRole("button", { name: "가입 링크 만들기" }).click();
+		await box.locator('[data-invite="link"]').waitFor();
+		const old = await box.locator('[data-invite="link"]').inputValue();
+		await box.getByRole("button", { name: "새 링크 만들기" }).click();
+		await box.getByRole("button", { name: "한 번 더 누르면 앞의 링크는 못 씁니다" }).click();
+		await h.page.waitForFunction((v) => { const i = document.querySelector('[data-invite="link"]'); return i && i.value !== v; }, old);
+
+		// Closed and opened again: the link that was shown is gone from the page.
+		await h.page.locator("#ra-detail .ra-x").click();
+		assert.equal(await h.page.locator("#ra-detail *").count(), 0);
+		await openApp(h.page, refs.new_player);
+		await box.getByText("만든 링크가 있습니다").waitFor();
+		assert.equal(await box.locator("input").count(), 0);
+
+		await openApp(h.page, refs.returning_player);
+		assert.equal(await box.count(), 0, "not decided yet: no link");
+		// An answer that comes back after another application was opened never shows in that one's panel.
+		let go;
+		const held = new Promise((r) => { go = r; });
+		await h.page.route("**/api/recruit/admin/selection", async (route) => { await held; await route.continue(); });
+		await h.page.click('[data-sel="player:final:waitlist"]');
+		await openApp(h.page, refs.new_manager);
+		const answered = h.page.waitForResponse((r) => r.url().includes(`/api/recruit/admin/selection?`) && r.url().includes(ids.returning_player));
+		go();
+		await answered;
+		await h.page.waitForTimeout(300);
+		assert.match(await h.page.locator("#ra-detail h2").first().innerText(), new RegExp(refs.new_manager));
+		assert.equal(await h.page.locator('[data-sel^="player:"], .ra-invite').count(), 0, "the manager's panel stays the manager's");
+		await h.page.unroute("**/api/recruit/admin/selection");
+		await openApp(h.page, refs.returning_player);
+		await h.page.getByText("결과: 대기").waitFor();
+		await h.page.click('[data-sel="player:final:accept"]');
+		await box.locator('[data-invite="link"]').waitFor();
+		const link = await box.locator('[data-invite="link"]').inputValue();
+		assert.match(link, /^http:\/\/127\.0\.0\.1:8798\/my\/#join=[0-9a-f]{48}$/);
+		await box.getByRole("button", { name: "링크 복사" }).click();
+		await box.getByText("복사했습니다.").waitFor();
+		assert.equal(await h.page.evaluate(() => navigator.clipboard.readText()), link);
+		assert.ok(await h.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "fits a phone");
+		await h.page.locator("#ra-sel-box").screenshot({ path: `${SHOTS}/06-invite-made.png` });
+
+		// The person: a phone of their own, first inside KakaoTalk, then Safari.
+		const person = async (ua) => {
+			const context = await browser.newContext({ viewport: { width: 375, height: 760 }, locale: "ko-KR", reducedMotion: "reduce", ...(ua && { userAgent: `Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 ${ua}` }) });
+			await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE });
+			await context.route("**/*", (route) => /^(https?|wss?):\/\/127\.0\.0\.1(:\d+)?\//.test(route.request().url()) ? route.continue() : (outside.push(route.request().url()), route.abort()));
+			const page = await context.newPage();
+			page.on("pageerror", (e) => consoleLines.push(`my: ${e.message}`));
+			page.sent = [];
+			page.on("request", (r) => page.sent.push(r.url()));
+			return page;
+		};
+		const shown = (page, name) => page.locator(`[data-state="${name}"]`).waitFor();
+		const one = async (page) => {
+			assert.equal(await page.locator("[data-state]:visible").count(), 1);
+			assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+		};
+		const kakao = await person("KAKAOTALK 10.8.0");
+		await kakao.goto(link);
+		await shown(kakao, "in_app");
+		await one(kakao);
+		await kakao.getByRole("button", { name: "가입 링크 복사" }).click();
+		await kakao.getByText("복사했어요.").waitFor();
+		assert.equal(await kakao.evaluate(() => navigator.clipboard.readText()), link);
+		await kakao.locator("#my").screenshot({ path: `${SHOTS}/07-invite-kakao.png` });
+		// Chrome can't open kakaotalk:// here (and its own question about it, unseen, holds up the page
+		// after that): what the button asks for is read from the page's own call.
+		const asked = new Promise((r) => kakao.on("request", (q) => q.url().startsWith("kakaotalk:") && r(q.url())));
+		const cdp = await kakao.context().newCDPSession(kakao);
+		await cdp.send("Page.enable");
+		const wanted = Promise.race([asked, new Promise((r) => cdp.on("Page.frameRequestedNavigation", (e) => r(e.url)))]);
+		await kakao.getByRole("button", { name: "브라우저로 열기" }).click();
+		assert.equal(await wanted, `kakaotalk://web/openExternal?url=${encodeURIComponent(link)}`, "the link goes along to Safari or Chrome");
+		await kakao.context().close();
+		const insta = await person("Instagram 300.0");
+		await insta.goto(link);
+		await shown(insta, "in_app");
+		await insta.getByText("가입 링크를 복사해서").waitFor();
+		assert.equal(await insta.getByText("kicksuiuc.com/my", { exact: true }).isVisible(), false, "never told to type an address without the link");
+		await one(insta);
+		await insta.context().close();
+
+		const page = await person();
+		await page.goto(link);
+		await shown(page, "invite");
+		await one(page);
+		assert.doesNotMatch(await page.locator("#my").innerText(), /테스트지원|Applicant|secret/i, "nothing of the application is said");
+		await page.locator("#my").screenshot({ path: `${SHOTS}/08-invite-page.png` });
+		assert.equal(live("returning_player"), 1, "opened by anyone: still unused");
+		await page.getByRole("button", { name: "구글 계정으로 가입하기" }).click();
+		await page.getByRole("link", { name: "취소", exact: true }).click();
+		await page.getByText("로그인을 취소했어요.").waitFor();
+		await shown(page, "invite");
+		assert.equal(page.url(), link, "cancelled at Google: the link is still here");
+		await page.getByRole("button", { name: "구글 계정으로 가입하기" }).click();
+		await page.getByRole("link", { name: "new.member@example.test", exact: true }).click();
+		await shown(page, "member");
+		assert.equal(page.url(), `${BASE}/my/`);
+		assert.equal(await page.textContent("[data-name]"), "테스트지원");
+		const token = link.split("=")[1];
+		assert.deepEqual(page.sent.filter((u) => u.includes(token) && !u.includes("#")), [], "the link is in no address sent to the server");
+		assert.equal(count("members", "display_name = '테스트지원'"), 1);
+		assert.equal(count("join_requests") + count("join_tickets"), 0);
+		// Opened again by the member: just their page. By someone else: it no longer works.
+		await page.goto("about:blank");
+		await page.goto(link);
+		await shown(page, "member");
+		assert.equal(page.url(), `${BASE}/my/`);
+		const late = await person();
+		await late.goto(link);
+		await shown(late, "invite");
+		await late.getByRole("button", { name: "구글 계정으로 가입하기" }).click();
+		await late.getByText("이 가입 링크는 더 이상 쓸 수 없어요.").waitFor();
+		await shown(late, "signed_out");
+		assert.equal(late.url(), `${BASE}/my/`);
+		await one(late);
+		await late.locator("#my").screenshot({ path: `${SHOTS}/09-invite-dead.png` });
+		// A link pasted into the tab that shows /my/ already.
+		await late.evaluate((u) => { location.href = u; }, link);
+		await shown(late, "invite");
+		await late.context().close();
+		await page.context().close();
+
+		await openApp(h.page, refs.returning_player);
+		await box.getByText("이 링크로 가입했습니다").waitFor();
+		assert.equal(await box.locator("button, input").count(), 0);
+		await openApp(h.page, refs.new_player);
+		await box.getByText("그사이 같은 이름의 회원이 생겨서").waitFor();
+		await h.context.close();
+	}
+	ok("a join link: made by 합격, copied, kept through KakaoTalk; one Google sign-in makes the member; then it is dead");
 
 	// ── Two screens deciding at once: the older one is refused ─────────────────────
 	{
