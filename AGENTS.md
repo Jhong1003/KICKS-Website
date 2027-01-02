@@ -1099,8 +1099,11 @@ Same page and API, same sign-in and isolation as Admin-1.
   New actions in authz.js: `selection.propose` (H), `selection.leads.manage` (H, V),
   `selection.response.write` (EB, contact task).
 - Page: an application's panel gets 평가 (evaluator assignment for H/V, forms for the
-  evaluator, cards with 예외 정정 / 평가 확정 for H/V) and 선발 (proposal / final / answer
-  buttons as allowed, contact records); 모집 상태 gets 선발 담당 보드 for H/V.
+  evaluator, cards with 예외 정정 / 평가 확정 for H/V) and 선발 (one row, 합격 / 불합격 / 대기, and
+  the result; contact records). Since 2027-01-01 (operator) the president's one press there is the
+  whole decision (the `final` record): no proposal first, no waiting for the applicant's answer.
+  The server still takes both kinds and the ones already kept stay, but the page neither enters
+  nor shows them, and nothing else reads them.
   `node d1/recruit_dev.mjs` adds `EV` (a match manager to name as evaluator) and makes `MD`
   the player and Club lead.
 - Tests: `node --test tests/recruit-selection.test.mjs`; `PLAYWRIGHT_MODULE=<playwright

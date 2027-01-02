@@ -245,23 +245,36 @@ try {
 	}
 	ok("president: a correction needs a reason and keeps the values before; finalize");
 
-	// ── Selection: the president proposes, decides and records the answer ─────────
+	// ── Selection: one press decides; older proposals and answers stay, unshown ────
 	{
 		const h = await as("H");
+		const track = () => h.page.locator("#ra-sel-box .ra-track").innerText();
+		// A proposal and an answer kept from before the screen was cut down to one press.
+		assert.equal(await direct(h.page, "selection", { season: SEASON, id: ids.new_player, track: "player", kind: "proposal", value: "waitlist", seen: 0 }), 200);
 		await openApp(h.page, refs.new_player);
-		await h.page.click('[data-sel="player:proposal:accept"]');
-		await waitMsg(h.page, "ra-sel-box", "기록했습니다");
-		assert.equal(await h.page.locator('[data-sel="player:response:accepted"]').count(), 0, "no answer before a final accept");
+		assert.match(await track(), /결과: 아직 없음/);
+		assert.deepEqual(await h.page.locator("#ra-sel-box .ra-track button").allInnerTexts(), ["합격", "불합격", "대기"], "one row of buttons, nothing else to press");
 		await h.page.click('[data-sel="player:final:accept"]');
 		await waitMsg(h.page, "ra-sel-box", "기록했습니다");
-		await h.page.click('[data-sel="player:response:accepted"]');
-		await waitMsg(h.page, "ra-sel-box", "응답: 수락");
-		assert.deepEqual(sql("SELECT kind, value FROM selection_records ORDER BY record_id").map((r) => `${r.kind}:${r.value}`), ["proposal:accept", "final:accept", "response:accepted"]);
+		assert.match(await track(), /결과: 합격 \(/);
+		assert.deepEqual(await h.page.locator("#ra-sel-box .ra-track button").allInnerTexts(), ["합격", "불합격", "대기"], "nothing more to answer after 합격");
+		const seen = sql("SELECT MAX(record_id) AS n FROM selection_records")[0].n;
+		assert.equal(await direct(h.page, "selection", { season: SEASON, id: ids.new_player, track: "player", kind: "response", value: "accepted", seen }), 200);
+		await openApp(h.page, refs.new_player);
+		assert.match(await track(), /결과: 합격 \(/);
+		assert.doesNotMatch(await track(), /제안|응답|수락|최종/, "older proposals and answers are not shown");
+		assert.deepEqual(sql("SELECT kind, value FROM selection_records ORDER BY record_id").map((r) => `${r.kind}:${r.value}`), ["proposal:waitlist", "final:accept", "response:accepted"], "and are kept");
 		assert.equal(count("members", "display_name NOT LIKE 'Test %'"), 0, "accepting registers nobody");
 		await h.page.screenshot({ path: `${SHOTS}/04-selection.png`, fullPage: true });
 		await h.context.close();
+		const phone = await as("H", { width: 375, height: 812 });
+		await openApp(phone.page, refs.new_player);
+		const tops = await phone.page.locator("#ra-sel-box .ra-track button").evaluateAll((all) => all.map((b) => Math.round(b.getBoundingClientRect().top)));
+		assert.equal(new Set(tops).size, 1, "the three buttons stay on one row on a phone");
+		await phone.page.locator("#ra-sel-box").screenshot({ path: `${SHOTS}/05-selection-phone.png` });
+		await phone.context.close();
 	}
-	ok("selection: the president proposes, finalizes, then records the answer after a final accept; no member registered");
+	ok("selection: one press on 합격 decides; older proposals and answers are kept but not shown; no member registered");
 
 	// ── Two screens deciding at once: the older one is refused ─────────────────────
 	{
@@ -272,7 +285,7 @@ try {
 		await waitMsg(a.page, "ra-sel-box", "기록했습니다");
 		await b.page.click('[data-sel="club:final:reject"]');
 		await waitMsg(b.page, "ra-sel-box", "다른 곳에서 먼저");
-		assert.match(await selText(b.page), /최종: 대기/, "the newer state is shown");
+		assert.match(await selText(b.page), /결과: 대기/, "the newer state is shown");
 		assert.deepEqual(sql(`SELECT value FROM selection_records WHERE submission_id = '${ids.new_manager}'`).map((r) => r.value), ["waitlist"]);
 		await a.context.close();
 		await b.context.close();
@@ -284,9 +297,7 @@ try {
 		const { context, page } = await as("H");
 		await openApp(page, refs.new_manager);
 		await page.click('[data-sel="club:final:accept"]');
-		await waitMsg(page, "ra-sel-box", "최종: 합격");
-		await page.click('[data-sel="club:response:no_response"]');
-		await waitMsg(page, "ra-sel-box", "응답: 미응답");
+		await waitMsg(page, "ra-sel-box", "결과: 합격");
 		await page.selectOption('select[aria-label="연락 유형"]', "result");
 		await page.selectOption('select[aria-label="연락 상태"]', "confirmed");
 		await page.click('button:text("연락 기록")');
@@ -298,7 +309,7 @@ try {
 		assert.equal(await selText(ct.page), "", "a contact task adds nothing now");
 		await ct.context.close();
 	}
-	ok("contacts: the president records the answer and a contact (no text); a contact task adds nothing");
+	ok("contacts: the president records a contact (no text); a contact task adds nothing");
 
 	// ── Returning players' opinions kept apart ─────────────────────────────────────
 	{
