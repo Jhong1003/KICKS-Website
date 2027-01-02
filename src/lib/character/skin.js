@@ -51,4 +51,4 @@ function tint(part, data, w, top, tone) {
 	}
 	return n;
 }
-export { SKINS, FRAMES, SKIN_PARTS, SKIN_FROM, tint };
+export { SKINS, FRAMES, SKIN_PARTS, SKIN_FROM, tint, skinHex, skinLab, skinRgb };

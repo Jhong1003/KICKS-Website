@@ -45,10 +45,11 @@
 .mk-item canvas { display: block; width: 100%; background: #eef1e6; }
 .mk-item i { display: grid; place-items: center; height: 92px; background: #fff; }
 .mk-item i::before { content: ""; width: 60px; height: 60px; border: 1px solid rgb(0 0 0 / 0.18); border-radius: 50%; background: var(--swatch); }
-/* The hair colours, above the hair: five in a row, on a phone too. */
+/* The hair colours, above the hair: five in a row, on a phone too (the manager's eight: two rows of four, like the eye colours). */
 .mk-dyes { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; max-width: 480px; margin-bottom: 14px; }
 .mk-dyes i { height: 48px; }
 .mk-dyes i::before { width: 30px; height: 30px; }
+.mk-dyes:has([name^="mk-mgr-"]) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .mk-dyes b { min-height: 40px; padding: 2px; font-size: 0.8rem; }
 /* Three characters to start from: only until one is saved. */
 .mk-starts { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
@@ -77,7 +78,7 @@
 @media (max-width: 359px) { .mk-tabs button { font-size: 0.86rem; } .mk-starts > span { display: none; } .mk-bust { height: 200px; } .mk-full { height: 176px; margin-right: 8px; } }
 /* A phone on its side has no room for a fixed character. */
 @media (max-height: 520px) and (max-width: 899px) { .mk-top { position: static; } }
-@media (min-width: 640px) { .mk-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } .mk-grid.is-wide { grid-template-columns: repeat(3, minmax(0, 1fr)); } .mk-grid[data-kind="skin"] { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+@media (min-width: 640px) { .mk-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } .mk-grid.is-wide { grid-template-columns: repeat(3, minmax(0, 1fr)); } .mk-grid:is([data-kind="skin"], [data-kind="mgr-skin"]) { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
 @media (min-width: 900px) {
 	.mk { max-width: 1128px; }
 	.mk-body { display: grid; grid-template-columns: 480px minmax(0, 1fr); grid-template-rows: auto auto 1fr; gap: 0 32px; align-items: start; }

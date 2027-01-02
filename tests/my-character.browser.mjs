@@ -662,38 +662,49 @@ try {
 
 	// The manager: for someone on the staff. One who isn't a player starts with it; every part can be picked.
 	const staff = await signedIn("pr@example.test"), turn = (v, p = staff) => p.locator(`.mk-sides input[value="${v}"]`), keepIt = (p = staff) => p.locator(".mk-btn.is-main");
-	const part = async (id, code, p = staff) => { await p.locator(`.mk-groups input[value="${["headband", "shirt"].includes(id) ? "wear" : "face"}"]`).check(); await p.locator(`#mk-tab-mgr-${id}`).click(); if (code) await p.locator(`.mk-grid[data-kind="mgr-${id}"] input[value="${code}"]`).check(); };
+	// The hair and eye colours are above the hair and the eyes.
+	const ABOVE = { dye: "hair", iris: "eye" }, WORN_ON = ["headband", "ears", "prop", "shirt"], choices = (id) => (ABOVE[id] ? `.mk-dyes:has([name="mk-mgr-${id}"])` : `.mk-grid[data-kind="mgr-${id}"]`);
+	const part = async (id, code, p = staff) => { await p.locator(`.mk-groups input[value="${WORN_ON.includes(id) ? "wear" : "face"}"]`).check(); await p.locator(`#mk-tab-mgr-${ABOVE[id] ?? id}`).click(); if (code) await p.locator(`${choices(id)} input[value="${code}"]`).check(); };
 	const said = (text, p = staff) => say(p).filter({ hasText: text }).waitFor(), both3 = async (p = staff) => { const { look, manager } = await stored(p); return [look, manager]; };
 	assert.deepEqual(await both3(), [null, { look: null, shown: false }]);
 	let m = await maker(staff);
 	assert.deepEqual([await turn("manager").isChecked(), await staff.locator(".mk-sides").innerText(), await staff.locator(".mk-starts").isVisible()], [true, "선수\n매니저", false]);
-	assert.deepEqual(await staff.locator(".mk-tabs button").allInnerTexts(), MANAGER_KINDS.slice(0, 5).map((k) => k.ko));
+	assert.deepEqual(await staff.locator(".mk-tabs button").allInnerTexts(), MANAGER_KINDS.filter((k) => !ABOVE[k.id] && !WORN_ON.includes(k.id)).map((k) => k.ko));
+	const asNew = await staff.locator("#mk-now").innerText();
 	let tried = 0;
 	for (const kind of MANAGER_KINDS) {
 		await part(kind.id);
-		await staff.locator(`.mk-grid[data-kind="mgr-${kind.id}"]`).waitFor();
-		assert.deepEqual((await staff.locator(".mk-grid b").allInnerTexts()).map((x) => x.trim()), kind.items.map((i) => i[2]), kind.id);
-		assert.equal(await staff.locator(".mk-grid input:checked").inputValue(), FIRST_MANAGER[kind.id]);
+		await staff.locator(choices(kind.id)).waitFor();
+		assert.deepEqual((await staff.locator(`${choices(kind.id)} b`).allInnerTexts()).map((x) => x.trim()), kind.items.map((i) => i[2]), kind.id);
+		assert.equal(await staff.locator(`${choices(kind.id)} input:checked`).inputValue(), FIRST_MANAGER[kind.id]);
 		m = await newly(staff, ".mk-bust");
 		const seen = new Set([m]);
 		for (const [code] of kind.items) if (code !== FIRST_MANAGER[kind.id]) { await part(kind.id, code); m = await newly(staff, ".mk-bust", m); seen.add(m); tried++; await shot(staff, `18-mgr-${kind.id}-${code}`); }
 		assert.equal(seen.size, kind.items.length, `${kind.id}: each its own picture`);
-		const small = new Set();
-		for (let i = 1; i <= kind.items.length; i++) small.add(await newly(staff, `.mk-grid label:nth-of-type(${i}) canvas`));
+		const small = new Set(), swatches = ABOVE[kind.id] || kind.id === "skin"; // a round colour each, or a small drawing
+		for (let i = 1; i <= kind.items.length; i++) small.add(await (swatches ? staff.locator(`${choices(kind.id)} label:nth-of-type(${i}) i`).getAttribute("style") : newly(staff, `.mk-grid label:nth-of-type(${i}) canvas`)));
 		assert.equal(small.size, kind.items.length, `${kind.id}: each its own small picture`);
 		await shot(staff, `18-mgr-${kind.id}`, true);
 		await part(kind.id, FIRST_MANAGER[kind.id]); m = await newly(staff, ".mk-bust", m);
 		assert.ok(await fits(staff), kind.id);
 	}
 	assert.equal(tried, MANAGER_KINDS.reduce((n, k) => n + k.items.length - 1, 0));
+	// Smiling eyes are two lines: no eye colour to pick.
+	await part("eye", "smile"); assert.equal(await staff.locator(choices("iris")).isVisible(), false); assert.doesNotMatch(await staff.locator("#mk-now").innerText(), /눈동자/); await part("eye", "default"); assert.match(await staff.locator("#mk-now").innerText(), /눈동자 색 브라운/); assert.equal(await staff.locator(choices("iris")).isVisible(), true);
+	// A pin takes the place of a headband.
+	await part("headband", "navy"); await part("headband", "pin-heart"); assert.equal(await staff.locator(`${choices("headband")} input:checked`).count(), 1); await part("headband", "none");
+	m = await newly(staff, ".mk-bust");
 	// Not saved yet: leaving asks. Surprise me, and the way back.
 	await part("hair", "bun"); await part("headband", "hearts"); m = await newly(staff, ".mk-bust", m);
 	await staff.locator(".mk-back").click(); await said("아직 저장하지 않았어요");
 	await staff.getByRole("button", { name: "무작위로" }).click(); await newly(staff, ".mk-bust", m);
 	await staff.getByRole("button", { name: "되돌리기" }).click();
-	assert.match(await staff.locator("#mk-now").innerText(), /^지금 캐릭터: 매니저, 얼굴형 계란형, 머리 하이 번, .*머리띠 KICKS 하트 응원, 유니폼 검정$/);
+	assert.match(await staff.locator("#mk-now").innerText(), /^지금 캐릭터: 매니저, 얼굴형 계란형, 피부색 3번, 머리 하이 번, 머리 색 블랙, .*머리띠·핀 KICKS 하트 응원, 귀걸이 없음, 소품 없음, 유니폼 검정$/);
 	// Saved: there after a reload, by the greeting and when it is opened again; public nowhere, without a player link.
-	const queen = { ...FIRST_MANAGER, hair: "bun", headband: "hearts" };
+	const MORE = { skin: "5", dye: "ash-beige", iris: "light-brown", blush: "strong", glasses: "gold", ears: "heart", prop: "camera", hair: "half-up", face: "round" }, queen = { ...FIRST_MANAGER, hair: "bun", headband: "hearts", ...MORE };
+	for (const [id, code] of Object.entries(MORE)) await part(id, code);
+	// The face last: the coloured hair around it has to follow (looked at again below, drawn from nothing).
+	const changedTo = m = await newly(staff, ".mk-bust"); await shot(staff, "18-mgr-more");
 	await keepIt().click(); await said("저장했어요");
 	assert.deepEqual(await both3(), [null, { look: queen, shown: true }]);
 	await staff.locator(".mk-back").click();
@@ -701,9 +712,22 @@ try {
 	await shot(staff, "19-mgr-home");
 	await staff.reload(); await staff.locator(".my-face canvas").waitFor();
 	assert.equal(await newly(staff, ".my-face canvas"), greeting, "the same after a reload");
-	await maker(staff);
+	assert.equal(await maker(staff), changedTo, "drawn from nothing, the same as after all those changes");
 	assert.deepEqual([await turn("manager").isChecked(), await keepIt().innerText()], [true, "저장됨"]);
-	await part("hair"); assert.equal(await staff.locator(".mk-grid input:checked").inputValue(), "bun");
+	await part("hair"); assert.equal(await staff.locator(".mk-grid input:checked").inputValue(), "half-up");
+	// The colours by keyboard: the one moved to is picked and keeps the focus. A colour alone counts as a change.
+	const words = () => staff.locator("#mk-now").innerText(), queenly = await words();
+	for (const [id, from, to] of [["dye", "ash-beige", "burgundy"], ["iris", "light-brown", "black"]]) {
+		await part(id); await staff.locator(`${choices(id)} input[value="${from}"]`).focus(); await staff.keyboard.press("ArrowRight");
+		assert.deepEqual(await staff.evaluate(() => [document.activeElement.name, document.activeElement.value, document.activeElement.checked]), [`mk-mgr-${id}`, to, true]);
+		assert.equal(await keepIt().innerText(), "저장"); await staff.locator(".mk-back").click(); await said("아직 저장하지 않았어요");
+		await part(id, from); assert.deepEqual([await keepIt().innerText(), await words()], ["저장됨", queenly]);
+	}
+	// Start over puts every part back, and can be undone.
+	await staff.getByRole("button", { name: "처음으로" }).click();
+	assert.equal(await words(), asNew);
+	await staff.getByRole("button", { name: "되돌리기" }).click();
+	assert.deepEqual([await keepIt().innerText(), await words()], ["저장됨", queenly]);
 	assert.deepEqual(Object.keys(await publicly()).length, 3, "on no player's page");
 	assert.match(await staff.locator(".mk-head p").innerText(), /^저장하면 선수 페이지에도 보여요/, "a manager is on the list at once");
 	// The player's character beside it: whichever was saved last is the one shown, and each stays as it was.
@@ -722,7 +746,8 @@ try {
 	await said("처리하지 못했어요"); await staff.unroute("**/api/my/character/remove");
 	await staff.locator(".mk-say button").click(); await said("매니저 캐릭터를 지웠어요");
 	assert.deepEqual(await both3(), [{ ...FIRST, hair: "wolf" }, { look: null, shown: false }], "never the player's");
-	await turn("manager").check(); await part("hair", "bun"); await part("headband", "hearts"); await keepIt().click(); await said("저장했어요");
+	await turn("manager").check(); for (const [id, code] of Object.entries({ hair: "bun", headband: "hearts", ...MORE })) await part(id, code);
+	await keepIt().click(); await said("저장했어요");
 	assert.deepEqual((await both3())[1], { look: queen, shown: true });
 	// Deleting it: two taps, and the player's character is the one shown.
 	assert.match(await staff.locator(".mk-del").innerText(), /매니저 캐릭터 지우기/);
@@ -743,14 +768,16 @@ try {
 	await maker(plays);
 	assert.equal(await turn("parts", plays).isChecked(), true, "a player starts with the player's");
 	await turn("manager", plays).check();
-	const tall = [["ponytail", "squirrel", "white"], ["bun", "balls", "burgundy"], ["grace", "hearts", "blue"], ["straight", "ribbon", "black"]], onList = new Set(), onTheirs = new Set();
+	const tall = [["ponytail", "squirrel", "white", { prop: "bottle", skin: "6", dye: "blond" }], ["bun", "balls", "burgundy", { prop: "board", ears: "silver" }], ["half-up", "hearts", "blue", { prop: "camera", dye: "choco", skin: "1" }], ["low-ponytail", "pin-daisy", "black", { prop: "staff", glasses: "horn", dye: "burgundy" }]], onList = new Set(), onTheirs = new Set();
 	const visit = await open({ deviceScaleFactor: 2 }), wideVisit = await open({ viewport: { width: 1280, height: 900 } });
 	for (const p of [visit, wideVisit]) await p.context().route("**/*", (route) => (route.request().url().startsWith("http://127.0.0.1") ? route.continue() : route.abort())); // the public pages ask for the visit counter
-	for (const [hair, headband, shirt] of tall) {
+	for (const [hair, headband, shirt, more] of tall) {
 		await part("hair", hair, plays); await part("headband", headband, plays); await part("shirt", shirt, plays);
+		const rest = { skin: "3", dye: "black", glasses: "none", ears: "none", ...more };
+		for (const [id, code] of Object.entries(rest)) await part(id, code, plays);
 		await keepIt(plays).click(); await plays.waitForFunction(() => document.querySelector(".mk-btn.is-main").innerText === "저장됨");
 		const now = await publicly(), [id] = Object.keys(now).filter((x) => !known.includes(x));
-		assert.deepEqual(now[id], { ...FIRST_MANAGER, hair, headband, shirt });
+		assert.deepEqual(now[id], { ...FIRST_MANAGER, hair, headband, shirt, ...rest });
 		for (const [p, size] of [[visit, "phone"], [wideVisit, "desktop"]]) {
 			await p.goto(`${BASE}/players/`);
 			const mine = p.locator(`[data-character="${id}"]:visible`); await mine.scrollIntoViewIfNeeded(); await mine.locator("canvas").waitFor();
@@ -787,7 +814,7 @@ try {
 	for (const p of [plays, visit, wideVisit]) await p.context().close();
 	const deskStaff = await signedIn("pr@example.test", { viewport: { width: 1280, height: 860 }, locale: "en-US" });
 	await maker(deskStaff); await turn("manager", deskStaff).check();
-	for (const kind of MANAGER_KINDS) { await part(kind.id, null, deskStaff); assert.deepEqual((await deskStaff.locator(".mk-grid b").allInnerTexts()).map((x) => x.trim()), kind.items.map((i) => i[1]), kind.id); await deskStaff.waitForTimeout(300); await shot(deskStaff, `21-desktop-${kind.id}`, true); }
+	for (const kind of MANAGER_KINDS) { await part(kind.id, null, deskStaff); assert.deepEqual((await deskStaff.locator(`${choices(kind.id)} b`).allInnerTexts()).map((x) => x.trim()), kind.items.map((i) => i[1]), kind.id); await deskStaff.waitForTimeout(300); await shot(deskStaff, `21-desktop-${kind.id}`, true); }
 	for (const [width, height] of [[320, 568], [768, 1024], [740, 360]]) { await deskStaff.setViewportSize({ width, height }); await deskStaff.waitForTimeout(300); assert.ok(await fits(deskStaff), `manager at ${width}`); await shot(deskStaff, `21-${width}`); }
 	await deskStaff.context().close();
 	ok("the manager on the player list and the player's page, phone and desktop; the managers' row; not in the Hall of Fame");
