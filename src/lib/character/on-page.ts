@@ -10,12 +10,14 @@
 import type { Picture } from "./draw";
 import type { Pose } from "./pose";
 import { dress } from "./outfit.js";
+import { isManager, managerBox } from "./manager.js";
 
 type Box = Picture["box"];
 /** Face, collar and shoulders, so another uniform shows in the small circle too. */
 const CIRCLE: Box = [78, 30, 800, 800];
 /** Head to boots, cut close: the same frame for everyone. .pp-slot on the player's page has its shape. */
 const FIGURE: Box = [154, 48, 647, 1579];
+// A manager's own, by what is on the head: managerBox in manager.js.
 
 /** `el` carries the look, `slot` what is worn (data-band="off": no armband, whatever was saved); the drawing takes the place of all there is in `slot`. No box: a pose. */
 async function draw(el: HTMLElement, slot: HTMLElement, box: Box | null, width: number) {
@@ -24,7 +26,7 @@ async function draw(el: HTMLElement, slot: HTMLElement, box: Box | null, width: 
 		const look = dress(JSON.parse(el.dataset.look!), { kit: slot.dataset.kit, vest: Number(slot.dataset.vest) });
 		if (slot.dataset.band === "off") look.band = false;
 		const { pose, award, scope } = slot.dataset;
-		if (box) await (await import("./draw")).paint([{ canvas, look, box, width }]);
+		if (box) await (await import("./draw")).paint([{ canvas, look, box: isManager(look) ? managerBox(look, box === CIRCLE ? "circle" : "figure") as unknown as Box : box, width }]);
 		else await (await import("./pose")).paintPose({ canvas, look, pose: pose as Pose, award, scope, width });
 		slot.replaceChildren(canvas);
 	} catch {

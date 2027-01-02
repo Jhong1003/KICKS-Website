@@ -11,8 +11,8 @@
 .mk-stage canvas { display: block; }
 .mk-bust { align-self: end; justify-self: center; height: 232px; }
 .mk-full { align-self: center; height: 208px; margin: 12px 14px 12px 0; }
-/* Only for a member with a hand-drawn original: which one to show. */
-.mk-sides { display: grid; grid-template-columns: 1fr 1fr; width: min(100%, 340px); border: 1px solid var(--k-line); }
+/* Only for a member with a hand-drawn original, or on the staff: which one to show. */
+.mk-sides { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; width: min(100%, 340px); border: 1px solid var(--k-line); }
 .mk-head > div { width: 100%; margin-top: 10px; }
 .mk-side { position: relative; cursor: pointer; }
 .mk-side input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }

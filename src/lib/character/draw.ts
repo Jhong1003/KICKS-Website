@@ -3,19 +3,23 @@
 // from the back to the front. Skin tones are recoloured here (skin.js), and so are hair (hair.js) and the
 // clothes (outfit.js). Everyone is drawn in their team's uniform or vest (`dress`).
 // A member's hand-drawn original wears the same clothes: it is the same body, a little higher on the sheet.
+// A manager (manager.js) is a body of its own on the same sheet, drawn as it is: nothing of it is recoloured.
 // The poses of the Hall of Fame are put together from the same drawing (pose.ts).
 import pack from "./pack.json";
 import { FRAMES, SKINS, SKIN_PARTS, tint } from "./skin.js";
 import { DYED, DYES, dye } from "./hair.js";
 import { colours, isVest, numberBlocks, wear } from "./outfit.js";
+import { isManager as isManagerLook, managerBox, managerLayers } from "./manager.js";
 
 /** What a member picks to wear; number null = none. The codes are in outfit.js. */
 export type Worn = Record<"socks" | "boots" | "ears", string> & { number: number | null; band: boolean };
 export type Look = Record<"face" | "skin" | "hair" | "dye" | "eye" | "brow" | "mouth" | "glasses", string> & Worn;
 export type Original = { drawing: string } & Worn;
+/** A manager; "headband" is only in these. */
+export type Manager = Record<"face" | "hair" | "eye" | "brow" | "mouth" | "headband" | "shirt", string>;
 /** What the team wears (team-kit.js), and a character with it on (`dress` in outfit.js): what can be drawn. */
 export type Uniform = { kit: string; vest: number | null };
-export type Dressed = (Look | Original) & Uniform;
+export type Dressed = (Look | Original | Manager) & Uniform;
 export type Box = readonly [x: number, y: number, w: number, h: number];
 const PLACE = pack as unknown as Record<string, [number, number]>;
 const URLS = Object.fromEntries(Object.entries(import.meta.glob<string>("../../assets/character/*.webp", { eager: true, query: "?url", import: "default" }))
@@ -37,12 +41,14 @@ export function need(names: string[]): Promise<unknown> | null {
 }
 
 export const isOriginal = (l: Dressed): l is Original & Uniform => "drawing" in l;
+const isManager = (l: Dressed): l is Manager & Uniform => isManagerLook(l);
+const managed = (l: Manager) => managerLayers(l, (n: string) => n in PLACE) as [name: string, dx: number, dy: number][];
 /** The clothes with a picture of their own; without one (the original's own socks or boots) the body's show. */
-const clothes = (l: Dressed) => (["socks", "boots"] as const).filter((n) => colours(n, l).trim);
+const clothes = (l: (Look | Original) & Uniform) => (["socks", "boots"] as const).filter((n) => colours(n, l).trim);
 /** What is worn, from the back to the front. The flag is on a uniform's right sleeve only; the armband goes on the left one. */
-const worn = (l: Dressed) => [...clothes(l), ...(isVest(l.kit) ? ["shirt", "vest"] : ["uniform", "flag"]), l.band && "band"];
+const worn = (l: (Look | Original) & Uniform) => [...clothes(l), ...(isVest(l.kit) ? ["shirt", "vest"] : ["uniform", "flag"]), l.band && "band"];
 /** The parts of one look, from the back to the front. `bare` = without hair. The original is drawn with silver earrings. */
-export const layers = (l: Dressed, bare = false) => (isOriginal(l) ? [`original-${l.drawing}`, l.ears !== "silver" && `original-${l.drawing}-ears-${l.ears}`, ...worn(l)] : [
+export const layers = (l: Dressed, bare = false) => (isManager(l) ? managed(l).map(([n]) => n) : isOriginal(l) ? [`original-${l.drawing}`, l.ears !== "silver" && `original-${l.drawing}-ears-${l.ears}`, ...worn(l)] : [
 	!bare && `back-${l.hair}`, "body", ...worn(l), `face-${l.face}`, !bare && `shade-${l.hair}`, l.ears !== "none" && `ears-${l.ears}`, `eye-${l.eye}`, `brow-${l.brow}`, `mouth-${l.mouth}`,
 	l.glasses !== "none" && `glasses-${l.glasses}`, !bare && `hair-${l.hair}`,
 ]).filter((n): n is string => Boolean(n));
@@ -78,7 +84,7 @@ function picture(name: string, look: Dressed): CanvasImageSource {
 		if (!dyed.has(id)) dyed.set(id, changed(image, (data) => wear(data, pair, name === "boots" ? 200 : 255)));
 		return dyed.get(id)!;
 	}
-	if (isOriginal(look)) return image;
+	if (isOriginal(look) || isManager(look)) return image;
 	if (DYED.test(name)) {
 		if (!Object.hasOwn(DYES, look.dye)) return image;
 		if (hairedAs !== look.dye) { haired = new Map(); hairedAs = look.dye; }
@@ -94,6 +100,7 @@ function picture(name: string, look: Dressed): CanvasImageSource {
 
 /** The whole character, in what is worn. */
 export function figure(ink: CanvasRenderingContext2D, look: Dressed, bare = false) {
+	if (isManager(look)) return managed(look).forEach(([n, dx, dy]) => put(ink, n, look, dx, dy));
 	for (const n of layers(look, bare)) {
 		const up = isOriginal(look) && !n.startsWith("original-"), dx = up ? -1 : 0, dy = up ? -10 : 0;
 		put(ink, n, look, dx, dy);
@@ -105,7 +112,9 @@ export function shrink(from: HTMLCanvasElement, [x, y, w, h]: Box, canvas: HTMLC
 	const scale = Math.min(1, (width * Math.min(3, devicePixelRatio || 1)) / w), c = canvas.getContext("2d")!;
 	canvas.width = Math.round(w * scale); canvas.height = Math.round(h * scale);
 	c.imageSmoothingQuality = "high";
-	c.drawImage(from, x, y, w, h, 0, 0, canvas.width, canvas.height);
+	// Only what is on the sheet: a box may begin above it.
+	const over = Math.max(0, -y), down = canvas.height / h;
+	c.drawImage(from, x, y + over, w, h - over, 0, over * down, canvas.width, canvas.height - over * down);
 }
 
 export type Picture = { canvas: HTMLCanvasElement; look: Dressed; box: Box; width: number; bare?: boolean };
@@ -124,4 +133,5 @@ export function paint(list: Picture[], still: () => boolean = () => true): Promi
 	return wait.then(() => { if (still()) list.forEach(paintNow); });
 }
 /** Head to chest, for the small picture on 홈 (three by four): the uniform shows too. */
-export const HELLO: Box = [131, 34, 700, 933];
+const HELLO: Box = [131, 34, 700, 933];
+export const helloBox = (l: Dressed) => (isManager(l) ? managerBox(l, "hello") as unknown as Box : HELLO);

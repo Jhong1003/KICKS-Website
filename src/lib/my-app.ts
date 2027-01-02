@@ -2,7 +2,7 @@
 // /api/my/match and /api/my/settle answered (functions/api/my.js). Everything is set as text, nothing is parsed as
 // HTML, and every sentence is in both languages, like the rest of the site. 내 캐릭터 만들기 is a screen
 // of its own (src/lib/character/maker.ts); here only its picture and the way there, on 홈.
-import type { Look, Original, Uniform } from "./character/draw";
+import type { Look, Manager, Original, Uniform } from "./character/draw";
 import { couponsOn } from "./perks.js";
 import { MARK_SHIRT, MARK_STRIPES, MARK_VIEW } from "./team-mark.js";
 type Lang = "en" | "ko";
@@ -33,8 +33,8 @@ export type AppData = {
 	upcoming: { date: string; type: string; league: string | null; week: number | null; title: string; titleKo: string | null }[];
 	perks: { active: boolean; valid_until?: string; next_season?: string }[];
 	settle: Settle | null; // null: couldn't be read
-	/** The member's own character: look null = not made yet; null = couldn't be read. armband = may wear the captain's; linked = to a league player, so a saved one shows on their public page; uniform = what their team wears now, on every one of theirs. `original` only for a member who has a hand-drawn one; shown = that one is on 홈. */
-	character: { key: string; linked: boolean; uniform: Uniform & { team: string | null }; look: Look | null; armband: boolean; original?: Original & { shown: boolean } } | null;
+	/** The member's own character: look null = not made yet; null = couldn't be read. armband = may wear the captain's; linked = to a league player, so a saved one shows on their public page; uniform = what their team wears now, on every one of theirs. `original` only for a member who has a hand-drawn one; shown = that one is on 홈. `manager` only for one who may make one or has: the one on 홈 while shown. */
+	character: { key: string; linked: boolean; uniform: Uniform & { team: string | null }; look: Look | null; armband: boolean; original?: Original & { shown: boolean }; manager?: { look: Manager | null; shown: boolean } } | null;
 	today: Date;
 };
 type Tools = {
@@ -44,7 +44,7 @@ type Tools = {
 	weekLabel: (week: number, lang: Lang) => string;
 	go: (tab: string) => void;
 	/** Paints the character in its team's uniform, head to chest, into a canvas, once its pictures are here. */
-	face: (canvas: HTMLCanvasElement, look: Look | Original) => void;
+	face: (canvas: HTMLCanvasElement, look: Look | Original | Manager) => void;
 	rsvp: (answer: "yes" | "no") => void;
 	/** 송금했어요 (a second tap while `armed` is the item's key) and taking it back. */
 	pay: (item: PayItem) => void;
@@ -143,7 +143,7 @@ export function drawApp(root: HTMLElement, a: AppData, t: Tools) {
 			el("span", {}, el("b", { html: t.both(`Are you coming to week ${m.week}?`, `${m.week}주차 참석 여부 알려 주기`) }), el("small", { html: closesText(m) }))));
 	}
 	// Their own character by the greeting; the picture opens the same screen as the button next to it.
-	const look = a.character?.original?.shown ? a.character.original : a.character?.look, toMaker = () => t.go("character");
+	const look = a.character?.manager?.shown ? a.character.manager.look : a.character?.original?.shown ? a.character.original : a.character?.look, toMaker = () => t.go("character");
 	const face = look ? el("canvas", { width: "84", height: "112" }) as HTMLCanvasElement : icon(["M5 21v-2a7 7 0 0 1 14 0v2"], { cx: 12, cy: 8, r: 4 });
 	if (look) t.face(face as HTMLCanvasElement, look);
 	home.replaceChildren(

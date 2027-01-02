@@ -16,6 +16,8 @@
 // pose-<part>: arms, hands, bench and cup of the poses in the Hall of Fame (pose.ts), at the original's height, on the
 // confirmed poses' own 1223 x 1632 sheet: 130 more on both sides, so a part may start left of the site's sheet (x < 0).
 // pose-cut-<part> is no picture but what is taken away of a figure there.
+// mgr-<part>: the manager (src/lib/character/manager.js), in its own colours: body-<shirt>, face, eye, brow, mouth, band-<headband>, and
+// of each hair back (behind the body), hair (in front) and, where the forehead shows through it, bang (under the eyebrows).
 import sharp from "sharp";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

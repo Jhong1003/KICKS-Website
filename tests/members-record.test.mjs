@@ -6,6 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
+import sharp from "sharp";
 import worker from "../worker/index.js";
 import { handleAuth } from "../functions/api/auth.js";
 import { handlePlayers } from "../functions/players.js";
@@ -935,11 +936,157 @@ test("the original: only offered clothes, never a uniform, one thing at a time, 
 	assert.ok(env);
 });
 
+// The manager (member_managers): for whoever holds a role this semester, beside the player's character.
+const MGR = { face: "round", hair: "ponytail", eye: "cat", brow: "soft", mouth: "big", headband: "hearts", shirt: "burgundy" };
+const saveManager = async (b, manager, opts = {}) => myPost(b, `${CH}/save`, { key: opts.key ?? await keyOf(b), manager }, opts);
+const managersIn = (db) => db.raw.prepare("SELECT member_id, hair, shown FROM member_managers ORDER BY member_id").all().map((r) => Object.values(r));
+const giveRole = (db, id, role = "PR") => db.raw.prepare("INSERT INTO role_grants (member_id, role, season, granted_at, granted_by, write_id) VALUES (?, ?, ?, ?, ?, ?)").run(id, role, S, AT, H, wid());
+const noRole = (db, id) => db.raw.prepare("UPDATE role_grants SET revoked_at = ?, revoked_by = ? WHERE member_id = ? AND revoked_at IS NULL").run(AT, H, id);
+
+test("the manager: offered to this semester's staff, kept by who has one, and the others stay as they were", async () => {
+	const all = await setup(), { db } = all;
+	const a = await member(all, "a", "김시험", "P901"), b = await member(all, "b", "이가상", "P902");
+	inJanuary(db);
+	const manager = async (who = a) => (await myGet(who, CH))[1].manager, parts = () => JSON.stringify(looks(db)), own = () => JSON.stringify(originals(db));
+	// Not on the staff: nothing about it in the answer, and a save is refused, also with everyone else's parts saved before.
+	assert.equal((await saveLook(a, LOOK))[0], 200);
+	assert.equal(await manager(), undefined);
+	assert.deepEqual(await saveManager(a, MGR), [409, { ok: false, code: "not_yours" }]);
+	// Any role of this semester does.
+	giveRole(db, a.memberId);
+	assert.deepEqual(await manager(), { look: null, shown: false });
+	const before = parts();
+	assert.deepEqual(await saveManager(a, MGR), [200, { ok: true }]);
+	assert.deepEqual(await manager(), { look: MGR, shown: true });
+	assert.equal(parts(), before, "the player's character isn't touched");
+	assert.deepEqual((await myGet(a, CH))[1].look, LOOK);
+	// Whichever was saved last is the one shown; nothing else of either changes.
+	assert.equal((await saveLook(a, { ...LOOK, hair: "short" }, { now: NOW + 1000 }))[0], 200);
+	assert.deepEqual(await manager(), { look: MGR, shown: false });
+	assert.equal((await saveManager(a, { ...MGR, hair: "bun" }, { now: NOW + 2000 }))[0], 200);
+	assert.deepEqual([await manager(), (await myGet(a, CH))[1].look.hair], [{ look: { ...MGR, hair: "bun" }, shown: true }, "short"]);
+	// A parts save that is refused (the armband on someone who is no captain) leaves the manager shown, also at the very time the parts were last saved.
+	for (const now of [NOW + 3000, NOW + 1000]) assert.equal((await saveLook(a, { ...LOOK, band: true }, { now }))[0], 409);
+	assert.equal((await manager()).shown, true);
+	// Deleting one leaves the other, shown.
+	const key = await keyOf(a);
+	assert.equal((await myPost(a, `${CH}/remove`, { key }))[0], 200);
+	assert.deepEqual([(await myGet(a, CH))[1].look, (await manager()).shown], [null, true]);
+	assert.equal((await saveLook(a, LOOK, { now: NOW + 4000 }))[0], 200);
+	assert.equal((await manager()).shown, false);
+	assert.equal((await myPost(a, `${CH}/remove`, { key }))[0], 200);
+	assert.equal((await manager()).shown, true, "the parts gone: the manager again");
+	// With an original too: three, each kept; the original is the one shown once the parts are deleted.
+	giveOriginal(db, a.memberId);
+	assert.equal((await manager()).shown, true);
+	assert.equal((await saveWorn(a, { ...WORN }, { now: NOW + 5000 }))[0], 200);
+	assert.deepEqual([(await manager()).shown, (await myGet(a, CH))[1].original.shown], [false, true]);
+	const drawn = own();
+	assert.equal((await saveManager(a, MGR, { now: NOW + 6000 }))[0], 200);
+	assert.equal(own(), drawn, "nor is the original");
+	assert.equal((await saveLook(a, LOOK, { now: NOW + 7000 }))[0], 200);
+	assert.equal((await myPost(a, `${CH}/remove`, { key }))[0], 200);
+	assert.deepEqual([(await manager()).shown, (await myGet(a, CH))[1].original.shown], [false, true]);
+	// The parts deleted while the manager is shown: it stays, and the original is what comes after it.
+	assert.equal((await saveLook(a, LOOK, { now: NOW + 7100 }))[0], 200);
+	assert.equal((await saveManager(a, MGR, { now: NOW + 7200 }))[0], 200);
+	assert.equal((await myPost(a, `${CH}/remove`, { key }))[0], 200);
+	assert.deepEqual([(await manager()).shown, (await myGet(a, CH))[1].original.shown], [true, true]);
+	// Off the staff: theirs stays and can still be changed; once deleted, a new one needs a role.
+	noRole(db, a.memberId);
+	assert.equal((await saveManager(a, { ...MGR, shirt: "white" }, { now: NOW + 8000 }))[0], 200);
+	assert.deepEqual(await manager(), { look: { ...MGR, shirt: "white" }, shown: true });
+	for (let i = 0; i < 2; i++) assert.equal((await myPost(a, `${CH}/remove`, { key, manager: true }))[0], 200);
+	assert.deepEqual([await manager(), managersIn(db), (await myGet(a, CH))[1].original.shown], [undefined, [], true]);
+	assert.equal((await saveManager(a, MGR))[0], 409);
+	// Another semester's role is none of this one's.
+	db.raw.prepare("INSERT INTO role_grants (member_id, role, season, granted_at, granted_by, write_id) VALUES (?, 'PR', 'FA26', ?, ?, ?)").run(b.memberId, AT, H, wid());
+	assert.equal(await manager(b), undefined);
+	assert.equal((await saveManager(b, MGR))[0], 409);
+	assert.deepEqual(managersIn(db), []);
+});
+
+test("the manager: only offered parts, one thing at a time, and never for someone no longer active or taken off the staff meanwhile", async () => {
+	const all = await setup(), { db } = all, a = await member(all, "a", "김시험", "P901"), b = await member(all, "b", "이가상", "P902");
+	inJanuary(db);
+	for (const who of [a, b]) giveRole(db, who.memberId, "CL");
+	const key = await keyOf(a), { headband, ...less } = MGR;
+	for (const x of [null, "x", [], {}, less, LOOK, true, { ...MGR, hat: "red" }, { ...MGR, hair: "wolf" }, { ...MGR, hair: "constructor" }, { ...MGR, headband: "burgundy" }, { ...MGR, headband: 4 }, { ...MGR, shirt: ["blue"] }, { ...MGR, number: 7 }, { ...MGR, band: true }, { ...MGR, shown: true }, { ...MGR, kit: "white" }])
+		assert.deepEqual(await saveManager(a, x, { key }), [400, { ok: false, code: "bad_request" }], JSON.stringify(x));
+	for (const body of [{ key, manager: MGR, look: LOOK }, { key, manager: MGR, original: WORN }, { manager: MGR }]) assert.equal((await myPost(a, `${CH}/save`, body))[0], 400);
+	for (const manager of [false, 1, "true", MGR, null]) assert.equal((await myPost(a, `${CH}/remove`, { key, manager }))[0], 400);
+	assert.equal((await saveManager(b, MGR))[0], 200);
+	assert.deepEqual(await saveManager(b, { ...MGR, hair: "bun" }, { key }), [409, { ok: false, code: "changed" }]);
+	assert.deepEqual(await myPost(b, `${CH}/remove`, { key, manager: true }), [409, { ok: false, code: "changed" }]);
+	assert.equal((await saveManager(a, MGR, { key, headers: { Origin: "https://evil.example" } }))[0], 403);
+	// The role is taken back, or the term ended, while the save is on its way: asked in the same statement.
+	assert.deepEqual(await slowPost(a, all.env, `${CH}/save`, { key, manager: MGR }, async () => noRole(db, a.memberId)), [409, { ok: false, code: "not_yours" }]);
+	const over = async () => { db.raw.prepare("UPDATE member_terms SET status = 'inactive', changed_at = ?, changed_by = ? WHERE member_id = ? AND season = ?").run(AT, H, b.memberId, S); };
+	assert.deepEqual(await slowPost(b, all.env, `${CH}/save`, { key: await keyOf(b), manager: { ...MGR, hair: "bun" } }, over), [409, { ok: false, code: "not_yours" }]);
+	assert.deepEqual(managersIn(db), [[b.memberId, "ponytail", 1]]);
+	for (const set of ["shown = 2", "hair = 'A'", "headband = ''", "shirt = 'x y'"]) assert.throws(() => db.raw.exec(`UPDATE member_managers SET ${set}`), /CHECK/, set);
+	await db.run(purgeMember({ memberId: b.memberId, reasonCode: "request", season: S, by: H, at: AT, writeId: wid() }));
+	assert.deepEqual(managersIn(db), [], "the purge trigger removes it");
+});
+
+test("the public answer: a manager while it is the one shown, never in the Hall of Fame", async () => {
+	const all = await setup(), { db, env } = all;
+	const a = await member(all, "a", "김시험", "P901"), c = await member(all, "c", "박연습");
+	inJanuary(db);
+	for (const who of [a, c]) giveRole(db, who.memberId, "MM");
+	const A = SP.profiles.find((p) => p.player_id === "P901").id, hall = (e = env) => publicly(e, {}, {}, builtPage(), "/hall-of-fame/");
+	for (const who of [a, c]) assert.equal((await saveManager(who, MGR))[0], 200);
+	const first = await publicly(env);
+	assert.deepEqual(first.characters, { [A]: MGR }, "only of someone linked to a player");
+	assert.ok(isCharacter(first.characters[A]));
+	assert.doesNotMatch(first.text, /P90\d|M_|@|202\d-|shown|member|role/i);
+	assert.deepEqual((await hall()).characters, {}, "its poses are the player's");
+	assert.equal((await saveLook(a, LOOK, { now: NOW + 1000 }))[0], 200);
+	for (const read of [publicly, hall]) assert.deepEqual((await read(env)).characters, { [A]: LOOK });
+	assert.equal((await saveManager(a, MGR, { now: NOW + 2000 }))[0], 200);
+	assert.deepEqual([(await publicly(env)).characters, (await hall()).characters], [{ [A]: MGR }, { [A]: LOOK }]);
+	giveOriginal(db, a.memberId);
+	assert.deepEqual([(await publicly(env)).characters[A], (await hall()).characters[A].drawing], [MGR, "1"]);
+	// A code no longer offered: the first manager's, never the stored text. It stays when the role ends.
+	db.raw.prepare("UPDATE member_managers SET hair = 'gone', shirt = 'gone'").run();
+	noRole(db, a.memberId);
+	assert.deepEqual((await publicly(env)).characters, { [A]: { ...MGR, hair: "see-through", shirt: "black" } });
+	const { headband, ...less } = MGR;
+	for (const x of [less, { ...MGR, extra: 1 }, { ...MGR, drawing: "1" }, { ...LOOK, headband: "none" }, { headband: "none" }, { ...MGR, face: "01" }]) assert.equal(isCharacter(x), false, JSON.stringify(x));
+});
+
+test("the manager's pictures: every part has its own, all of them placed, nothing cut off where it is shown", async () => {
+	const { MANAGER_KINDS, managerLayers, managerBox, FIRST_MANAGER, isManagerLook, toManager } = await import("../src/lib/character/manager.js");
+	const pack = JSON.parse(readFileSync(new URL("../src/lib/character/pack.json", import.meta.url), "utf8")), dir = new URL("../src/assets/character/", import.meta.url);
+	const files = readdirSync(dir).filter((f) => f.startsWith("mgr-")).map((f) => f.slice(0, -5)), used = new Set();
+	assert.deepEqual(MANAGER_KINDS.map((k) => [k.id, k.items.length]), [["face", 3], ["hair", 9], ["eye", 6], ["brow", 5], ["mouth", 4], ["headband", 9], ["shirt", 4]]);
+	assert.ok(isManagerLook(FIRST_MANAGER));
+	assert.deepEqual(toManager({}), { ...FIRST_MANAGER });
+	assert.deepEqual(files.sort(), Object.keys(pack).filter((n) => n.startsWith("mgr-")).sort());
+	const size = Object.fromEntries(await Promise.all(files.map(async (n) => { const { width, height } = await sharp(new URL(`${n}.webp`, dir).pathname).metadata(); return [n, [width, height]]; })));
+	const item = (id) => MANAGER_KINDS.find((k) => k.id === id).items.map(([c]) => c);
+	for (const k of MANAGER_KINDS) for (const [code] of k.items) for (const [n] of managerLayers({ ...FIRST_MANAGER, [k.id]: code }, (x) => x in pack)) used.add(n);
+	assert.deepEqual([...used].sort(), files, "no picture without a use");
+	for (const hair of item("hair")) for (const headband of item("headband")) {
+		const look = { ...FIRST_MANAGER, hair, headband }, parts = managerLayers(look, (x) => x in pack), names = parts.map(([n]) => n);
+		assert.equal(names.length, 7 + Number(["see-through", "tassel", "hush", "ponytail"].includes(hair)) + Number(headband !== "none"), names.join());
+		assert.ok(names.indexOf(`mgr-brow-${look.brow}`) > names.indexOf(`mgr-bang-${hair}`) && names.indexOf(`mgr-hair-${hair}`) > names.indexOf(`mgr-eye-${look.eye}`));
+		if (headband !== "none") assert.equal(names.at(-1), `mgr-band-${headband}`);
+		const [fx, fy, fw, fh] = managerBox(look, "figure"), [hx, hy, hw] = managerBox(look, "hello");
+		for (const [n, dx, dy] of parts) {
+			const [x, y] = [pack[n][0] + dx, pack[n][1] + dy], [w, h] = size[n];
+			assert.ok(x >= 0 && y >= 0 && x + w <= 963 && y + h <= 1632, `${n}: on the sheet`);
+			assert.ok(x >= fx && y >= fy && x + w <= fx + fw && y + h <= fy + fh, `${n}: whole on the player's page`);
+			assert.ok(x >= hx && y >= hy && x + w <= hx + hw, `${n}: whole by the greeting`);
+		}
+	}
+});
+
 // What anyone reads: the public player pages, with the characters written in as they are sent.
 const BUILT = `<ul>${SP.profiles.filter((p) => p.player_id !== "P903").map((p) => `<li><a href="/players/${p.id}/"><span class="pl-avatar" data-character="${p.id}" style="x"><span class="k-stand-in">AB</span></span></a></li>`).join("")}</ul>`; // P903 has no page yet
 const builtPage = (seen = []) => ({ async fetch(request) { seen.push(request); return new Response(BUILT, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=0, must-revalidate", ETag: '"built"', "X-Kept": "yes" } }); } });
-async function publicly(env, deps = {}, init = {}, ASSETS = builtPage()) {
-	const res = await handlePlayers(new Request(`${HOST}/players/`, init), { ...env, ASSETS }, { ...SP, profiles: SP.profiles.filter((p) => p.player_id !== "P903"), leagues: [...LEAGUES, SP.leagues[0]], teamInfo: {}, ...deps });
+async function publicly(env, deps = {}, init = {}, ASSETS = builtPage(), path = "/players/") {
+	const res = await handlePlayers(new Request(`${HOST}${path}`, init), { ...env, ASSETS }, { ...SP, profiles: SP.profiles.filter((p) => p.player_id !== "P903"), leagues: [...LEAGUES, SP.leagues[0]], teamInfo: {}, ...deps });
 	const page = await res.text(), added = [...page.matchAll(/ data-character="([^"]+)" data-look="([^"]*)"/g)];
 	assert.equal(page.replace(/ data-look="[^"]*"/g, ""), BUILT, "nothing else of the page is touched");
 	const characters = Object.fromEntries(added.map(([, id, look]) => [id, JSON.parse(look.replace(/&#(\d+);/g, (_, n) => String.fromCharCode(n)))]));
@@ -1104,7 +1251,7 @@ test("the character's parts: every code is storable, has a picture and both name
 	// Every hair is three: the hair, what shows of it behind the neck, and its shadow on the face. Skin tones and hair colours have none.
 	const wanted = KINDS.flatMap((k) => k.items.map(([c]) => (["skin", "dye"].includes(k.id) || c === "none" ? null : `${k.id}-${c}`))).filter(Boolean).flatMap((x) => (x.startsWith("hair-") ? [x, x.replace("hair", "back"), x.replace("hair", "shade")] : [x]));
 	const clothes = ["uniform", "shirt", "vest", "flag", "band", "socks", "boots", "ears-silver", "ears-gold"], drawn = DRAWINGS.flatMap((d) => ["", "-ears-none", "-ears-gold"].map((x) => `original-${d}${x}`));
-	assert.deepEqual([...wanted, ...clothes, ...drawn, "body"].sort(), files.filter((f) => !f.startsWith("pose-")).sort(), "a picture for each part, and no other picture"); // the Hall of Fame's poses: tests/trophies.test.mjs
+	assert.deepEqual([...wanted, ...clothes, ...drawn, "body"].sort(), files.filter((f) => !/^(pose|mgr)-/.test(f)).sort(), "a picture for each part, and no other picture"); // the manager's: above; the Hall of Fame's poses: tests/trophies.test.mjs
 });
 
 test("the uniform: every team's is one there is; a vest has its own number, no two the same in a team", () => {
@@ -1165,7 +1312,7 @@ test("the migration for mouths and hair colours: rows from before it keep every 
 	}
 	const parts = all("member_characters"), drawn = all("member_originals");
 	assert.deepEqual([parts.length, "mouth" in parts[0]], [6, false], "as it was before");
-	db.raw.exec(readFileSync(new URL("../migrations-members/0023_character_mouth_hair.sql", import.meta.url), "utf8"));
+	for (const f of ["0023_character_mouth_hair", "0026_member_managers"]) db.raw.exec(readFileSync(new URL(`../migrations-members/${f}.sql`, import.meta.url), "utf8"));
 	assert.deepEqual(all("member_characters"), parts.map((r) => ({ ...r, mouth: "calm", dye: "black" })), "two new values, nothing else touched");
 	assert.deepEqual(all("member_originals"), drawn);
 	for (const row of parts) {
