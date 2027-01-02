@@ -6,7 +6,8 @@
 // league is finished the gold LeagueFinaleBanner takes over instead.
 // Reuses the finale banner's layout classes; colors come from .league-banner.
 import T from "./T.astro";
-import { getTeamColor, getTeamName, type League } from "../lib/leagues";
+import TeamMark from "./TeamMark.astro";
+import { getTeamColor, getTeamMark, getTeamName, type League } from "../lib/leagues";
 import { getReadableAccentColor } from "../lib/players";
 import type { BannerMode, WeekSummary } from "../lib/league-banner";
 
@@ -39,7 +40,11 @@ const dismissKey = `kicks-league-banner-${league.id}-${mode}-${summary?.week ?? 
 						<div class="finale-banner-list">
 							{league.teams.map((team) => (
 								<a class="finale-chip league-chip" href={teamHref(team.team_id)}>
-									<span class="league-chip-dot" style={`background-color: ${getTeamColor(team.team_id, league)}`} aria-hidden="true" />
+									{getTeamMark(team.team_id, league) ? (
+										<TeamMark mark={getTeamMark(team.team_id, league)} />
+									) : (
+										<span class="league-chip-dot" style={`background-color: ${getTeamColor(team.team_id, league)}`} aria-hidden="true" />
+									)}
 									<span class="finale-chip-name">{team.name}</span>
 								</a>
 							))}

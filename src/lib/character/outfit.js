@@ -13,11 +13,12 @@
  * What a team can wear. SP27's three uniforms (the club's final design): cloth, and trim = letters, shoulder
  * stripes, collar and cuffs; cloth null = the drawing's own white. FA26 had no uniforms: there it is the vest
  * they played in, over a dark short-sleeved shirt, with the number given to them (vest_numbers in
- * team-kits.json) and no letters, badge or flag.
+ * team-kits.json) and no letters, badge or flag. mark = the cloth of the small uniform before a team's name
+ * (src/lib/team-mark.js), where it isn't quite the drawing's.
  */
 export const KITS = Object.freeze({
 	white: { en: "White uniform", ko: "흰색 유니폼", cloth: null, trim: "#1f2a52" },
-	blue: { en: "Blue uniform", ko: "파랑 유니폼", cloth: "#1058a8", trim: "#ffffff" },
+	blue: { en: "Blue uniform", ko: "파랑 유니폼", cloth: "#1058a8", trim: "#ffffff", mark: "#1163ad" },
 	burgundy: { en: "Burgundy uniform", ko: "버건디 유니폼", cloth: "#741d26", trim: "#cca55e" },
 	"vest-blue": { en: "Blue vest", ko: "파란 조끼", vest: "#2470dc" },
 	"vest-red": { en: "Red vest", ko: "빨간 조끼", vest: "#e02b36" },

@@ -249,6 +249,20 @@ const JOIN_MEMBER_FILES = [
 	"scripts/make_character_parts.mjs",
 	"tests/my-character.browser.mjs",
 	"docs/finance.md", // the treasurer's runbook line on members' 송금했어요
+	// The small uniform before a team's name: the same in My KICKS as on the public league pages.
+	"src/lib/team-mark.js",
+	"src/lib/leagues.ts",
+	"src/components/TeamMark.astro",
+	"src/components/LeagueStatusBanner.astro",
+	"src/components/LeagueView.astro",
+	"src/components/StandingsTable.astro",
+	"src/components/WeeklyResults.astro",
+	"src/pages/index.astro",
+	"src/pages/league/[league]/scenarios.astro",
+	"src/pages/league/[league]/team/[team].astro",
+	"src/styles/shell.css",
+	"tests/team-mark.test.mjs",
+	"tests/league-ui.browser.mjs",
 ];
 
 /** The staff page (/staff/): each role's work list, over the members database. */

@@ -12,6 +12,7 @@
 import BaseLayout from "../layouts/BaseLayout.astro";
 import { pageOgImage } from "../lib/og";
 import T from "../components/T.astro";
+import TeamMark from "../components/TeamMark.astro";
 import Trophy from "../components/Trophy.astro";
 import { leagueParts } from "../lib/leagues";
 import { getLeagueFinale } from "../lib/finale";
@@ -200,8 +201,8 @@ const shade = (color: string) => `color-mix(in srgb, ${color} 78%, #000)`;
 										</p>
 										<p class="hof-aw-meta">
 											{award.winners[0]?.teamName && (
-												<span class="hof-aw-team">
-													<span class="k-team-dot" style={`--team-color: ${award.winners[0].color}`} aria-hidden="true" />
+												<span class="hof-aw-team" style={`--team-color: ${award.winners[0].color}`}>
+													<TeamMark mark={award.winners[0].mark} />
 													{award.winners[0].teamName}
 												</span>
 											)}

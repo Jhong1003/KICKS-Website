@@ -14,12 +14,13 @@
 import BaseLayout from "../../../../layouts/BaseLayout.astro";
 import { teamOgImage } from "../../../../lib/og";
 import T from "../../../../components/T.astro";
+import TeamMark from "../../../../components/TeamMark.astro";
 import leagueTableData from "../../../../data/league_table.json";
 import matchesData from "../../../../data/matches.json";
 import goalEventsData from "../../../../data/goal_events.json";
 import profilesData from "../../../../data/player_profiles.json";
 import { getPlayerPhotos } from "../../../../lib/player-photos";
-import { leagues, getTeamColor, getTeamName, type League, type LeagueTeam } from "../../../../lib/leagues";
+import { leagues, getTeamColor, getTeamMark, getTeamName, type League, type LeagueTeam } from "../../../../lib/leagues";
 import { getSection, getContrastingTextColor, type PlayerInLeague, type PlayerProfile } from "../../../../lib/players";
 import { isLeagueFinished, isShownInLeague } from "../../../../lib/finale";
 import { formatShortDate, weekLabel } from "../../../../lib/i18n";
@@ -394,7 +395,7 @@ const initialOf = (teamId: string | null) => (teamId ? getTeamName(teamId, leagu
 						{h2h.map((entry) => (
 							<li>
 								<span class="tp-list-name" style={`--team-color: ${getTeamColor(entry.opponentId, league)}`}>
-									<span class="k-team-dot" aria-hidden="true" />
+									<TeamMark mark={getTeamMark(entry.opponentId, league)} />
 									<a href={`/league/${league.id}/team/${entry.opponentId}/`}>{getTeamName(entry.opponentId, league)}</a>
 								</span>
 								<span><T en={`${entry.W}W ${entry.D}D ${entry.L}L`} ko={`${entry.W}승 ${entry.D}무 ${entry.L}패`} /></span>

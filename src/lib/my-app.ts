@@ -4,12 +4,14 @@
 // of its own (src/lib/character/maker.ts); here only its picture and the way there, on 홈.
 import type { Look, Original, Uniform } from "./character/draw";
 import { couponsOn } from "./perks.js";
+import { MARK_SHIRT, MARK_STRIPES, MARK_VIEW } from "./team-mark.js";
 type Lang = "en" | "ko";
-type Team = { name: string; color: string } | null;
+type Mark = { body: string; line: string; stripes: string; color: string };
+type Team = { name: string; color: string; mark?: Mark } | null;
 export type Match = {
 	league: string; week: number; date: string; time: string | null; location: string | null; closes: string; open: boolean;
 	team: Team; fixtures: { round: number | null; status: string; against: Team }[]; answer: "yes" | "no" | null;
-	teams: { name: string; color: string; mine: boolean; yes: string[]; no: string[] }[];
+	teams: { name: string; color: string; mark?: Mark; mine: boolean; yes: string[]; no: string[] }[];
 };
 type League = {
 	league: string; team: Team; place: { rank: number; of: number } | null;
@@ -77,7 +79,18 @@ function icon(paths: string[], circle?: { cx: number; cy: number; r: number }) {
 	if (circle) { const c = document.createElementNS(SVG, "circle"); for (const [k, v] of Object.entries(circle)) c.setAttribute(k, String(v)); svg.append(c); }
 	return svg;
 }
-const dot = (team: Team) => el("span", { class: "my-dot", style: `background:${team?.color ?? "#999"}` });
+/** Before a team's name: its small uniform, or a square in its colour for a team without one (as TeamMark.astro). */
+function dot(team: Team) {
+	if (!team?.mark) return el("span", { class: "my-dot", style: `background:${team?.color ?? "#999"}` });
+	const svg = document.createElementNS(SVG, "svg"), { body, line, stripes } = team.mark;
+	for (const [k, v] of Object.entries({ class: "k-team-shirt", viewBox: MARK_VIEW, "aria-hidden": "true" })) svg.setAttribute(k, v);
+	for (const attrs of [{ d: MARK_SHIRT, fill: body, stroke: line, "stroke-width": "1.8", "stroke-linejoin": "round" }, { d: MARK_STRIPES, fill: "none", stroke: stripes, "stroke-width": "1.4" }]) {
+		const path = document.createElementNS(SVG, "path");
+		for (const [k, v] of Object.entries(attrs)) path.setAttribute(k, v);
+		svg.append(path);
+	}
+	return svg;
+}
 const chicagoToday = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(d);
 
 export function drawApp(root: HTMLElement, a: AppData, t: Tools) {
